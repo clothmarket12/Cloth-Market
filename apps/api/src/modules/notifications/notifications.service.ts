@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
+import { OutboxService, type OutboxEvent } from './outbox.service';
 
 export interface NotificationInput {
   tenantId: string | null;
@@ -41,7 +42,12 @@ const TEMPLATES: Record<string, string> = {
 export class NotificationService {
   private readonly local: NotificationRecord[] = [];
 
-  constructor(@Optional() @Inject(DataSource) private readonly dataSource?: DataSource) {}
+  constructor(
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
+    private readonly outbox?: OutboxService
+  ) {
+    this.outbox?.registerHandler('notification', (event) => this.processOutboxEvent(event));
+  }
 
   private render(template: string, payload: Record<string, unknown>): string {
     const source = TEMPLATES[template] ?? '{title}';
@@ -60,33 +66,74 @@ export class NotificationService {
   }
 
   async send(input: NotificationInput): Promise<void> {
-    const body = this.render(input.template, input.payload);
-    const result = await this.dispatch(input, body);
-    const record: NotificationRecord = {
-      tenantId: input.tenantId,
-      channel: input.channel,
-      template: input.template,
-      recipient: input.recipient,
-      status: result.status,
-      payload: input.payload,
-      error: result.error,
-      at: new Date().toISOString()
-    };
-    if (this.dataSource) {
-      try {
-        // The notifications table is RLS-protected: scope the insert with the
-        // tenant GUC (transaction-local, same pattern as the repositories).
-        await withTx(this.dataSource, async (em) => {
-          await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', input.tenantId ?? '']);
-          await em.query(
-            'INSERT INTO notifications (tenant_id, channel, template, payload, status, error, sent_at) VALUES ($1, $2, $3, $4, $5, $6, now())',
-            [input.tenantId, input.channel, input.template, JSON.stringify(input.payload), result.status, result.error ?? null]
-          );
-        });
-      } catch (err) {
-        console.error('[notify] persist failed:', err instanceof Error ? err.message : String(err));
-      }
+    // In-memory fallback (no DB configured): dispatch inline, keep only the
+    // local ring buffer.
+    if (!this.dataSource) {
+      const body = this.render(input.template, input.payload);
+      const result = await this.dispatch(input, body);
+      this.pushLocal({
+        ...input,
+        status: result.status,
+        error: result.error,
+        at: new Date().toISOString()
+      });
+      return;
     }
+
+    // Persist the record as 'queued' and enqueue the delivery event in the
+    // SAME transaction — the outbox worker (Postgres, migration 019) will
+    // dispatch it and flip the status to sent/failed.
+    await withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', input.tenantId ?? '']);
+      const raw = await em.query(
+        'INSERT INTO notifications (tenant_id, channel, template, payload, status, error, sent_at) VALUES ($1, $2, $3, $4, \'queued\', NULL, NULL) RETURNING id',
+        [input.tenantId, input.channel, input.template, JSON.stringify(input.payload)]
+      );
+      const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
+      const id = (rows?.[0]?.id as string | undefined) ?? null;
+      await this.outbox!.enqueue(em, 'notification', input.tenantId, {
+        notificationId: id,
+        tenantId: input.tenantId,
+        channel: input.channel,
+        template: input.template,
+        recipient: input.recipient,
+        payload: input.payload
+      });
+    });
+    this.pushLocal({ ...input, status: 'queued', at: new Date().toISOString() });
+    this.outbox?.kick();
+  }
+
+  /** Outbox handler: render + dispatch, then update the queued record. */
+  async processOutboxEvent(event: OutboxEvent): Promise<void> {
+    const p = event.payload as {
+      notificationId: string | null;
+      tenantId: string | null;
+      channel: NotificationInput['channel'];
+      template: string;
+      recipient: string;
+      payload: Record<string, unknown>;
+    };
+    const body = this.render(p.template, p.payload);
+    const result = await this.dispatch(
+      { tenantId: p.tenantId, channel: p.channel, template: p.template, recipient: p.recipient, payload: p.payload },
+      body
+    );
+    if (this.dataSource && p.notificationId) {
+      await withTx(this.dataSource, async (em) => {
+        await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', p.tenantId ?? '']);
+        // $3 carries the boolean so Postgres doesn't have to reconcile $1
+        // against both the enum column and the 'sent' literal.
+        await em.query(
+          'UPDATE notifications SET status = $1, error = $2, sent_at = CASE WHEN $3 THEN now() ELSE sent_at END WHERE id = $4',
+          [result.status, result.error ?? null, result.status === 'sent', p.notificationId]
+        );
+      });
+    }
+    if (result.status === 'failed') throw new Error(result.error ?? 'dispatch failed');
+  }
+
+  private pushLocal(record: NotificationRecord): void {
     this.local.push(record);
     if (this.local.length > 500) this.local.splice(0, this.local.length - 500);
   }

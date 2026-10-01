@@ -1492,6 +1492,49 @@ async function main(): Promise<void> {
     );
   }
 
+  console.log('\n=== 24. Outbox worker (Postgres, migration 019) ===');
+  {
+    const demHeaders = { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-User-Id': 'owner-1' };
+
+    // A POS sale enqueues a sale_completed notification as 'queued'; the
+    // worker claims it and flips it to 'sent' shortly after.
+    const obProd = await api(
+      '/products',
+      'POST',
+      {
+        name: 'E2E Outbox Item',
+        taxClass: 'zero',
+        status: 'active',
+        variants: [{ sku: 'E2E-OBX-' + Date.now(), pricePaisa: 100000, stock: 5 }]
+      },
+      demHeaders
+    );
+    const obVariant = obProd.json?.variants?.[0]?.id ?? '';
+    const obCart = await api('/pos/carts', 'POST', { device_id: 'e2e-outbox-device' }, demHeaders);
+    await api('/pos/carts/' + obCart.json.id + '/items', 'POST', { variantId: obVariant, qty: 1 }, demHeaders);
+    const obCheckout = await api(
+      '/pos/carts/' + obCart.json.id + '/checkout',
+      'POST',
+      { payments: [{ method: 'cash', amountPaisa: 100000 }] },
+      demHeaders
+    );
+    check('outbox sale checkout 201', obCheckout.status === 201, obCheckout.status);
+
+    let notifStatus: string | undefined;
+    for (let i = 0; i < 10; i++) {
+      const list = await api('/notifications', 'GET', undefined, demHeaders);
+      const row = (list.json as { template: string; status: string }[]).find(
+        (n) => n.template === 'sale_completed'
+      );
+      if (row && row.status === 'sent') {
+        notifStatus = row.status;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    check('outbox worker transitions notification to sent', notifStatus === 'sent', notifStatus);
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

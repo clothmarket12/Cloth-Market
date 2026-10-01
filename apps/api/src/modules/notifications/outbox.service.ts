@@ -1,0 +1,142 @@
+import { Inject, Injectable, Optional, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
+import { runWithoutTx } from '../../database/tx-context';
+
+export interface OutboxEvent {
+  id: string;
+  tenant_id: string | null;
+  kind: string;
+  payload: Record<string, unknown>;
+  attempts: number;
+}
+
+export type OutboxHandler = (event: OutboxEvent) => Promise<void>;
+
+const POLL_MS = 1500;
+const BATCH_SIZE = 25;
+// Must comfortably exceed the longest single handler attempt (webhook fetch
+// timeout is 10s) so an in-flight event is never re-claimed while the worker
+// is healthy. Matches the claim_batch attempts cap in migration 020.
+const STALE_AFTER_SECONDS = 300;
+const MAX_ATTEMPTS = 8;
+const RETRY_BASE_SECONDS = 5;
+const RETRY_MAX_SECONDS = 600;
+
+/**
+ * Postgres-backed outbox worker (Architecture.md §4, migration 019).
+ *
+ * - `enqueue` runs inside the caller's existing transaction, so an event is
+ *   committed atomically with the business write that produced it.
+ * - A polling worker claims batches through the SECURITY DEFINER functions
+ *   (they bypass tenant RLS, which is fail-closed for the app role) and hands
+ *   each row to the registered handler for its kind. Batches are processed
+ *   DETACHED from the poll loop, and a failed attempt is re-queued with a
+ *   backoff delay via next_attempt_at — so a slow endpoint never blocks the
+ *   queue.
+ * - `kick()` triggers an immediate poll so low-latency paths (webhooks) are
+ *   not gated on the interval.
+ *
+ * Redis/BullMQ can replace this implementation later without touching the
+ * enqueue contract.
+ */
+@Injectable()
+export class OutboxService implements OnApplicationBootstrap, OnApplicationShutdown {
+  private readonly handlers = new Map<string, OutboxHandler>();
+  private timer: NodeJS.Timeout | undefined;
+  private running = false;
+
+  constructor(@Optional() @Inject(DataSource) private readonly dataSource?: DataSource) {}
+
+  registerHandler(kind: string, handler: OutboxHandler): void {
+    this.handlers.set(kind, handler);
+  }
+
+  /** Enqueue inside the caller's transaction (joins the ambient tx). */
+  async enqueue(
+    em: EntityManager,
+    kind: string,
+    tenantId: string | null,
+    payload: Record<string, unknown>
+  ): Promise<void> {
+    await em.query('INSERT INTO outbox_events (tenant_id, kind, payload) VALUES ($1, $2, $3)', [
+      tenantId,
+      kind,
+      JSON.stringify(payload)
+    ]);
+  }
+
+  /**
+   * Trigger an immediate poll (no-op if a poll is already running).
+   *
+   * Kicked calls often run while the enqueuer's transaction is still open
+   * (e.g. `notifications.send` inside a POS checkout). The poll and its
+   * handlers must run OUTSIDE that ambient transaction, otherwise every
+   * handler's `withTx` joins the caller's EntityManager and throws
+   * "query runner was already released" once the caller commits.
+   */
+  kick(): void {
+    void runWithoutTx(() => this.pollOnce());
+  }
+
+  onApplicationBootstrap(): void {
+    this.kick();
+    this.timer = setInterval(() => this.kick(), POLL_MS);
+  }
+
+  onApplicationShutdown(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  private async pollOnce(): Promise<void> {
+    if (!this.dataSource || this.running) return;
+    this.running = true;
+    try {
+      const batch = await this.claim();
+      if (batch.length > 0) {
+        // Process detached: the poll loop must keep ticking every POLL_MS so
+        // the queue keeps draining while slow handlers (webhook fetches) are
+        // still in flight. Retried events are only claimable again once their
+        // next_attempt_at delay elapses, and rows stuck in 'processing' are
+        // recovered by outbox_requeue_stale (STALE_AFTER_SECONDS).
+        void this.processBatch(batch);
+      }
+    } catch (err) {
+      console.error('[outbox] poll failed:', err instanceof Error ? err.message : String(err));
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async processBatch(batch: OutboxEvent[]): Promise<void> {
+    await Promise.allSettled(
+      batch.map(async (event) => {
+        const handler = this.handlers.get(event.kind);
+        try {
+          if (!handler) throw new Error('No handler registered for kind: ' + event.kind);
+          await handler(event);
+          await this.dataSource!.query('SELECT outbox_mark_done($1)', [event.id]);
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (event.attempts >= MAX_ATTEMPTS) {
+            console.error('[outbox] giving up after ' + event.attempts + ' attempts:', event.kind, message);
+            await this.dataSource!.query('SELECT outbox_mark_failed($1, $2)', [event.id, message]);
+          } else {
+            const delay = Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (event.attempts - 1));
+            await this.dataSource!.query('SELECT outbox_mark_retry($1, $2)', [event.id, delay]);
+          }
+        }
+      })
+    );
+  }
+
+  private async claim(): Promise<OutboxEvent[]> {
+    // Use a dedicated transaction (never withTx): claiming must happen on its
+    // own connection so it only sees committed events from other sessions.
+    return this.dataSource!.transaction(async (em) => {
+      await em.query('SELECT outbox_requeue_stale($1)', [STALE_AFTER_SECONDS]);
+      return em.query('SELECT id, tenant_id, kind, payload, attempts FROM outbox_claim_batch($1)', [
+        BATCH_SIZE
+      ]);
+    });
+  }
+}

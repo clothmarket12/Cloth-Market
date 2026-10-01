@@ -32,7 +32,7 @@ export class ShippingService {
     const shipment = await this.shipping.createShipment(tenantId, orderId, courier, trackingNo);
     const phone = order.customerSnapshot?.phone;
     if (phone) {
-      void this.notifications.send({
+      await this.notifications.send({
         tenantId,
         channel: 'sms',
         template: 'order_shipped',
@@ -40,7 +40,7 @@ export class ShippingService {
         payload: { order: order.number, tracking: trackingNo }
       });
     }
-    void this.webhooks.dispatch(tenantId, 'order.shipped', {
+    await this.webhooks.dispatch(tenantId, 'order.shipped', {
       order: order.number,
       tracking_no: trackingNo
     });
@@ -91,7 +91,7 @@ export class ShippingService {
 
     const phone = order.customerSnapshot?.phone;
     if (phone) {
-      void this.notifications.send({
+      await this.notifications.send({
         tenantId,
         channel: 'sms',
         template: 'order_delivered',
@@ -99,7 +99,7 @@ export class ShippingService {
         payload: { order: order.number, shop: 'Demo Clothing Store' }
       });
     }
-    void this.webhooks.dispatch(tenantId, 'order.delivered', {
+    await this.webhooks.dispatch(tenantId, 'order.delivered', {
       order: order.number,
       cod_paisa: codAmountPaisa,
       commission_paisa: order.commissionPaisa ?? null

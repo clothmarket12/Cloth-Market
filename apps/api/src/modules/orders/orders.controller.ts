@@ -84,7 +84,7 @@ export class OrdersController {
         cancelled: 'order_cancelled'
       };
       if (phone && notifyMap[order.status]) {
-        void this.notifications.send({
+        await this.notifications.send({
           tenantId: ctx.tenantId,
           channel: 'sms',
           template: notifyMap[order.status],
@@ -93,7 +93,7 @@ export class OrdersController {
         });
       }
       if (notifyMap[order.status]) {
-        void this.webhooks.dispatch(ctx.tenantId, 'order.' + order.status, {
+        await this.webhooks.dispatch(ctx.tenantId, 'order.' + order.status, {
           order: order.number,
           tracking_no: order.trackingNo ?? null
         });

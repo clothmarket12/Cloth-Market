@@ -360,11 +360,11 @@ export class PosService {
     // Notifications + webhooks fire after the transaction commits
     // (outbox + workers in production).
     const completed = response as { order: { number: string; totalPaisa: number } };
-    void this.webhooks.dispatch(tenantId, 'order.created', {
+    await this.webhooks.dispatch(tenantId, 'order.created', {
       order: completed.order.number,
       total_paisa: completed.order.totalPaisa
     });
-    void this.notifications.send({
+    await this.notifications.send({
       tenantId,
       channel: 'sms',
       template: 'sale_completed',
@@ -417,7 +417,7 @@ export class PosService {
         refundMethod,
         createdAt: new Date().toISOString()
       });
-      void this.webhooks.dispatch(tenantId, 'order.refunded', {
+      await this.webhooks.dispatch(tenantId, 'order.refunded', {
         order: order.number,
         amount_paisa: amountPaisa
       });

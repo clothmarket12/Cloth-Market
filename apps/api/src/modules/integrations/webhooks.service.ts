@@ -3,6 +3,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
+import { OutboxService, type OutboxEvent } from '../notifications/outbox.service';
 
 export interface WebhookEndpointRecord {
   id: string;
@@ -24,13 +25,16 @@ function isPrivateAddr(addr: string): boolean {
   return BLOCKED_IPV4_RE.test(a);
 }
 
-// Signed webhook delivery (FR-API-002, BR-18): HMAC-SHA256 over the raw body,
-// 8 retries with exponential backoff, endpoint disabled after 20 consecutive
-// failures. Production moves delivery to the outbox + BullMQ workers; this
-// in-process dispatcher keeps the dev stack self-contained.
+// Signed webhook delivery (FR-API-002, BR-18): HMAC-SHA256 over the raw body.
+// Delivery goes through the Postgres outbox (migration 019): the worker
+// claims the event, tries every active endpoint once, and re-queues failed
+// attempts with exponential backoff (up to 8 attempts). Endpoints are
+// disabled after 20 consecutive failures.
 @Injectable()
 export class WebhooksService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(private readonly dataSource: DataSource, private readonly outbox: OutboxService) {
+    this.outbox.registerHandler('webhook', (event) => this.processOutboxEvent(event));
+  }
 
   async register(tenantId: string, url: string): Promise<WebhookEndpointRecord & { secret: string }> {
     await this.assertSafeUrl(url);
@@ -100,25 +104,59 @@ export class WebhooksService {
     }
   }
 
-  // Fire-and-forget dispatch to every active endpoint of the tenant.
-  dispatch(tenantId: string, event: string, data: Record<string, unknown>): void {
-    void (async () => {
-      let endpoints: { id: string; url: string; secret: string }[] = [];
+  // Enqueue a delivery event through the Postgres outbox (migration 019); the
+  // worker claims it and delivers to every active endpoint with HMAC + retries.
+  // The event commits atomically with the business transaction that enqueued it.
+  async dispatch(tenantId: string, event: string, data: Record<string, unknown>): Promise<void> {
+    try {
+      await withTx(this.dataSource, async (em) => {
+        await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+        await this.outbox.enqueue(em, 'webhook', tenantId, { tenantId, event, data });
+      });
+      this.outbox.kick();
+    } catch (err) {
+      let guc = 'unknown';
       try {
-        endpoints = await withTx(this.dataSource, async (em) => {
-          await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-          const rows: { id: string; url: string; secret: string }[] = await em.query(
-            'SELECT id, url, secret FROM webhook_endpoints WHERE tenant_id = $1 AND active', [tenantId]);
-          return rows;
-        });
-      } catch (err) {
-        console.error('[webhook] endpoint lookup failed:', err instanceof Error ? err.message : String(err));
-        return;
+        const rows: { guc: string | null }[] = await withTx(this.dataSource, (em) =>
+          em.query("SELECT current_setting('app.tenant_id', true) AS guc")
+        );
+        guc = String(rows?.[0]?.guc ?? 'null');
+      } catch {
+        /* ignore */
       }
-      for (const ep of endpoints) {
-        void this.deliver(tenantId, ep, event, data);
-      }
-    })();
+      console.error(
+        '[webhook] enqueue failed:',
+        err instanceof Error ? err.message : String(err),
+        '| tenantId=' + tenantId,
+        '| guc=' + guc
+      );
+    }
+  }
+
+  /** Outbox handler: deliver the event to every active endpoint of the tenant. */
+  async processOutboxEvent(eventRecord: OutboxEvent): Promise<void> {
+    const { tenantId, event, data } = eventRecord.payload as {
+      tenantId: string;
+      event: string;
+      data: Record<string, unknown>;
+    };
+    let endpoints: { id: string; url: string; secret: string }[] = [];
+    endpoints = await withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+      const rows: { id: string; url: string; secret: string }[] = await em.query(
+        'SELECT id, url, secret FROM webhook_endpoints WHERE tenant_id = $1 AND active', [tenantId]);
+      return rows;
+    });
+    if (endpoints.length === 0) return;
+    const results = await Promise.allSettled(endpoints.map((ep) => this.deliver(tenantId, ep, event, data)));
+    const failed = results.filter((r) => r.status === 'rejected');
+    if (failed.length > 0) {
+      const reason = (failed[0] as PromiseRejectedResult).reason;
+      throw new Error(
+        'webhook delivery failed for ' + failed.length + '/' + endpoints.length + ' endpoint(s): ' +
+          (reason instanceof Error ? reason.message : String(reason))
+      );
+    }
   }
 
   private async deliver(
@@ -130,33 +168,32 @@ export class WebhooksService {
     const body = JSON.stringify({ event, tenant_id: tenantId, occurred_at: new Date().toISOString(), data });
     const signature = createHmac('sha256', ep.secret).update(body).digest('hex');
     const deliveryId = randomUUID();
-    const maxAttempts = 8; // BR-18
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      try {
-        const res = await fetch(ep.url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CM-Event': event,
-            'X-CM-Delivery': deliveryId,
-            'X-CM-Signature': signature
-          },
-          body,
-          signal: AbortSignal.timeout(10000)
-        });
-        if (res.status >= 200 && res.status < 300) {
-          await this.recordResult(tenantId, ep.id, true);
-          return;
-        }
-        throw new Error('HTTP ' + res.status);
-      } catch {
-        if (attempt < maxAttempts - 1) {
-          await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
-        }
+    // ONE attempt per claim. On failure the outbox worker re-queues the event
+    // with exponential backoff (outbox_mark_retry) up to 8 attempts — the
+    // poll loop never blocks on retry sleeps. BR-18 failure accounting still
+    // applies: endpoints are disabled after 20 consecutive failures.
+    try {
+      const res = await fetch(ep.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CM-Event': event,
+          'X-CM-Delivery': deliveryId,
+          'X-CM-Signature': signature
+        },
+        body,
+        signal: AbortSignal.timeout(10000)
+      });
+      if (res.status >= 200 && res.status < 300) {
+        await this.recordResult(tenantId, ep.id, true);
+        return;
       }
+      throw new Error('HTTP ' + res.status);
+    } catch (err) {
+      await this.recordResult(tenantId, ep.id, false);
+      throw err instanceof Error ? err : new Error(String(err));
     }
-    await this.recordResult(tenantId, ep.id, false);
   }
 
   private async recordResult(tenantId: string, endpointId: string, success: boolean): Promise<void> {

@@ -54,7 +54,7 @@ export class SubscriptionsController {
         resource: 'subscription/' + sub.id,
         after: { plan: sub.planName, cycle: sub.cycle }
       });
-      void this.notifications.send({
+      await this.notifications.send({
         tenantId: ctx.tenantId,
         channel: 'in_app',
         template: 'subscription_activated',
@@ -89,7 +89,7 @@ export class SubscriptionsController {
         resource: 'subscription/' + sub.id,
         reason: dto.reason
       });
-      void this.notifications.send({
+      await this.notifications.send({
         tenantId: ctx.tenantId,
         channel: 'in_app',
         template: 'subscription_cancelled',

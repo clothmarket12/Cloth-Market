@@ -19,3 +19,12 @@ export async function withTx<T>(dataSource: DataSource, fn: (em: EntityManager) 
   if (ambient) return fn(ambient);
   return dataSource.transaction((em) => storage.run(em, () => fn(em)));
 }
+/**
+ * Run async work OUTSIDE any ambient transaction context. Background jobs
+ * (e.g. the outbox worker) must use this so they never join a caller's
+ * transaction — joining would bind them to a query runner that gets released
+ * as soon as the caller commits.
+ */
+export function runWithoutTx<T>(fn: () => Promise<T>): Promise<T> {
+  return storage.run(undefined as unknown as EntityManager, fn);
+}
