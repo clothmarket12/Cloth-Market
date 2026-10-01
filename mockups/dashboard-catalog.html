@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Catalog (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .prodd { display: flex; gap: 16px; flex-wrap: wrap; }
+  .prodd .pic { width: 90px; height: 90px; border-radius: var(--r-md); flex-shrink: 0; }
+  .variant-row { display: grid; grid-template-columns: 1.2fr .7fr .7fr .6fr .6fr .6fr auto; gap: 8px; align-items: center; padding: 8px 0; font-size: 13.5px; border-bottom: 1px dashed var(--line); }
+  .variant-row .head { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; border: none; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="mark">C</span> ClothMarket · Shop</div>
+    <a class="side-link" href="dashboard-overview.html">⌂ Overview</a>
+    <a class="side-link" href="dashboard-pos.html">＋ Point of sale</a>
+    <a class="side-link active" href="dashboard-catalog.html">▦ Catalog</a>
+    <a class="side-link" href="#">▤ Orders</a>
+    <a class="side-link" href="#">↩ Returns <span class="count">3</span></a>
+    <a class="side-link" href="#">👥 Customers</a>
+    <a class="side-link" href="#">🚚 Shipping</a>
+    <a class="side-link" href="#">⚙ Settings</a>
+  </aside>
+
+  <main class="content">
+    <div class="page-head">
+      <div><h1>Catalog</h1><div class="small muted">112 products · 6 low on stock</div></div>
+      <div class="row">
+        <div class="pill-search"><input placeholder="Search name, SKU or barcode…" /><button class="btn btn-dark">⌕</button></div>
+        <button class="btn btn-primary">＋ New product</button>
+      </div>
+    </div>
+
+    <div class="row" style="margin-bottom:16px;flex-wrap:wrap">
+      <span class="chip on">All</span><span class="chip">Active (108)</span><span class="chip">Draft (3)</span><span class="chip">Archived (1)</span>
+      <span class="chip" style="margin-left:auto">Bulk edit</span><span class="chip">Export CSV</span>
+    </div>
+
+    <div class="card">
+      <div class="prodd">
+        <div class="pic" style="background:linear-gradient(135deg,#0e6f66,#39b6a4)"></div>
+        <div style="flex:1">
+          <div class="row between">
+            <div><b>Embroidered Lawn Kameez</b> <span class="badge ok">active</span>
+              <div class="small muted">Kashmir · Textile (0%) · 2 images</div>
+            </div>
+            <div class="row"><button class="btn btn-ghost btn-sm">Edit</button><button class="btn btn-ghost btn-sm">Archive</button></div>
+          </div>
+          <div class="variant-row">
+            <span class="head">Variant</span><span class="head">SKU</span><span class="head">Price</span><span class="head">Stock</span><span class="head">Threshold</span><span class="head">Status</span><span></span>
+          </div>
+          <div class="variant-row">
+            <span>M · Red</span><span>KAM-101-M-R</span><b>Rs 2,560</b>
+            <span><b style="color:var(--warn)">2</b></span><span>3</span><span class="badge warn">low</span>
+            <div class="stepper"><button>−</button>+1<button>+</button></div>
+          </div>
+          <div class="variant-row">
+            <span>L · Red</span><span>KAM-101-L-R</span><b>Rs 2,560</b>
+            <span>9</span><span>3</span><span class="badge ok">ok</span>
+            <div class="stepper"><button>−</button>+1<button>+</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="prodd">
+        <div class="pic" style="background:linear-gradient(135deg,#e2556e,#f2a0ad)"></div>
+        <div style="flex:1">
+          <div class="row between">
+            <div><b>Silk Dupatta — Maroon</b> <span class="badge ok">active</span>
+              <div class="small muted">Almas · Textile (0%) · 1 image</div>
+            </div>
+            <div class="row"><button class="btn btn-ghost btn-sm">Edit</button><button class="btn btn-ghost btn-sm">Archive</button></div>
+          </div>
+          <div class="variant-row">
+            <span>One size</span><span>DUP-089</span><b>Rs 1,850</b>
+            <span>4</span><span>5</span><span class="badge warn">low</span>
+            <div class="stepper"><button>−</button>+1<button>+</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h3 style="margin-bottom:12px">Create product</h3>
+      <div class="grid cols-3">
+        <div class="field"><label>Name</label><input class="input" placeholder="Embroidered Kameez" /></div>
+        <div class="field"><label>Brand</label><input class="input" placeholder="Kashmir" /></div>
+        <div class="field"><label>Tax class</label><select class="input"><option>Zero (0%)</option><option>Textile (0%)</option><option>Standard (17%)</option></select></div>
+        <div class="field"><label>Image URLs</label><input class="input" placeholder="https://…/kameez-1.jpg" /></div>
+        <div class="field"><label>Status</label><select class="input"><option>Draft</option><option>Active</option></select></div>
+        <div class="field"><label>Variants</label><button class="btn btn-ghost btn-sm">＋ Add size/color</button></div>
+      </div>
+      <button class="btn btn-primary">Save product</button>
+    </div>
+  </main>
+</div>
+</body>
+</html>

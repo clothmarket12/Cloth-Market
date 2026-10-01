@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Account (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .wrap { max-width: 920px; margin: 30px auto; padding: 0 20px 60px; }
+  .profile { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .avatar-lg { width: 64px; height: 64px; border-radius: 20px; background: linear-gradient(135deg,#0e6f66,#17a596); display: grid; place-items: center; color: #fff; font-family: var(--font-display); font-weight: 800; font-size: 24px; }
+  .tabs { display: flex; gap: 6px; margin: 22px 0 16px; flex-wrap: wrap; }
+  .tabs .chip { border-radius: 12px; }
+  .order { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); padding: 16px; margin-bottom: 12px; }
+  .order .top { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .addr { display: flex; gap: 10px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px; background: var(--surface); margin-bottom: 10px; }
+  .otp-box { max-width: 420px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="mark">C</span> ClothMarket</div>
+  <nav class="nav">
+    <a href="storefront-home.html">Shops</a>
+    <a href="storefront-track.html">Track order</a>
+    <a href="#" class="active">Account</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="profile">
+    <div class="avatar-lg">A</div>
+    <div>
+      <h1>Ayesha Khan</h1>
+      <div class="small muted">0300 1234567 · Joined via OTP</div>
+    </div>
+    <button class="btn btn-ghost btn-sm" style="margin-left:auto">Sign out</button>
+  </div>
+
+  <div class="tabs">
+    <span class="chip on">Orders (6)</span>
+    <span class="chip">Returns (2)</span>
+    <span class="chip">Addresses (3)</span>
+    <span class="chip">Profile</span>
+  </div>
+
+  <div class="order">
+    <div class="top">
+      <div><b>ORD-2026-000212</b> <span class="badge info">shipped</span>
+        <div class="small muted">Today, 2:12 PM · Rs 4,710 · COD</div>
+      </div>
+      <div class="row">
+        <button class="btn btn-ghost btn-sm">Track</button>
+        <button class="btn btn-ghost btn-sm">View</button>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <div class="row" style="gap:16px;flex-wrap:wrap">
+      <div class="row"><div class="thumb" style="width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,#0e6f66,#39b6a4)"></div><span class="small">Kameez ×1</span></div>
+      <div class="row"><div class="thumb" style="width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,#e2556e,#f2a0ad)"></div><span class="small">Dupatta ×1 <span class="badge warn">return pending</span></span></div>
+    </div>
+  </div>
+
+  <div class="order">
+    <div class="top">
+      <div><b>ORD-2026-000199</b> <span class="badge ok">delivered</span>
+        <div class="small muted">Oct 1 · Rs 900 · COD</div>
+      </div>
+      <div class="row"><button class="btn btn-ghost btn-sm">Track</button><button class="btn btn-ghost btn-sm">Return item</button></div>
+    </div>
+  </div>
+
+  <div class="order">
+    <div class="top">
+      <div><b>ORD-2026-000190</b> <span class="badge err">cancelled</span>
+        <div class="small muted">Sep 30 · Rs 900 · Cancelled by shop</div>
+      </div>
+      <button class="btn btn-ghost btn-sm">View</button>
+    </div>
+  </div>
+
+  <h2 style="margin-top:28px">Returns</h2>
+  <div class="order" style="margin-top:12px">
+    <div class="top">
+      <div><b>Silk Dupatta</b> · ORD-2026-000212 <span class="badge warn">pending</span>
+        <div class="small muted">Requested today · Reason: wrong size · qty 1</div>
+      </div>
+      <div class="small muted">Shop replies within 24h</div>
+    </div>
+  </div>
+  <div class="order">
+    <div class="top">
+      <div><b>Khadi Kurta</b> · ORD-2026-000178 <span class="badge ok">approved</span>
+        <div class="small muted">Resolution: refund · Rs 2,900 back to COD</div>
+      </div>
+    </div>
+  </div>
+
+  <h2 style="margin-top:28px">Saved addresses</h2>
+  <div class="addr"><div><b>Home</b><div class="small muted">House 12, Street 4, Model Town, Lahore</div></div><button class="btn btn-ghost btn-sm">✕</button></div>
+  <div class="addr"><div><b>Office</b><div class="small muted">Floor 3, Gulberg Plaza, Lahore</div></div><button class="btn btn-ghost btn-sm">✕</button></div>
+  <div class="row"><input class="input" placeholder="Add a new address — house, street, city" /><button class="btn btn-dark">Add</button><button class="btn btn-primary">Save addresses</button></div>
+
+  <div class="card otp-box" style="margin-top:28px">
+    <h3>Sign in with a one-time code</h3>
+    <div class="small muted" style="margin:6px 0 12px">No passwords — we text a 6-digit code to your phone.</div>
+    <div class="field"><label>Shop</label><input class="input" placeholder="demo-shop" /></div>
+    <div class="field"><label>Phone</label><input class="input" placeholder="0300 1234567" /></div>
+    <div class="field"><label>Verification code</label><div class="row"><input class="input" placeholder="6-digit code" /><button class="btn btn-primary">Send</button></div></div>
+    <button class="btn btn-primary" style="width:100%;justify-content:center">Sign in</button>
+  </div>
+</div>
+
+</body>
+</html>

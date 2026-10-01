@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Mobile POS (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .mp-search { display: flex; gap: 8px; margin-bottom: 12px; }
+  .mp-search .pill-search { flex: 1; padding: 6px 6px 6px 14px; }
+  .mp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .mp-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+  .mp-card .ph { aspect-ratio: 4/2.8; font-size: 12px; }
+  .mp-card .b { padding: 8px 10px 10px; }
+  .mp-cart { position: sticky; bottom: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px; box-shadow: var(--shadow-md); margin-top: 12px; }
+  .mp-cart .l { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; border-bottom: 1px dashed var(--line); }
+  .mp-cart .l:last-of-type { border-bottom: none; }
+  .pay-row { display: flex; gap: 8px; margin-top: 10px; }
+  .pay-row .btn { flex: 1; justify-content: center; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="phone">
+    <div class="p-top">
+      <div class="brand" style="font-size:16px"><span class="mark">C</span> ClothMarket</div>
+      <span class="chip" style="font-size:12px;padding:4px 10px">Demo Shop</span>
+    </div>
+
+    <div class="p-body">
+      <div class="mp-search">
+        <div class="pill-search"><input placeholder="Scan or search…" /><button class="btn btn-dark btn-sm">Scan</button></div>
+      </div>
+
+      <div class="mp-grid">
+        <div class="mp-card">
+          <div class="ph" style="background:linear-gradient(135deg,#0e6f66,#39b6a4)">KAM-101</div>
+          <div class="b"><b>Embroidered Lawn</b><div class="small muted">Rs 2,560 · 12 left</div></div>
+        </div>
+        <div class="mp-card">
+          <div class="ph" style="background:linear-gradient(135deg,#e8a33d,#f4c77d)">SHL-204</div>
+          <div class="b"><b>Cotton Shalwar</b><div class="small muted">Rs 1,200 · 34 left</div></div>
+        </div>
+        <div class="mp-card">
+          <div class="ph" style="background:linear-gradient(135deg,#e2556e,#f2a0ad)">DUP-089</div>
+          <div class="b"><b>Silk Dupatta</b><div class="small muted">Rs 1,850 · 7 left</div></div>
+        </div>
+        <div class="mp-card">
+          <div class="ph" style="background:linear-gradient(135deg,#2f6fb2,#7fb0e0)">KUR-312</div>
+          <div class="b"><b>Khadi Kurta</b><div class="small muted">Rs 2,200 · 1 left</div></div>
+        </div>
+      </div>
+
+      <div class="mp-cart">
+        <b>Cart · 3 items</b>
+        <div class="l"><span>Embroidered Lawn · ×1</span><span>Rs 2,560</span></div>
+        <div class="l"><span>Cotton Shalwar · ×2</span><span>Rs 2,400</span></div>
+        <div class="l"><span>Silk Dupatta · ×1</span><span>Rs 1,850</span></div>
+        <div class="l" style="font-weight:800;font-size:15px;padding-top:8px"><span>Total</span><span>Rs 6,810</span></div>
+        <div class="pay-row">
+          <button class="btn btn-dark">Cash</button>
+          <button class="btn btn-primary">Charge</button>
+        </div>
+      </div>
+    </div>
+
+    <nav class="p-nav">
+      <span class="on">⌂<br/>Home</span>
+      <span>＋<br/>Sell</span>
+      <span>▤<br/>Orders</span>
+      <span>⚙<br/>Settings</span>
+    </nav>
+  </div>
+</div>
+</body>
+</html>

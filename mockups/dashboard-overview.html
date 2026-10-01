@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Shop Dashboard · Overview (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px,1fr)); gap: 12px; margin-bottom: 22px; }
+  .quick .card { display: flex; gap: 12px; align-items: center; cursor: pointer; }
+  .quick .ic { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; color: #fff; font-size: 18px; }
+  .split { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; align-items: start; }
+  .alert { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px dashed var(--line); }
+  .alert:last-child { border-bottom: none; }
+  .bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 999px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="mark">C</span> ClothMarket · Shop</div>
+    <a class="side-link active" href="dashboard-overview.html">⌂ Overview</a>
+    <a class="side-link" href="dashboard-pos.html">＋ Point of sale</a>
+    <a class="side-link" href="dashboard-catalog.html">▦ Catalog</a>
+    <a class="side-link" href="#">▤ Orders</a>
+    <a class="side-link" href="#">↩ Returns <span class="count">3</span></a>
+    <a class="side-link" href="#">👥 Customers</a>
+    <a class="side-link" href="#">🚚 Shipping</a>
+    <a class="side-link" href="#">⚙ Settings</a>
+    <div style="margin-top:auto">
+      <div class="notice warn" style="margin-bottom:10px"><span>⚠</span><div class="small"><b>Trial ends in 5 days</b><br/>Subscribe to keep selling</div></div>
+      <div class="row" style="padding:10px"><div class="avatar">A</div><div><b style="color:#fff">Ayesha Owner</b><div class="small" style="color:#8b95a5">Demo Clothing Store</div></div></div>
+    </div>
+  </aside>
+
+  <main class="content">
+    <div class="page-head">
+      <div><h1>Good afternoon, Ayesha ☀️</h1><div class="small muted">Thursday, 1 Oct · Demo Clothing Store</div></div>
+      <div class="row"><button class="btn btn-ghost">Export report</button><button class="btn btn-primary">New sale</button></div>
+    </div>
+
+    <div class="quick">
+      <div class="card kpi"><span class="label">Sales today</span><span class="num">Rs 155,900</span><span class="delta up">▲ 18% vs yesterday</span></div>
+      <div class="card kpi"><span class="label">Orders today</span><span class="num">129</span><span class="delta up">▲ 12%</span></div>
+      <div class="card kpi"><span class="label">Average order</span><span class="num">Rs 1,208</span></div>
+      <div class="card kpi"><span class="label">Low stock items</span><span class="num" style="color:var(--warn)">6</span><span class="delta down">Needs attention</span></div>
+    </div>
+
+    <div class="quick">
+      <div class="card"><div class="ic" style="background:var(--primary)">＋</div><div><b>New POS sale</b><div class="small muted">Scan &amp; sell in seconds</div></div></div>
+      <div class="card"><div class="ic" style="background:var(--accent)">↩</div><div><b>3 returns pending</b><div class="small muted">Review before 24h</div></div></div>
+      <div class="card"><div class="ic" style="background:var(--rose)">📦</div><div><b>12 to ship</b><div class="small muted">Fulfilment queue</div></div></div>
+      <div class="card"><div class="ic" style="background:var(--ink)">▤</div><div><b>Open catalog</b><div class="small muted">112 products live</div></div></div>
+    </div>
+
+    <div class="split">
+      <div>
+        <div class="card">
+          <div class="row between"><h3>Low stock alerts</h3><a class="small" href="dashboard-catalog.html">Restock →</a></div>
+          <div class="alert"><div class="avatar" style="background:var(--danger-soft);color:var(--danger)">!</div><div style="flex:1"><b>Embroidered Kameez</b> · KAM-101<div class="small muted">2 left (threshold 3)</div></div><button class="btn btn-ghost btn-sm">Restock</button></div>
+          <div class="alert"><div class="avatar" style="background:var(--danger-soft);color:var(--danger)">!</div><div style="flex:1"><b>Silk Dupatta</b> · DUP-089<div class="small muted">4 left (threshold 5)</div></div><button class="btn btn-ghost btn-sm">Restock</button></div>
+          <div class="alert"><div class="avatar" style="background:var(--warn-soft);color:var(--warn)">!</div><div style="flex:1"><b>Khadi Kurta</b> · KUR-312<div class="small muted">1 left (threshold 2)</div></div><button class="btn btn-ghost btn-sm">Restock</button></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="row between"><h3>Recent orders</h3><a class="small" href="#">View all →</a></div>
+          <table>
+            <tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th></tr>
+            <tr><td><b>ORD-2026-000212</b><div class="small muted">2:12 PM</div></td><td>Ayesha Khan</td><td><b>Rs 4,710</b></td><td><span class="badge info">shipped</span></td></tr>
+            <tr><td><b>ORD-2026-000211</b><div class="small muted">1:44 PM</div></td><td>Bilal Ahmed</td><td><b>Rs 900</b></td><td><span class="badge warn">pending</span></td></tr>
+            <tr><td><b>ORD-2026-000210</b><div class="small muted">1:02 PM</div></td><td>Walk-in</td><td><b>Rs 2,300</b></td><td><span class="badge ok">delivered</span></td></tr>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="row between"><h3>Week at a glance</h3><span class="chip">Sales</span></div>
+          <div style="display:flex;align-items:flex-end;gap:10px;height:150px;margin-top:16px">
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px"><div class="bar" style="width:100%"><i style="width:55%;background:var(--primary)"></i></div><span class="small muted">Mon</span></div>
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px"><div class="bar" style="width:100%"><i style="width:70%;background:var(--primary)"></i></div><span class="small muted">Tue</span></div>
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px"><div class="bar" style="width:100%"><i style="width:45%;background:var(--primary)"></i></div><span class="small muted">Wed</span></div>
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px"><div class="bar" style="width:100%"><i style="width:90%;background:var(--accent)"></i></div><span class="small muted">Thu</span></div>
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px"><div class="bar" style="width:100%"><i style="width:60%;background:var(--primary)"></i></div><span class="small muted">Fri</span></div>
+            <div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px"><div class="bar" style="width:100%"><i style="width:75%;background:var(--primary)"></i></div><span class="small muted">Sat</span></div>
+          </div>
+          <div class="divider"></div>
+          <div class="small muted">Payment mix — cash 62% · COD 31% · card 7%</div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="row between"><h3>Returns queue</h3><span class="badge warn">3 pending</span></div>
+          <div class="alert"><div><b>Silk Dupatta</b><div class="small muted">Ayesha · wrong size · qty 1</div></div><div class="row"><button class="btn btn-primary btn-sm">Approve</button><button class="btn btn-ghost btn-sm">Reject</button></div></div>
+          <div class="alert"><div><b>Khadi Kurta</b><div class="small muted">Bilal · damaged · qty 1</div></div><div class="row"><button class="btn btn-primary btn-sm">Approve</button><button class="btn btn-ghost btn-sm">Reject</button></div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

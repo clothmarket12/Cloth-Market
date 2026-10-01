@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — UI/UX Mockup Gallery</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .hero { text-align: center; padding: 56px 20px 40px; }
+  .hero .display { font-size: clamp(32px, 5vw, 52px); font-weight: 800; }
+  .hero p { max-width: 620px; margin: 14px auto 0; color: var(--muted); font-size: 16px; }
+  .tags { display: flex; justify-content: center; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+  .sect { margin: 44px 0 18px; display: flex; align-items: center; gap: 12px; }
+  .sect h2 { font-size: 20px; }
+  .sect::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+  .shot { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; transition: transform .15s ease, box-shadow .15s ease; display: flex; flex-direction: column; }
+  .shot:hover { transform: translateY(-4px); box-shadow: var(--shadow-md); }
+  .thumb { height: 170px; position: relative; display: flex; flex-direction: column; justify-content: center; padding: 14px; gap: 8px; }
+  .thumb .bar { height: 12px; border-radius: 6px; background: rgba(255,255,255,.75); }
+  .thumb .bar.short { width: 60%; }
+  .thumb .block { display: flex; gap: 8px; }
+  .thumb .block i { flex: 1; height: 52px; border-radius: 8px; background: rgba(255,255,255,.5); }
+  .shot .cap { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 6px; }
+  .shot .cap b { font-family: var(--font-display); font-size: 16px; }
+  .shot .cap .small { color: var(--muted); flex: 1; }
+  .shot .link { margin-top: 10px; font-weight: 700; font-size: 14px; }
+  .palette { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin: 10px 0 6px; }
+  .palette i { width: 88px; height: 58px; border-radius: 12px; border: 1px solid var(--line); display: grid; place-items: end center; padding-bottom: 6px; font-size: 11px; font-weight: 700; color: rgba(0,0,0,.55); }
+  .rules { max-width: 760px; margin: 0 auto; display: grid; gap: 10px; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="brand"><span class="mark">C</span> ClothMarket</div>
+  <nav class="nav"><a href="#storefront">Storefront</a><a href="#dashboard">Shop dashboard</a><a href="#mobile">Mobile</a><a href="#admin">Platform admin</a><a href="#system">Design system</a></nav>
+<div class="container">
+  <div class="hero">
+    <div class="display">ClothMarket · UI/UX Redesign</div>
+    <p>A warm, trustworthy bazaar feel for a multi-tenant clothing marketplace — deep teal, marigold, and sand, with blocky friendly shapes and a phone-first checkout flow.</p>
+    <div class="tags">
+      <span class="chip on">Marketplace · P2P profile</span>
+      <span class="chip">Vibrant &amp; block-based</span>
+      <span class="chip">Flat design + micro-interactions</span>
+      <span class="chip">Bento layouts</span>
+      <span class="chip">Outfit + Manrope</span>
+    </div>
+  </div>
+
+  <div class="sect" id="storefront"><h2>Customer storefront</h2></div>
+  <div class="cards">
+    <a class="shot" href="storefront-home.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#0e6f66,#1d8f84)">
+        <div class="bar" style="width:38%"></div><div class="bar short" style="width:70%"></div>
+        <div class="block"><i></i><i></i><i></i></div>
+      </div>
+      <div class="cap"><b>Home &amp; discovery</b><span class="small">Hero search, category chips, banner bento, featured shops, trending products, trust badges.</span><span class="link">Open →</span></div>
+    </a>
+    <a class="shot" href="storefront-shop.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#e8a33d,#f0b95f)">
+        <div class="bar" style="width:50%"></div>
+        <div class="block"><i></i><i></i><i></i><i></i></div>
+        <div class="bar short" style="width:80%"></div>
+      </div>
+      <div class="cap"><b>Shop page</b><span class="small">Shop hero with stats, filter sidebar (category/size/price), product grid, sticky cart with subtotal.</span><span class="link">Open →</span></div>
+    </a>
+    <a class="shot" href="storefront-checkout.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#161f2b,#2e3c50)">
+        <div class="bar" style="width:55%"></div>
+        <div class="block"><i></i><i></i></div>
+        <div class="bar short" style="width:65%"></div>
+      </div>
+      <div class="cap"><b>Checkout (3-step)</b><span class="small">Delivery form, zone shipping, COD + digital payment options, order summary, success state.</span><span class="link">Open →</span></div>
+    </a>
+    <a class="shot" href="storefront-track.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#2f6fb2,#5f97d4)">
+        <div class="bar" style="width:42%"></div>
+        <div class="bar" style="width:72%"></div><div class="bar" style="width:58%"></div><div class="bar" style="width:66%"></div>
+      </div>
+      <div class="cap"><b>Order tracking</b><span class="small">Live courier timeline with done/current states, items list, inline return-request form.</span><span class="link">Open →</span></div>
+    </a>
+    <a class="shot" href="storefront-account.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#e2556e,#ee8295)">
+        <div class="block"><i style="height:32px"></i></div>
+        <div class="bar" style="width:70%"></div><div class="bar short" style="width:45%"></div>
+      </div>
+      <div class="cap"><b>Customer account</b><span class="small">OTP sign-in, orders + status badges, returns list, saved addresses, loyalty hint.</span><span class="link">Open →</span></div>
+    </a>
+  </div>
+
+  <div class="sect" id="dashboard"><h2>Shop dashboard</h2></div>
+  <div class="cards">
+    <a class="shot" href="dashboard-overview.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#0a5952,#0e6f66)">
+        <div class="block"><i></i><i></i><i></i><i></i></div>
+        <div class="block"><i></i><i></i></div>
+      </div>
+      <div class="cap"><b>Overview</b><span class="small">KPI cards, quick actions, low-stock alerts, week chart, payment mix, returns queue.</span><span class="link">Open →</span></div>
+    </a>
+    <a class="shot" href="dashboard-pos.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#161f2b,#0e6f66)">
+        <div class="block"><i></i><i></i><i></i></div>
+        <div class="bar short" style="width:85%"></div>
+      </div>
+      <div class="cap"><b>Point of sale</b><span class="small">Barcode search, product hit grid, cart with steppers, discount + PIN rule, cash pad, charge.</span><span class="link">Open →</span></div>
+    </a>
+    <a class="shot" href="dashboard-catalog.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#b98a2b,#e8a33d)">
+        <div class="bar" style="width:55%"></div>
+        <div class="bar" style="width:80%"></div><div class="bar" style="width:64%"></div><div class="bar" style="width:70%"></div>
+      </div>
+      <div class="cap"><b>Catalog</b><span class="small">Product cards with variant table, SKU/price/stock/threshold, inline stock adjust, create form.</span><span class="link">Open →</span></div>
+    </a>
+  </div>
+
+  <div class="sect" id="mobile"><h2>Mobile</h2></div>
+  <div class="cards">
+    <a class="shot" href="mobile-pos.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#0e6f66,#17a596)">
+        <div class="bar" style="width:44%"></div>
+        <div class="block"><i></i><i></i></div>
+        <div class="bar short" style="width:72%"></div>
+      </div>
+      <div class="cap"><b>Mobile POS</b><span class="small">Phone-frame mockup for the Flutter app: scan, product cards, sticky cart, cash/charge.</span><span class="link">Open →</span></div>
+    </a>
+  </div>
+
+  <div class="sect" id="admin"><h2>Platform admin</h2></div>
+  <div class="cards">
+    <a class="shot" href="admin-console.html">
+      <div class="thumb" style="background:linear-gradient(135deg,#161f2b,#0a5952)">
+        <div class="block"><i style="height:26px"></i><i></i></div>
+        <div class="bar" style="width:70%"></div><div class="bar short" style="width:52%"></div>
+      </div>
+      <div class="cap"><b>Admin console</b><span class="small">Full web-admin app: shop approvals, plan catalogue + subscriptions, API keys, gateway mode, audit log.</span><span class="link">Open →</span></div>
+    </a>
+  </div>
+
+  <div class="sect" id="system"><h2>Design system</h2></div>
+  <div class="card">
+    <div class="palette">
+      <i style="background:#f6f4ef;color:#8a8171">bg sand</i>
+      <i style="background:#fffdf9;color:#8a8171">surface</i>
+      <i style="background:#161f2b;color:#cfd6e0">ink</i>
+      <i style="background:#0e6f66;color:#dcefec">teal</i>
+      <i style="background:#e8a33d;color:#5c430f">marigold</i>
+      <i style="background:#e2556e;color:#fde7ec">rose</i>
+      <i style="background:#1f9d55;color:#def4e7">success</i>
+      <i style="background:#d64545;color:#fbe5e5">danger</i>
+    </div>
+    <div class="rules">
+      <div class="row"><span class="chip on">Type</span><span class="small"><b>Outfit</b> for display headings · <b>Manrope</b> for body &amp; UI · radii 10/14/18/26px</span></div>
+      <div class="row"><span class="chip on">Surfaces</span><span class="small">Warm sand background, cream cards, 1px borders, soft shadows — never pure white screens</span></div>
+      <div class="row"><span class="chip on">Status</span><span class="small">success / warn / danger / info / rose badges with dot prefixes, consistent across all apps</span></div>
+      <div class="row"><span class="chip on">Motion</span><span class="small">Micro-interactions: hover lift on cards, active press on buttons, stepper +/− feedback</span></div>
+    </div>
+    <p class="small muted" style="margin-top:14px">All tokens and shared components live in <b>assets/design-tokens.css</b>. See <b>README.md</b> for the full palette table and how to map it onto the real apps.</p>
+  </div>
+</div>
+
+<footer class="site">
+  <div class="container inner">
+    <div class="brand"><span class="mark">C</span> ClothMarket mockups</div>
+    <span class="small muted">Static HTML mockups · not part of the Next.js / Vite apps · open any file directly in a browser</span>
+  </div>
+</footer>
+
+</body>
+</html>

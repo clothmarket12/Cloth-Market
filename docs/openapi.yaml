@@ -1,0 +1,1534 @@
+openapi: 3.0.3
+info:
+  title: ClothMarket API
+  version: 1.0.0
+  description: >
+    Internal REST API for the ClothMarket multi-tenant SaaS. Derived from
+    docs/API-Spec.md and docs/SRS-ClothMarket.md. Money is integer paisa.
+    Tenant context comes from the bearer token; public storefront endpoints
+    resolve the tenant from the slug.
+servers:
+  - url: https://api.clothmarket.pk/api/v1
+    description: Production (domain per SRS open question 1)
+tags:
+  - name: Auth
+  - name: Catalog
+  - name: Barcodes & Labels
+  - name: POS
+  - name: Orders
+  - name: Invoices
+  - name: Shipping
+  - name: Customers
+  - name: Storefront (public)
+  - name: Reports
+  - name: Admin
+paths:
+  /auth/otp/request:
+    post:
+      tags: [Auth]
+      summary: Request a login OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, purpose]
+              properties:
+                phone:
+                  type: string
+                  example: "03001234567"
+                purpose:
+                  type: string
+                  enum: [login, reset, staff_invite]
+      responses:
+        "200":
+          description: OTP sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session_token: { type: string }
+                  expires_in: { type: integer, example: 300 }
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Verify OTP and obtain tokens (TOTP required when 2FA is enabled)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, code, purpose]
+              properties:
+                phone: { type: string }
+                purpose: { type: string, enum: [login, reset, staff_invite, pos_sensitive] }
+                code: { type: string }
+                totp: { type: string, description: "6-digit TOTP code when 2FA is enabled (FR-AUTH-007)" }
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+        "401":
+          description: TOTP_REQUIRED / TOTP_INVALID when 2FA is enforced
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Email + password login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+  /auth/pin/verify:
+    post:
+      tags: [Auth]
+      summary: Verify staff PIN for sensitive POS operations (BR-10)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin, purpose]
+              properties:
+                pin: { type: string }
+                purpose: { type: string, enum: [pos_sensitive] }
+      responses:
+        "200":
+          description: Elevation token issued (valid 2 minutes)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  elevation_token: { type: string }
+        "403":
+          description: Invalid PIN
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /auth/2fa/enroll:
+    post:
+      tags: [Auth]
+      summary: Enroll TOTP 2FA (FR-AUTH-007); returns the secret + otpauth URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone: { type: string, description: "Dev builds only; production derives it from the Bearer token" }
+      responses:
+        "201":
+          description: Enrolled (secret active immediately)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  otpauth_url: { type: string }
+  /auth/2fa/disable:
+    post:
+      tags: [Auth]
+      summary: Disable TOTP 2FA (requires a current valid code)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: "Current 6-digit TOTP code" }
+                phone: { type: string, description: "Dev builds only" }
+      responses:
+        "200":
+          description: Disabled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  disabled: { type: boolean }
+  /auth/2fa/status:
+    get:
+      tags: [Auth]
+      summary: Whether the caller has TOTP 2FA enrolled (FR-AUTH-007)
+      parameters:
+        - { name: phone, in: query, schema: { type: string }, description: "Dev builds only; production derives it from the Bearer token" }
+      responses:
+        "200":
+          description: Current 2FA state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+  /auth/2fa/verify:
+    post:
+      tags: [Auth]
+      summary: Verify a TOTP code without changing state (post-enroll QR confirmation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, description: "6-digit TOTP code" }
+                phone: { type: string, description: "Dev builds only" }
+      responses:
+        "201":
+          description: Code is valid
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid: { type: boolean }
+        "401":
+          description: TOTP_INVALID
+        "404":
+          description: TOTP_NOT_ENABLED
+  /products:
+    get:
+      tags: [Catalog]
+      summary: List products (search by name, SKU, barcode)
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [draft, active, archived] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        "200":
+          description: Paged products
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageOfProducts" }
+    post:
+      tags: [Catalog]
+      summary: Create a product with nested variants
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+  /products/{productId}:
+    get:
+      tags: [Catalog]
+      parameters:
+        - { $ref: "#/components/parameters/ProductId" }
+      responses:
+        "200":
+          description: Product with variants
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+    patch:
+      tags: [Catalog]
+      parameters:
+        - { $ref: "#/components/parameters/ProductId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProductInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+  /products/{productId}/variants/{variantId}/stock/adjust:
+    post:
+      tags: [Catalog]
+      summary: Adjust stock (append-only ledger; negative stock is PIN-gated, BR-05)
+      parameters:
+        - { $ref: "#/components/parameters/ProductId" }
+        - { $ref: "#/components/parameters/VariantId" }
+        - { $ref: "#/components/parameters/PosElevation" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [delta, reason]
+              properties:
+                delta: { type: integer, description: "Positive = in, negative = out" }
+                reason: { type: string, enum: [received, damaged, count_adjustment, sale, return] }
+                note: { type: string }
+                allow_negative: { type: boolean, description: "Explicit flag for the PIN-gated negative-stock override" }
+      responses:
+        "201":
+          description: New stock level
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  variant_id: { type: string }
+                  stock: { type: integer }
+                  movement_id: { type: string }
+        "403":
+          description: Staff PIN (X-Elevation-Token) required for the negative-stock override
+  /barcodes/lookup:
+    get:
+      tags: [Barcodes & Labels]
+      summary: Look up a scanned code (FR-BAR-001)
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string, enum: [EAN13, UPCA, Code128] } }
+      responses:
+        "200":
+          description: Match found
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  variant: { $ref: "#/components/schemas/Variant" }
+                  product: { $ref: "#/components/schemas/Product" }
+        "404":
+          description: Unknown code; client should offer create-product (FR-BAR-002)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: string, example: "NOT_FOUND" }
+                  suggest_create: { type: boolean, example: true }
+  /labels/print:
+    post:
+      tags: [Barcodes & Labels]
+      summary: Print barcode labels (FR-BAR-003/005)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variant_ids, copies, template]
+              properties:
+                variant_ids:
+                  type: array
+                  items: { type: string }
+                copies: { type: integer, minimum: 1, maximum: 500 }
+                template: { type: string, enum: [size_40x25, size_30x20, a4_sheet] }
+                target: { type: string, enum: [printer, pdf], default: pdf }
+                printer_id: { type: string }
+      responses:
+        "202":
+          description: Print job accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job_id: { type: string }
+                  pdf_url: { type: string, nullable: true }
+  /pos/carts:
+    post:
+      tags: [POS]
+      summary: Open a POS cart
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { type: string }
+      responses:
+        "201":
+          description: Cart created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cart" }
+  /pos/carts/{cartId}/items:
+    post:
+      tags: [POS]
+      summary: Add item by barcode, SKU, or variant id
+      parameters:
+        - { $ref: "#/components/parameters/CartId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qty]
+              properties:
+                barcode: { type: string }
+                sku: { type: string }
+                variant_id: { type: string }
+                qty: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Cart updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cart" }
+        "409":
+          description: Insufficient stock
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /pos/carts/{cartId}/discount:
+    post:
+      tags: [POS]
+      summary: Apply an order-level discount (elevation header if above threshold)
+      parameters:
+        - { $ref: "#/components/parameters/CartId" }
+        - { $ref: "#/components/parameters/PosElevation" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, value]
+              properties:
+                type: { type: string, enum: [percent, amount] }
+                value: { type: integer }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Discount applied
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cart" }
+        "403":
+          description: PIN required
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /pos/carts/{cartId}/customer:
+    post:
+      tags: [POS]
+      summary: Attach or quick-create a customer
+      parameters:
+        - { $ref: "#/components/parameters/CartId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string }
+      responses:
+        "200":
+          description: Attached
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Cart" }
+  /pos/carts/{cartId}/checkout:
+    post:
+      tags: [POS]
+      summary: Complete the sale atomically (stock + order + invoice + receipt)
+      parameters:
+        - { $ref: "#/components/parameters/CartId" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/PosElevation" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CheckoutRequest" }
+      responses:
+        "201":
+          description: Sale completed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckoutResponse" }
+        "409":
+          description: Stock or payment conflict
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /pos/returns:
+    post:
+      tags: [POS]
+      summary: Process a return with credit note (FR-POS-006; PIN-gated, BR-12)
+      parameters:
+        - { $ref: "#/components/parameters/PosElevation" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invoice_id, items, refund_method]
+              properties:
+                invoice_id: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [variant_id, qty]
+                    properties:
+                      variant_id: { type: string }
+                      qty: { type: integer, minimum: 1 }
+                      reason: { type: string }
+                refund_method: { type: string, enum: [cash, original] }
+      responses:
+        "201":
+          description: Credit note issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  credit_note: { $ref: "#/components/schemas/CreditNote" }
+                  restored: { type: boolean }
+        "403":
+          description: Staff PIN (X-Elevation-Token) required for refunds
+  /pos/z-report:
+    get:
+      tags: [POS]
+      summary: End-of-day shift summary (FR-POS-007)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: staff_id, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Z-report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ZReport" }
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List orders with filters and search
+      parameters:
+        - { name: status, in: query, schema: { $ref: "#/components/schemas/OrderStatus" } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: source, in: query, schema: { type: string, enum: [pos, storefront, marketplace] } }
+        - { name: q, in: query, schema: { type: string, description: "Order number, customer phone, or SKU" } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        "200":
+          description: Paged orders
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageOfOrders" }
+  /orders/{orderId}:
+    get:
+      tags: [Orders]
+      parameters:
+        - { $ref: "#/components/parameters/OrderId" }
+      responses:
+        "200":
+          description: Order with timeline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+  /orders/{orderId}/status:
+    post:
+      tags: [Orders]
+      summary: Transition order status (validated against BR-11)
+      parameters:
+        - { $ref: "#/components/parameters/OrderId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { $ref: "#/components/schemas/OrderStatus" }
+                tracking_no: { type: string }
+                cod_collected_paisa: { type: integer }
+                reason: { type: string }
+      responses:
+        "200":
+          description: Transitioned
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "409":
+          description: Invalid transition
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /orders/{orderId}/invoice:
+    get:
+      tags: [Invoices]
+      summary: Download the order invoice PDF
+      parameters:
+        - { $ref: "#/components/parameters/OrderId" }
+        - { name: format, in: query, schema: { type: string, enum: [pdf, thermal], default: pdf } }
+      responses:
+        "200":
+          description: Binary PDF
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+  /orders/{orderId}/fulfill:
+    post:
+      tags: [Shipping]
+      summary: Fulfill an order with manual or courier tracking (FR-SHP-002)
+      parameters:
+        - { $ref: "#/components/parameters/OrderId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [courier, tracking_no]
+              properties:
+                courier: { type: string, enum: [manual, self, tcs, leopard, blueex] }
+                tracking_no: { type: string }
+                notes: { type: string }
+      responses:
+        "200":
+          description: Marked shipped
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+  /orders/{orderId}/cod-delivered:
+    post:
+      tags: [Shipping]
+      summary: Mark delivered and record COD collection (FR-SHP-003)
+      parameters:
+        - { $ref: "#/components/parameters/OrderId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cod_amount_paisa: { type: integer }
+      responses:
+        "200":
+          description: Delivered; commission computed (BR-16)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+  /invoices:
+    get:
+      tags: [Invoices]
+      summary: Invoice history
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: customer, in: query, schema: { type: string } }
+        - { name: staff, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Invoice list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Invoice" }
+  /invoices/{invoiceId}/void:
+    post:
+      tags: [Invoices]
+      summary: Void an invoice (PIN-gated, audited)
+      parameters:
+        - { $ref: "#/components/parameters/InvoiceId" }
+        - { $ref: "#/components/parameters/PosElevation" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        "201":
+          description: Voided (number retained per BR-09)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "403":
+          description: Staff PIN (X-Elevation-Token) required to void an invoice
+  /shipping/zones:
+    get:
+      tags: [Shipping]
+      summary: Shop delivery zones
+      responses:
+        "200":
+          description: Zone list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ShippingZone" }
+    post:
+      tags: [Shipping]
+      summary: Create or update a delivery zone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShippingZone" }
+      responses:
+        "201":
+          description: Zone saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShippingZone" }
+  /customers:
+    get:
+      tags: [Customers]
+      summary: Shop customer list (deduped by phone)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Customer list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Customer" }
+  /customers/merge:
+    post:
+      tags: [Customers]
+      summary: Merge duplicate customer profiles
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [keep_id, merge_id]
+              properties:
+                keep_id: { type: string }
+                merge_id: { type: string }
+      responses:
+        "200":
+          description: Merged into keep_id
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+  /s/{slug}:
+    get:
+      tags: [Storefront (public)]
+      summary: Public shop page (no auth)
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+      responses:
+        "200":
+          description: Shop info, categories, featured products
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name: { type: string }
+                  slug: { type: string }
+                  description: { type: string }
+                  categories: { type: array, items: { type: string } }
+                  featured: { type: array, items: { $ref: "#/components/schemas/Product" } }
+  /s/{slug}/products:
+    get:
+      tags: [Storefront (public)]
+      summary: Public catalog with filters
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string } }
+        - { name: size, in: query, schema: { type: string } }
+        - { name: color, in: query, schema: { type: string } }
+        - { name: price_min, in: query, schema: { type: integer } }
+        - { name: price_max, in: query, schema: { type: integer } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+      responses:
+        "200":
+          description: Paged public products
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageOfProducts" }
+  /s/{slug}/checkout:
+    post:
+      tags: [Storefront (public)]
+      summary: Guest or registered checkout (COD or prepaid)
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer, zone_id, payment]
+              properties:
+                customer:
+                  type: object
+                  required: [name, phone]
+                  properties:
+                    name: { type: string }
+                    phone: { type: string }
+                    address: { type: string }
+                zone_id: { type: string }
+                payment: { type: string, enum: [cod, prepaid] }
+      responses:
+        "201":
+          description: Order placed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order: { $ref: "#/components/schemas/Order" }
+                  track_url: { type: string }
+  /track/{orderNumber}:
+    get:
+      tags: [Storefront (public)]
+      summary: Public order tracking by number + phone
+      parameters:
+        - { name: orderNumber, in: path, required: true, schema: { type: string } }
+        - { name: phone, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Public status timeline
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  number: { type: string }
+                  status: { $ref: "#/components/schemas/OrderStatus" }
+                  timeline:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        status: { type: string }
+                        at: { type: string, format: date-time }
+                  tracking_no: { type: string, nullable: true }
+                  items:
+                    type: array
+                    description: Per-line return state (FR-ORD-008)
+                    items:
+                      type: object
+                      properties:
+                        order_item_id: { type: string, format: uuid }
+                        name: { type: string }
+                        sku: { type: string }
+                        qty: { type: integer }
+                        unit_price_paisa: { type: integer }
+                        returned_qty: { type: integer }
+                        pending_qty: { type: integer }
+                        request_id: { type: string, format: uuid, nullable: true }
+                        request_status: { type: string, nullable: true }
+  /returns:
+    post:
+      tags: [Storefront (public)]
+      summary: Customer return request (FR-ORD-008)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_number, phone, order_item_id, qty, reason]
+              properties:
+                order_number: { type: string }
+                phone: { type: string }
+                order_item_id: { type: string, format: uuid }
+                qty: { type: integer, minimum: 1 }
+                reason: { type: string }
+      responses:
+        "201":
+          description: Request created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  id: { type: string, format: uuid }
+        "400":
+          description: ITEM_NOT_IN_ORDER / QTY_EXCEEDS
+        "404":
+          description: ORDER_NOT_FOUND
+        "409":
+          description: PENDING_EXISTS
+    get:
+      tags: [Returns]
+      summary: List return requests for the shop (staff/owner)
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected] } }
+      responses:
+        "200":
+          description: Requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/ReturnRequest" }
+                  meta:
+                    type: object
+                    properties:
+                      total: { type: integer }
+  /returns/{id}/approve:
+    post:
+      tags: [Returns]
+      summary: Approve a return request; records the BR-05 ledger and optionally restocks
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                restock: { type: boolean }
+                resolution: { type: string, enum: [refund, replace] }
+      responses:
+        "201":
+          description: Approved
+        "404":
+          description: RETURN_NOT_FOUND / VARIANT_NOT_FOUND
+        "409":
+          description: ALREADY_RESOLVED
+  /returns/{id}/reject:
+    post:
+      tags: [Returns]
+      summary: Reject a return request
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string }
+      responses:
+        "201":
+          description: Rejected
+        "404":
+          description: RETURN_NOT_FOUND
+        "409":
+          description: ALREADY_RESOLVED
+  /storefront/otp/request:
+    post:
+      tags: [Storefront (public)]
+      summary: Request an OTP for the customer account (FR-STF-006)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, phone]
+              properties:
+                slug: { type: string }
+                phone: { type: string }
+      responses:
+        "201":
+          description: Code sent (dev_code returned in non-production)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  expires_in: { type: integer }
+                  dev_code: { type: string }
+  /storefront/otp/verify:
+    post:
+      tags: [Storefront (public)]
+      summary: Exchange the OTP for a customer session token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, phone, code]
+              properties:
+                slug: { type: string }
+                phone: { type: string }
+                code: { type: string }
+      responses:
+        "201":
+          description: Session token
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: { type: string }
+                  user: { $ref: "#/components/schemas/User" }
+        "401":
+          description: PIN_INVALID
+  /storefront/me:
+    get:
+      tags: [Storefront (public)]
+      summary: Customer profile, order history, and return status (Bearer customer token)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Customer account view
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  profile:
+                    type: object
+                    properties:
+                      phone: { type: string }
+                      name: { type: string }
+                      addresses:
+                        type: array
+                        items: { type: string }
+                  orders:
+                    type: array
+                    items: { $ref: "#/components/schemas/AccountOrder" }
+                  returns:
+                    type: array
+                    items: { $ref: "#/components/schemas/AccountReturn" }
+        "401":
+          description: AUTH_REQUIRED
+  /storefront/me/addresses:
+    patch:
+      tags: [Storefront (public)]
+      summary: Replace the customer's saved addresses (address book)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [addresses]
+              properties:
+                addresses:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200":
+          description: Updated customer account view (same shape as GET /storefront/me)
+        "401":
+          description: AUTH_REQUIRED
+  /dashboard/kpis:
+    get:
+      tags: [Reports]
+      summary: Shop dashboard KPIs
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: KPI values
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sales_paisa: { type: integer }
+                  orders: { type: integer }
+                  avg_order_paisa: { type: integer }
+                  refunds_paisa: { type: integer }
+                  low_stock_count: { type: integer }
+                  low_stock_items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sku: { type: string }
+                        stock: { type: integer }
+                        threshold: { type: integer }
+                        product_name: { type: string }
+                  payment_mix:
+                    type: object
+                    additionalProperties: { type: integer }
+  /reports/sales:
+    get:
+      tags: [Reports]
+      summary: Sales report (CSV or PDF)
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [csv, pdf], default: csv } }
+      responses:
+        "200":
+          description: Report file
+          content:
+            text/csv:
+              schema: { type: string }
+  /admin/shops:
+    get:
+      tags: [Admin]
+      summary: List all shops (platform-wide)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, approved, suspended, deleted] } }
+      responses:
+        "200":
+          description: Shops
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdminShop" }
+  /admin/shops/{shopId}/support-session:
+    post:
+      tags: [Admin]
+      summary: Open an audited support session into a tenant (BR-03)
+      parameters:
+        - { $ref: "#/components/parameters/ShopId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        "201":
+          description: Scoped token issued (15 minutes)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scoped_token: { type: string }
+                  expires_in: { type: integer, example: 900 }
+  /admin/shops/{shopId}/approve:
+    post:
+      tags: [Admin]
+      summary: Approve a shop
+      parameters:
+        - { $ref: "#/components/parameters/ShopId" }
+      responses:
+        "200":
+          description: Approved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminShop" }
+  /admin/shops/{shopId}/suspend:
+    post:
+      tags: [Admin]
+      summary: Suspend a shop (read-only; hidden from marketplace)
+      parameters:
+        - { $ref: "#/components/parameters/ShopId" }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        "200":
+          description: Suspended
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminShop" }
+  /admin/audit-log:
+    get:
+      tags: [Admin]
+      summary: Search the immutable audit log
+      parameters:
+        - { name: actor, in: query, schema: { type: string } }
+        - { name: tenant_id, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: Audit entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    actor: { type: string }
+                    tenant_id: { type: string, nullable: true }
+                    action: { type: string }
+                    reason: { type: string, nullable: true }
+                    at: { type: string, format: date-time }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ProductId: { name: productId, in: path, required: true, schema: { type: string } }
+    VariantId: { name: variantId, in: path, required: true, schema: { type: string } }
+    CartId: { name: cartId, in: path, required: true, schema: { type: string } }
+    OrderId: { name: orderId, in: path, required: true, schema: { type: string } }
+    InvoiceId: { name: invoiceId, in: path, required: true, schema: { type: string } }
+    ShopId: { name: shopId, in: path, required: true, schema: { type: string } }
+    Slug: { name: slug, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9-]{3,30}$" } }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+      description: "Required on checkout and refund endpoints (NFR-013)"
+    PosElevation:
+      name: X-Pos-Elevation
+      in: header
+      required: false
+      schema: { type: string }
+      description: "Elevation token from /auth/pin/verify; required when thresholds are exceeded (BR-10)"
+  schemas:
+    Error:
+      type: object
+      properties:
+        type: { type: string, example: "about:blank" }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          enum: [TENANT_SCOPE_VIOLATION, VALIDATION_ERROR, NOT_FOUND, PERMISSION_DENIED, PIN_REQUIRED, PIN_INVALID, IDEMPOTENCY_CONFLICT, STOCK_INSUFFICIENT, LIMIT_REACHED, GATEWAY_ERROR, SHOP_SUSPENDED, SLUG_TAKEN, INVALID_TRANSITION, ORDER_NOT_FOUND, PENDING_EXISTS, QTY_EXCEEDS, ITEM_NOT_IN_ORDER, RETURN_NOT_FOUND, ALREADY_RESOLVED]
+        field: { type: string, nullable: true }
+    ReturnRequest:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        order_item_id: { type: string, format: uuid }
+        customer_phone: { type: string }
+        reason: { type: string }
+        requested_qty: { type: integer }
+        status: { type: string, enum: [pending, approved, rejected] }
+        resolution: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        order_number: { type: string }
+        item_name: { type: string }
+        sku: { type: string }
+    AccountOrder:
+      type: object
+      properties:
+        number: { type: string }
+        status: { type: string }
+        total_paisa: { type: integer }
+        cod_flag: { type: boolean }
+        created_at: { type: string, format: date-time }
+        customer_name: { type: string }
+        timeline:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { type: string }
+              at: { type: string, format: date-time }
+    AccountReturn:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, approved, rejected] }
+        reason: { type: string }
+        requested_qty: { type: integer }
+        resolution: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        order_number: { type: string }
+        item_name: { type: string }
+        sku: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        phone: { type: string }
+        email: { type: string, nullable: true }
+        name: { type: string }
+        locale: { type: string, enum: [en, ur] }
+    Tokens:
+      type: object
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        user: { $ref: "#/components/schemas/User" }
+    Variant:
+      type: object
+      properties:
+        id: { type: string }
+        sku: { type: string }
+        barcode: { type: string }
+        size: { type: string }
+        color: { type: string }
+        price_paisa: { type: integer }
+        compare_at_paisa: { type: integer, nullable: true }
+        stock: { type: integer }
+        low_stock_threshold: { type: integer }
+    Product:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        brand: { type: string, nullable: true }
+        category_id: { type: string }
+        tax_class: { type: string }
+        status: { type: string, enum: [draft, active, archived] }
+        images: { type: array, items: { type: string } }
+        variants:
+          type: array
+          items: { $ref: "#/components/schemas/Variant" }
+    VariantInput:
+      type: object
+      required: [sku, price_paisa, stock]
+      properties:
+        sku: { type: string }
+        size: { type: string }
+        color: { type: string }
+        price_paisa: { type: integer }
+        compare_at_paisa: { type: integer }
+        stock: { type: integer }
+    ProductInput:
+      type: object
+      required: [name, category_id, tax_class]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        brand: { type: string }
+        category_id: { type: string }
+        tax_class: { type: string }
+        status: { type: string, enum: [draft, active, archived], default: draft }
+        images: { type: array, items: { type: string } }
+        variants:
+          type: array
+          items: { $ref: "#/components/schemas/VariantInput" }
+    PageMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+    PageOfProducts:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Product" }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    CartItem:
+      type: object
+      properties:
+        id: { type: string }
+        variant_id: { type: string }
+        name: { type: string }
+        sku: { type: string }
+        qty: { type: integer }
+        unit_price_paisa: { type: integer }
+        discount_paisa: { type: integer }
+        line_total_paisa: { type: integer }
+    Cart:
+      type: object
+      properties:
+        id: { type: string }
+        device_id: { type: string }
+        status: { type: string, enum: [open, held, completed, expired] }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/CartItem" }
+        customer_phone: { type: string, nullable: true }
+        subtotal_paisa: { type: integer }
+        discount_paisa: { type: integer }
+        total_paisa: { type: integer }
+    PaymentInput:
+      type: object
+      required: [method, amount_paisa]
+      properties:
+        method: { type: string, enum: [cash, card, jazzcash, easypaisa] }
+        amount_paisa: { type: integer }
+        gateway_ref: { type: string }
+    CheckoutRequest:
+      type: object
+      required: [payments]
+      properties:
+        customer:
+          type: object
+          properties:
+            phone: { type: string }
+        payments:
+          type: array
+          items: { $ref: "#/components/schemas/PaymentInput" }
+    CheckoutResponse:
+      type: object
+      properties:
+        order: { $ref: "#/components/schemas/Order" }
+        invoice: { $ref: "#/components/schemas/Invoice" }
+        receipt_url: { type: string }
+        change_due_paisa: { type: integer }
+    OrderItem:
+      type: object
+      properties:
+        variant_id: { type: string }
+        name: { type: string }
+        sku: { type: string }
+        qty: { type: integer }
+        unit_price_paisa: { type: integer }
+        discount_paisa: { type: integer }
+        tax_paisa: { type: integer }
+        status: { type: string, enum: [reserved, deducted, restored, refunded] }
+    OrderStatus:
+      type: string
+      enum: [pending, confirmed, processing, shipped, delivered, cancelled, returned]
+    Order:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string, example: "ORD-2025-000123" }
+        source: { type: string, enum: [pos, storefront, marketplace] }
+        status: { $ref: "#/components/schemas/OrderStatus" }
+        subtotal_paisa: { type: integer }
+        discount_paisa: { type: integer }
+        tax_paisa: { type: integer }
+        shipping_paisa: { type: integer }
+        total_paisa: { type: integer }
+        paid_paisa: { type: integer }
+        payment_method: { type: string, enum: [cash, card, jazzcash, easypaisa, split, cod, prepaid] }
+        cod_flag: { type: boolean }
+        customer_snapshot:
+          type: object
+          properties:
+            name: { type: string }
+            phone: { type: string }
+            address: { type: string }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OrderItem" }
+        timeline:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { type: string }
+              at: { type: string, format: date-time }
+              by: { type: string }
+        tracking_no: { type: string, nullable: true }
+        commission_paisa: { type: integer, nullable: true }
+    PageOfOrders:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/Order" }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    Invoice:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string, example: "INV-2025-000457" }
+        type: { type: string, enum: [sale, credit, subscription] }
+        order_id: { type: string, nullable: true }
+        total_paisa: { type: integer }
+        tax_breakdown:
+          type: array
+          items:
+            type: object
+            properties:
+              tax_class: { type: string }
+              rate_bps: { type: integer }
+              amount_paisa: { type: integer }
+        pdf_url: { type: string }
+        voided: { type: boolean }
+    CreditNote:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: string, example: "CN-2025-000012" }
+        invoice_number: { type: string }
+        amount_paisa: { type: integer }
+        refund_method: { type: string, enum: [cash, original] }
+    ZReport:
+      type: object
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        staff_id: { type: string, nullable: true }
+        sales_count: { type: integer }
+        sales_paisa: { type: integer }
+        refunds_count: { type: integer }
+        refunds_paisa: { type: integer }
+        cash_collected_paisa: { type: integer }
+        payment_mix:
+          type: object
+          additionalProperties: { type: integer }
+    ShippingZone:
+      type: object
+      properties:
+        id: { type: string }
+        city: { type: string }
+        areas: { type: array, items: { type: string } }
+        charge_paisa: { type: integer }
+        free_above_paisa: { type: integer, nullable: true }
+        delivery_days: { type: integer }
+        active: { type: boolean }
+    Customer:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        phone: { type: string }
+        email: { type: string, nullable: true }
+        city: { type: string }
+        total_orders: { type: integer }
+        total_spent_paisa: { type: integer }
+        last_order_at: { type: string, format: date-time, nullable: true }
+    AdminShop:
+      type: object
+      properties:
+        id: { type: string }
+        slug: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [pending, approved, suspended, deleted] }
+        plan_id: { type: string }
+        subscription_status: { type: string, enum: [trial, active, dunning, suspended, cancelled] }
+        city: { type: string }
+        created_at: { type: string, format: date-time }
+security:
+  - bearerAuth: []

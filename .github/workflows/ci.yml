@@ -1,0 +1,67 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r lint
+      - run: pnpm -r test
+      - run: pnpm -r build
+
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clothmarket
+          POSTGRES_PASSWORD: clothmarket_dev
+          POSTGRES_DB: clothmarket
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clothmarket"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - name: Apply migrations (001-015)
+        working-directory: apps/api
+        run: npx ts-node scripts/migrate.ts --super
+      - name: Run e2e suite
+        working-directory: apps/api
+        env:
+          JWT_SECRET: ci-secret
+          DEV_AUTH_ENABLED: 'true'
+          NODE_ENV: development
+        run: |
+          node dist/main.js &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/api/v1/health && break
+            sleep 1
+          done
+          pnpm test:e2e

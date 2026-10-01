@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Storefront Home (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .hero { padding: 64px 0 48px; position: relative; }
+  .hero .eyebrow { color: var(--primary); font-weight: 800; letter-spacing: .14em; text-transform: uppercase; font-size: 12px; }
+  .hero h1 { max-width: 620px; margin: 14px 0 10px; }
+  .hero h1 em { font-style: normal; color: var(--primary); }
+  .hero p.lead { color: var(--ink-2); max-width: 520px; font-size: 16px; }
+  .hero .search { max-width: 640px; margin: 26px 0 20px; box-shadow: var(--shadow-md); }
+  .hero .quick { display: flex; gap: 8px; flex-wrap: wrap; }
+  .banner-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 16px; margin-top: 20px; }
+  .banner { border-radius: var(--r-lg); min-height: 150px; padding: 22px; display: flex; flex-direction: column; justify-content: flex-end; color: #fff; position: relative; overflow: hidden; }
+  .banner b { font-family: var(--font-display); font-size: 19px; display: block; }
+  .banner span { font-size: 13px; opacity: .9; }
+  .banner .btn { position: absolute; top: 16px; right: 16px; background: rgba(255,255,255,.92); color: var(--ink); }
+  .sec { margin-top: 48px; }
+  .sec .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .shop-tile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px; display: flex; gap: 14px; align-items: center; }
+  .shop-tile .logo { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; font-family: var(--font-display); font-weight: 800; color: #fff; font-size: 20px; }
+  .trust { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px,1fr)); gap: 14px; margin-top: 48px; }
+  .trust .card { display: flex; gap: 12px; align-items: center; }
+  .trust .ic { width: 42px; height: 42px; border-radius: 13px; background: var(--primary-soft); display: grid; place-items: center; color: var(--primary); }
+  svg.ic { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="mark">C</span> ClothMarket</div>
+  <nav class="nav">
+    <a href="#" class="active">Shops</a>
+    <a href="storefront-track.html">Track order</a>
+    <a href="storefront-account.html">Account</a>
+    <a class="btn btn-dark btn-sm" href="storefront-shop.html">Open your shop</a>
+  </nav>
+</header>
+
+<section class="hero container">
+  <div class="eyebrow">Pakistan's neighbourhood fashion, online</div>
+  <h1>Lawn, kameez &amp; everyday wear from <em>real shops near you</em></h1>
+  <p class="lead">Shop your local boutiques under one roof — cash on delivery, live order tracking, and returns handled by the shop.</p>
+  <div class="pill-search search">
+    <input placeholder="Search kameez, shalwar, dupatta, or a shop name…" />
+    <button class="btn btn-primary">Search</button>
+  </div>
+  <div class="quick">
+    <span class="chip on">Lawn 3-piece</span>
+    <span class="chip">Kameez</span>
+    <span class="chip">Shalwar</span>
+    <span class="chip">Dupatta</span>
+    <span class="chip">Eid collection</span>
+    <span class="chip">Under Rs 2,000</span>
+  </div>
+
+  <div class="banner-grid">
+    <div class="banner" style="background:linear-gradient(120deg,#0e6f66,#17a596)">
+      <span>This week</span><b>Eid unstitched — up to 30% off</b>
+      <button class="btn btn-sm">Shop the sale</button>
+    </div>
+    <div class="banner" style="background:linear-gradient(120deg,#e8a33d,#f2b95f)">
+      <span>New in</span><b>Karachi khadi</b>
+      <button class="btn btn-sm">Explore</button>
+    </div>
+    <div class="banner" style="background:linear-gradient(120deg,#e2556e,#f07c90)">
+      <span>Near you</span><b>Lahore boutiques</b>
+      <button class="btn btn-sm">Browse</button>
+    </div>
+  </div>
+</section>
+
+<section class="container sec">
+  <div class="head">
+    <h2>Featured shops</h2>
+    <a href="#" class="small">View all →</a>
+  </div>
+  <div class="grid cards">
+    <div class="shop-tile">
+      <div class="logo" style="background:#0e6f66">D</div>
+      <div>
+        <b>Demo Clothing Store</b>
+        <div class="small muted">Lahore · 4.8 ★ · 212 orders</div>
+      </div>
+    </div>
+    <div class="shop-tile">
+      <div class="logo" style="background:#e8a33d">A</div>
+      <div>
+        <b>Almas Boutique</b>
+        <div class="small muted">Karachi · 4.6 ★ · 98 orders</div>
+      </div>
+    </div>
+    <div class="shop-tile">
+      <div class="logo" style="background:#e2556e">R</div>
+      <div>
+        <b>Ravi Textiles</b>
+        <div class="small muted">Faisalabad · 4.7 ★ · 155 orders</div>
+      </div>
+    </div>
+    <div class="shop-tile">
+      <div class="logo" style="background:#2f6fb2">N</div>
+      <div>
+        <b>Noor Fabrics</b>
+        <div class="small muted">Islamabad · New</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="container sec">
+  <div class="head">
+    <h2>Trending right now</h2>
+    <a href="#" class="small">See more →</a>
+  </div>
+  <div class="grid cards">
+    <div class="product">
+      <div class="ph" style="background:linear-gradient(135deg,#0e6f66,#39b6a4)">KAM-101
+        <span class="tag badge rose">−20%</span>
+      </div>
+      <div class="body">
+        <div class="name">Embroidered Lawn Kameez</div>
+        <div class="meta">Demo Clothing Store · M/L</div>
+        <div class="price"><span class="was">Rs 3,200</span>Rs 2,560</div>
+        <button class="btn btn-primary btn-sm">Add to cart</button>
+      </div>
+    </div>
+    <div class="product">
+      <div class="ph" style="background:linear-gradient(135deg,#e8a33d,#f4c77d)">SHL-204</div>
+      <div class="body">
+        <div class="name">Cotton Shalwar — Dyed</div>
+        <div class="meta">Ravi Textiles · All sizes</div>
+        <div class="price">Rs 1,200</div>
+        <button class="btn btn-primary btn-sm">Add to cart</button>
+      </div>
+    </div>
+    <div class="product">
+      <div class="ph" style="background:linear-gradient(135deg,#e2556e,#f2a0ad)">DUP-089</div>
+      <div class="body">
+        <div class="name">Silk Dupatta — Maroon</div>
+        <div class="meta">Almas Boutique · One size</div>
+        <div class="price">Rs 1,850</div>
+        <button class="btn btn-primary btn-sm">Add to cart</button>
+      </div>
+    </div>
+    <div class="product">
+      <div class="ph" style="background:linear-gradient(135deg,#2f6fb2,#6aa6dd)">KUR-312</div>
+      <div class="body">
+        <div class="name">Khadi Kurta — Men</div>
+        <div class="meta">Noor Fabrics · S–XL</div>
+        <div class="price">Rs 2,900</div>
+        <button class="btn btn-primary btn-sm">Add to cart</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="container trust">
+  <div class="card">
+    <div class="ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16v11H4zM8 7V5a2 2 0 0 1 4 0v2"/></svg></div>
+    <div><b>Cash on delivery</b><div class="small muted">Pay when it arrives</div></div>
+  </div>
+  <div class="card">
+    <div class="ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
+    <div><b>Live tracking</b><div class="small muted">Every order, every step</div></div>
+  </div>
+  <div class="card">
+    <div class="ic"><svg class="ic" viewBox="0 0 24 24"><path d="M3 12l4 4L21 5"/></svg></div>
+    <div><b>Shop-verified returns</b><div class="small muted">Straight from your account</div></div>
+  </div>
+</section>
+
+<footer class="site">
+  <div class="container inner">
+    <div><div class="brand"><span class="mark">C</span> ClothMarket</div><p class="small muted" style="max-width:260px;margin-top:8px">The marketplace for Pakistan's clothing shops.</p></div>
+    <div><b>Shoppers</b><div class="small muted" style="margin-top:6px">Track order · Account · Returns</div></div>
+    <div><b>Shop owners</b><div class="small muted" style="margin-top:6px">Open a shop · Pricing · Help centre</div></div>
+    <div><b>Platform</b><div class="small muted" style="margin-top:6px">About · Careers · Contact</div></div>
+  </div>
+</footer>
+
+</body>
+</html>

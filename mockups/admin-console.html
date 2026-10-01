@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Platform Admin Console (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  /* In-page view switching (radio tabs) */
+  .shell input[type="radio"].view-switch { position: absolute; opacity: 0; pointer-events: none; }
+  .views .view { display: none; }
+  #v-shops:checked ~ .content .views .view.shops,
+  #v-billing:checked ~ .content .views .view.billing,
+  #v-integrations:checked ~ .content .views .view.integrations,
+  #v-audit:checked ~ .content .views .view.audit,
+  #v-settings:checked ~ .content .views .view.settings { display: block; }
+  .side-link { cursor: pointer; }
+  #v-shops:checked ~ .sidebar label[for="v-shops"],
+  #v-billing:checked ~ .sidebar label[for="v-billing"],
+  #v-integrations:checked ~ .sidebar label[for="v-integrations"],
+  #v-audit:checked ~ .sidebar label[for="v-audit"],
+  #v-settings:checked ~ .sidebar label[for="v-settings"] { background: var(--primary); color: #fff; }
+
+  .adminbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+  .plan { display: flex; flex-direction: column; gap: 10px; }
+  .plan .price { font-size: 26px; }
+  .plan ul { list-style: none; font-size: 13px; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+  .plan ul li::before { content: '✓ '; color: var(--success); font-weight: 800; }
+  .plan.popular { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .key { font-family: monospace; font-size: 12.5px; background: var(--surface-2); border-radius: 8px; padding: 3px 8px; }
+  .toggle { width: 42px; height: 24px; border-radius: 999px; background: var(--line); position: relative; flex-shrink: 0; }
+  .toggle i { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-sm); }
+  .toggle.on { background: var(--success); }
+  .toggle.on i { left: 21px; }
+  .log-row { display: grid; grid-template-columns: 130px 150px 1fr 170px 90px; gap: 12px; padding: 11px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; align-items: center; }
+  .log-row.head { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <input type="radio" name="v" id="v-shops" class="view-switch" checked />
+  <input type="radio" name="v" id="v-billing" class="view-switch" />
+  <input type="radio" name="v" id="v-integrations" class="view-switch" />
+  <input type="radio" name="v" id="v-audit" class="view-switch" />
+  <input type="radio" name="v" id="v-settings" class="view-switch" />
+  <aside class="sidebar">
+    <div class="brand"><span class="mark">C</span> ClothMarket · Admin</div>
+    <label class="side-link" for="v-shops">⌂ Shops</label>
+    <label class="side-link" for="v-billing">💳 Billing</label>
+    <label class="side-link" for="v-integrations">🔌 Integrations</label>
+    <label class="side-link" for="v-audit">🕮 Audit log</label>
+    <label class="side-link" for="v-settings">⚙ Settings</label>
+    <div style="margin-top:auto">
+      <div class="notice info" style="margin-bottom:10px"><span>🔒</span><div class="small"><b>Platform owner</b><br/>JWT + 2FA enforced</div></div>
+      <div class="row" style="padding:10px"><div class="avatar" style="background:var(--accent-soft);color:var(--on-accent)">O</div><div><b style="color:#fff">Osman (owner)</b><div class="small" style="color:#8b95a5">ClothMarket HQ</div></div></div>
+    </div>
+  </aside>
+
+  <main class="content">
+    <div class="views">
+
+      <!-- ══════════ SHOPS ══════════ -->
+      <section class="view shops">
+        <div class="page-head">
+          <div><h1>Shops</h1><div class="small muted">214 shops · 3 need your approval</div></div>
+          <div class="row"><button class="btn btn-ghost">Export CSV</button><button class="btn btn-primary">Invite a shop</button></div>
+        </div>
+
+        <div class="grid cards" style="margin-bottom:20px">
+          <div class="card kpi"><span class="label">Total shops</span><span class="num">214</span><span class="delta up">▲ 12 this month</span></div>
+          <div class="card kpi"><span class="label">Pending approval</span><span class="num" style="color:var(--warn)">3</span><span class="delta down">Review now</span></div>
+          <div class="card kpi"><span class="label">On free trial</span><span class="num">41</span><span class="delta">Convert within 14 days</span></div>
+          <div class="card kpi"><span class="label">MRR (monthly)</span><span class="num">Rs 1.42M</span><span class="delta up">▲ 9%</span></div>
+        </div>
+
+        <div class="adminbar">
+          <span class="chip on">All (214)</span><span class="chip">Pending (3)</span><span class="chip">Approved (198)</span><span class="chip">Suspended (9)</span><span class="chip">Deleted (4)</span>
+          <div class="pill-search" style="margin-left:auto"><input placeholder="Search shop, owner, city…" /><button class="btn btn-dark btn-sm">⌕</button></div>
+        </div>
+
+        <div class="card">
+          <table>
+            <tr><th>Shop</th><th>Owner</th><th>City</th><th>Plan</th><th>Orders</th><th>Status</th><th>Actions</th></tr>
+            <tr>
+              <td><b>Demo Clothing Store</b><div class="small muted">demo-shop · created today</div></td>
+              <td>Ayesha Khan</td><td>Lahore</td><td>Free Trial</td><td>212</td>
+              <td><span class="badge warn">pending</span></td>
+              <td><div class="row"><button class="btn btn-primary btn-sm">Approve</button><button class="btn btn-ghost btn-sm">Reject</button></div></td>
+            </tr>
+            <tr>
+              <td><b>Almas Boutique</b><div class="small muted">almas-boutique</div></td>
+              <td>Faisal Mehmood</td><td>Karachi</td><td>Starter</td><td>1,024</td>
+              <td><span class="badge ok">approved</span></td>
+              <td><div class="row"><button class="btn btn-ghost btn-sm">Suspend</button><button class="btn btn-ghost btn-sm">View</button></div></td>
+            </tr>
+            <tr>
+              <td><b>Ravi Textiles</b><div class="small muted">ravi-textiles</div></td>
+              <td>Imran Chaudhry</td><td>Faisalabad</td><td>Growth</td><td>3,411</td>
+              <td><span class="badge err">suspended</span></td>
+              <td><div class="row"><button class="btn btn-dark btn-sm">Reactivate</button><button class="btn btn-ghost btn-sm">View</button></div></td>
+            </tr>
+            <tr>
+              <td><b>Noor Fabrics</b><div class="small muted">noor-fabrics · trial day 9/14</div></td>
+              <td>Sana Noor</td><td>Islamabad</td><td>Free Trial</td><td>86</td>
+              <td><span class="badge info">trial</span></td>
+              <td><div class="row"><button class="btn btn-ghost btn-sm">Suspend</button><button class="btn btn-ghost btn-sm">Nudge</button></div></td>
+            </tr>
+          </table>
+        </div>
+      </section>
+
+      <!-- ══════════ BILLING ══════════ -->
+      <section class="view billing">
+        <div class="page-head">
+          <div><h1>Billing</h1><div class="small muted">Plan catalogue, subscriptions and payouts</div></div>
+          <div class="row"><button class="btn btn-ghost">Run payouts</button><button class="btn btn-primary">＋ New plan</button></div>
+        </div>
+
+        <div class="plan-grid" style="margin-bottom:22px">
+          <div class="card plan">
+            <b>Free Trial</b><div class="price">Rs 0</div>
+            <ul><li>50 products</li><li>1 staff seat</li><li>3% commission</li><li>14-day trial</li></ul>
+            <button class="btn btn-ghost btn-sm">Edit</button>
+          </div>
+          <div class="card plan">
+            <b>Starter</b><div class="price">Rs 3,000<span class="small muted">/mo</span></div>
+            <ul><li>500 products</li><li>3 staff seats</li><li>2.5% commission</li><li>Yearly Rs 29,000</li></ul>
+            <button class="btn btn-ghost btn-sm">Edit</button>
+          </div>
+          <div class="card plan popular">
+            <span class="badge rose" style="align-self:flex-start">Most popular</span>
+            <b>Growth</b><div class="price">Rs 8,000<span class="small muted">/mo</span></div>
+            <ul><li>2,000 products</li><li>10 staff seats</li><li>1.5% commission</li><li>Yearly Rs 77,000</li></ul>
+            <button class="btn btn-ghost btn-sm">Edit</button>
+          </div>
+          <div class="card plan">
+            <b>Pro</b><div class="price">Rs 20,000<span class="small muted">/mo</span></div>
+            <ul><li>10,000 products</li><li>50 staff seats</li><li>0% commission</li><li>Yearly Rs 192,000</li></ul>
+            <button class="btn btn-ghost btn-sm">Edit</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:16px">
+          <div class="row between"><h3>Subscriptions</h3><span class="chip on">198 active</span></div>
+          <table>
+            <tr><th>Shop</th><th>Plan</th><th>Cycle</th><th>Next billing</th><th>Action</th></tr>
+            <tr><td><b>Almas Boutique</b></td><td>Starter</td><td>Monthly</td><td>Oct 28 · Rs 3,000</td><td><button class="btn btn-ghost btn-sm">Change plan</button></td></tr>
+            <tr><td><b>Ravi Textiles</b></td><td>Growth</td><td>Yearly</td><td>Jan 3 · Rs 77,000</td><td><button class="btn btn-ghost btn-sm">Change plan</button></td></tr>
+            <tr><td><b>Noor Fabrics</b></td><td>Free Trial</td><td>—</td><td>Trial ends Oct 10</td><td><button class="btn btn-primary btn-sm">Convert</button></td></tr>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="row between"><h3>Recent payments</h3><a class="small" href="#">Full ledger →</a></div>
+          <table>
+            <tr><th>Invoice</th><th>Shop</th><th>Amount</th><th>Method</th><th>Status</th></tr>
+            <tr><td>INV-2026-0912</td><td>Almas Boutique</td><td><b>Rs 3,000</b></td><td>JazzCash</td><td><span class="badge ok">paid</span></td></tr>
+            <tr><td>INV-2026-0911</td><td>Ravi Textiles</td><td><b>Rs 77,000</b></td><td>Bank transfer</td><td><span class="badge ok">paid</span></td></tr>
+            <tr><td>INV-2026-0910</td><td>Khan Cloth House</td><td><b>Rs 3,000</b></td><td>Card</td><td><span class="badge warn">pending</span></td></tr>
+            <tr><td>INV-2026-0909</td><td>Sana Fabrics</td><td><b>Rs 3,000</b></td><td>Easypaisa</td><td><span class="badge err">failed</span></td></tr>
+          </table>
+        </div>
+      </section>
+
+      <!-- ══════════ INTEGRATIONS ══════════ -->
+      <section class="view integrations">
+        <div class="page-head">
+          <div><h1>Integrations</h1><div class="small muted">API keys, payment gateways and webhooks</div></div>
+          <button class="btn btn-primary">＋ Issue key</button>
+        </div>
+
+        <div class="notice warn" style="margin-bottom:16px"><span>⚠</span><div><b>Payment gateway in sandbox-capture mode.</b> Live charges are stubbed until GATEWAY_PROVIDER is switched — cards pass through capture-only. This is intended for pre-launch.</div></div>
+
+        <div class="card" style="margin-bottom:16px">
+          <div class="row between"><h3>API keys</h3><span class="small muted">Keys are scoped per shop — lookup fixed via migration 011</span></div>
+          <table>
+            <tr><th>Shop</th><th>Key</th><th>Scope</th><th>Created</th><th>Status</th><th>Actions</th></tr>
+            <tr><td><b>Demo Clothing Store</b></td><td><span class="key">cm_live_••••••••4f2a</span></td><td>read:products, write:orders</td><td>Sep 28</td><td><span class="badge ok">active</span></td><td><div class="row"><button class="btn btn-ghost btn-sm">Copy</button><button class="btn btn-danger btn-sm">Revoke</button></div></td></tr>
+            <tr><td><b>Almas Boutique</b></td><td><span class="key">cm_live_••••••••91c7</span></td><td>read:products</td><td>Sep 20</td><td><span class="badge ok">active</span></td><td><div class="row"><button class="btn btn-ghost btn-sm">Copy</button><button class="btn btn-danger btn-sm">Revoke</button></div></td></tr>
+            <tr><td><b>Ravi Textiles</b></td><td><span class="key">cm_live_••••••••0bd1</span></td><td>full</td><td>Aug 30</td><td><span class="badge err">revoked</span></td><td><button class="btn btn-ghost btn-sm">Re-issue</button></td></tr>
+          </table>
+        </div>
+
+        <div class="card" style="margin-bottom:16px">
+          <div class="row between"><h3>Payment gateways</h3><span class="badge info">sandbox-capture</span></div>
+          <div class="row" style="padding:10px 0;border-bottom:1px dashed var(--line)">
+            <div style="flex:1"><b>JazzCash</b><div class="small muted">Wallet + checkout redirect</div></div>
+            <span class="small muted">Live from launch</span><div class="toggle on"><i></i></div>
+          </div>
+          <div class="row" style="padding:10px 0;border-bottom:1px dashed var(--line)">
+            <div style="flex:1"><b>Easypaisa</b><div class="small muted">Wallet + checkout redirect</div></div>
+            <span class="small muted">Live from launch</span><div class="toggle on"><i></i></div>
+          </div>
+          <div class="row" style="padding:10px 0">
+            <div style="flex:1"><b>Bank cards (Visa/Master)</b><div class="small muted">Requires acquirer agreement</div></div>
+            <span class="small muted">Blocked until switch</span><div class="toggle"><i></i></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row between"><h3>Webhooks</h3><button class="btn btn-ghost btn-sm">＋ Add endpoint</button></div>
+          <table>
+            <tr><th>Endpoint</th><th>Events</th><th>Last delivery</th><th>Status</th></tr>
+            <tr><td><span class="key">https://demo-shop.pk/hooks/cm</span></td><td>order_placed, order_status, return_requested</td><td>2 min ago · 200</td><td><span class="badge ok">healthy</span></td></tr>
+            <tr><td><span class="key">https://almas.pk/api/webhook</span></td><td>order_placed</td><td>1 h ago · 200</td><td><span class="badge ok">healthy</span></td></tr>
+          </table>
+        </div>
+      </section>
+
+      <!-- ══════════ AUDIT LOG ══════════ -->
+      <section class="view audit">
+        <div class="page-head">
+          <div><h1>Audit log</h1><div class="small muted">Every admin and PIN-elevated action, kept forever</div></div>
+          <div class="row"><div class="pill-search"><input placeholder="Filter by actor, shop or action…" /><button class="btn btn-dark btn-sm">⌕</button></div><button class="btn btn-ghost">Export</button></div>
+        </div>
+
+        <div class="card">
+          <div class="log-row head"><span>Time</span><span>Actor</span><span>Action</span><span>Target</span><span>Result</span></div>
+          <div class="log-row"><span>Today 3:02 PM</span><span>osman@clothmarket</span><span>shop.approved</span><span>Demo Clothing Store</span><span class="badge ok">ok</span></div>
+          <div class="log-row"><span>Today 2:47 PM</span><span>osman@clothmarket</span><span>plan.changed</span><span>Noor Fabrics → Starter</span><span class="badge ok">ok</span></div>
+          <div class="log-row"><span>Today 1:58 PM</span><span>ayesha.owner (staff)</span><span>pos.discount.big <span class="badge neutral">PIN</span></span><span>22% discount · Demo Clothing Store</span><span class="badge ok">ok</span></div>
+          <div class="log-row"><span>Today 1:21 PM</span><span>bilal.cashier</span><span>pos.refund <span class="badge neutral">PIN</span></span><span>Rs 2,300 · walk-in sale</span><span class="badge warn">flagged</span></div>
+          <div class="log-row"><span>Yesterday</span><span>osman@clothmarket</span><span>gateway.mode</span><span>sandbox-capture enabled</span><span class="badge info">config</span></div>
+          <div class="log-row"><span>Yesterday</span><span>unknown (API)</span><span>auth.failed</span><span>X-Dev-Admin misuse attempt</span><span class="badge err">blocked</span></div>
+        </div>
+
+        <div class="notice info" style="margin-top:16px"><span>🕮</span><div>Audit rows are append-only and replicated to cold storage weekly. Suspicious entries can be opened for a full context trace.</div></div>
+      </section>
+
+      <!-- ══════════ SETTINGS ══════════ -->
+      <section class="view settings">
+        <div class="page-head">
+          <div><h1>Settings</h1><div class="small muted">Platform-level configuration</div></div>
+        </div>
+
+        <div class="card" style="max-width:640px">
+          <div class="row" style="padding:12px 0;border-bottom:1px dashed var(--line)">
+            <div style="flex:1"><b>Admin authentication</b><div class="small muted">JWT + mandatory 2FA for owner accounts</div></div>
+            <span class="badge ok">enforced</span>
+          </div>
+          <div class="row" style="padding:12px 0;border-bottom:1px dashed var(--line)">
+            <div style="flex:1"><b>Shop approval workflow</b><div class="small muted">New shops require manual approval</div></div>
+            <div class="toggle on"><i></i></div>
+          </div>
+          <div class="row" style="padding:12px 0;border-bottom:1px dashed var(--line)">
+            <div style="flex:1"><b>Payment gateway</b><div class="small muted">sandbox-capture (no live charges yet)</div></div>
+            <select class="input" style="max-width:220px"><option>sandbox-capture</option><option>live-jazzcash</option><option>live-easypaisa</option></select>
+          </div>
+          <div class="row" style="padding:12px 0;border-bottom:1px dashed var(--line)">
+            <div style="flex:1"><b>PIN-elevated actions</b><div class="small muted">Discounts > 20%, refunds, negative stock require staff PIN</div></div>
+            <div class="toggle on"><i></i></div>
+          </div>
+          <div class="row" style="padding:12px 0">
+            <div style="flex:1"><b>Audit retention</b><div class="small muted">Append-only, cold storage weekly</div></div>
+            <select class="input" style="max-width:220px"><option>Keep forever</option><option>90 days</option><option>1 year</option></select>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

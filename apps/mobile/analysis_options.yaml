@@ -1,0 +1,13 @@
+# ClothMarket mobile lint configuration.
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # String concatenation is used deliberately for long composite strings
+    # (receipts, labels); interpolation is not enforced here.
+    prefer_interpolation_to_compose_strings: false

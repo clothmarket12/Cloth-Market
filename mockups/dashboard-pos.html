@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Point of Sale (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .pos { display: grid; grid-template-columns: 1fr 400px; gap: 18px; align-items: start; }
+  .scan { display: flex; align-items: center; gap: 10px; background: #fff; border: 2px solid var(--primary); border-radius: var(--r-md); padding: 4px 4px 4px 16px; box-shadow: var(--shadow-sm); }
+  .scan input { flex: 1; border: none; outline: none; font-size: 16px; font-family: var(--font-ui); }
+  .hits { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px,1fr)); gap: 12px; margin-top: 16px; }
+  .hit { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); overflow: hidden; }
+  .hit .ph { aspect-ratio: 4/2.6; font-size: 13px; }
+  .hit .b { padding: 10px 12px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .paypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .paypad button { padding: 12px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 800; font-size: 14px; cursor: pointer; }
+  .paypad button:hover { border-color: var(--primary); }
+  .total-strip { display: flex; justify-content: space-between; align-items: center; background: var(--ink); color: #fff; border-radius: var(--r-md); padding: 14px 18px; margin-top: 12px; }
+  .total-strip .num { font-family: var(--font-display); font-size: 26px; font-weight: 800; }
+  .cartline { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand"><span class="mark">C</span> ClothMarket · Shop</div>
+    <a class="side-link" href="dashboard-overview.html">⌂ Overview</a>
+    <a class="side-link active" href="dashboard-pos.html">＋ Point of sale</a>
+    <a class="side-link" href="dashboard-catalog.html">▦ Catalog</a>
+    <a class="side-link" href="#">▤ Orders</a>
+    <a class="side-link" href="#">↩ Returns <span class="count">3</span></a>
+    <a class="side-link" href="#">👥 Customers</a>
+    <a class="side-link" href="#">🚚 Shipping</a>
+    <a class="side-link" href="#">⚙ Settings</a>
+  </aside>
+
+  <main class="content">
+    <div class="page-head">
+      <div><h1>Point of sale</h1><div class="small muted">Scan a barcode or search a SKU to add items</div></div>
+      <div class="row"><button class="btn btn-ghost">Hold cart</button><button class="btn btn-ghost">Z-report</button></div>
+    </div>
+
+    <div class="pos">
+      <div>
+        <div class="scan">
+          <span style="font-size:20px">⌕</span>
+          <input placeholder="Scan barcode or search name / SKU…" />
+          <button class="btn btn-dark">Scan</button>
+        </div>
+
+        <div class="hits">
+          <div class="hit">
+            <div class="ph" style="background:linear-gradient(135deg,#0e6f66,#39b6a4)">KAM-101</div>
+            <div class="b"><div><b>Embroidered Lawn</b><div class="small muted">Rs 2,560 · 12 left</div></div><button class="btn btn-primary btn-sm">Add</button></div>
+          </div>
+          <div class="hit">
+            <div class="ph" style="background:linear-gradient(135deg,#e8a33d,#f4c77d)">SHL-204</div>
+            <div class="b"><div><b>Cotton Shalwar</b><div class="small muted">Rs 1,200 · 34 left</div></div><button class="btn btn-primary btn-sm">Add</button></div>
+          </div>
+          <div class="hit">
+            <div class="ph" style="background:linear-gradient(135deg,#e2556e,#f2a0ad)">DUP-089</div>
+            <div class="b"><div><b>Silk Dupatta</b><div class="small muted">Rs 1,850 · 7 left</div></div><button class="btn btn-primary btn-sm">Add</button></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:18px">
+          <div class="row between"><h3>Discount</h3><span class="chip on">Percent</span></div>
+          <div class="row" style="margin-top:10px">
+            <input class="input" placeholder="0" style="max-width:120px" />
+            <span class="small muted">Over 20% needs a staff PIN</span>
+          </div>
+          <div class="notice info" style="margin-top:12px"><span>🔒</span><div>PIN-elevated actions are audited: big discounts, negative stock, refunds.</div></div>
+        </div>
+      </div>
+
+      <aside class="card">
+        <div class="row between"><h3>Cart · 3</h3><button class="btn btn-ghost btn-sm">Clear</button></div>
+        <div class="cartline"><span><b>Embroidered Lawn</b> <span class="small muted">KAM-101</span></span><div class="stepper"><button>−</button>1<button>+</button></div><b>Rs 2,560</b></div>
+        <div class="cartline"><span><b>Cotton Shalwar</b> <span class="small muted">SHL-204</span></span><div class="stepper"><button>−</button>2<button>+</button></div><b>Rs 2,400</b></div>
+        <div class="cartline"><span><b>Silk Dupatta</b> <span class="small muted">DUP-089</span></span><div class="stepper"><button>−</button>1<button>+</button></div><b>Rs 1,850</b></div>
+
+        <div class="divider"></div>
+        <div class="field"><label>Customer phone (optional — earns loyalty)</label><input class="input" placeholder="0300 1234567" /></div>
+        <div class="small muted">Loyalty balance: <b>320 pts</b> · <a href="#">Redeem 200 pts (−Rs 200)</a></div>
+
+        <div class="divider"></div>
+        <b>Cash received</b>
+        <div class="paypad">
+          <button>500</button><button>1,000</button><button>2,000</button>
+          <button>5,000</button><button>10,000</button><button>Exact</button>
+        </div>
+        <div class="total-strip"><span>Total · Change <b>Rs 1,190</b></span><span class="num">Rs 8,000</span></div>
+        <button class="btn btn-primary btn-lg" style="width:100%;justify-content:center">Charge Rs 6,810</button>
+      </aside>
+    </div>
+  </main>
+</div>
+</body>
+</html>

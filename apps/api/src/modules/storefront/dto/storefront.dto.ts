@@ -1,0 +1,106 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Min,
+  ValidateNested
+} from 'class-validator';
+
+export class StorefrontCustomerDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  phone!: string;
+
+  @IsOptional()
+  @IsString()
+  address?: string;
+}
+
+export class StorefrontItemDto {
+  @IsUUID()
+  variantId!: string;
+
+  @IsInt()
+  @Min(1)
+  qty!: number;
+}
+
+export class StorefrontCheckoutDto {
+  @ValidateNested()
+  @Type(() => StorefrontCustomerDto)
+  customer!: StorefrontCustomerDto;
+
+  @IsOptional()
+  @IsString()
+  zone_id?: string;
+
+  @IsIn(['cod', 'prepaid'])
+  payment!: 'cod' | 'prepaid';
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => StorefrontItemDto)
+  items!: StorefrontItemDto[];
+}
+
+// FR-ORD-008: customer return request from the public tracking page.
+export class ReturnCreateDto {
+  @IsString()
+  @IsNotEmpty()
+  order_number!: string;
+
+  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  phone!: string;
+
+  @IsUUID()
+  order_item_id!: string;
+
+  @IsInt()
+  @Min(1)
+  qty!: number;
+
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
+// FR-STF-006: storefront customer account — OTP session scoped to a shop slug.
+export class StorefrontOtpRequestDto {
+  @IsString()
+  @IsNotEmpty()
+  slug!: string;
+
+  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  phone!: string;
+}
+
+export class StorefrontOtpVerifyDto {
+  @IsString()
+  @IsNotEmpty()
+  slug!: string;
+
+  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  phone!: string;
+
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
+  code!: string;
+}
+
+// FR-STF-006: customer address book (replace the saved address list).
+export class StorefrontAddressesDto {
+  @IsArray()
+  @IsString({ each: true })
+  addresses!: string[];
+}

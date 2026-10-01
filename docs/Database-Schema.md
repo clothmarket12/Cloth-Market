@@ -1,0 +1,115 @@
+# Database Schema — ClothMarket
+
+**Source of truth for DDL:** apps/api/migrations/001_initial_schema.sql (PostgreSQL 16).
+This document explains the design decisions behind the schema.
+
+## 1. Design Decisions
+
+| Decision | Choice | Why |
+| --- | --- | --- |
+| Engine | PostgreSQL 16 | Transactions for money/stock, row-level security, trigram search, JSONB flexibility |
+| Money | integer paisa as bigint | No floating-point rounding; PKR formatting only at display (SRS §7.2) |
+| IDs | UUID primary keys | Unguessable tenant-visible IDs (SRS §3.8) |
+| Naming | snake_case in DB, camelCase in API/TS | Conventional mapping via ORM naming strategy |
+| Flexible fields | JSONB for settings, addresses, tax_breakdown, timeline, snapshots | Shapes evolve without migrations; validated at the application layer |
+| Soft delete | tenants.deleted_at | Grace-period semantics per BR-13 |
+| History | append-only stock_movements and audit_log; order_items snapshot name/sku/price | Ledger integrity; edits to products never rewrite past sales |
+| Reserved words | none shadowed | — |
+
+## 2. Entity-Relation Overview
+
+```
+plans 1─n subscriptions n─1 tenants 1─n role_assignments n─1 users
+tenants 1─n { categories, customers, products, orders, invoices, payments,
+              shipments, notifications, stock_movements, barcodes }
+products 1─n variants 1─n barcodes · variants 1─n stock_movements
+orders 1─n order_items n─1 variants · orders 1─n invoices · orders 1─n shipments
+```
+
+All tenant-scoped rows carry tenant_id and are covered by row-level security (section 4). Platform-level tables (users, plans, tenants, subscriptions, role_assignments) are controlled by the application role plus code-level scoping.
+
+## 3. Tenant Isolation (4 layers, Architecture.md §5)
+
+1. **JWT tenant claim** — shop-scoped tokens carry the tenant id.
+2. **Middleware context** — apps/api/src/common/tenant/tenant-context.ts wraps each request.
+3. **Repository scoping** — queries are always built through the tenant-scoped repository.
+4. **Row-level security** — the migration enables RLS on all tenant-scoped tables. The API sets the context once per request:
+
+```sql
+SELECT set_config('app.tenant_id', '<tenant-uuid>', true);
+```
+
+- Unset or empty context → policies evaluate to NULL (NULLIF guard on the GUC) → **fail-closed** (no rows). The API scopes each repository operation in one transaction with a transaction-local set_config, so pooled connections never leak tenant context.
+- Admin support sessions set the context to the target tenant and are audited (BR-03).
+- notifications allow tenant_id IS NULL (platform announcements) alongside tenant rows.
+- audit_log is INSERT-only for the application role (BR-03, NFR-019); no UPDATE/DELETE grants exist, so tampering requires database-admin access, which is logged separately.
+
+## 4. Order & Invoice Numbering (BR-09)
+
+Numbering uses tenant_sequences + next_tenant_seq():
+
+- The first call for a (tenant, kind) returns 1; each later call increments atomically under the row lock.
+- The application formats the human number (e.g., prefix + year + zero-padded sequence: INV-2025-000457) and stores both number (unique per tenant) and sequence.
+- Voiding keeps the number and the sequence is never reused (BR-09).
+- The function is called inside the checkout transaction, so an invoice number is only consumed when the sale commits.
+
+## 5. Stock Consistency (BR-05, FR-ORD-003)
+
+- order_items.status implements the reservation state machine: reserved → deducted, or reserved → restored, or deducted → refunded.
+- The POS checkout runs in one transaction: row-locked stock decrement, order insert, invoice sequence consumption, payment insert, outbox rows (Architecture.md §6).
+- Negative stock is allowed only via the PIN-gated override path (BR-05); the stock_movements ledger records every delta with reason, reference, and staff.
+
+## 6. Barcode Uniqueness (BR-07)
+
+Two partial unique indexes:
+
+- barcodes_internal_uniq — (tenant_id, code) WHERE type = 'Code128': internal labels are unique per shop.
+- barcodes_external_uniq — (tenant_id, code) WHERE type <> 'Code128' AND is_active: a manufacturer EAN-13/UPC-A maps to at most one active product per shop; the same code may exist in other shops, and re-attaching after deactivation is allowed.
+
+## 7. Search Strategy
+
+- P1: pg_trgm GIN index on products.name plus exact indexes on SKU/barcode — sufficient for per-shop catalog search (FR-CAT-006) and POS scan lookup (FR-BAR-001).
+- P2: add a Postgres full-text index for descriptions; introduce OpenSearch only if cross-shop marketplace search (FR-MKT-001) outgrows Postgres (Architecture.md §12).
+
+## 8. Retention & Deletion (BR-13)
+
+- Suspension and grace are state on tenants.status + subscriptions.status; deletion is soft (deleted_at).
+- A scheduled worker purges tenants whose grace period expired: tenant-scoped rows are deleted (or anonymized), audit_log rows are retained for 2 years.
+- users and audit_log keep no FK to tenants so history survives deletion.
+
+## 9. Migration Tooling (as implemented)
+
+`apps/api/scripts/migrate.ts` applies the hand-written SQL files in `apps/api/migrations/` in filename order:
+
+- `pnpm --filter @clothmarket/api migrate` — fresh-DB baseline (001, 003..012); skips 002 (psql `\gexec` dev setup) and the superuser batch.
+- `pnpm --filter @clothmarket/api migrate:super` — everything including 013–016 (fresh DB).
+- `pnpm --filter @clothmarket/api migrate:super-only` — only the superuser batch (for an already-migrated DB).
+- Superuser mode connects with `PG_SUPER_URL` (falls back to `DATABASE_URL`, which in CI is already a superuser).
+
+Rules:
+
+- One migration per change, reviewed; expand/contract for column changes (NFR-030).
+- CI applies the full chain against a throwaway database, then runs the e2e suite (`docs`/`.github/workflows/ci.yml`).
+- Never edit an applied migration; append a new one.
+
+### Applied migrations beyond the baseline
+
+| File | What it adds | Run as |
+|------|--------------|--------|
+| `012_checkout_idempotency.sql` | `checkout_idempotency` (PK tenant_id+key, response jsonb, FORCE RLS) + `order_item_returns` (per-line returned qty) | app role OK |
+| `013_least_privilege_grants.sql` | Revokes blanket grants; platform tables read-only (`tenants`, `users`, `plans`, `role_assignments`, `outbox_events`), `subscriptions`/`tenant_sequences` DML, `audit_log` append-only, tenant tables RLS-scoped DML | postgres superuser |
+| `014_marketplace_city.sql` | `marketplace_search(q, limit, city)` with the city filter + `image` column in SQL; drops legacy overloads (signature/return-type changes cannot be REPLACEd) | postgres superuser |
+| `015_admin_set_shop_status.sql` | SECURITY DEFINER `admin_set_shop_status` — the only app-role path that mutates `tenants` | postgres superuser |
+| `016_staff_grants.sql` | `INSERT/UPDATE` on `users` + DML on `role_assignments` for the staff feature | postgres superuser |
+
+TypeORM entity mapping (when entities are written): snake_case naming strategy, money columns as bigint, JSONB columns typed, enums as string unions (keep Postgres enum types aligned with packages/shared/src/contracts.ts).
+
+### TOTP 2FA (FR-AUTH-007)
+
+`users.totp_secret` stores the base32 TOTP secret (RFC 6238, HMAC-SHA1, 30 s step, ±1 window). Enrollment (`POST /auth/2fa/enroll`) sets it; a non-null secret turns on the second factor at OTP login (`POST /auth/otp/verify` requires the `totp` field; `401 TOTP_REQUIRED`/`TOTP_INVALID`). `POST /auth/2fa/disable` clears it after proving the current code.
+
+## 10. Next Schema Steps
+
+1. Seeds: default plans, demo tenant, admin user (dev-only script).
+2. Migrations for P2: marketplace discovery tables (shop catalog search materialization), loyalty points, store credit ledger, support tickets.
+3. Performance: consider composite indexes after load testing M3/M4 flows.

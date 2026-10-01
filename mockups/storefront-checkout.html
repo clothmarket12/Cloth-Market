@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Checkout (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .steps { display: flex; gap: 8px; align-items: center; margin: 26px 0; }
+  .steps .s { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; }
+  .steps .s .n { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line); font-size: 13px; }
+  .steps .s.on .n { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .steps .sep { flex: 1; height: 2px; background: var(--line); border-radius: 2px; }
+  .layout { display: grid; grid-template-columns: 1fr 380px; gap: 24px; align-items: start; padding-bottom: 60px; }
+  .pay-opt { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px; cursor: pointer; }
+  .pay-opt.sel { border-color: var(--primary); background: var(--primary-soft); }
+  .pay-opt .ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); font-weight: 800; font-size: 12px; }
+  .summary { position: sticky; top: 80px; }
+  .sum-row { display: flex; justify-content: space-between; padding: 7px 0; font-size: 14px; }
+  .sum-row.grand { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 14px; font-size: 17px; font-weight: 800; }
+  .success { max-width: 520px; margin: 70px auto; text-align: center; }
+  .success .tick { width: 76px; height: 76px; margin: 0 auto 18px; border-radius: 50%; background: var(--success-soft); display: grid; place-items: center; color: var(--success); font-size: 34px; font-weight: 800; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="mark">C</span> ClothMarket</div>
+  <nav class="nav">
+    <a href="storefront-home.html">Shops</a>
+    <a href="storefront-track.html">Track order</a>
+    <a href="storefront-account.html">Account</a>
+  </nav>
+</header>
+
+<div class="container">
+  <div class="steps">
+    <span class="s on"><span class="n">1</span> Delivery</span>
+    <span class="sep"></span>
+    <span class="s"><span class="n">2</span> Payment</span>
+    <span class="sep"></span>
+    <span class="s"><span class="n">3</span> Confirmation</span>
+  </div>
+
+  <div class="layout">
+    <div>
+      <div class="card">
+        <h3 style="margin-bottom:14px">Delivery details</h3>
+        <div class="field"><label>Full name</label><input class="input" placeholder="Ahmed Khan" /></div>
+        <div class="field"><label>Phone (for OTP &amp; tracking)</label><input class="input" placeholder="0300 1234567" /></div>
+        <div class="field"><label>Address</label><textarea class="input" rows="2" placeholder="House 12, Street 4, Model Town, Lahore"></textarea></div>
+        <div class="field">
+          <label>Delivery zone</label>
+          <select class="input">
+            <option>Lahore — Rs 300 · free above Rs 5,000 · 1–2 days</option>
+            <option>Karachi — Rs 350 · free above Rs 6,000 · 2–3 days</option>
+            <option>Nationwide — Rs 500 · 3–5 days</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h3 style="margin-bottom:14px">Payment</h3>
+        <div class="pay-opt sel"><div class="ic">COD</div><div><b>Cash on delivery</b><div class="small muted">Pay the rider when it arrives — most popular</div></div></div>
+        <div class="pay-opt" style="margin-top:10px"><div class="ic">CARD</div><div><b>Card / JazzCash / Easypaisa</b><div class="small muted">Coming soon — enabled per shop</div></div></div>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <div class="row"><h3>Order notes</h3><span class="small muted">Optional</span></div>
+        <input class="input" style="margin-top:10px" placeholder="e.g. call before delivery" />
+      </div>
+    </div>
+
+    <aside class="summary card">
+      <h3 style="margin-bottom:12px">Order summary</h3>
+      <div class="sum-row"><span>Embroidered Lawn Kameez · M ×1</span><span>Rs 2,560</span></div>
+      <div class="sum-row"><span>Silk Dupatta ×1</span><span>Rs 1,850</span></div>
+      <div class="sum-row"><span>Subtotal</span><span>Rs 4,410</span></div>
+      <div class="sum-row"><span>Delivery</span><span>Rs 300</span></div>
+      <div class="sum-row grand"><span>Total</span><span>Rs 4,710</span></div>
+      <div class="notice info" style="margin:14px 0"><span>💬</span><div>You'll get an order-confirmation SMS and a live tracking link.</div></div>
+      <button class="btn btn-primary btn-lg" style="width:100%;justify-content:center">Place COD order</button>
+      <p class="small muted" style="text-align:center;margin-top:10px">By ordering you agree to the shop's return policy (7 days).</p>
+    </aside>
+  </div>
+</div>
+
+<!-- Success state -->
+<div class="success container">
+  <div class="tick">✓</div>
+  <h1>Order placed 🎉</h1>
+  <p class="lead" style="margin:10px 0 4px">Order <b>ORD-2026-000212</b> · Total <b>Rs 4,710</b> (COD)</p>
+  <p class="small muted">We've sent a confirmation SMS. Track it any time.</p>
+  <div class="row" style="justify-content:center;margin-top:20px">
+    <a class="btn btn-primary" href="storefront-track.html">Track order</a>
+    <a class="btn btn-ghost" href="storefront-home.html">Keep shopping</a>
+  </div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,11 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+allowBuilds:
+  '@nestjs/core': true
+  msgpackr-extract: true
+  '@next/swc': true
+  esbuild: true
+  sharp: true
+  '@parcel/watcher': true
+  unrs-resolver: true

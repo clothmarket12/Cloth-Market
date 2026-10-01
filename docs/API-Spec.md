@@ -1,0 +1,207 @@
+# API Specification — ClothMarket v1
+
+**Derived from:** SRS-ClothMarket.md §4/§5 and Architecture.md. This specifies the internal REST API (v1) that the web and mobile clients consume. The public third-party API is Phase 2 (FR-API-001…004); its conventions will match this document.
+
+## 1. Conventions
+
+| Topic | Rule |
+| --- | --- |
+| Base URL | https://api.clothmarket.pk/api/v1 (domain per SRS open question 1) |
+| Auth | Bearer JWT. Shop-scoped tokens carry a tenant claim; customer tokens are tenant-neutral; admin tokens carry an admin scope. |
+| Format | JSON; timestamps ISO 8601 UTC (display in shop timezone); money as **integer paisa** in fields suffixed _paisa. |
+| Idempotency | Idempotency-Key header (UUID) REQUIRED on POST checkout, refund, and payment endpoints; replayed responses cached 24 h (NFR-013). |
+| Pagination | page (1-based) and page_size (max 100) → envelope { data: [], meta: { page, page_size, total } }. |
+| Errors | RFC 7807 problem+json: { type, title, status, detail, code, field }. |
+| Rate limits | 429 + Retry-After; per-tenant quotas (NFR-008). |
+
+**Error codes:** TENANT_SCOPE_VIOLATION, VALIDATION_ERROR, NOT_FOUND, PERMISSION_DENIED, PIN_REQUIRED, PIN_INVALID, IDEMPOTENCY_CONFLICT, STOCK_INSUFFICIENT, LIMIT_REACHED, GATEWAY_ERROR, SHOP_SUSPENDED, SLUG_TAKEN, INVALID_TRANSITION.
+
+## 2. Auth (FR-AUTH-001…007)
+
+| Endpoint | Purpose |
+| --- | --- |
+| POST /auth/otp/request | { phone, purpose: login|reset|staff_invite } → { expires_in } |
+| POST /auth/otp/verify | { phone, code, session_token } → { access_token, refresh_token, user } |
+| POST /auth/login | { email, password } → tokens |
+| POST /auth/refresh | { refresh_token } → new tokens |
+| POST /auth/logout | revoke session |
+| POST /auth/staff/invite | owner only: { phone, role: staff, permissions[] } (FR-AUTH-003) |
+| POST /auth/pin/verify | { pin, purpose: pos_sensitive } → { elevation_token } (BR-10) |
+
+Sensitive POS requests send elevation_token in the X-Pos-Elevation header; the server validates expiry (2 min) and purpose.
+
+## 3. Catalog, Variants, Stock (FR-CAT-001…007)
+
+| Endpoint | Notes |
+| --- | --- |
+| GET /products?search&category&status&page | search covers name, SKU, barcode |
+| POST /products | create with nested variants (example B) |
+| GET /products/{id} | product + variants + stock |
+| PATCH /products/{id} | edit fields; status transitions |
+| POST /products/{id}/variants | add variant row |
+| PATCH /products/{id}/variants/{variantId} | price, barcode, threshold |
+| POST /products/{id}/variants/{variantId}/stock/adjust | { delta, reason: received|damaged|count_adjustment, note } → stock ledger row |
+| GET /stock-movements?variant&from&to | ledger view (append-only) |
+| POST /products/import | CSV upload → background job → per-row error report (FR-CAT-007) |
+
+## 4. Barcodes & Labels (FR-BAR-001…006)
+
+| Endpoint | Notes |
+| --- | --- |
+| GET /barcodes/lookup?code&type | → { variant, product } or 404 with suggest_create: true |
+| POST /labels/print | { variant_ids[], copies, template: size_40x25|size_30x20, target: printer_id|pdf } → print job (FR-BAR-003/005) |
+| GET /printers | paired Bluetooth/network printers |
+| POST /barcodes/attach | attach external EAN-13/UPC-A to a variant (BR-07) |
+
+## 5. POS (FR-POS-001…008)
+
+| Endpoint | Notes |
+| --- | --- |
+| POST /pos/carts | { device_id } → cart (multiple open carts per device) |
+| POST /pos/carts/{id}/items | { barcode? sku? variant_id, qty } — scan or search path |
+| PATCH /pos/carts/{id}/items/{itemId} | qty, unit_price override (X-Pos-Elevation), discount |
+| POST /pos/carts/{id}/discount | { type: percent|amount, value } — elevation header if above threshold (FR-POS-002) |
+| POST /pos/carts/{id}/customer | { phone } — attaches or quick-creates customer (FR-CRM-003) |
+| POST /pos/carts/{id}/hold | hold cart; POST /pos/carts/{id}/resume restores |
+| POST /pos/carts/{id}/checkout | full payload in example A; returns order, invoice, receipt_url, change_due_paisa |
+| POST /pos/returns | { invoice_id, items: [{ variant_id, qty, reason }], refund_method: cash|original } → credit_note (FR-POS-006) |
+| GET /pos/z-report?from&to&staff_id | shift summary (FR-POS-007) |
+
+## 6. Orders, Invoices, Shipping (FR-ORD-*, FR-INV-*, FR-SHP-*)
+
+| Endpoint | Notes |
+| --- | --- |
+| GET /orders?status&from&to&payment_method&source&q | q = order number, customer phone, SKU |
+| GET /orders/{id} | full order + timeline |
+| POST /orders/{id}/status | { to: confirmed|processing|shipped|delivered|cancelled, tracking_no?, cod_collected_paisa?, reason? } — validated against BR-11 |
+| GET /orders/{id}/invoice | PDF (or thermal format via ?format=thermal) |
+| POST /invoices/{id}/void | { reason } + elevation header (FR-INV-004) |
+| GET /invoices?from&to&customer&staff | invoice history |
+| GET /credit-notes?from&to | credit note list (FR-INV-003) |
+| GET /shipping/zones | shop delivery zones; POST/PATCH to manage (FR-SHP-001) |
+| POST /orders/{id}/fulfill | { courier: manual|self|courier_name, tracking_no, notes } → marks shipped (FR-SHP-002) |
+| POST /orders/{id}/cod-delivered | { cod_amount_paisa } → delivered + COD reconciliation (FR-SHP-003) |
+| POST /orders/{id}/pickup-code | issue/verify pickup OTP (FR-SHP-004) |
+
+## 7. Customers & Storefront (public)
+
+| Endpoint | Notes |
+| --- | --- |
+| GET /customers?q | shop-scoped customer list (FR-CRM-001) |
+| GET /customers/{id} | detail + orders + notes |
+| POST /customers/merge | { keep_id, merge_id } (FR-CRM-002) |
+| GET /s/{slug} | public shop + categories + featured (FR-STF-001) |
+| GET /s/{slug}/products?category&size&color&price_min&price_max&q&sort | public catalog (FR-STF-002) |
+| GET /s/{slug}/products/{id} | public product detail |
+| POST /s/{slug}/checkout | { customer: {name, phone, address} | customer_token, zone_id, payment: cod|prepaid, Idempotency-Key } → order (FR-STF-004) |
+| GET /track/{orderNumber}?phone= | public order status timeline (FR-STF-005) |
+
+## 8. Reports (FR-RPT-001…003)
+
+| Endpoint | Notes |
+| --- | --- |
+| GET /dashboard/kpis?from&to | KPI cards for the shop |
+| GET /reports/sales?from&to&format=csv|pdf | sales report |
+| GET /reports/inventory?format=csv | valuation + stock levels |
+| GET /reports/tax?from&to&format=csv | tax summary per tax class (FBR filing support) |
+| GET /reports/customers?format=csv | customer report |
+| GET /reports/refunds?from&to | refunds report |
+
+## 9. Admin (FR-ADM-001…009)
+
+| Endpoint | Notes |
+| --- | --- |
+| GET /admin/shops?q&status&plan | all shops |
+| GET /admin/shops/{id} | full shop record |
+| POST /admin/shops/{id}/support-session | { reason } → { scoped_token, expires_in: 900 } — audited (BR-03) |
+| POST /admin/shops/{id}/approve | suspend | reactivate | lifecycle actions (FR-ADM-002) |
+| DELETE /admin/shops/{id} | per BR-13 with confirmation |
+| GET /admin/plans | plan catalogue; POST/PATCH to edit (FR-SUB-002) |
+| PATCH /admin/shops/{id}/subscription | { plan_id, cycle, waive_next: bool, credit_paisa } (FR-ADM-003) |
+| GET /admin/users?q | all users; POST /admin/users/{id}/block (FR-ADM-004) |
+| GET /admin/disputes?status | queue; POST /admin/disputes/{id}/resolve { action: refund|cancel|in_favor_shop|in_favor_customer, note } (FR-ADM-005) |
+| GET /admin/moderation?status | reported content; POST /admin/moderation/{id}/act (FR-ADM-006) |
+| GET /admin/settings | platform settings; PATCH to update (FR-ADM-007) |
+| GET /admin/audit-log?actor&tenant_id&action&from&to | immutable log (FR-ADM-008) |
+| GET /admin/analytics/mrr | churn | gmv | commission | platform analytics (FR-RPT-003) |
+
+## 10. Worked Examples
+
+### Example A — POS checkout (FR-POS-003/005, BR-04)
+
+Request:
+
+    POST /pos/carts/c_9f2a/checkout
+    Idempotency-Key: 8f14e45f-...-4c9b
+    X-Pos-Elevation: eyJhbGci... (only if discounts exceed threshold)
+
+    {
+      "customer": { "phone": "03001234567" },
+      "payments": [
+        { "method": "cash", "amount_paisa": 300000 },
+        { "method": "card", "amount_paisa": 258000, "gateway_ref": "tx_abc" }
+      ]
+    }
+
+Response 201:
+
+    {
+      "order": {
+        "id": "ord_7c1d", "number": "ORD-2025-000123", "status": "confirmed",
+        "total_paisa": 558000, "paid_paisa": 558000,
+        "source": "pos", "timeline": [ { "status": "confirmed", "at": "..." } ]
+      },
+      "invoice": {
+        "number": "INV-2025-000457", "tax_breakdown": [ { "tax_class": "std", "rate_bps": 1700, "amount_paisa": 94860 } ],
+        "receipt_url": "https://cdn.clothmarket.pk/i/.../receipt.pdf"
+      },
+      "change_due_paisa": 0
+    }
+
+### Example B — Create product with variants (FR-CAT-003)
+
+    POST /products
+
+    {
+      "name": "Embroidered Kameez", "category_id": "cat_kameez", "brand": "Kashmir",
+      "tax_class": "textile", "status": "draft",
+      "images": [ "upload_id_1", "upload_id_2" ],
+      "variants": [
+        { "size": "M", "color": "Red",  "sku": "KAM-M-RED",  "price_paisa": 250000, "stock": 12 },
+        { "size": "L", "color": "Red",  "sku": "KAM-L-RED",  "price_paisa": 250000, "stock": 5 },
+        { "size": "M", "color": "Blue", "sku": "KAM-M-BLUE", "price_paisa": 260000, "stock": 0 }
+      ]
+    }
+
+Response 201: product object with generated variant IDs and auto-assigned internal barcodes (Code 128 per BR-07).
+
+### Example C — Errors
+
+    { "type": "about:blank", "title": "Insufficient stock", "status": 409,
+      "detail": "Variant KAM-L-RED has 2 in stock; 3 requested.",
+      "code": "STOCK_INSUFFICIENT", "field": "variants[1].qty" }
+
+    { "type": "about:blank", "title": "PIN required", "status": 403,
+      "detail": "Discount exceeds the threshold configured by the shop owner.",
+      "code": "PIN_REQUIRED", "field": "discount" }
+
+## 11. Webhooks (P2 — FR-API-002, BR-18)
+
+- Events: order.created, order.shipped, order.delivered, order.refunded, subscription.updated.
+- Signature: HMAC-SHA256 over the raw body in header X-CM-Signature with a per-shop secret.
+- Delivery: 8 retries, exponential backoff; endpoint disabled after 20 consecutive failures with owner notification.
+- Payload: { event, tenant_slug, occurred_at, data: { ... } } — minimal PII (no customer CNIC ever).
+
+## 12. Data Types (summary)
+
+| Type | Definition |
+| --- | --- |
+| Money | integer paisa |
+| OrderStatus | pending, confirmed, processing, shipped, delivered, cancelled, returned |
+| PaymentMethod | cash, card, jazzcash, easypaisa, split |
+| PaymentStatus | pending, paid, failed, refunded, partially_refunded |
+| TaxClass | platform + per-shop configurable (e.g., zero, textile, std) with rate_bps |
+| FulfillmentStatus | unfulfilled, packed, shipped, delivered, picked_up, returned |
+| Variant | id, sku, barcode, size, color, price_paisa, compare_at_paisa, stock, low_stock_threshold |
+| Order | id, number, source, status, totals (subtotal/discount/tax/shipping), customer snapshot, items[], timeline[] |
+| Invoice | id, number, type (sale|credit|subscription), totals, tax_breakdown[], pdf_url |

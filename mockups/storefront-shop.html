@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Shop Page (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .shop-hero { display: flex; gap: 24px; align-items: center; padding: 28px 0 20px; flex-wrap: wrap; }
+  .shop-hero .logo { width: 74px; height: 74px; border-radius: 22px; display: grid; place-items: center; font-family: var(--font-display); font-size: 30px; font-weight: 800; color: #fff; background: linear-gradient(135deg,#0e6f66,#17a596); }
+  .shop-hero .stats { display: flex; gap: 18px; margin-top: 8px; flex-wrap: wrap; }
+  .shop-hero .stats span { font-size: 13px; color: var(--ink-2); font-weight: 600; }
+  .layout { display: grid; grid-template-columns: 250px 1fr 320px; gap: 22px; align-items: start; padding: 8px 0 40px; }
+  .filters { position: sticky; top: 80px; display: flex; flex-direction: column; gap: 20px; }
+  .fgroup b { display: block; font-size: 13px; margin-bottom: 8px; }
+  .frow { display: flex; gap: 8px; align-items: center; font-size: 14px; padding: 5px 0; }
+  .frow input { accent-color: var(--primary); }
+  .price-range { display: flex; gap: 8px; }
+  .price-range .input { padding: 8px 10px; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+  .cart { position: sticky; top: 80px; }
+  .cart-line { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--line); }
+  .cart-line .thumb { width: 42px; height: 42px; border-radius: 10px; flex-shrink: 0; }
+  .cart-total { display: flex; justify-content: space-between; font-weight: 800; padding: 14px 0; font-size: 16px; }
+  .note { font-size: 12.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="mark">C</span> ClothMarket</div>
+  <nav class="nav">
+    <a href="storefront-home.html">Shops</a>
+    <a href="storefront-track.html">Track order</a>
+    <a href="storefront-account.html">Account</a>
+    <a class="btn btn-dark btn-sm" href="storefront-checkout.html">Cart · 2</a>
+  </nav>
+</header>
+
+<div class="container">
+  <div class="shop-hero">
+    <div class="logo">D</div>
+    <div>
+      <h1>Demo Clothing Store</h1>
+      <div class="small muted">Lahore · Delivery 1–2 days in city, 3–5 nationwide · Open till 10pm</div>
+      <div class="stats">
+        <span>★ 4.8 (212)</span><span>98% on-time</span><span>Returns within 7 days</span>
+      </div>
+    </div>
+    <button class="btn btn-ghost" style="margin-left:auto">Share shop</button>
+  </div>
+
+  <div class="layout">
+    <aside class="filters">
+      <div class="fgroup">
+        <b>Category</b>
+        <div class="frow"><input type="checkbox" checked /> <span>Kameez</span></div>
+        <div class="frow"><input type="checkbox" /> <span>Shalwar</span></div>
+        <div class="frow"><input type="checkbox" /> <span>Dupatta</span></div>
+        <div class="frow"><input type="checkbox" /> <span>Unstitched suits</span></div>
+      </div>
+      <div class="fgroup">
+        <b>Size</b>
+        <div class="row" style="flex-wrap:wrap"><span class="chip">S</span><span class="chip on">M</span><span class="chip">L</span><span class="chip">XL</span></div>
+      </div>
+      <div class="fgroup">
+        <b>Price</b>
+        <div class="price-range">
+          <input class="input" placeholder="Min" />
+          <input class="input" placeholder="Max" />
+        </div>
+      </div>
+      <div class="fgroup">
+        <b>Availability</b>
+        <div class="frow"><input type="checkbox" checked /> <span>In stock only</span></div>
+        <div class="frow"><input type="checkbox" /> <span>On sale</span></div>
+      </div>
+      <button class="btn btn-ghost btn-sm">Clear filters</button>
+    </aside>
+
+    <main>
+      <div class="toolbar">
+        <div class="row" style="flex-wrap:wrap">
+          <span class="chip on">All</span><span class="chip">New</span><span class="chip">Best sellers</span><span class="chip">On sale</span>
+        </div>
+        <select class="input" style="width:auto"><option>Sort: Popular</option><option>Price low→high</option><option>Newest</option></select>
+      </div>
+      <div class="grid cards">
+        <div class="product">
+          <div class="ph" style="background:linear-gradient(135deg,#0e6f66,#39b6a4)">KAM-101<span class="tag badge rose">−20%</span></div>
+          <div class="body">
+            <div class="name">Embroidered Lawn Kameez</div>
+            <div class="meta">M · L · 12 in stock</div>
+            <div class="price"><span class="was">Rs 3,200</span>Rs 2,560</div>
+            <div class="row"><button class="btn btn-primary btn-sm">Add</button><button class="btn btn-ghost btn-sm">♥</button></div>
+          </div>
+        </div>
+        <div class="product">
+          <div class="ph" style="background:linear-gradient(135deg,#e8a33d,#f4c77d)">SHL-204</div>
+          <div class="body">
+            <div class="name">Cotton Shalwar — Dyed</div>
+            <div class="meta">All sizes · 34 in stock</div>
+            <div class="price">Rs 1,200</div>
+            <div class="row"><button class="btn btn-primary btn-sm">Add</button><button class="btn btn-ghost btn-sm">♥</button></div>
+          </div>
+        </div>
+        <div class="product">
+          <div class="ph" style="background:linear-gradient(135deg,#e2556e,#f2a0ad)">DUP-089<span class="tag badge info">New</span></div>
+          <div class="body">
+            <div class="name">Silk Dupatta — Maroon</div>
+            <div class="meta">One size · 7 in stock</div>
+            <div class="price">Rs 1,850</div>
+            <div class="row"><button class="btn btn-primary btn-sm">Add</button><button class="btn btn-ghost btn-sm">♥</button></div>
+          </div>
+        </div>
+        <div class="product">
+          <div class="ph" style="background:linear-gradient(135deg,#2f6fb2,#6aa6dd)">SUT-417</div>
+          <div class="body">
+            <div class="name">3-pc Unstitched — Emerald</div>
+            <div class="meta">Free size · 19 in stock</div>
+            <div class="price">Rs 4,500</div>
+            <div class="row"><button class="btn btn-primary btn-sm">Add</button><button class="btn btn-ghost btn-sm">♥</button></div>
+          </div>
+        </div>
+        <div class="product">
+          <div class="ph" style="background:linear-gradient(135deg,#7b5ba6,#b39ddb)">KAM-118<span class="tag badge rose">Sale</span></div>
+          <div class="body">
+            <div class="name">Chikankari Kameez</div>
+            <div class="meta">M · L · 4 in stock</div>
+            <div class="price"><span class="was">Rs 5,900</span>Rs 4,720</div>
+            <div class="row"><button class="btn btn-primary btn-sm">Add</button><button class="btn btn-ghost btn-sm">♥</button></div>
+          </div>
+        </div>
+        <div class="product">
+          <div class="ph" style="background:linear-gradient(135deg,#0e6f66,#5fb0a4)">DUP-091</div>
+          <div class="body">
+            <div class="name">Printed Chiffon Dupatta</div>
+            <div class="meta">One size · 22 in stock</div>
+            <div class="price">Rs 1,400</div>
+            <div class="row"><button class="btn btn-primary btn-sm">Add</button><button class="btn btn-ghost btn-sm">♥</button></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <aside class="cart card">
+      <h3>Your cart · 2</h3>
+      <div class="cart-line">
+        <div class="thumb" style="background:linear-gradient(135deg,#0e6f66,#39b6a4)"></div>
+        <div style="flex:1"><b>Embroidered Lawn</b><div class="note">M · Rs 2,560</div></div>
+        <div class="stepper"><button>−</button>1<button>+</button></div>
+      </div>
+      <div class="cart-line">
+        <div class="thumb" style="background:linear-gradient(135deg,#e2556e,#f2a0ad)"></div>
+        <div style="flex:1"><b>Silk Dupatta</b><div class="note">One size · Rs 1,850</div></div>
+        <div class="stepper"><button>−</button>1<button>+</button></div>
+      </div>
+      <div class="cart-total"><span>Subtotal</span><span>Rs 4,410</span></div>
+      <div class="note" style="margin-bottom:12px">Delivery calculated at checkout · Free above Rs 5,000 in Lahore</div>
+      <a class="btn btn-primary btn-lg" style="width:100%;justify-content:center" href="storefront-checkout.html">Checkout</a>
+      <a class="btn btn-ghost btn-sm" style="width:100%;justify-content:center;margin-top:8px" href="storefront-track.html">Track an existing order</a>
+    </aside>
+  </div>
+</div>
+
+</body>
+</html>

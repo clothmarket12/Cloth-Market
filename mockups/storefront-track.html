@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ClothMarket — Track Order (Mockup)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/design-tokens.css" />
+<style>
+  .wrap { max-width: 680px; margin: 40px auto; padding: 0 20px 60px; }
+  .status-hero { text-align: center; padding: 26px 20px; }
+  .status-hero .big { font-family: var(--font-display); font-size: 34px; font-weight: 800; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .item-row { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px dashed var(--line); }
+  .item-row:last-child { border-bottom: none; }
+  .item-row .thumb { width: 48px; height: 48px; border-radius: 12px; flex-shrink: 0; }
+  .contact { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .return { margin-top: 10px; border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px; background: var(--surface-2); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="mark">C</span> ClothMarket</div>
+  <nav class="nav">
+    <a href="storefront-home.html">Shops</a>
+    <a href="#" class="active">Track order</a>
+    <a href="storefront-account.html">Account</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="card status-hero">
+    <div class="big">On its way 🚚</div>
+    <p class="small muted" style="margin-top:6px">ORD-2026-000212 · Tracking <b>E2E-TRK-88</b> · TCS</p>
+    <div class="badge info" style="margin-top:12px">shipped</div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3 style="margin-bottom:8px">Where is my order?</h3>
+    <ul class="timeline">
+      <li class="done"><span class="dot"></span><div class="t-body"><div class="t-title">Order placed</div><div class="t-time">Today, 2:12 PM · by you</div></div></li>
+      <li class="done"><span class="dot"></span><div class="t-body"><div class="t-title">Confirmed by the shop</div><div class="t-time">Today, 2:40 PM</div></div></li>
+      <li class="done"><span class="dot"></span><div class="t-body"><div class="t-title">Handed to courier</div><div class="t-time">Today, 5:05 PM · TCS</div></div></li>
+      <li class="now"><span class="dot"></span><div class="t-body"><div class="t-title">In transit</div><div class="t-time">Expected tomorrow by 8 PM</div></div></li>
+      <li><span class="dot"></span><div class="t-body"><div class="t-title">Delivered</div><div class="t-time">—</div></div></li>
+    </ul>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>Items</h3>
+    <div class="item-row">
+      <div class="thumb" style="background:linear-gradient(135deg,#0e6f66,#39b6a4)"></div>
+      <div style="flex:1"><b>Embroidered Lawn Kameez</b><div class="small muted">KAM-101 · M · ×1</div></div>
+      <b>Rs 2,560</b>
+    </div>
+    <div class="item-row">
+      <div class="thumb" style="background:linear-gradient(135deg,#e2556e,#f2a0ad)"></div>
+      <div style="flex:1"><b>Silk Dupatta</b><div class="small muted">DUP-089 · ×1</div></div>
+      <div style="text-align:right"><b>Rs 1,850</b><div class="badge warn" style="margin-top:4px">Return pending ×1</div></div>
+    </div>
+    <div class="sum-row" style="display:flex;justify-content:space-between;margin-top:12px;font-weight:800">Total (COD) <span>Rs 4,710</span></div>
+
+    <div class="return">
+      <b>Need a return?</b>
+      <div class="small muted" style="margin:4px 0 10px">Silk Dupatta · 1 of 1 remaining</div>
+      <div class="grid2">
+        <div class="field" style="margin:0"><label>Quantity</label><div class="stepper"><button>−</button>1<button>+</button></div></div>
+        <div class="field" style="margin:0"><label>Reason</label><select class="input"><option>Wrong size</option><option>Damaged</option><option>Changed my mind</option></select></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="btn btn-primary btn-sm">Submit return request</button><span class="small muted">Shop reviews within 24h</span></div>
+    </div>
+  </div>
+
+  <div class="card contact">
+    <h3 style="width:100%">Questions?</h3>
+    <a class="btn btn-ghost btn-sm" href="#">💬 WhatsApp the shop</a>
+    <a class="btn btn-ghost btn-sm" href="#">☎ 0300 0000000</a>
+  </div>
+</div>
+
+</body>
+</html>

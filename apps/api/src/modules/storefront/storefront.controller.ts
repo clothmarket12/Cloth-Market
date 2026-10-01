@@ -1,0 +1,93 @@
+import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post, Query } from '@nestjs/common';
+import { ShippingRepository } from '../shipping/shipping.repository';
+import { ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto } from './dto/storefront.dto';
+import { StorefrontService } from './storefront.service';
+
+// Public routes (no tenant middleware; tenant resolves from the slug).
+@Controller()
+export class StorefrontController {
+  constructor(
+    private readonly storefront: StorefrontService,
+    private readonly shipping: ShippingRepository
+  ) {}
+
+  @Get('s/:slug')
+  async shop(@Param('slug') slug: string) {
+    return this.storefront.shopInfo(slug);
+  }
+
+  // Public delivery zones (FR-SHP-001): the checkout needs the tenant's
+  // zones without tenant auth — resolved from the slug like the rest of /s/*.
+  @Get('s/:slug/zones')
+  async zones(@Param('slug') slug: string) {
+    const shop = await this.storefront.shopInfo(slug);
+    if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+    const tenantId = (shop as { tenantId?: string }).tenantId;
+    if (!tenantId) throw new HttpException('SHOP_NOT_FOUND', 404);
+    return this.shipping.listZones(tenantId);
+  }
+
+  @Get('s/:slug/products')
+  products(
+    @Param('slug') slug: string,
+    @Query('search') search?: string,
+    @Query('category') category?: string,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string
+  ) {
+    return this.storefront.products(slug, { search, category, page, page_size: pageSize });
+  }
+
+  @Post('s/:slug/checkout')
+  checkout(@Param('slug') slug: string, @Body() dto: StorefrontCheckoutDto, @Headers('idempotency-key') idempotencyKey?: string) {
+    return this.storefront.checkout(
+      slug,
+      {
+        customer: dto.customer,
+        payment: dto.payment,
+        items: dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
+        zoneId: dto.zone_id
+      },
+      idempotencyKey
+    );
+  }
+
+  @Get('track/:orderNumber')
+  track(@Param('orderNumber') orderNumber: string, @Query('phone') phone?: string) {
+    return this.storefront.track(orderNumber, phone);
+  }
+
+  // FR-STF-006: customer account session (OTP) + authenticated profile view.
+  @Post('storefront/otp/request')
+  requestCustomerOtp(@Body() dto: StorefrontOtpRequestDto) {
+    return this.storefront.customerOtpRequest(dto.slug, dto.phone);
+  }
+
+  @Post('storefront/otp/verify')
+  verifyCustomerOtp(@Body() dto: StorefrontOtpVerifyDto) {
+    return this.storefront.customerOtpVerify(dto.slug, dto.phone, dto.code);
+  }
+
+  @Get('storefront/me')
+  customerMe(@Headers('authorization') authorization?: string) {
+    return this.storefront.customerMe(authorization);
+  }
+
+  // FR-STF-006: customer address book.
+  @Patch('storefront/me/addresses')
+  patchAddresses(@Body() dto: StorefrontAddressesDto, @Headers('authorization') authorization?: string) {
+    return this.storefront.customerPatchAddresses(authorization, dto.addresses);
+  }
+
+  // FR-ORD-008: public return request from the tracking page.
+  @Post('returns')
+  createReturn(@Body() dto: ReturnCreateDto) {
+    return this.storefront.createReturn({
+      orderNumber: dto.order_number,
+      phone: dto.phone,
+      orderItemId: dto.order_item_id,
+      qty: dto.qty,
+      reason: dto.reason
+    });
+  }
+}

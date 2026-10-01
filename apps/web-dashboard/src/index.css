@@ -1,0 +1,213 @@
+/* ============================================================
+   ClothMarket Shop Dashboard — design system (from mockups)
+   Fonts: Outfit (display) + Manrope (UI) — self-hosted
+   ============================================================ */
+
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/manrope-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/manrope-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Outfit';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/outfit-700.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Outfit';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url('/fonts/outfit-800.woff2') format('woff2');
+}
+
+:root {
+  --accent: #0e6f66;
+  --accent-dark: #0a5952;
+  --ink: #161f2b;
+  --ink-2: #3c4757;
+  --muted: #6b7280;
+  --line: #e5e1d6;
+  --bg: #f6f4ef;
+  --surface: #fffdf9;
+  --surface-2: #efece4;
+
+  --primary: #0e6f66;
+  --primary-soft: #dcefec;
+  --accent-2: #e8a33d;
+  --accent-2-soft: #fdf1dc;
+  --rose: #e2556e;
+  --rose-soft: #fde7ec;
+  --success: #1f9d55;
+  --success-soft: #def4e7;
+  --danger: #d64545;
+  --danger-soft: #fbe5e5;
+  --warn: #c47f17;
+  --warn-soft: #fdf0d7;
+  --info: #2f6fb2;
+  --info-soft: #e3eef9;
+
+  --font-display: 'Outfit', sans-serif;
+  --font-ui: 'Manrope', sans-serif;
+
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --shadow-sm: 0 1px 2px rgba(22, 31, 43, 0.06);
+  --shadow-md: 0 10px 24px -12px rgba(22, 31, 43, 0.22);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: var(--font-ui);
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.5;
+  font-size: 14.5px;
+}
+
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.01em; }
+h2 { font-size: 20px; }
+
+/* ---------- Shell: dark sidebar + content ---------- */
+.shell { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
+.sidebar {
+  background: var(--ink); color: #cfd6e0; padding: 20px 14px;
+  display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh;
+}
+.sbrand {
+  font-family: var(--font-display); font-weight: 800; font-size: 18px; color: #fff;
+  display: flex; align-items: center; gap: 10px; padding: 0 10px 18px;
+}
+.mark {
+  width: 30px; height: 30px; border-radius: 9px; display: inline-grid; place-items: center;
+  background: linear-gradient(135deg, var(--primary), #17a596); color: #fff; font-size: 15px;
+}
+.side-link {
+  display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px;
+  background: transparent; border: none; color: #cfd6e0; font-family: var(--font-ui);
+  font-weight: 600; font-size: 14px; cursor: pointer; text-align: left;
+}
+.side-link:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.side-link.active { background: var(--primary); color: #fff; }
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding: 0 4px; }
+.side-user { gap: 10px; padding: 10px 8px; }
+.side-name { color: #fff; display: block; }
+.avatar {
+  width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--primary-soft); color: var(--primary); font-weight: 800; flex-shrink: 0;
+}
+.content { padding: 28px 30px 60px; max-width: 1240px; width: 100%; }
+@media (max-width: 860px) {
+  .shell { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
+  .side-foot { display: none; }
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+  background: var(--primary); color: #fff; border: 1px solid transparent; border-radius: var(--r-sm);
+  padding: 9px 16px; font-family: var(--font-ui); font-size: 13.5px; font-weight: 700; cursor: pointer;
+  transition: background .12s ease, box-shadow .12s ease;
+}
+.btn:hover { background: var(--accent-dark); box-shadow: var(--shadow-md); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+.btn.small { padding: 5px 11px; font-size: 12px; border-radius: 8px; }
+.btn.big { width: 100%; padding: 14px; font-size: 16px; margin-top: 12px; }
+.btn.ghost { background: transparent; color: var(--ink-2); border-color: var(--line); }
+.btn.ghost:hover { background: var(--surface-2); box-shadow: none; }
+
+input, select {
+  width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  font-family: var(--font-ui); font-size: 14px; margin: 6px 0; background: #fff; color: var(--ink);
+}
+input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-color: var(--primary); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
+  padding: 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-sm);
+}
+.card h3 { margin: 0; font-size: 15px; }
+.card .price { font-family: var(--font-display); font-weight: 800; color: var(--ink); }
+.card .btn { width: 100%; margin-top: auto; }
+.ph {
+  width: 100%; aspect-ratio: 4/1.8; border-radius: 12px; display: grid; place-items: center;
+  background: linear-gradient(135deg, #cfe7e2, #8ccfc4); color: #fff;
+  font-family: var(--font-display); font-weight: 700; font-size: 12px; letter-spacing: .05em;
+}
+.content h2 { font-size: 23px; margin: 2px 0 14px; }
+.content h3 { margin: 18px 0 8px; font-size: 15px; }
+.muted { color: var(--muted); font-size: 13px; }
+.kpi { font-family: var(--font-display); font-size: 26px; font-weight: 800; }
+.kpi.warn { color: var(--warn); }
+
+.line {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 11px 14px; display: flex; justify-content: space-between; align-items: center;
+  gap: 10px; margin: 6px 0;
+}
+.stepper { display: flex; align-items: center; gap: 8px; }
+.stepper .btn.small {
+  width: 26px; height: 26px; padding: 0; border-radius: 50%;
+  background: var(--surface-2); color: var(--ink); border: none;
+}
+.stepper .btn.small:hover { background: var(--line); box-shadow: none; }
+.chips .btn.small { padding: 8px 14px; border-radius: 12px; }
+
+.pos-layout { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; }
+@media (max-width: 900px) { .pos-layout { grid-template-columns: 1fr; } }
+
+.search-row { display: flex; gap: 8px; }
+.search-row input { flex: 1; }
+.row2 { display: flex; gap: 8px; align-items: center; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.chip {
+  display: inline-flex; align-items: center; padding: 6px 14px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--ink-2);
+  font-size: 13px; font-weight: 600; cursor: pointer;
+}
+
+/* ---------- Tables ---------- */
+table {
+  width: 100%; border-collapse: collapse; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
+}
+th, td { text-align: left; padding: 11px 12px; font-size: 14px; border-bottom: 1px solid var(--line); }
+th { background: var(--surface-2); color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+
+tr:last-child td { border-bottom: none; }
+
+/* ---------- Badges (dot-prefixed) ---------- */
+.badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
+}
+.badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge.info { background: var(--info-soft); color: var(--info); }
+.badge.ok { background: var(--success-soft); color: var(--success); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.err { background: var(--danger-soft); color: var(--danger); }
+.badge.rose { background: var(--rose-soft); color: var(--rose); }
+
+/* ---------- Notices & messages ---------- */
+.notice { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--r-md); align-items: flex-start; }
+.notice.warn { background: var(--warn-soft); color: #7a4d06; }
+.notice.info { background: var(--info-soft); color: #1c4f80; }
+.notice.ok { background: var(--success-soft); color: var(--success); }
+.notice .small { font-size: 12px; }
+.error { color: var(--danger); font-size: 14px; }
+.ok { color: var(--success); }

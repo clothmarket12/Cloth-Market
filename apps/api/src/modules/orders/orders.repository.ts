@@ -1,0 +1,121 @@
+// Repository seam for the order book: TypeORM implementation backed by
+// migration 001_initial_schema.sql; in-memory fallback when DATABASE_URL is
+// not configured.
+export interface OrderLineRecord {
+  variantId: string;
+  name: string;
+  sku: string;
+  qty: number;
+  unitPricePaisa: number;
+  discountPaisa: number;
+  taxPaisa: number;
+  status: 'reserved' | 'deducted' | 'restored' | 'refunded';
+  // BR-05: how much of this line has already been returned (refund bounding).
+  returnedQty: number;
+}
+
+export interface PaymentLineRecord {
+  method: 'cash' | 'card' | 'jazzcash' | 'easypaisa';
+  amountPaisa: number;
+  gatewayRef?: string;
+  invoiceId?: string;
+}
+
+export interface OrderRecord {
+  id: string;
+  tenantId: string;
+  number: string;
+  source: 'pos' | 'storefront' | 'marketplace';
+  status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'returned';
+  customerSnapshot: { name?: string; phone?: string; address?: string };
+  subtotalPaisa: number;
+  discountPaisa: number;
+  taxPaisa: number;
+  shippingPaisa: number;
+  totalPaisa: number;
+  paidPaisa: number;
+  codFlag: boolean;
+  payments: PaymentLineRecord[];
+  items: OrderLineRecord[];
+  timeline: { status: string; at: string; by: string }[];
+  trackingNo?: string;
+  commissionPaisa?: number;
+  createdBy?: string;
+  createdAt: string;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  tenantId: string;
+  orderId?: string;
+  type: 'sale' | 'credit' | 'subscription';
+  number: string;
+  totalPaisa: number;
+  taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
+  voided: boolean;
+  voidReason?: string;
+  createdAt: string;
+}
+
+export interface CreditNoteRecord {
+  id: string;
+  tenantId: string;
+  number: string;
+  invoiceNumber: string;
+  amountPaisa: number;
+  refundMethod: 'cash' | 'original';
+  createdAt: string;
+}
+
+// BR-11: legal status transitions. Single source of truth lives in the
+// shared package so the web dashboard imports the same table.
+export { ORDER_TRANSITIONS as TRANSITIONS } from '@clothmarket/shared';
+
+export abstract class OrdersRepository {
+  abstract nextNumber(tenantId: string, prefix: string): Promise<string>;
+  abstract addOrder(order: OrderRecord): Promise<OrderRecord>;
+  abstract addInvoice(invoice: InvoiceRecord): Promise<InvoiceRecord>;
+  abstract addCreditNote(note: CreditNoteRecord): Promise<CreditNoteRecord>;
+  abstract listOrders(
+    tenantId: string,
+    filters: { status?: string; q?: string; page?: number; pageSize?: number }
+  ): Promise<{ data: OrderRecord[]; total: number }>;
+  abstract findOrder(tenantId: string, orderId: string): Promise<OrderRecord | undefined>;
+  abstract findInvoice(tenantId: string, invoiceId: string): Promise<InvoiceRecord | undefined>;
+  abstract findInvoiceByOrder(tenantId: string, orderId: string): Promise<InvoiceRecord | undefined>;
+  abstract transition(
+    tenantId: string,
+    orderId: string,
+    to: string,
+    by: string,
+    extra: { trackingNo?: string; reason?: string }
+  ): Promise<OrderRecord>;
+  abstract voidInvoice(tenantId: string, invoiceId: string, reason: string): Promise<InvoiceRecord>;
+  // BR-05: register a return against the order lines, incrementing the
+  // returned quantity per line (never exceeding the sold quantity).
+  abstract restoreOrderItems(
+    tenantId: string,
+    orderId: string,
+    items: { variantId: string; qty: number }[]
+  ): Promise<void>;
+  // BR-05: mark all order lines restored (order cancellation path).
+  abstract markItemsRestored(tenantId: string, orderId: string): Promise<void>;
+  // Link the order's payments to its invoice after invoice creation.
+  abstract attachInvoiceToPayments(tenantId: string, orderId: string, invoiceId: string): Promise<void>;
+  // NFR-013: persistent checkout idempotency shared by POS and storefront.
+  // tryClaimCheckout returns true when this request owns the key; otherwise
+  // the caller must replay the stored response via getCheckoutReplay.
+  abstract tryClaimCheckout(tenantId: string, key: string): Promise<boolean>;
+  abstract getCheckoutReplay(tenantId: string, key: string): Promise<unknown | undefined>;
+  abstract completeCheckout(
+    tenantId: string,
+    key: string,
+    orderNumber: string,
+    response: unknown
+  ): Promise<void>;
+  abstract report(tenantId: string, from: Date, to: Date): Promise<{ orders: OrderRecord[]; creditNotes: CreditNoteRecord[] }>;
+  abstract setCommission(tenantId: string, orderId: string, commissionPaisa: number): Promise<OrderRecord | undefined>;
+  // M-20: record the COD amount actually collected on delivery.
+  abstract setPaidPaisa(tenantId: string, orderId: string, paidPaisa: number): Promise<OrderRecord | undefined>;
+  abstract findOrderPublic(number: string, phone: string): Promise<OrderRecord | undefined>;
+}

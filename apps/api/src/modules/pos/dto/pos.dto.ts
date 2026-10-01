@@ -1,0 +1,114 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Min,
+  ValidateNested
+} from 'class-validator';
+
+export class OpenCartDto {
+  @IsString()
+  @IsNotEmpty()
+  device_id!: string;
+}
+
+export class AddItemDto {
+  @IsOptional()
+  @IsString()
+  barcode?: string;
+
+  @IsOptional()
+  @IsString()
+  sku?: string;
+
+  @IsOptional()
+  @IsUUID()
+  variantId?: string;
+
+  @IsInt()
+  @Min(1)
+  qty!: number;
+}
+
+export class DiscountDto {
+  @IsIn(['percent', 'amount'])
+  type!: 'percent' | 'amount';
+
+  @IsInt()
+  @Min(0)
+  value!: number;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class CustomerDto {
+  @IsString()
+  @IsNotEmpty()
+  phone!: string;
+}
+
+export class PaymentLineDto {
+  @IsIn(['cash', 'card', 'jazzcash', 'easypaisa'])
+  method!: 'cash' | 'card' | 'jazzcash' | 'easypaisa';
+
+  @IsInt()
+  @Min(0)
+  amountPaisa!: number;
+
+  @IsOptional()
+  @IsString()
+  gatewayRef?: string;
+}
+
+export class CheckoutDto {
+  @IsOptional()
+  customer?: { phone?: string };
+
+  // P2 loyalty: points redeemed as an order discount (FR-CRM-005).
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  redeem_points?: number;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentLineDto)
+  payments!: PaymentLineDto[];
+}
+
+export class ReturnItemDto {
+  @IsUUID()
+  variantId!: string;
+
+  @IsInt()
+  @Min(1)
+  qty!: number;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class ReturnDto {
+  @IsString()
+  @IsNotEmpty()
+  invoiceId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => ReturnItemDto)
+  items!: ReturnItemDto[];
+
+  @IsIn(['cash', 'original'])
+  refundMethod!: 'cash' | 'original';
+}
