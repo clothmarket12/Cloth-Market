@@ -11,13 +11,23 @@ interface Kpis {
   payment_mix: Record<string, number>;
 }
 
+interface TrendPoint {
+  date: string;
+  sales_paisa: number;
+  orders: number;
+}
+
 export default function TodayScreen() {
   const [kpis, setKpis] = useState<Kpis | null>(null);
+  const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api<Kpis>('/dashboard/kpis')
-      .then(setKpis)
+    Promise.all([api<Kpis>('/dashboard/kpis'), api<TrendPoint[]>('/reports/sales/trend?days=14')])
+      .then(([k, t]) => {
+        setKpis(k);
+        setTrend(t);
+      })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
@@ -75,6 +85,23 @@ export default function TodayScreen() {
           <strong>{formatPaisa(paisa)}</strong>
         </div>
       ))}
+      {trend.length > 0 && (
+        <>
+          <h3>Sales — last {trend.length} days</h3>
+          <div className="bars">
+            {trend.map((t) => {
+              const max = Math.max(...trend.map((x) => x.sales_paisa), 1);
+              const h = Math.max(4, Math.round((t.sales_paisa / max) * 120));
+              return (
+                <div className="bar-col" key={t.date}>
+                  <div className="bar" style={{ height: h }} title={t.date + ': ' + formatPaisa(t.sales_paisa) + ' · ' + t.orders + ' orders'} />
+                  <span className="bar-label">{t.date.slice(5).replace('-', '/')}</span>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../offline_queue.dart';
 import 'orders_screen.dart';
 import 'pos_screen.dart';
 import 'today_screen.dart';
@@ -16,9 +19,19 @@ class _HomeShellState extends State<HomeShell> {
   // Notifies tab screens when they become the active tab so they can re-fetch
   // (IndexedStack keeps them alive, otherwise lists go stale after a sale).
   final ValueNotifier<int> _tab = ValueNotifier<int>(0);
+  Timer? _syncTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    pendingSales.load();
+    pendingSales.syncNow();
+    _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) => pendingSales.syncNow());
+  }
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
     _tab.dispose();
     super.dispose();
   }

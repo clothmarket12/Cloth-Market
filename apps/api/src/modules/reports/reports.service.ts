@@ -58,4 +58,26 @@ export class ReportsService {
         created_at: o.createdAt
       }));
   }
+
+  // Daily sales trend for the dashboard bar chart (zero-filled buckets).
+  async trend(tenantId: string, days = 14): Promise<unknown[]> {
+    const to = new Date();
+    const from = new Date(to.getFullYear(), to.getMonth(), to.getDate() - (days - 1));
+    const { orders } = await this.orders.report(tenantId, from, to);
+    const buckets = new Map<string, { sales_paisa: number; orders: number }>();
+    for (let i = days - 1; i >= 0; i--) {
+      const d = new Date(to.getFullYear(), to.getMonth(), to.getDate() - i);
+      buckets.set(d.toISOString().slice(0, 10), { sales_paisa: 0, orders: 0 });
+    }
+    for (const o of orders) {
+      if (o.status === 'cancelled') continue;
+      const key = new Date(o.createdAt).toISOString().slice(0, 10);
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.sales_paisa += o.totalPaisa;
+        bucket.orders += 1;
+      }
+    }
+    return Array.from(buckets.entries()).map(([date, v]) => ({ date, ...v }));
+  }
 }

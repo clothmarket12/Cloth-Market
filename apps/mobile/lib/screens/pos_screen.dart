@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../offline_queue.dart';
 
 /// W1/W2 from docs/Wireframes.md: scan-first POS with cart and cash payment.
 class PosScreen extends StatefulWidget {
@@ -113,6 +114,16 @@ class _PosScreenState extends State<PosScreen> {
 
   Future<void> _charge() async {
     setState(() => _busy = true);
+    // Stable idempotency key: if the checkout actually reaches the server
+    // but the response is lost, the offline retry replays with THIS key and
+    // the server returns the same order instead of double-selling.
+    final idem = _uuid();
+    final payments = [
+      {
+        'method': 'cash',
+        'amountPaisa': _receivedPaisa >= _total ? _receivedPaisa : _total,
+      }
+    ];
     try {
       // Mirror the mobile POS flow: server cart → items → discount →
       // customer → atomic checkout (BR-05, NFR-013).
@@ -154,15 +165,8 @@ class _PosScreenState extends State<PosScreen> {
       }
       final co = await api.post(
         '/pos/carts/' + cartId + '/checkout',
-        {
-          'payments': [
-            {
-              'method': 'cash',
-              'amountPaisa': _receivedPaisa >= _total ? _receivedPaisa : _total,
-            }
-          ]
-        },
-        extra: {'Idempotency-Key': _uuid()},
+        {'payments': payments},
+        extra: {'Idempotency-Key': idem},
       );
       final order = co['order'] as Map<String, dynamic>;
       final invoice = co['invoice'] as Map<String, dynamic>;
@@ -192,7 +196,39 @@ class _PosScreenState extends State<PosScreen> {
         ),
       );
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (!mounted) return;
+      if (e is ApiException) {
+        // Server answered with an error (bad payment, out of stock, PIN
+        // required…) — show it, do NOT queue.
+        setState(() => _error = e.toString());
+      } else {
+        // Network-level failure: the API is unreachable. Save the sale
+        // locally; it replays with the same idempotency key when the API
+        // is back (offline_queue.dart).
+        await pendingSales.enqueue(
+          id: idem,
+          items: _cart.map((l) => {'variantId': l.variantId, 'qty': l.qty}).toList(),
+          payments: payments,
+          discount: _discountValue > 0
+              ? {
+                  'type': _discountType,
+                  'value': _discountType == 'percent' ? _discountValue : _discountValue * 100,
+                }
+              : null,
+          customerPhone: _customer.text.isEmpty ? null : _customer.text,
+        );
+        setState(() {
+          _cart.clear();
+          _received.clear();
+          _customer.clear();
+          _discountValue = 0;
+          _error = null;
+        });
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No connection — sale saved offline. It will sync automatically.'),
+        ));
+      }
     } finally {
       setState(() => _busy = false);
     }
@@ -276,6 +312,31 @@ class _PosScreenState extends State<PosScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          ListenableBuilder(
+            listenable: pendingSales,
+            builder: (context, _) {
+              if (pendingSales.items.isEmpty) return const SizedBox.shrink();
+              return Card(
+                color: const Color(0xFFFFF3E0),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.cloud_off, size: 18, color: Color(0xFFC47F17)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${pendingSales.items.length} offline sale(s) queued — will sync when the API is back',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
           Row(children: [
             Expanded(
               child: TextField(

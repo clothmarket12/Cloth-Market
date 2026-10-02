@@ -22,4 +22,11 @@ export class SalesReportController {
     const ctx = requireTenant();
     return this.reports.sales(ctx.tenantId, from, to);
   }
+
+  @Get('sales/trend')
+  async trend(@Query('days') days?: string) {
+    const ctx = requireTenant();
+    const parsed = Number(days);
+    return this.reports.trend(ctx.tenantId, Number.isFinite(parsed) && parsed > 0 && parsed <= 90 ? parsed : 14);
+  }
 }
