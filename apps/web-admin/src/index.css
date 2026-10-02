@@ -40,6 +40,7 @@
   --bg: #f6f4ef;
   --surface: #fffdf9;
   --surface-2: #efece4;
+  --sidebar-bg: #161f2b;
 
   --primary: #0e6f66;
   --primary-soft: #dcefec;
@@ -79,7 +80,7 @@ h2 { font-size: 20px; }
 /* ---------- Shell ---------- */
 .shell { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
 .sidebar {
-  background: var(--ink); color: #cfd6e0; padding: 20px 14px;
+  background: var(--sidebar-bg); color: #cfd6e0; padding: 20px 14px;
   display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh;
 }
 .sbrand {
@@ -151,6 +152,27 @@ tr:last-child td { border-bottom: none; }
 .notice.info { background: var(--info-soft); color: #1c4f80; }
 .notice .small { font-size: 12px; }
 .small { font-size: 12.5px; }
+
+/* ---------- Dark mode ---------- */
+[data-theme='dark'] {
+  --bg: #101821;
+  --surface: #192230;
+  --surface-2: #222d3c;
+  --ink: #e8eef6;
+  --muted: #93a2b3;
+  --line: #2b3745;
+  --sidebar-bg: #0b121b;
+  --primary-soft: #153e3a;
+  --success-soft: #143523;
+  --danger-soft: #3c1c1c;
+  --warn-soft: #3a2c12;
+  --info-soft: #16283d;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+[data-theme='dark'] .notice.warn { color: #f0c98a; }
+[data-theme='dark'] .notice.info { color: #a8cdf0; }
+[data-theme='dark'] .btn.ghost { color: var(--ink); }
+[data-theme='dark'] .session { border-color: #2b4a68; }
 .row2 { display: flex; gap: 8px; align-items: center; }
 .error { color: var(--danger); font-size: 14px; }
 .session { background: var(--info-soft); border: 1px solid #b9d7f2; border-radius: var(--r-md); padding: 10px 14px; font-size: 13px; word-break: break-all; margin-bottom: 16px; }

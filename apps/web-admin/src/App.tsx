@@ -11,6 +11,7 @@ interface Shop {
   city: string;
   status: 'pending' | 'approved' | 'suspended' | 'deleted';
   planName: string;
+  suspendedReason: string | null;
   createdAt: string;
 }
 
@@ -45,6 +46,7 @@ interface OutboxEventRow {
 
 interface OutboxData {
   stats: { status: string; n: number }[];
+  stuck: number;
   recent: OutboxEventRow[];
 }
 
@@ -67,6 +69,12 @@ export default function App() {
   const [outbox, setOutbox] = useState<OutboxData | null>(null);
   const [session, setSession] = useState<{ scoped_token: string; expires_in: number } | null>(null);
   const [error, setError] = useState('');
+  const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    localStorage.setItem('cm-theme', dark ? 'dark' : 'light');
+  }, [dark]);
 
   const refresh = useCallback(async () => {
     try {
@@ -93,7 +101,12 @@ export default function App() {
 
   const act = async (id: string, action: 'approve' | 'suspend' | 'reactivate') => {
     try {
-      await api('/admin/shops/' + id + '/' + action, 'POST');
+      let body: unknown;
+      if (action === 'suspend') {
+        const reason = window.prompt('Suspension reason (recorded in the audit log):')?.trim();
+        body = { reason };
+      }
+      await api('/admin/shops/' + id + '/' + action, 'POST', body);
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -148,6 +161,9 @@ export default function App() {
         <button className={'side-link' + (tab === 'billing' ? ' active' : '')} onClick={() => setTab('billing')}>💳 Billing</button>
         <button className={'side-link' + (tab === 'outbox' ? ' active' : '')} onClick={() => { setTab('outbox'); void refresh(); }}>📤 Outbox</button>
         <div className="side-foot">
+          <button className="side-link" onClick={() => setDark(!dark)}>
+            {dark ? '☀️ Light mode' : '🌙 Dark mode'}
+          </button>
           <div className="notice info">
             <span>🔒</span>
             <span className="small"><b>Platform owner</b><br/>JWT + 2FA enforced</span>
@@ -212,6 +228,14 @@ export default function App() {
       )}
         {tab === 'outbox' && (
         <>
+          {outbox && outbox.stuck > 0 && (
+            <div className="notice warn" style={{ marginBottom: 14 }}>
+              <span>⚠</span>
+              <span className="small">
+                {outbox.stuck} event(s) stuck in <b>processing</b> for over 5 minutes — the worker may be down.
+              </span>
+            </div>
+          )}
           <div className="kpis">
             {['pending', 'processing', 'done', 'failed'].map((st) => (
               <div className="kpi-card" key={st}>
@@ -279,6 +303,11 @@ export default function App() {
                 <span className={'badge ' + (s.status === 'approved' ? 'ok' : s.status === 'suspended' ? 'warn' : 'info')}>
                   {s.status}
                 </span>
+                {s.status === 'suspended' && s.suspendedReason && (
+                  <div className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>
+                    “{s.suspendedReason}”
+                  </div>
+                )}
               </td>
               <td>
                 <button className="btn small" disabled={s.status === 'approved'} onClick={() => void act(s.id, 'approve')}>

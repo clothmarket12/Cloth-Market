@@ -30,7 +30,8 @@ const SUPER_FILES = new Set([
   '018_security_hardening.sql',
   '019_outbox.sql',
   '020_outbox_retry.sql',
-  '021_outbox_stats.sql'
+  '021_outbox_stats.sql',
+  '022_admin_ops.sql'
 ]);
 const SKIP = SUPER_ONLY
   ? new Set<string>()
@@ -46,7 +47,8 @@ const SKIP = SUPER_ONLY
         '018_security_hardening.sql',
         '019_outbox.sql',
         '020_outbox_retry.sql',
-        '021_outbox_stats.sql'
+        '021_outbox_stats.sql',
+        '022_admin_ops.sql'
       ]);
 
 async function main(): Promise<void> {

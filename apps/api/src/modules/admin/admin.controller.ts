@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpException, Param, Post, Query } from '@nestjs/common';
-import { IsIn, IsNotEmpty, IsString } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { AuditService } from '../../common/audit/audit.service';
 import { getTenantContext } from '../../common/tenant/tenant-context';
 import { AdminService } from './admin.service';
@@ -8,6 +8,12 @@ class SupportSessionDto {
   @IsString()
   @IsNotEmpty()
   reason!: string;
+}
+
+class SuspendShopDto {
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 class SubscribeShopDto {
@@ -46,10 +52,16 @@ export class AdminController {
   }
 
   @Post('shops/:shopId/suspend')
-  async suspend(@Param('shopId') shopId: string) {
+  async suspend(@Param('shopId') shopId: string, @Body() dto: SuspendShopDto) {
     const ctx = this.requireAdmin();
-    const shop = await this.admin.setStatus(shopId, 'suspended');
-    this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.suspend', resource: 'shop/' + shopId });
+    const shop = await this.admin.setStatus(shopId, 'suspended', dto.reason);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: shop.tenantId,
+      action: 'shop.suspend',
+      resource: 'shop/' + shopId,
+      reason: dto.reason
+    });
     return shop;
   }
 
@@ -100,12 +112,14 @@ export class AdminController {
   @Get('outbox')
   async outbox() {
     this.requireAdmin();
-    const [stats, recent] = await Promise.all([
+    const [stats, recent, stuck] = await Promise.all([
       this.admin.outboxStats(),
-      this.admin.outboxRecent(50)
+      this.admin.outboxRecent(50),
+      this.admin.outboxStuck(5)
     ]);
     return {
       stats,
+      stuck,
       recent: recent.map((r: Record<string, unknown>) => ({
         id: r.id,
         tenantId: r.tenant_id,

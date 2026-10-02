@@ -42,6 +42,7 @@
   --bg: #f6f4ef;
   --surface: #fffdf9;
   --surface-2: #efece4;
+  --sidebar-bg: #161f2b;
 
   --primary: #0e6f66;
   --primary-soft: #dcefec;
@@ -85,7 +86,7 @@ h2 { font-size: 20px; }
 /* ---------- Shell: dark sidebar + content ---------- */
 .shell { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
 .sidebar {
-  background: var(--ink); color: #cfd6e0; padding: 20px 14px;
+  background: var(--sidebar-bg); color: #cfd6e0; padding: 20px 14px;
   display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh;
 }
 .sbrand {
@@ -154,6 +155,31 @@ input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1
 .muted { color: var(--muted); font-size: 13px; }
 .kpi { font-family: var(--font-display); font-size: 26px; font-weight: 800; }
 .kpi.warn { color: var(--warn); }
+
+/* ---------- Dark mode ---------- */
+[data-theme='dark'] {
+  --bg: #101821;
+  --surface: #192230;
+  --surface-2: #222d3c;
+  --ink: #e8eef6;
+  --ink-2: #c2ccd8;
+  --muted: #93a2b3;
+  --line: #2b3745;
+  --sidebar-bg: #0b121b;
+  --primary-soft: #153e3a;
+  --accent-2-soft: #3a2c12;
+  --rose-soft: #3c1c24;
+  --success-soft: #143523;
+  --danger-soft: #3c1c1c;
+  --warn-soft: #3a2c12;
+  --info-soft: #16283d;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 10px 24px -12px rgba(0, 0, 0, 0.6);
+}
+[data-theme='dark'] .sk {
+  background: linear-gradient(100deg, #222d3c 30%, #2b3745 50%, #222d3c 70%);
+  background-size: 200% 100%;
+}
 
 /* ---------- Skeletons ---------- */
 @keyframes sk-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }

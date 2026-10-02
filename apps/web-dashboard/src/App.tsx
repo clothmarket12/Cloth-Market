@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import CatalogScreen from './screens/CatalogScreen';
 import CustomersScreen from './screens/CustomersScreen';
 import OrdersScreen from './screens/OrdersScreen';
@@ -10,6 +10,12 @@ import TodayScreen from './screens/TodayScreen';
 
 export default function App() {
   const [tab, setTab] = useState<'pos' | 'catalog' | 'customers' | 'today' | 'orders' | 'shipping' | 'returns' | 'security'>('today');
+  const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    localStorage.setItem('cm-theme', dark ? 'dark' : 'light');
+  }, [dark]);
 
   return (
     <div className="shell">
@@ -24,6 +30,9 @@ export default function App() {
         <button className={'side-link' + (tab === 'shipping' ? ' active' : '')} onClick={() => setTab('shipping')}>🚚 Shipping</button>
         <button className={'side-link' + (tab === 'security' ? ' active' : '')} onClick={() => setTab('security')}>⚙ Security</button>
         <div className="side-foot">
+          <button className="side-link" onClick={() => setDark(!dark)}>
+            {dark ? '☀️ Light mode' : '🌙 Dark mode'}
+          </button>
           <div className="notice warn">
             <span>⚠</span>
             <span className="small"><b>Demo mode</b><br/>Dev identity headers enabled</span>
