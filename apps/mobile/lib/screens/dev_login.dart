@@ -56,10 +56,12 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
     super.dispose();
   }
 
-  void _continue() {
+  Future<void> _continue() async {
     api.baseUrl = _base.text.trim();
     api.tenantId = _tenant.text.trim();
     api.userId = _user.text.trim();
+    await saveConnection();
+    if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(builder: (_) => const HomeShell()),
     );

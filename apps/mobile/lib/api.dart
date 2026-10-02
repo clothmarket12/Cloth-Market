@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Dev-mode API client: the mobile app authenticates with the same dev
 /// identity headers as the web apps (tenant middleware, development only).
@@ -64,3 +65,20 @@ String formatPaisa(num paisa) => 'Rs ' + (paisa / 100).toStringAsFixed(2);
 
 /// Global client instance (dev identity configured on the login screen).
 final ApiClient api = ApiClient();
+
+/// Persist the dev connection settings so a relaunch keeps the same API URL
+/// and identity (physical devices default to the emulator URL otherwise).
+Future<void> saveConnection() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.setString('apiBaseUrl', api.baseUrl);
+  await prefs.setString('apiTenantId', api.tenantId);
+  await prefs.setString('apiUserId', api.userId);
+}
+
+/// Restore saved dev connection settings (called once at app startup).
+Future<void> loadSavedConnection() async {
+  final prefs = await SharedPreferences.getInstance();
+  api.baseUrl = prefs.getString('apiBaseUrl') ?? api.baseUrl;
+  api.tenantId = prefs.getString('apiTenantId') ?? api.tenantId;
+  api.userId = prefs.getString('apiUserId') ?? api.userId;
+}

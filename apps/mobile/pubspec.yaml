@@ -38,6 +38,7 @@ dependencies:
   intl: ^0.20.3
   mobile_scanner: ^7.4.2
   google_fonts: ^6.3.3
+  shared_preferences: ^2.5.3
 
 dev_dependencies:
   flutter_test:

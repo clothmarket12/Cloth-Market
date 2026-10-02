@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'api.dart';
 import 'screens/dev_login.dart';
 
-void main() => runApp(const ClothMarketApp());
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await loadSavedConnection(); // restore the dev API URL/identity from prefs
+  runApp(const ClothMarketApp());
+}
 
 // ClothMarket design tokens (see mockups/assets/design-tokens.css)
 const _primary = Color(0xFF0E6F66);

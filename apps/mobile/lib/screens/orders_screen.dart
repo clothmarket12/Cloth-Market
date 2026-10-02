@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -13,7 +14,12 @@ const Map<String, List<String>> _next = {
 };
 
 class OrdersScreen extends StatefulWidget {
-  const OrdersScreen({super.key});
+  const OrdersScreen({super.key, this.refreshSignal, this.tabIndex = 1});
+
+  /// When set, the screen re-fetches each time this notifier changes to
+  /// [tabIndex] (i.e. the user taps the Orders tab).
+  final ValueListenable<int>? refreshSignal;
+  final int tabIndex;
 
   @override
   State<OrdersScreen> createState() => _OrdersScreenState();
@@ -21,6 +27,24 @@ class OrdersScreen extends StatefulWidget {
 
 class _OrdersScreenState extends State<OrdersScreen> {
   late Future<List<Order>> _future = _load();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.refreshSignal?.addListener(_onTabChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.refreshSignal?.removeListener(_onTabChanged);
+    super.dispose();
+  }
+
+  void _onTabChanged() {
+    if (widget.refreshSignal?.value == widget.tabIndex) {
+      setState(() => _future = _load());
+    }
+  }
 
   static Future<List<Order>> _load() async {
     final data = await api.get('/orders');

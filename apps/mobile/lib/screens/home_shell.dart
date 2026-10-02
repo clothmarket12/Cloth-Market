@@ -13,17 +13,33 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+  // Notifies tab screens when they become the active tab so they can re-fetch
+  // (IndexedStack keeps them alive, otherwise lists go stale after a sale).
+  final ValueNotifier<int> _tab = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _tab.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: IndexedStack(
         index: _index,
-        children: const [PosScreen(), OrdersScreen(), TodayScreen()],
+        children: [
+          const PosScreen(),
+          OrdersScreen(refreshSignal: _tab, tabIndex: 1),
+          TodayScreen(refreshSignal: _tab, tabIndex: 2),
+        ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: (i) => setState(() {
+          _index = i;
+          _tab.value = i;
+        }),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.point_of_sale), label: 'POS'),
           NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Orders'),

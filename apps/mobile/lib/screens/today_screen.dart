@@ -1,10 +1,16 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
 // ignore: unused_import
 
 class TodayScreen extends StatefulWidget {
-  const TodayScreen({super.key});
+  const TodayScreen({super.key, this.refreshSignal, this.tabIndex = 2});
+
+  /// When set, the screen re-fetches each time this notifier changes to
+  /// [tabIndex] (i.e. the user taps the Today tab).
+  final ValueListenable<int>? refreshSignal;
+  final int tabIndex;
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
@@ -12,6 +18,24 @@ class TodayScreen extends StatefulWidget {
 
 class _TodayScreenState extends State<TodayScreen> {
   late Future<Map<String, dynamic>> _future = _load();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.refreshSignal?.addListener(_onTabChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.refreshSignal?.removeListener(_onTabChanged);
+    super.dispose();
+  }
+
+  void _onTabChanged() {
+    if (widget.refreshSignal?.value == widget.tabIndex) {
+      setState(() => _future = _load());
+    }
+  }
 
   static Future<Map<String, dynamic>> _load() async {
     return (await api.get('/dashboard/kpis')) as Map<String, dynamic>;
