@@ -1,8 +1,8 @@
 # ClothMarket — Final Audit Report
 
-**Date:** 2026-10-01
-**Scope:** Full-platform technical + forensic (workflow/UX/consistency) audit, followed by iterative remediation, Phase 0 security hardening, and a full UI/UX redesign.
-**Status of findings:** All P0/P1/Immediate findings **fixed and verified**. Remaining items are feature-scope backlog only (see §5). Post-audit work (§7) shipped: customer accounts, returns portal, address book, low-stock alerts, security hardening (migrations 017–018), and the full redesign across all four app surfaces.
+**Date:** 2026-10-01 (updated 2026-10-02)
+**Scope:** Full-platform technical + forensic (workflow/UX/consistency) audit, followed by iterative remediation, Phase 0 security hardening, a full UI/UX redesign, Postgres-backed async delivery (outbox), and mobile hardening.
+**Status of findings:** All P0/P1/Immediate findings **fixed and verified**. Remaining items are feature-scope backlog only (see §5). Post-audit work (§6–§8) shipped: customer accounts, returns portal, address book, low-stock alerts, security hardening (migrations 017–018), the full redesign across all four app surfaces, the Postgres outbox worker (migrations 019–020), and mobile connection-persistence + tab-refresh fixes.
 
 ---
 
@@ -19,7 +19,9 @@ A **Phase 0 hardening pass** (§6) followed the audit, closing the remaining sec
 
 Finally the platform received a **full UI/UX redesign** (§7): a design system built in `mockups/` (Marketplace P2P profile — teal `#0e6f66`, marigold, warm sand; Outfit + Manrope) and applied to web-storefront, web-dashboard, web-admin, and the Flutter mobile app, all verified in the integrated browser and by production builds.
 
-**Final state:** e2e **154/154** · `lint` green · `test` green · `build` green · CI includes a fresh-Postgres e2e job.
+On 2026-10-02 async delivery moved to a **Postgres-backed outbox worker** (§8, migrations 019–020) — Redis/BullMQ was deferred by decision, and the outbox keeps the enqueue contract unchanged so BullMQ can replace the poller later. The same day, on-device testing surfaced and fixed two mobile issues: connection settings now persist across relaunches and the Orders/Today tabs re-fetch on activation.
+
+**Final state:** e2e **156/156** · `lint` green · `test` green · `build` green · CI includes a fresh-Postgres e2e job · all four surfaces verified in-browser and on a physical Android device.
 
 ---
 
@@ -77,6 +79,8 @@ Finally the platform received a **full UI/UX redesign** (§7): a design system b
 | Low-stock alerts | FR-CAT-005 | Fired inside `adjustStock` for POS/checkout/manual/restock; dashboard KPI + top-20 list |
 | Order notifications | — | `order_placed` SMS template sent on storefront checkout |
 | Marketplace photo flow | FR-MKT-003 | Image URLs flow catalog → SQL search → storefront (S3 pipeline still pending) |
+| Postgres outbox | Architecture §4 | Notifications + webhooks enqueue atomically with business writes; detached worker claims via SECURITY DEFINER funcs, one attempt per claim, retries via `next_attempt_at` backoff, 8-attempt cap (migrations 019–020) |
+| Mobile hardening | — | Dev connection settings persisted (`shared_preferences`); Orders/Today re-fetch on tab activation (IndexedStack staleness fixed) |
 
 ### D. Infrastructure & verification
 | Item | Status |
@@ -89,12 +93,13 @@ Finally the platform received a **full UI/UX redesign** (§7): a design system b
 
 ---
 
-## 3. Verification evidence (2026-10-01)
+## 3. Verification evidence (2026-10-01, extended 2026-10-02)
 
-- `pnpm test:e2e` → **154 passed, 0 failed** across sections 1–23 (tenant isolation, atomic/idempotent checkout, BR-11 transitions, returns, billing, notifications, webhooks, admin lifecycle, support sessions, PIN elevation, RBAC, COD, pagination, least privilege, role surfaces, payment fences, loyalty locking, customer accounts, address book).
+- `pnpm test:e2e` → **156 passed, 0 failed** across sections 1–24 (tenant isolation, atomic/idempotent checkout, BR-11 transitions, returns, billing, notifications, webhooks, admin lifecycle, support sessions, PIN elevation, RBAC, COD, pagination, least privilege, role surfaces, payment fences, loyalty locking, customer accounts, address book, outbox worker claim/delivery/status transitions).
 - `pnpm -r lint` / `pnpm -r test` / `pnpm -r build` → all exit 0.
 - Live probes: rate limiter 429 + `Retry-After`; RFC 7807 on 404/400/403; admin suspend → `TENANT_UNAVAILABLE` 403 → reactivate; marketplace city filter in SQL; PIN-gated returns/void/negative-stock (403 without token, success with token); customer JWT outside storefront surface → 403.
-- Browser verification: storefront city-filtered search renders results; `?product=` deep link scrolls and highlights the target card; full COD checkout → tracking flow exercised live; all dashboard tabs and admin views verified with live data.
+- Browser verification: storefront city-filtered search renders results; `?product=` deep link scrolls and highlights the target card; full COD checkout → tracking flow exercised live; all dashboard tabs and admin views verified with live data (re-run 2026-10-02 after the outbox shipped — storefront shop page, admin shops/MRR/audit, dashboard KPIs all live).
+- Physical Android device (2026-10-02, adb reverse): full POS sale end-to-end (ORD-2026-000345/346), outbox worker flipping `sale_completed` to `sent`; URL persistence and tab-refresh fixes verified by force-stop/relaunch cycles.
 
 ---
 
@@ -112,7 +117,7 @@ Finally the platform received a **full UI/UX redesign** (§7): a design system b
 | Item | Reference | Notes |
 |------|-----------|-------|
 | Admin 2FA | FR-AUTH-007 | ✅ Shipped: TOTP enforced at login (`TOTP_REQUIRED`/`TOTP_INVALID`), enroll/disable/status/verify endpoints, dashboard Security tab with QR enrollment + login simulation |
-| Outbox → BullMQ workers | Architecture §4 | Notifications/webhooks currently fire in-process (needs Redis) |
+| Outbox → BullMQ workers | Architecture §4 | ✅ Shipped 2026-10-02 as Postgres-backed outbox (migrations 019–020); Redis/BullMQ remains an optional later replacement behind the same enqueue contract |
 | Redis-backed rate limits | NFR-008 | In-memory limiter fine single-instance; swap at scale (needs Redis) |
 | Payment gateway adapter | Open question 2 | Prepaid intentionally `PREPAID_UNAVAILABLE` |
 | Courier API integrations | FR-SHP | Generic tracking fields ready (P2) |
@@ -136,10 +141,15 @@ Four security-surface gaps were closed and regression-tested against the 154-che
 - **Backup:** pre-redesign frontends preserved in `backups/2026-10-01_1712-pre-design/`.
 - **Verification:** all dashboard tabs and admin views checked with live data; full storefront COD checkout → tracking flow exercised; `flutter test`, `flutter analyze`, Vite `tsc -b && vite build` ×2, and Next.js production build all green.
 
-## 8. Recommendations
+## 8. Async delivery (Postgres outbox) + mobile hardening (2026-10-02)
+
+- **Postgres outbox worker** (migrations 019–020, `OutboxService`): notifications and webhooks are written to `outbox_events` in the same transaction as the business write that produced them, then claimed by a detached poll loop through SECURITY DEFINER functions (`outbox_claim_batch` FOR UPDATE SKIP LOCKED with an 8-attempt cap, `outbox_requeue_stale`, `outbox_mark_done/failed/retry`). Handlers run outside any ambient transaction (`runWithoutTx`) and perform ONE attempt per claim; failures re-queue with exponential backoff via `next_attempt_at`, so slow endpoints never block the queue. Redis/BullMQ can replace the poller later without touching the enqueue contract.
+- **Mobile fixes found on-device:** (a) dev connection settings (API URL/tenant/user) now persist via `shared_preferences`; (b) Orders/Today tabs now re-fetch on activation instead of going stale inside the `IndexedStack`. Both verified on a physical device (force-stop/relaunch keeps the URL; a new sale appears in Orders without relaunch).
+
+## 9. Recommendations
 
 1. **Ship the current state** as the verified MVP baseline; all security and correctness gates are green.
-2. Schedule outbox workers (BullMQ + Redis) before any production traffic; Redis-backed rate limiting can ride along.
+2. Redis can be introduced later to swap the outbox poller for BullMQ and move rate limiting out of memory — no contract changes needed.
 3. Add product-photo ingestion (S3 + image URLs) to complete the marketplace experience.
 4. Rotate `JWT_SECRET` and set `PG_SUPER_URL` out of `.env` when moving beyond local development.
-5. Keep the e2e suite as the regression gate — extend it with every new feature slice (as done in sections 1–23).
+5. Keep the e2e suite as the regression gate — extend it with every new feature slice (as done in sections 1–24).
