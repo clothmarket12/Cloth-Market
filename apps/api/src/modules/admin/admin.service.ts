@@ -146,4 +146,19 @@ export class AdminService {
     );
     return { scoped_token: scopedToken, expires_in: 900 };
   }
+
+  // Outbox observability (migration 021): cross-tenant reads through SECURITY
+  // DEFINER functions so the platform admin sees the whole delivery queue.
+  async outboxStats(): Promise<{ status: string; n: number }[]> {
+    if (!this.dataSource) return [];
+    const rows: { status: string; n: string }[] = await this.dataSource.query(
+      'SELECT status, n::bigint AS n FROM outbox_stats()'
+    );
+    return rows.map((r) => ({ status: r.status, n: Number(r.n) }));
+  }
+
+  async outboxRecent(limit = 50): Promise<Record<string, unknown>[]> {
+    if (!this.dataSource) return [];
+    return this.dataSource.query('SELECT * FROM outbox_recent($1)', [limit]);
+  }
 }

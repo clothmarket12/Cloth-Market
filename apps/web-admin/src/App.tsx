@@ -32,6 +32,22 @@ interface Plan {
   active: boolean;
 }
 
+interface OutboxEventRow {
+  id: string;
+  tenantId: string;
+  kind: string;
+  status: string;
+  attempts: number;
+  lastError: string | null;
+  nextAttemptAt: string;
+  createdAt: string;
+}
+
+interface OutboxData {
+  stats: { status: string; n: number }[];
+  recent: OutboxEventRow[];
+}
+
 async function api(path: string, method = 'GET', body?: unknown): Promise<unknown> {
   const res = await fetch(API + path, {
     method,
@@ -44,10 +60,11 @@ async function api(path: string, method = 'GET', body?: unknown): Promise<unknow
 }
 
 export default function App() {
-  const [tab, setTab] = useState<'shops' | 'billing'>('shops');
+  const [tab, setTab] = useState<'shops' | 'billing' | 'outbox'>('shops');
   const [shops, setShops] = useState<Shop[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [outbox, setOutbox] = useState<OutboxData | null>(null);
   const [session, setSession] = useState<{ scoped_token: string; expires_in: number } | null>(null);
   const [error, setError] = useState('');
 
@@ -59,6 +76,12 @@ export default function App() {
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+    // Outbox metrics are best-effort (endpoint ships with migration 021).
+    try {
+      setOutbox((await api('/admin/outbox')) as OutboxData);
+    } catch {
+      /* ignore */
     }
   }, []);
 
@@ -123,6 +146,7 @@ export default function App() {
         <div className="sbrand"><span className="mark">C</span> ClothMarket · Admin</div>
         <button className={'side-link' + (tab === 'shops' ? ' active' : '')} onClick={() => setTab('shops')}>⌂ Shops</button>
         <button className={'side-link' + (tab === 'billing' ? ' active' : '')} onClick={() => setTab('billing')}>💳 Billing</button>
+        <button className={'side-link' + (tab === 'outbox' ? ' active' : '')} onClick={() => { setTab('outbox'); void refresh(); }}>📤 Outbox</button>
         <div className="side-foot">
           <div className="notice info">
             <span>🔒</span>
@@ -136,7 +160,7 @@ export default function App() {
       </aside>
       <main className="content">
         <div className="page-head">
-          <h2>{tab === 'shops' ? 'Shops' : 'Billing'}</h2>
+          <h2>{tab === 'shops' ? 'Shops' : tab === 'billing' ? 'Billing' : 'Outbox'}</h2>
           <button className="btn ghost" onClick={() => void refresh()}>Refresh</button>
         </div>
         {error && <p className="error">API error: {error} — is the API running on port 3000?</p>}
@@ -184,6 +208,45 @@ export default function App() {
               ))}
             </tbody>
           </table>
+        </>
+      )}
+        {tab === 'outbox' && (
+        <>
+          <div className="kpis">
+            {['pending', 'processing', 'done', 'failed'].map((st) => (
+              <div className="kpi-card" key={st}>
+                <span className="label">{st}</span>
+                <span className={'num' + (st === 'failed' ? ' warn' : '')}>
+                  {outbox?.stats.find((s) => s.status === st)?.n ?? 0}
+                </span>
+              </div>
+            ))}
+          </div>
+          <h2>Recent events</h2>
+          {!outbox && <p className="muted">Loading…</p>}
+          {outbox && (
+          <table>
+            <thead>
+              <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Created</th></tr>
+            </thead>
+            <tbody>
+              {outbox.recent.map((e) => (
+                <tr key={e.id}>
+                  <td>{e.kind}</td>
+                  <td className="small">{e.tenantId ? e.tenantId.slice(0, 8) + '…' : '—'}</td>
+                  <td>
+                    <span className={'badge ' + (e.status === 'done' ? 'ok' : e.status === 'failed' ? 'warn' : e.status === 'processing' ? 'info' : '')}>
+                      {e.status}
+                    </span>
+                  </td>
+                  <td>{e.attempts}</td>
+                  <td className="small">{e.lastError ?? '—'}</td>
+                  <td className="small">{new Date(e.createdAt).toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          )}
         </>
       )}
       {tab === 'shops' && (

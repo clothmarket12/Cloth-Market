@@ -96,4 +96,26 @@ export class AdminController {
     this.requireAdmin();
     return this.audit.list(action);
   }
+
+  @Get('outbox')
+  async outbox() {
+    this.requireAdmin();
+    const [stats, recent] = await Promise.all([
+      this.admin.outboxStats(),
+      this.admin.outboxRecent(50)
+    ]);
+    return {
+      stats,
+      recent: recent.map((r: Record<string, unknown>) => ({
+        id: r.id,
+        tenantId: r.tenant_id,
+        kind: r.kind,
+        status: r.status,
+        attempts: Number(r.attempts),
+        lastError: r.last_error ?? null,
+        nextAttemptAt: r.next_attempt_at,
+        createdAt: r.created_at
+      }))
+    };
+  }
 }

@@ -52,7 +52,22 @@ export default function ShopPage() {
   };
 
   if (error) return <main className="container"><p className="error">{error}</p></main>;
-  if (!shop) return <main className="container"><p>Loading shop…</p></main>;
+  if (!shop)
+    return (
+      <main className="container">
+        <div className="sk sk-line" style={{ height: 28, width: 240, margin: '28px 0 10px' }} />
+        <div className="sk sk-line short" style={{ marginBottom: 24 }} />
+        <div className="grid">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div className="sk-card" key={i}>
+              <div className="sk sk-img" />
+              <div className="sk sk-line" />
+              <div className="sk sk-line short" />
+            </div>
+          ))}
+        </div>
+      </main>
+    );
 
   return (
     <main className="container">

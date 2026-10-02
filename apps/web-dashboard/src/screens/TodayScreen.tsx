@@ -22,7 +22,20 @@ export default function TodayScreen() {
   }, []);
 
   if (error) return <p className="error">{error}</p>;
-  if (!kpis) return <p>Loading…</p>;
+  if (!kpis)
+    return (
+      <div>
+        <h2>Today</h2>
+        <div className="grid">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div className="card" key={i}>
+              <div className="sk" style={{ height: 13, width: '55%' }} />
+              <div className="sk kpi-skel" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
 
   const cards = [
     { label: 'Sales today', value: formatPaisa(kpis.sales_paisa) },

@@ -173,9 +173,30 @@ a { color: var(--primary); text-decoration: none; }
 .card .btn { width: 100%; margin-top: auto; }
 .ph {
   width: 100%; aspect-ratio: 4/3; border-radius: 12px; display: grid; place-items: center;
-  background: linear-gradient(135deg, #cfe7e2, #8ccfc4); color: #fff;
+  background:
+    radial-gradient(circle at 24% 32%, rgba(255,255,255,.28) 0 10px, transparent 11px),
+    radial-gradient(circle at 72% 66%, rgba(255,255,255,.22) 0 14px, transparent 15px),
+    radial-gradient(circle at 82% 18%, rgba(255,255,255,.16) 0 7px, transparent 8px),
+    linear-gradient(135deg, #cfe7e2, #8ccfc4);
+  color: #fff;
   font-family: var(--font-display); font-weight: 700; font-size: 15px; letter-spacing: .04em;
 }
+
+/* ---------- Skeletons ---------- */
+@keyframes sk-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.sk {
+  background: linear-gradient(100deg, #e9e4d8 30%, #f7f3e9 50%, #e9e4d8 70%);
+  background-size: 200% 100%;
+  animation: sk-pulse 1.2s ease-in-out infinite;
+  border-radius: 8px;
+}
+.sk-card {
+  display: flex; flex-direction: column; gap: 10px; padding: 16px;
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--card);
+}
+.sk-img { width: 100%; aspect-ratio: 4/3; border-radius: 12px; }
+.sk-line { height: 14px; }
+.sk-line.short { width: 55%; }
 .card select, .card input, .form input, .form select {
   width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
   font-family: var(--font-ui); font-size: 14px; background: #fff; color: var(--ink);

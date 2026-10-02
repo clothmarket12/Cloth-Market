@@ -49,7 +49,7 @@ export default function ShopDirectory() {
             </span>
             <h3>{s.shop_name}</h3>
             <span className="muted">
-              {s.city ?? '—'} · {s.product_count} items
+              {s.city ? s.city + ' · ' : ''}{s.product_count} items
             </span>
             <Link className="btn" href={'/s/' + s.slug}>
               Browse shop
