@@ -1,5 +1,17 @@
-import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  Injectable,
+  PayloadTooLargeException
+} from '@nestjs/common';
 import { createHmac, randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, resolve, sep } from 'node:path';
+import {
+  MAX_MEDIA_BYTES,
+  MEDIA_MIME_EXTENSIONS,
+  UPLOADS_ROOT
+} from '../../common/media/media.config';
 import { PresignedMediaUrlDto } from './dto/catalog.dto';
 
 export interface PresignedMediaUrlResult {
@@ -10,7 +22,13 @@ export interface PresignedMediaUrlResult {
   expiresIn: number;
 }
 
-const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB
+export interface LocalMediaUploadResult {
+  storageKey: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+const TENANT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // PR4-03 / P5-B05 / F-016: Service managing catalog media upload presigned URLs and assets
 @Injectable()
@@ -111,5 +129,48 @@ export class CatalogService {
     if (cleanName.endsWith('.png') || contentType === 'image/png') return 'png';
     if (cleanName.endsWith('.webp') || contentType === 'image/webp') return 'webp';
     throw new BadRequestException('Unsupported media file extension');
+  }
+
+  // P5-B05 / PR4-03: S3-free local upload path. Persists an in-memory upload
+  // under <cwd>/uploads/tenants/<tenantId>/<uuid>.<ext> and returns its
+  // storage key. The client filename is never trusted: the extension is
+  // derived solely from the declared mimetype, and the tenant id must be a
+  // valid UUID so the path can never escape the uploads root.
+  async saveLocalMedia(
+    tenantId: string,
+    file?: { buffer?: Buffer; mimetype?: string; size?: number }
+  ): Promise<LocalMediaUploadResult> {
+    if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
+      throw new BadRequestException('Multipart file field "file" is required');
+    }
+    if (!TENANT_ID_RE.test(tenantId)) {
+      throw new BadRequestException('Invalid tenant id');
+    }
+    const contentType = (file.mimetype ?? '').toLowerCase();
+    const ext = MEDIA_MIME_EXTENSIONS[contentType];
+    if (!ext) {
+      throw new BadRequestException(
+        'Unsupported media content type: only image/jpeg, image/png and image/webp are accepted'
+      );
+    }
+    // Defense in depth: multer's fileSize limit already rejects >5MB with
+    // 413, but never trust the parser alone.
+    if (file.size !== undefined && file.size > MAX_MEDIA_BYTES) {
+      throw new PayloadTooLargeException('File exceeds the 5MB limit');
+    }
+    const fileId = randomUUID();
+    const storageKey = `tenants/${tenantId}/${fileId}.${ext}`;
+    const filePath = resolve(UPLOADS_ROOT, storageKey);
+    const root = resolve(UPLOADS_ROOT);
+    if (filePath !== root && !filePath.startsWith(root + sep)) {
+      throw new BadRequestException('Invalid storage key');
+    }
+    await mkdir(dirname(filePath), { recursive: true });
+    await writeFile(filePath, file.buffer);
+    return {
+      storageKey,
+      contentType,
+      sizeBytes: file.size ?? file.buffer.length
+    };
   }
 }

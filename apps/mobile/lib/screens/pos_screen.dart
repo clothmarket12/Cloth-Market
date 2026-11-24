@@ -392,8 +392,14 @@ class _PosScreenState extends State<PosScreen> {
           ),
         ],
       ),
+      floatingActionButton: FloatingActionButton(
+        heroTag: 'pos-scan-fab',
+        tooltip: 'Scan barcode',
+        onPressed: _scan,
+        child: const Icon(Icons.qr_code_scanner),
+      ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
         children: [
           ListenableBuilder(
             listenable: pendingSales,

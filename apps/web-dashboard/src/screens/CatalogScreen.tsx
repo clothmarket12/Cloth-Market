@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api, formatPaisa, getActiveTenantId } from '../lib/api';
+import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 
 interface Variant {
   id: string;
@@ -57,6 +57,7 @@ export default function CatalogScreen() {
   const [taxClass, setTaxClass] = useState('std');
   const [status, setStatus] = useState('draft');
   const [variants, setVariants] = useState<VariantDraft[]>([emptyVariant()]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -123,6 +124,63 @@ export default function CatalogScreen() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  const uploadImage = async (file: File) => {
+    setBusy(true);
+    setError('');
+    try {
+      // Keep auth/dev-identity headers but drop Content-Type so the browser
+      // sets the multipart/form-data boundary itself.
+      const headers = { ...getAuthHeaders(), 'X-Dev-Tenant-Id': getActiveTenantId() };
+      delete headers['Content-Type'];
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch(API + '/catalog/media/upload', {
+        method: 'POST',
+        headers,
+        body: form
+      });
+      let json: unknown = null;
+      try {
+        json = await res.json();
+      } catch {
+        json = null;
+      }
+      if (!res.ok) {
+        let message = 'Upload failed (HTTP ' + res.status + ')';
+        let code: string | undefined;
+        if (json !== null && typeof json === 'object') {
+          const body = json as { message?: unknown; code?: unknown };
+          if (typeof body.message === 'string') message = body.message;
+          if (typeof body.code === 'string') code = body.code;
+        }
+        const err = new Error(message) as Error & { code?: string; status?: number };
+        err.status = res.status;
+        err.code = code;
+        throw err;
+      }
+      const url =
+        json !== null && typeof json === 'object' && typeof (json as { url?: unknown }).url === 'string'
+          ? (json as { url: string }).url
+          : '';
+      if (!url) throw new Error('Upload succeeded but returned no url');
+      setImages((prev) =>
+        [...prev.split(',').map((s) => s.trim()).filter(Boolean), url].filter(Boolean).join(', ')
+      );
+      setNotice('Image uploaded');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onFileSelected = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    void uploadImage(file);
   };
 
   const create = async () => {
@@ -204,6 +262,7 @@ export default function CatalogScreen() {
 
   const totalStock = (p: Product) => p.variants.reduce((s, v) => s + v.stock, 0);
   const lowStock = (p: Product) => p.variants.filter((v) => v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold).length;
+  const imageUrls = images.split(',').map((s) => s.trim()).filter(Boolean);
 
   return (
     <div>
@@ -265,6 +324,35 @@ export default function CatalogScreen() {
             placeholder="https://…/kameez-1.jpg, https://…/kameez-2.jpg"
           />
         </label>
+        <div className="row2">
+          <button className="btn small" type="button" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+            Upload image
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={onFileSelected}
+          />
+          <span className="muted">JPG, PNG or WebP</span>
+        </div>
+        {imageUrls.length > 0 && (
+          <div className="row2" style={{ flexWrap: 'wrap' }}>
+            {imageUrls.map((url) => (
+              <img
+                key={url}
+                src={url}
+                alt=""
+                width={48}
+                height={48}
+                style={{ objectFit: 'cover', borderRadius: 6, border: '1px solid var(--line)' }}
+              />
+            ))}
+          </div>
+        )}
         <label>
           Tax class
           <select value={taxClass} onChange={(e) => setTaxClass(e.target.value)}>

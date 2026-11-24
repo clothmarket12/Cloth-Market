@@ -2552,6 +2552,120 @@ async function main(): Promise<void> {
     );
   }
 
+  // 30. Local media upload (S3-free path) + static serving via /uploads/
+  console.log('\n=== 30. Local Media Upload & Static File Serving ===');
+  {
+    const mediaBoundary = '----clothmarketE2E' + Date.now();
+    const png1x1 = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+      0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+      0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+      0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x62, 0x00, 0x01, 0x00, 0x00,
+      0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+      0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+    ]);
+
+    // Hand-rolled multipart body: avoids global FormData/Blob quirks and
+    // keeps the script dependency-free.
+    const toBody = (b: Buffer): Uint8Array<ArrayBuffer> => {
+      const u = new Uint8Array(b.length);
+      u.set(b);
+      return u;
+    };
+    const mediaPart = (filename: string, contentType: string, data: Buffer): Uint8Array<ArrayBuffer> => {
+      const head = Buffer.from(
+        '--' + mediaBoundary + '\r\n' +
+          'Content-Disposition: form-data; name="file"; filename="' + filename + '"\r\n' +
+          'Content-Type: ' + contentType + '\r\n\r\n',
+        'utf8'
+      );
+      return toBody(Buffer.concat([head, data, Buffer.from('\r\n--' + mediaBoundary + '--\r\n', 'utf8')]));
+    };
+    const mediaHeaders = {
+      'Content-Type': 'multipart/form-data; boundary=' + mediaBoundary,
+      'X-Dev-Tenant-Id': TENANT,
+      'X-Dev-User-Id': USER
+    };
+
+    // 1. Upload a small valid PNG and assert the 201 response shape.
+    const uploadRes = await fetch(BASE + '/catalog/media/upload', {
+      method: 'POST',
+      headers: mediaHeaders,
+      body: mediaPart('e2e-1x1.png', 'image/png', png1x1)
+    });
+    const uploadJson = await uploadRes.json();
+    check(
+      'local media: POST /catalog/media/upload stores PNG and returns url/storageKey/contentType/sizeBytes (201)',
+      uploadRes.status === 201 &&
+        typeof uploadJson?.url === 'string' &&
+        uploadJson.url.includes('/uploads/tenants/' + TENANT + '/') &&
+        uploadJson.url.endsWith('/' + uploadJson.storageKey) &&
+        uploadJson.storageKey === 'tenants/' + TENANT + '/' + uploadJson.url.split('/').pop() &&
+        uploadJson.contentType === 'image/png' &&
+        uploadJson.sizeBytes === png1x1.length,
+      [uploadRes.status, uploadJson]
+    );
+
+    // 2. Fetch the returned url and assert identical bytes + content-type.
+    const serveRes = await fetch(uploadJson?.url);
+    const serveBytes = Buffer.from(await serveRes.arrayBuffer());
+    check(
+      'local media: uploaded file served at /uploads/... with content-type image/png and identical bytes',
+      serveRes.status === 200 &&
+        (serveRes.headers.get('content-type') ?? '').startsWith('image/png') &&
+        serveBytes.equals(png1x1),
+      [serveRes.status, serveRes.headers.get('content-type'), serveBytes.length]
+    );
+
+    // 3. text/plain content type is rejected with 400.
+    const badTypeRes = await fetch(BASE + '/catalog/media/upload', {
+      method: 'POST',
+      headers: mediaHeaders,
+      body: mediaPart('notes.txt', 'text/plain', Buffer.from('not an image', 'utf8'))
+    });
+    check(
+      'local media: text/plain upload rejected (400)',
+      badTypeRes.status === 400,
+      [badTypeRes.status, await badTypeRes.json()]
+    );
+
+    // 4. Files over the 5MB cap are rejected by multer with 413.
+    const bigRes = await fetch(BASE + '/catalog/media/upload', {
+      method: 'POST',
+      headers: mediaHeaders,
+      body: mediaPart('huge.png', 'image/png', Buffer.alloc(5 * 1024 * 1024 + 1, 0x61))
+    });
+    check(
+      'local media: upload larger than 5MB rejected (413)',
+      bigRes.status === 413,
+      [bigRes.status, await bigRes.json()]
+    );
+
+    // 5. Missing file field is rejected with 400.
+    const missingRes = await fetch(BASE + '/catalog/media/upload', {
+      method: 'POST',
+      headers: mediaHeaders,
+      body: toBody(Buffer.from('--' + mediaBoundary + '--\r\n', 'utf8'))
+    });
+    check(
+      'local media: upload without the file field rejected (400)',
+      missingRes.status === 400,
+      [missingRes.status, await missingRes.json()]
+    );
+
+    // 6. Anonymous upload (no owner identity) is rejected with 403.
+    const anonRes = await fetch(BASE + '/catalog/media/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'multipart/form-data; boundary=' + mediaBoundary },
+      body: mediaPart('anon.png', 'image/png', png1x1)
+    });
+    check(
+      'local media: upload without owner identity rejected (403)',
+      anonRes.status === 403,
+      [anonRes.status, await anonRes.json()]
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

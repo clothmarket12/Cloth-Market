@@ -11,9 +11,15 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { AuditService } from '../../common/audit/audit.service';
+import { MAX_MEDIA_BYTES } from '../../common/media/media.config';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { PinService } from '../auth/pin.service';
@@ -302,6 +308,36 @@ export class CatalogMediaController {
   async presignedUrl(@Body() dto: PresignedMediaUrlDto) {
     const ctx = requireTenant();
     return this.catalogService.generatePresignedMediaUrl(ctx.tenantId, dto);
+  }
+
+  // P5-B05 / PR4-03: S3-free local media upload (single multipart field
+  // named "file"). Auth mirrors the presigned route. The body is parsed in
+  // memory with a 5MB cap (multer -> 413 on overflow) and the mimetype is
+  // validated in CatalogService before the file is written to disk.
+  @Post('media/upload')
+  @UseGuards(OwnerGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: MAX_MEDIA_BYTES, files: 1 }
+    })
+  )
+  async uploadMedia(
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Req() req: { protocol: string; get: (header: string) => string | undefined }
+  ) {
+    const ctx = requireTenant();
+    const saved = await this.catalogService.saveLocalMedia(ctx.tenantId, file);
+    const base = (process.env.PUBLIC_MEDIA_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(
+      /\/+$/,
+      ''
+    );
+    return {
+      url: `${base}/uploads/${saved.storageKey}`,
+      storageKey: saved.storageKey,
+      contentType: saved.contentType,
+      sizeBytes: saved.sizeBytes
+    };
   }
 }
 
