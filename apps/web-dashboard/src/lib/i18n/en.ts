@@ -341,6 +341,29 @@ export const en = {
   'notif.subscriptionCancelled': '{plan} subscription was cancelled.',
   'notif.lowStock': 'Low stock: {sku} has {stock} left.',
   'notif.pickupCodeIssued': 'Pickup code for order {order} is {code}.',
+
+  /* ---------- Billing (E1: plan pill + upgrade dialog, FR-SUB-003/004) ---------- */
+  'billing.pillLabel': 'Plan and billing',
+  'billing.trialDaysLeft': '{days} days left',
+  'billing.noPlan': 'No active plan',
+  'billing.loadError': 'Billing unavailable — tap to retry',
+  'billing.status.trial': 'Trial',
+  'billing.status.active': 'Active',
+  'billing.status.dunning': 'Payment due',
+  'billing.status.suspended': 'Suspended',
+  'billing.status.cancelled': 'Cancelled',
+  'billing.dialogTitle': 'Upgrade plan',
+  'billing.monthly': 'Monthly',
+  'billing.yearly': 'Yearly',
+  'billing.perMonth': '/month',
+  'billing.perYear': '/year',
+  'billing.upgrade': 'Upgrade',
+  'billing.currentPlan': 'Current plan',
+  'billing.close': 'Close',
+  'billing.subscribeSuccess': '{plan} plan activated.',
+  'billing.subscribeError': 'Could not upgrade: {error}',
+  'billing.productsLimit': '{n} products',
+  'billing.staffLimit': '{n} staff',
 } as const satisfies Messages;
 
 export type MessageKey = keyof typeof en;

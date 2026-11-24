@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import NotificationBell from './components/NotificationBell';
+import PlanPill from './components/PlanPill';
 import { setAuthToken } from './lib/api';
 import { useI18n } from './lib/i18n';
 import CatalogScreen from './screens/CatalogScreen';
@@ -50,6 +51,7 @@ export default function App() {
         <button className={'side-link' + (tab === 'shipping' ? ' active' : '')} onClick={() => setTab('shipping')}>🚚 {t('nav.shipping')}</button>
         <button className={'side-link' + (tab === 'security' ? ' active' : '')} onClick={() => setTab('security')}>⚙ {t('nav.security')}</button>
         <div className="side-foot">
+          <PlanPill />
           <div className="lang-toggle" role="group" aria-label={t('nav.language')}>
             <button
               type="button"

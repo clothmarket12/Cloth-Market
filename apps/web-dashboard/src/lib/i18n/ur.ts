@@ -342,6 +342,29 @@ const urStrings = {
   'notif.subscriptionCancelled': '{plan} سبسکرپشن منسوخ کر دی گئی۔',
   'notif.lowStock': 'کم اسٹاک: {sku} کے صرف {stock} باقی ہیں۔',
   'notif.pickupCodeIssued': 'آرڈر {order} کا پک اپ کوڈ {code} ہے۔',
+
+  /* ---------- Billing (E1: plan pill + upgrade dialog, FR-SUB-003/004) ---------- */
+  'billing.pillLabel': 'پلان اور بلنگ',
+  'billing.trialDaysLeft': 'ابھی {days} دن باقی',
+  'billing.noPlan': 'کوئی فعال پلان نہیں',
+  'billing.loadError': 'بلنگ کی معلومات دستیاب نہیں — دوبارہ کوشش کے لیے دبائیں',
+  'billing.status.trial': 'آزمائشی',
+  'billing.status.active': 'فعال',
+  'billing.status.dunning': 'ادائیگی واجب',
+  'billing.status.suspended': 'معطل',
+  'billing.status.cancelled': 'منسوخ',
+  'billing.dialogTitle': 'پلان اپ گریڈ کریں',
+  'billing.monthly': 'ماہانہ',
+  'billing.yearly': 'سالانہ',
+  'billing.perMonth': 'فی مہینہ',
+  'billing.perYear': 'فی سال',
+  'billing.upgrade': 'اپ گریڈ کریں',
+  'billing.currentPlan': 'موجودہ پلان',
+  'billing.close': 'بند کریں',
+  'billing.subscribeSuccess': '{plan} پلان فعال ہو گیا۔',
+  'billing.subscribeError': 'اپ گریڈ نہیں ہو سکا: {error}',
+  'billing.productsLimit': 'پروڈکٹس {n}',
+  'billing.staffLimit': 'اسٹاف {n}',
 } satisfies Record<MessageKey, string>;
 
 export const ur: Messages = urStrings;

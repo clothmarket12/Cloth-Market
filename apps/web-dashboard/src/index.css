@@ -324,6 +324,43 @@ html[lang='ur'] h1, html[lang='ur'] h2, html[lang='ur'] h3, html[lang='ur'] h4 {
 .notif-msg { flex: 1; }
 .notif-time { flex-shrink: 0; font-size: 11.5px; font-weight: 500; }
 
+/* ---------- Plan pill + upgrade dialog (E1 billing) ---------- */
+.plan-pill {
+  display: flex; flex-direction: column; gap: 4px; width: 100%;
+  padding: 9px 12px; border-radius: 12px;
+  border: 1px solid rgba(207, 214, 224, 0.22);
+  background: rgba(255, 255, 255, 0.05); color: #cfd6e0;
+  font-family: var(--font-ui); font-size: 12px; cursor: pointer; text-align: start;
+}
+.plan-pill:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+.plan-pill:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.plan-pill-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plan-pill-name { font-weight: 800; color: #fff; font-size: 13px; }
+.plan-pill-sub { font-size: 11.5px; color: #9fb0c1; }
+.plan-status {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px;
+  border-radius: 999px; font-size: 11px; font-weight: 700; flex-shrink: 0;
+}
+.plan-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.plan-status.trial { background: rgba(45, 212, 191, 0.14); color: #5eead4; }
+.plan-status.active { background: rgba(74, 222, 128, 0.14); color: #4ade80; }
+.plan-status.dunning { background: rgba(251, 191, 36, 0.14); color: #fbbf24; }
+.plan-status.suspended { background: rgba(248, 113, 113, 0.14); color: #f87171; }
+.plan-status.cancelled { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
+.upgrade-dialog { width: min(560px, 100%); max-height: min(86vh, 640px); overflow-y: auto; }
+.cycle-toggle { display: inline-flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--surface-2); }
+.cycle-toggle button {
+  padding: 5px 14px; border-radius: 8px; border: none; background: transparent;
+  color: var(--ink-2); font-family: var(--font-ui); font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+.cycle-toggle button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.cycle-toggle button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.plan-card { padding: 14px; gap: 6px; }
+.plan-card h3 { font-size: 14px; }
+.plan-card .plan-price { font-family: var(--font-display); font-weight: 800; font-size: 16px; color: var(--ink); }
+.plan-card .plan-limit { font-size: 12px; color: var(--muted); }
+
 /* ---------- Label printing (E5) ---------- */
 .batch-row { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
 .variant-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
