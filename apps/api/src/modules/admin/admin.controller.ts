@@ -476,6 +476,14 @@ export class ShopSettingsController {
     return this.admin.getShopSettings(ctx.tenantId);
   }
 
+  // E3: read-only shop setup checklist. Same owner/admin guard and tenant
+  // scoping as the settings endpoints; never mutates anything.
+  @Get('onboarding')
+  async getOnboarding() {
+    const ctx = requireTenant();
+    return this.admin.getOnboarding(ctx.tenantId);
+  }
+
   @Patch('settings')
   async updateSettings(@Body() dto: UpdateShopSettingsDto) {
     const ctx = requireTenant();

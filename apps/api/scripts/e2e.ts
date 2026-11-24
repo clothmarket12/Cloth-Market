@@ -3137,6 +3137,52 @@ async function main(): Promise<void> {
     );
   }
 
+  console.log('\n=== 37. Shop onboarding checklist (E3) ===');
+  {
+    // Same dev headers the rest of the suite uses for the demo tenant.
+    const demHeaders = { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-User-Id': 'owner-1' };
+    const STEP_KEYS = ['profile', 'tax', 'zones', 'catalog'];
+
+    const before = await api('/shop/onboarding', 'GET', undefined, demHeaders);
+    const beforeKeys = before.json?.steps?.map((s: any) => s.key) ?? [];
+    check(
+      'E3 GET /shop/onboarding → 200, complete boolean, four steps in stable order',
+      before.status === 200 &&
+        typeof before.json?.complete === 'boolean' &&
+        JSON.stringify(beforeKeys) === JSON.stringify(STEP_KEYS) &&
+        Array.isArray(before.json?.steps) &&
+        before.json.steps.every((s: any) => typeof s.done === 'boolean'),
+      before.json
+    );
+
+    // The demo tenant's seeded data guarantees an active shipping zone and
+    // at least one product, so those steps must read as done.
+    const beforeZones = before.json?.steps?.find((s: any) => s.key === 'zones');
+    const beforeCatalog = before.json?.steps?.find((s: any) => s.key === 'catalog');
+    check(
+      'E3 seeded demo shop has zones + catalog steps done',
+      beforeZones?.done === true && beforeCatalog?.done === true,
+      [beforeZones, beforeCatalog]
+    );
+
+    // profile flip: set city AND phone, then re-read the checklist.
+    const patch = await api(
+      '/shop/settings',
+      'PATCH',
+      { city: 'E2E-City-' + Date.now(), phone: '03011112222' },
+      demHeaders
+    );
+    check('E3 PATCH /shop/settings city+phone → 200', patch.status === 200, patch.status);
+
+    const after = await api('/shop/onboarding', 'GET', undefined, demHeaders);
+    const profile = after.json?.steps?.find((s: any) => s.key === 'profile');
+    check(
+      'E3 profile step flips to done after city+phone set',
+      after.status === 200 && profile?.done === true,
+      after.json
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

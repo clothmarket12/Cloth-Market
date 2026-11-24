@@ -165,6 +165,30 @@ input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1
 .kpi { font-family: var(--font-display); font-size: 26px; font-weight: 800; }
 .kpi.warn { color: var(--warn); }
 
+/* ---------- Onboarding checklist (Today) ---------- */
+.onboard { margin-bottom: 14px; }
+.onboard-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.onboard-head h3 { margin: 0; }
+.onboard-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.onboard-row {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 9px 12px; border-radius: var(--r-sm);
+  background: transparent; border: 1px solid transparent; color: var(--ink);
+  font-family: var(--font-ui); font-size: 14px; text-align: start;
+}
+button.onboard-row { cursor: pointer; }
+.onboard-row.todo:hover { background: var(--surface-2); border-color: var(--line); }
+.onboard-mark {
+  width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0;
+  display: inline-grid; place-items: center; font-size: 13px; font-weight: 800; line-height: 1;
+}
+.onboard-mark.done { background: var(--primary-soft); color: var(--primary); }
+.onboard-mark.todo { border: 2px solid var(--muted); color: var(--muted); }
+.onboard-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.onboard-label { font-weight: 700; }
+.onboard-arrow { margin-inline-start: auto; color: var(--muted); font-weight: 800; flex-shrink: 0; }
+html[dir='rtl'] .onboard-arrow { transform: scaleX(-1); }
+
 /* ---------- Dark mode ---------- */
 [data-theme='dark'] {
   --bg: #101821;

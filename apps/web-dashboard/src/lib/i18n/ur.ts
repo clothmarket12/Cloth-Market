@@ -68,6 +68,20 @@ const urStrings = {
   'today.statementExportGroup': 'اسٹیٹمنٹ',
   'today.exportError': 'ایکسپورٹ ناکام رہا: {error}',
 
+  /* ---------- آن بورڈنگ چیک لسٹ (آج) ---------- */
+  'onboarding.title': 'اپنی دکان کی ترتیب مکمل کریں',
+  'onboarding.stepProfile': 'دکان کا پروفائل',
+  'onboarding.stepTax': 'ٹیکس کی ترتیبات',
+  'onboarding.stepZones': 'ڈیلیوری زونز',
+  'onboarding.stepCatalog': 'پہلی پروڈکٹس',
+  'onboarding.hintProfile': 'دکان کا نام، شہر، فون اور پتہ شامل کریں۔',
+  'onboarding.hintTax': 'اپنی دکان کے لیے ڈیفالٹ ٹیکس کلاس مقرر کریں۔',
+  'onboarding.hintZones': 'ایک شہر اور اس کا ڈیلیوری چارج شامل کریں۔',
+  'onboarding.hintCatalog': 'ایک کیٹگری اور اپنی پہلی پروڈکٹ بنائیں۔',
+  'onboarding.incomplete': '{done}/{total} مکمل',
+  'onboarding.done': 'مکمل',
+  'onboarding.pending': 'باقی',
+
   /* ---------- POS ---------- */
   'pos.title': 'اسکین کریں اور بیچیں',
   'pos.searchPlaceholder': 'نام یا ایس کے یو تلاش کریں (بارکوڈ اسکینر یہاں ٹائپ کرے گا)',

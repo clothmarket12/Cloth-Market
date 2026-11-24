@@ -95,7 +95,7 @@ export default function App() {
         {tab === 'pos' && <PosScreen />}
         {tab === 'catalog' && <CatalogScreen />}
         {tab === 'customers' && <CustomersScreen />}
-        {tab === 'today' && <TodayScreen />}
+        {tab === 'today' && <TodayScreen onNavigate={(next) => setTab(next)} />}
         {tab === 'orders' && <OrdersScreen />}
         {tab === 'shipping' && <ShippingScreen />}
         {tab === 'returns' && <ReturnsScreen />}

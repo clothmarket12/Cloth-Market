@@ -67,6 +67,20 @@ export const en = {
   'today.statementExportGroup': 'Statement',
   'today.exportError': 'Export failed: {error}',
 
+  /* ---------- Onboarding checklist (Today) ---------- */
+  'onboarding.title': 'Finish setting up your shop',
+  'onboarding.stepProfile': 'Shop profile',
+  'onboarding.stepTax': 'Tax settings',
+  'onboarding.stepZones': 'Delivery zones',
+  'onboarding.stepCatalog': 'Your first products',
+  'onboarding.hintProfile': 'Add your shop name, city, phone and address.',
+  'onboarding.hintTax': 'Set the default tax class for your shop.',
+  'onboarding.hintZones': 'Add a city and its delivery charge.',
+  'onboarding.hintCatalog': 'Create a category and your first product.',
+  'onboarding.incomplete': '{done}/{total} done',
+  'onboarding.done': 'Done',
+  'onboarding.pending': 'To do',
+
   /* ---------- POS ---------- */
   'pos.title': 'Scan & Sell',
   'pos.searchPlaceholder': 'Search name or SKU (barcode scanner types here)',

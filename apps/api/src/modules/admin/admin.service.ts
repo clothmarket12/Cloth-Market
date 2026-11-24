@@ -4,6 +4,9 @@ import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { BillingRepository } from '../billing/billing.repository';
+import { CatalogRepository } from '../catalog/catalog.repository';
+import { ShippingRepository } from '../shipping/shipping.repository';
+import { buildOnboardingSummary, OnboardingSummary } from './onboarding.util';
 import { maskSecretValue } from './settings.util';
 
 export interface AdminShopRecord {
@@ -38,6 +41,8 @@ export class AdminService {
   constructor(
     private readonly billing: BillingRepository,
     private readonly jwt: JwtService,
+    private readonly shipping: ShippingRepository,
+    private readonly catalog: CatalogRepository,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
@@ -559,6 +564,27 @@ export class AdminService {
     );
     if (!rows[0]?.shop) throw new HttpException('SHOP_NOT_FOUND', 404);
     return rows[0].shop;
+  }
+
+  // E3 onboarding checklist: read-only rollup of the four setup steps.
+  // Profile/tax come from the tenant row (via getShopSettings, which also
+  // raises 404 for unknown tenants); zones and catalog come from the
+  // tenant-scoped repository seams (RLS active in DB mode).
+  async getOnboarding(tenantId: string): Promise<OnboardingSummary> {
+    const shop = await this.getShopSettings(tenantId);
+    const settings = (shop.settings ?? {}) as Record<string, unknown>;
+    const [zones, products] = await Promise.all([
+      this.shipping.listZones(tenantId, true),
+      // Existence probe: one page of one product, any status.
+      this.catalog.listProducts(tenantId, { page: 1, pageSize: 1 })
+    ]);
+    return buildOnboardingSummary({
+      city: settings.city,
+      phone: settings.phone,
+      taxClasses: shop.tax_classes,
+      activeZoneCount: zones.length,
+      productCount: products.data.length
+    });
   }
 
   async retryOutbox(id: string): Promise<{ retried: boolean }> {

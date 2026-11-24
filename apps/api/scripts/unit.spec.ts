@@ -29,6 +29,7 @@ import { ReportsService } from '../src/modules/reports/reports.service';
 import { OrdersRepository } from '../src/modules/orders/orders.repository';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { maskSecretValue, PLATFORM_SETTING_KEY_RE, isValidSettingKey } from '../src/modules/admin/settings.util';
+import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -588,6 +589,46 @@ async function runUnitTests(): Promise<void> {
     assert.equal(isValidSettingKey('a'.repeat(65)), false);
     assert.equal(PLATFORM_SETTING_KEY_RE.test('sms.gateway_url'), true);
     assert.equal(PLATFORM_SETTING_KEY_RE.test('sms gateway url'), false);
+  });
+
+  // E3: shop onboarding checklist step rules
+  await check('buildOnboardingSummary: empty shop → all four steps false, stable order, complete false', () => {
+    const s = buildOnboardingSummary({ activeZoneCount: 0, productCount: 0 });
+    assert.equal(s.complete, false);
+    assert.deepEqual(
+      s.steps.map((x) => x.key),
+      ['profile', 'tax', 'zones', 'catalog']
+    );
+    assert.ok(s.steps.every((x) => x.done === false));
+  });
+
+  await check('buildOnboardingSummary: profile requires trimmed non-empty city AND phone strings', () => {
+    const profile = (input: Record<string, unknown>) =>
+      buildOnboardingSummary({ activeZoneCount: 0, productCount: 0, ...input }).steps[0].done;
+    assert.equal(profile({ city: 'Lahore', phone: '   ' }), false, 'whitespace-only phone');
+    assert.equal(profile({ city: ' ', phone: '03001234567' }), false, 'whitespace-only city');
+    assert.equal(profile({ city: ' Lahore ', phone: ' 03001234567 ' }), true, 'trimmed values count');
+    assert.equal(profile({ city: 42, phone: '03001234567' }), false, 'non-string city never counts');
+    assert.equal(profile({ city: 'Lahore' }), false, 'missing phone');
+  });
+
+  await check('buildOnboardingSummary: tax/zones/catalog thresholds + complete only when all done', () => {
+    const s = (input: Record<string, unknown>) => buildOnboardingSummary({ activeZoneCount: 0, productCount: 0, ...input });
+    assert.equal(s({ taxClasses: [] }).steps[1].done, false, 'empty array');
+    assert.equal(s({ taxClasses: 'std' }).steps[1].done, false, 'non-array never counts');
+    assert.equal(s({ taxClasses: [{ code: 'std', rate_bps: 1700 }] }).steps[1].done, true, 'one entry counts');
+    assert.equal(s({ activeZoneCount: 0 }).steps[2].done, false, 'zero zones');
+    assert.equal(s({ activeZoneCount: 1 }).steps[2].done, true, 'one active zone counts');
+    assert.equal(s({ productCount: 0 }).steps[3].done, false, 'zero products');
+    assert.equal(s({ productCount: 1 }).steps[3].done, true, 'one product of any status counts');
+    const all = buildOnboardingSummary({
+      city: 'Lahore',
+      phone: '03001234567',
+      taxClasses: [{ code: 'std', rate_bps: 1700 }],
+      activeZoneCount: 1,
+      productCount: 1
+    });
+    assert.equal(all.complete, true);
   });
 
   console.log(`=== All ${passed} unit test suites passed ===`);

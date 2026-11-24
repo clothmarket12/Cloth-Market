@@ -3,6 +3,43 @@ import { API, api, formatPaisa, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 
+/** Tabs an undone onboarding step can navigate to (fixed API→tab mapping). */
+type OnboardTab = 'catalog' | 'shipping' | 'security';
+
+interface OnboardingStep {
+  key: 'profile' | 'tax' | 'zones' | 'catalog';
+  done: boolean;
+}
+
+interface Onboarding {
+  complete: boolean;
+  steps: OnboardingStep[];
+}
+
+/** Canonical checklist order; unknown or missing steps are skipped. */
+const ONBOARDING_ORDER: OnboardingStep['key'][] = ['profile', 'tax', 'zones', 'catalog'];
+
+const ONBOARDING_TAB: Record<OnboardingStep['key'], OnboardTab> = {
+  profile: 'security',
+  tax: 'security',
+  zones: 'shipping',
+  catalog: 'catalog'
+};
+
+const ONBOARDING_LABEL: Record<OnboardingStep['key'], string> = {
+  profile: 'onboarding.stepProfile',
+  tax: 'onboarding.stepTax',
+  zones: 'onboarding.stepZones',
+  catalog: 'onboarding.stepCatalog'
+};
+
+const ONBOARDING_HINT: Record<OnboardingStep['key'], string> = {
+  profile: 'onboarding.hintProfile',
+  tax: 'onboarding.hintTax',
+  zones: 'onboarding.hintZones',
+  catalog: 'onboarding.hintCatalog'
+};
+
 interface Kpis {
   sales_paisa: number;
   orders: number;
@@ -38,13 +75,89 @@ function filenameFromDisposition(disposition: string | null, fallback: string): 
   return name;
 }
 
-export default function TodayScreen() {
+interface OnboardingCardProps {
+  data: Onboarding | null;
+  onNavigate?: (tab: OnboardTab) => void;
+}
+
+/**
+ * Setup checklist shown above the KPI cards. Renders nothing when onboarding
+ * is complete (or unavailable); undone rows are buttons that jump to the tab
+ * where the step can be fixed.
+ */
+function OnboardingCard({ data, onNavigate }: OnboardingCardProps) {
+  const { t } = useI18n();
+  if (!data || data.complete) return null;
+
+  const steps = ONBOARDING_ORDER.map((key) => data.steps.find((s) => s.key === key)).filter((s): s is OnboardingStep => Boolean(s));
+  if (steps.length === 0) return null;
+
+  const doneCount = steps.filter((s) => s.done).length;
+
+  return (
+    <section className="card onboard" aria-label={t('onboarding.title')}>
+      <div className="onboard-head">
+        <h3>{t('onboarding.title')}</h3>
+        <span className="muted">
+          <Ltr>{t('onboarding.incomplete', { done: String(doneCount), total: String(steps.length) })}</Ltr>
+        </span>
+      </div>
+      <ul className="onboard-list">
+        {steps.map((step) => {
+          const label = t(ONBOARDING_LABEL[step.key]);
+          const mark = (
+            <span
+              className={step.done ? 'onboard-mark done' : 'onboard-mark todo'}
+              role="img"
+              aria-label={step.done ? t('onboarding.done') : t('onboarding.pending')}
+            >
+              {step.done ? '✓' : '○'}
+            </span>
+          );
+          if (!step.done && onNavigate) {
+            return (
+              <li key={step.key}>
+                <button type="button" className="onboard-row todo" onClick={() => onNavigate(ONBOARDING_TAB[step.key])}>
+                  {mark}
+                  <span className="onboard-text">
+                    <span className="onboard-label">{label}</span>
+                    <span className="muted">{t(ONBOARDING_HINT[step.key])}</span>
+                  </span>
+                  <span className="onboard-arrow" aria-hidden="true">→</span>
+                </button>
+              </li>
+            );
+          }
+          return (
+            <li key={step.key}>
+              <div className="onboard-row">
+                {mark}
+                <span className="onboard-text">
+                  <span className="onboard-label">{label}</span>
+                  {!step.done && <span className="muted">{t(ONBOARDING_HINT[step.key])}</span>}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+interface TodayScreenProps {
+  /** Navigate to a tab from the onboarding checklist (App owns tab state). */
+  onNavigate?: (tab: OnboardTab) => void;
+}
+
+export default function TodayScreen({ onNavigate }: TodayScreenProps) {
   const { t } = useI18n();
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [error, setError] = useState('');
   const [exporting, setExporting] = useState<ExportJob | null>(null);
   const [exportError, setExportError] = useState('');
+  const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
 
   useEffect(() => {
     Promise.all([api<Kpis>('/dashboard/kpis'), api<TrendPoint[]>('/reports/sales/trend?days=14')])
@@ -53,6 +166,18 @@ export default function TodayScreen() {
         setTrend(t);
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  }, []);
+
+  // Onboarding checklist — fetched independently from the KPIs so a missing or
+  // failing endpoint never blocks the Today screen. App.tsx unmounts this
+  // screen when another tab is selected, so this mount effect also runs
+  // whenever the screen becomes visible again.
+  useEffect(() => {
+    api<Onboarding>('/shop/onboarding')
+      .then(setOnboarding)
+      .catch(() => {
+        // The checklist is a helper card — hide it quietly on failure.
+      });
   }, []);
 
   // Both the sales and statement reports use the API default (PKT today window), so
@@ -96,6 +221,7 @@ export default function TodayScreen() {
     return (
       <div>
         <h2>{t('today.title')}</h2>
+        <OnboardingCard data={onboarding} onNavigate={onNavigate} />
         <div className="grid">
           {Array.from({ length: 5 }).map((_, i) => (
             <div className="card" key={i}>
@@ -118,6 +244,7 @@ export default function TodayScreen() {
   return (
     <div>
       <h2>{t('today.title')}</h2>
+      <OnboardingCard data={onboarding} onNavigate={onNavigate} />
       <div className="grid">
         {cards.map((c) => (
           <div className="card" key={c.label}>
