@@ -16,6 +16,7 @@ import {
 } from '../src/modules/catalog/code128';
 import { generateLabelSvg, generatePdf, LabelData, stackLabelsSvg } from '../src/modules/catalog/label.service';
 import { buildInvoicePdf, InvoicePdfData } from '../src/modules/orders/invoice-pdf';
+import { buildSalesCsv, buildSalesPdf, formatPktYmdHm, SalesReportRow } from '../src/modules/reports/sales-export';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -344,6 +345,104 @@ async function runUnitTests(): Promise<void> {
     assert.ok(pdf.startsWith('%PDF-'));
     assert.ok(pdf.endsWith('%%EOF\n'));
     assert.ok(!pdf.includes('\u2615'), 'non-latin1 chars must be mapped out of the stream');
+  });
+
+  // 10. Sales report CSV/PDF export (E13: FR-RPT-002)
+  const salesRows: SalesReportRow[] = [
+    {
+      number: 'ORD-2026-000001',
+      source: 'pos',
+      status: 'delivered',
+      total_paisa: 540000,
+      paid_paisa: 540000,
+      created_at: '2026-11-24T09:30:00.000Z'
+    },
+    {
+      number: 'ORD-2026-000002',
+      source: 'storefront',
+      status: 'pending',
+      total_paisa: 123456,
+      paid_paisa: 0,
+      created_at: '2026-11-23T21:05:00.000Z'
+    },
+    {
+      number: 'ORD-2026-000003',
+      source: 'marketplace',
+      status: 'delivered',
+      total_paisa: 100,
+      paid_paisa: 100,
+      created_at: '2026-11-22T12:00:00.000Z'
+    }
+  ];
+
+  await check('buildSalesCsv: RFC 4180 header, one line per row in order, PKT timestamps, CRLF endings', () => {
+    const csv = buildSalesCsv(salesRows);
+    const lines = csv.trimEnd().split('\r\n');
+    assert.equal(lines[0], 'number,source,status,total_paisa,paid_paisa,created_at');
+    assert.equal(lines.length, 1 + salesRows.length);
+    assert.equal(lines[1], 'ORD-2026-000001,pos,delivered,540000,540000,2026-11-24 14:30');
+    assert.equal(lines[2], 'ORD-2026-000002,storefront,pending,123456,0,2026-11-24 02:05');
+    assert.ok(csv.endsWith('\r\n'));
+  });
+
+  await check('buildSalesCsv: fields containing commas and quotes are RFC 4180 escaped', () => {
+    const csv = buildSalesCsv([
+      {
+        number: 'ORD-1, "A"',
+        source: 'pos',
+        status: 'shipped',
+        total_paisa: 1,
+        paid_paisa: 0,
+        created_at: '2026-11-24T00:00:00.000Z'
+      }
+    ]);
+    assert.ok(csv.includes('"ORD-1, ""A"""'), 'comma+quote field must be double-quoted with quotes doubled');
+  });
+
+  await check('formatPktYmdHm: known UTC instants render in PKT YYYY-MM-DD HH:mm', () => {
+    assert.equal(formatPktYmdHm('2026-11-24T09:30:00.000Z'), '2026-11-24 14:30');
+    assert.equal(formatPktYmdHm('2026-11-23T21:05:00.000Z'), '2026-11-24 02:05');
+    assert.equal(formatPktYmdHm(new Date('2026-11-22T12:00:00.000Z')), '2026-11-22 17:00');
+    assert.equal(formatPktYmdHm('not-a-date'), '');
+  });
+
+  await check('buildSalesPdf: %PDF- header, %%EOF footer, title, row numbers, formatPaisa totals row', () => {
+    const pdf = buildSalesPdf(salesRows, '2026-11-22', '2026-11-24').toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(pdf.includes('/Type /Catalog'));
+    assert.ok(pdf.includes('/MediaBox [0 0 595 842]'));
+    assert.ok(pdf.includes('/Count 1'));
+    assert.ok(pdf.includes('Sales report 2026-11-22 to 2026-11-24'));
+    assert.ok(pdf.includes('ORD-2026-000001'));
+    assert.ok(pdf.includes('ORD-2026-000003'));
+    assert.ok(pdf.includes('TOTAL'));
+    assert.ok(pdf.includes('Rs 6,635.56')); // 540000 + 123456 + 100
+    assert.ok(pdf.includes('Rs 5,401.00')); // 540000 + 0 + 100
+  });
+
+  await check('buildSalesPdf: empty rows still yields a valid PDF with the empty-state line', () => {
+    const pdf = buildSalesPdf([], '2026-11-24', '2026-11-24').toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(pdf.includes('No sales in this period'));
+    assert.ok(pdf.includes('Rs 0.00'));
+  });
+
+  await check('buildSalesPdf: paginates long reports across pages with valid xref', () => {
+    const many: SalesReportRow[] = Array.from({ length: 60 }, (_, i) => ({
+      number: 'ORD-2026-' + String(100000 + i),
+      source: 'pos',
+      status: 'delivered',
+      total_paisa: 1000,
+      paid_paisa: 1000,
+      created_at: '2026-11-24T09:30:00.000Z'
+    }));
+    const pdf = buildSalesPdf(many, '2026-11-24', '2026-11-24').toString('latin1');
+    assert.ok(pdf.includes('/Count 2'));
+    assert.ok(pdf.includes('/Size 8'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(pdf.includes('Rs 600.00')); // 60 x 1000 paisa
   });
 
   console.log(`=== All ${passed} unit test suites passed ===`);

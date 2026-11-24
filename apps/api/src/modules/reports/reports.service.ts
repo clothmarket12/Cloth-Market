@@ -2,6 +2,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 import { getPktDayRange, toPktDateKey } from '@clothmarket/shared';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { OrdersRepository } from '../orders/orders.repository';
+import type { SalesReportRow } from './sales-export';
 
 @Injectable()
 export class ReportsService {
@@ -61,20 +62,43 @@ export class ReportsService {
     };
   }
 
-  // FR-RPT-002: sales report (JSON for now; CSV/PDF export later).
-  async sales(tenantId: string, from?: string, to?: string): Promise<unknown[]> {
+  // FR-RPT-002: sales report (JSON; CSV/PDF export via salesExport).
+  async sales(tenantId: string, from?: string, to?: string): Promise<SalesReportRow[]> {
+    const { rows } = await this.salesData(tenantId, from, to);
+    return rows;
+  }
+
+  // E13: rows + resolved window for the CSV/PDF exporters (same data the JSON
+  // endpoint returns, so row order always matches the JSON contract).
+  async salesExport(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{ rows: SalesReportRow[]; fromDate: Date; toDate: Date }> {
+    return this.salesData(tenantId, from, to);
+  }
+
+  private async salesData(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{ rows: SalesReportRow[]; fromDate: Date; toDate: Date }> {
     const { fromDate, toDate } = this.window(from, to);
     const { orders } = await this.orders.report(tenantId, fromDate, toDate);
-    return orders
-      .filter((o) => o.status !== 'cancelled')
-      .map((o) => ({
-        number: o.number,
-        source: o.source,
-        status: o.status,
-        total_paisa: o.totalPaisa,
-        paid_paisa: o.paidPaisa,
-        created_at: o.createdAt
-      }));
+    return {
+      fromDate,
+      toDate,
+      rows: orders
+        .filter((o) => o.status !== 'cancelled')
+        .map((o) => ({
+          number: o.number,
+          source: o.source,
+          status: o.status,
+          total_paisa: o.totalPaisa,
+          paid_paisa: o.paidPaisa,
+          created_at: o.createdAt
+        }))
+    };
   }
 
   // Daily sales trend for the dashboard bar chart (zero-filled buckets, PKT UTC+5 aligned).

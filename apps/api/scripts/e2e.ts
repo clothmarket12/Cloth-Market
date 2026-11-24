@@ -2883,11 +2883,80 @@ async function main(): Promise<void> {
     );
   }
 
+  // 34. Sales report CSV/PDF export (E13: FR-RPT-002)
+  console.log('\n=== 34. Sales report CSV/PDF export (E13: FR-RPT-002) ===');
+  {
+    const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
+    const expSku = 'E13-EXP-' + Date.now();
+    const expProd = await api(
+      '/products',
+      'POST',
+      {
+        name: 'E13 Export Kameez',
+        taxClass: 'zero',
+        status: 'active',
+        variants: [{ sku: expSku, pricePaisa: 100000, stock: 5 }]
+      },
+      demHeaders
+    );
+    const expVariant = expProd.json?.variants?.[0]?.id ?? '';
+    const expCo = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Export Buyer', phone: '03009991111', address: 'Lahore' },
+        payment: 'cod',
+        items: [{ variantId: expVariant, qty: 1 }]
+      })
+    });
+    const expCoJson = await expCo.json();
+    const expOrderNo = expCoJson?.order?.number ?? '';
+    check('E13 checkout produced an order number', expCo.status === 201 && !!expOrderNo, [expCo.status, expOrderNo]);
+
+    const fetchHdrs = { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-User-Id': USER };
+    const csvRes = await fetch(BASE + '/reports/sales?format=csv', { headers: fetchHdrs });
+    const csvText = await csvRes.text();
+    check(
+      'E13 GET /reports/sales?format=csv → 200 text/csv, attachment, header row + known order',
+      csvRes.status === 200 &&
+        (csvRes.headers.get('content-type') ?? '').startsWith('text/csv') &&
+        (csvRes.headers.get('content-disposition') ?? '').includes('attachment') &&
+        csvText.startsWith('number,source,status,total_paisa,paid_paisa,created_at') &&
+        csvText.includes(expOrderNo),
+      [csvRes.status, csvRes.headers.get('content-type'), csvRes.headers.get('content-disposition')]
+    );
+
+    const pdfRes = await fetch(BASE + '/reports/sales?format=pdf', { headers: fetchHdrs });
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    check(
+      'E13 GET /reports/sales?format=pdf → 200 %PDF- + %%EOF + attachment disposition',
+      pdfRes.status === 200 &&
+        (pdfRes.headers.get('content-type') ?? '').startsWith('application/pdf') &&
+        (pdfRes.headers.get('content-disposition') ?? '').includes('attachment') &&
+        pdfBuf.subarray(0, 5).toString('latin1') === '%PDF-' &&
+        pdfBuf.toString('latin1').trimEnd().endsWith('%%EOF'),
+      [pdfRes.status, pdfRes.headers.get('content-type'), pdfRes.headers.get('content-disposition')]
+    );
+
+    const badFmt = await api('/reports/sales?format=xml', 'GET', undefined, demHeaders);
+    check(
+      'E13 GET /reports/sales?format=xml → 400 VALIDATION_ERROR',
+      badFmt.status === 400 && badFmt.json?.code === 'VALIDATION_ERROR',
+      badFmt.json
+    );
+
+    const badDate = await api('/reports/sales?from=bad', 'GET', undefined, demHeaders);
+    check(
+      'E13 GET /reports/sales?from=bad → 400 INVALID_DATE_RANGE',
+      badDate.status === 400 && badDate.json?.code === 'INVALID_DATE_RANGE',
+      badDate.json
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;
 }
-
 void main().catch((err) => {
   console.error('E2E crashed:', err);
   process.exitCode = 1;

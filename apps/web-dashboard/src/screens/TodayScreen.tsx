@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, formatPaisa } from '../lib/api';
+import { API, api, formatPaisa, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 
@@ -19,11 +19,23 @@ interface TrendPoint {
   orders: number;
 }
 
+/** Pull a safe filename from Content-Disposition, else fall back. */
+function filenameFromDisposition(disposition: string | null, fallback: string): string {
+  if (!disposition) return fallback;
+  // filename="sales-report.csv" or filename*=UTF-8''sales-report.pdf
+  const match = /filename\*?=(?:UTF-8''|")?([^";]+)"?/i.exec(disposition);
+  const name = match?.[1]?.trim();
+  if (!name || name.includes('/') || name.includes('\\')) return fallback;
+  return name;
+}
+
 export default function TodayScreen() {
   const { t } = useI18n();
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [error, setError] = useState('');
+  const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null);
+  const [exportError, setExportError] = useState('');
 
   useEffect(() => {
     Promise.all([api<Kpis>('/dashboard/kpis'), api<TrendPoint[]>('/reports/sales/trend?days=14')])
@@ -33,6 +45,44 @@ export default function TodayScreen() {
       })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
+
+  // The screen reports on the API default (PKT today window) — no explicit range,
+  // so the export omits from/to and lets the backend default the same window.
+  const exportReport = async (format: 'csv' | 'pdf') => {
+    if (exporting) return;
+    setExporting(format);
+    setExportError('');
+    try {
+      const res = await fetch(`${API}/reports/sales?format=${format}`, { headers: getAuthHeaders() });
+      if (!res.ok) {
+        let message = res.statusText;
+        try {
+          const json = (await res.json()) as { message?: string; title?: string };
+          message = json.message ?? json.title ?? message;
+        } catch {
+          // non-JSON error body — keep statusText
+        }
+        throw new Error(message || 'HTTP ' + res.status);
+      }
+      const blob = await res.blob();
+      const filename = filenameFromDisposition(
+        res.headers.get('content-disposition'),
+        format === 'csv' ? 'sales-report.csv' : 'sales-report.pdf'
+      );
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (e: unknown) {
+      setExportError(t('today.exportError', { error: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      setExporting(null);
+    }
+  };
 
   if (error) return <p className="error">{error}</p>;
   if (!kpis)
@@ -108,6 +158,29 @@ export default function TodayScreen() {
             })}
           </div>
         </>
+      )}
+      <div className="row2" style={{ marginTop: 14 }}>
+        <button
+          type="button"
+          className="btn small ghost"
+          onClick={() => void exportReport('csv')}
+          disabled={exporting !== null}
+        >
+          {t('today.exportCsv')}
+        </button>
+        <button
+          type="button"
+          className="btn small ghost"
+          onClick={() => void exportReport('pdf')}
+          disabled={exporting !== null}
+        >
+          {t('today.exportPdf')}
+        </button>
+      </div>
+      {exportError && (
+        <p className="error" role="alert" style={{ marginTop: 8 }}>
+          {exportError}
+        </p>
       )}
     </div>
   );

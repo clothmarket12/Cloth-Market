@@ -59,6 +59,9 @@ export const en = {
   'today.paymentMix': 'Payment mix',
   'today.salesTrend': 'Sales — last {days} days',
   'today.barTitle': '{date}: {sales} · {orders} orders',
+  'today.exportCsv': 'Export CSV',
+  'today.exportPdf': 'Export PDF',
+  'today.exportError': 'Export failed: {error}',
 
   /* ---------- POS ---------- */
   'pos.title': 'Scan & Sell',

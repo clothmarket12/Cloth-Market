@@ -60,6 +60,9 @@ const urStrings = {
   'today.paymentMix': 'ادائیگیوں کی ترکیب',
   'today.salesTrend': 'فروخت — گزشتہ {days} دن',
   'today.barTitle': '{date}: {sales} · {orders} آرڈرز',
+  'today.exportCsv': 'CSV ایکسپورٹ کریں',
+  'today.exportPdf': 'PDF ایکسپورٹ کریں',
+  'today.exportError': 'ایکسپورٹ ناکام رہا: {error}',
 
   /* ---------- POS ---------- */
   'pos.title': 'اسکین کریں اور بیچیں',
