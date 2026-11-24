@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { BillingRepository } from '../billing/billing.repository';
+import { maskSecretValue } from './settings.util';
 
 export interface AdminShopRecord {
   id: string;
@@ -591,5 +592,145 @@ export class AdminService {
     if (!this.dataSource) return 0;
     const rows: { n: string }[] = await this.dataSource.query('SELECT outbox_stuck($1) AS n', [olderThanMinutes]);
     return Number(rows?.[0]?.n ?? 0);
+  }
+
+  // ---- E14: platform settings (masked secrets) ----
+
+  private resolveActorId(actor: string): string | null {
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(actor)) return actor;
+    // Dev-admin identities ('admin-1') map to the seeded platform admin user.
+    if (actor.startsWith('admin')) return '00000000-0000-4000-8000-000000000001';
+    return null;
+  }
+
+  async listPlatformSettings(): Promise<{ key: string; set: boolean; preview: string }[]> {
+    if (!this.dataSource) return [];
+    const rows: { key: string; value: string }[] = await this.dataSource.query(
+      'SELECT key, value FROM platform_settings ORDER BY key ASC'
+    );
+    return rows.map((r) => ({ key: r.key, set: true, preview: maskSecretValue(String(r.value)) }));
+  }
+
+  async setPlatformSetting(
+    key: string,
+    value: string,
+    actor: string
+  ): Promise<{ key: string; set: boolean; preview: string }> {
+    if (!this.dataSource) {
+      return { key, set: true, preview: maskSecretValue(value) };
+    }
+    await this.dataSource.query(
+      `INSERT INTO platform_settings (key, value, updated_by, updated_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (key) DO UPDATE
+         SET value = EXCLUDED.value,
+             updated_by = EXCLUDED.updated_by,
+             updated_at = now()`,
+      [key, value, this.resolveActorId(actor)]
+    );
+    return { key, set: true, preview: maskSecretValue(value) };
+  }
+
+  // ---- E14: platform user management ----
+
+  private static readonly ROLE_ORDER = ['owner', 'staff', 'admin', 'customer'];
+
+  private static userSearchClause(alias: string): string {
+    return `($1 = '' OR ${alias}.phone ILIKE '%' || $1 || '%' OR COALESCE(${alias}.email, '') ILIKE '%' || $1 || '%' OR ${alias}.name ILIKE '%' || $1 || '%')`;
+  }
+
+  private static shapeUserRow(r: Record<string, unknown>): Record<string, unknown> {
+    const rawTenants = Array.isArray(r.tenants) ? (r.tenants as Record<string, unknown>[]) : [];
+    const tenants = rawTenants
+      .map((t) => ({ tenantId: t.tenantId, tenantName: t.tenantName, role: t.role }))
+      .sort(
+        (a, b) =>
+          AdminService.ROLE_ORDER.indexOf(String(a.role)) - AdminService.ROLE_ORDER.indexOf(String(b.role))
+      );
+    return {
+      id: r.id,
+      phone: r.phone,
+      email: r.email ?? null,
+      name: r.name,
+      status: r.status,
+      locale: r.locale,
+      createdAt: new Date(String(r.created_at)).toISOString(),
+      tenants
+    };
+  }
+
+  async listUsers(
+    search: string,
+    page: number,
+    pageSize: number
+  ): Promise<{ data: Record<string, unknown>[]; meta: { page: number; page_size: number; total: number } }> {
+    if (!this.dataSource) return { data: [], meta: { page, page_size: pageSize, total: 0 } };
+    const where = AdminService.userSearchClause('u');
+    const rows: Record<string, unknown>[] = await this.dataSource.query(
+      `SELECT u.id::text AS id, u.phone, u.email, u.name, u.status::text AS status, u.locale,
+              u.created_at::text AS created_at,
+              COALESCE(
+                jsonb_agg(
+                  jsonb_build_object('tenantId', t.id::text, 'tenantName', t.name, 'role', ra.role::text)
+                ) FILTER (WHERE ra.user_id IS NOT NULL),
+                '[]'::jsonb
+              ) AS tenants
+         FROM users u
+         LEFT JOIN role_assignments ra ON ra.user_id = u.id
+         LEFT JOIN tenants t ON t.id = ra.tenant_id
+        WHERE ${where}
+        GROUP BY u.id, u.phone, u.email, u.name, u.status, u.locale, u.created_at
+        ORDER BY u.created_at ASC, u.id ASC
+        LIMIT $2 OFFSET $3`,
+      [search, pageSize, (page - 1) * pageSize]
+    );
+    const countRows: { total: number }[] = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS total FROM users u WHERE ${where}`,
+      [search]
+    );
+    return {
+      data: rows.map((r) => AdminService.shapeUserRow(r)),
+      meta: { page, page_size: pageSize, total: Number(countRows?.[0]?.total ?? 0) }
+    };
+  }
+
+  async getUserById(userId: string): Promise<Record<string, unknown> | undefined> {
+    if (!this.dataSource) return undefined;
+    const rows: Record<string, unknown>[] = await this.dataSource.query(
+      `SELECT u.id::text AS id, u.phone, u.email, u.name, u.status::text AS status, u.locale,
+              u.created_at::text AS created_at,
+              COALESCE(
+                jsonb_agg(
+                  jsonb_build_object('tenantId', t.id::text, 'tenantName', t.name, 'role', ra.role::text)
+                ) FILTER (WHERE ra.user_id IS NOT NULL),
+                '[]'::jsonb
+              ) AS tenants
+         FROM users u
+         LEFT JOIN role_assignments ra ON ra.user_id = u.id
+         LEFT JOIN tenants t ON t.id = ra.tenant_id
+        WHERE u.id = $1::uuid
+        GROUP BY u.id, u.phone, u.email, u.name, u.status, u.locale, u.created_at`,
+      [userId]
+    );
+    if (!rows[0]) return undefined;
+    return AdminService.shapeUserRow(rows[0]);
+  }
+
+  async setUserStatus(userId: string, status: 'active' | 'blocked'): Promise<Record<string, unknown>> {
+    if (!this.dataSource) throw new HttpException({ code: 'USER_NOT_FOUND', message: 'User not found' }, 404);
+    const raw = await this.dataSource.query(
+      `UPDATE users SET status = $2::user_status, updated_at = now()
+        WHERE id = $1::uuid
+        RETURNING id::text AS id`,
+      [userId, status]
+    );
+    // UPDATE ... RETURNING rows come back one level deeper (admin pattern).
+    const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
+    if (!rows?.[0]) {
+      throw new HttpException({ code: 'USER_NOT_FOUND', message: 'User not found' }, 404);
+    }
+    const user = await this.getUserById(userId);
+    if (!user) throw new HttpException({ code: 'USER_NOT_FOUND', message: 'User not found' }, 404);
+    return user;
   }
 }

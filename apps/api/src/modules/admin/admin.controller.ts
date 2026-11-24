@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+import { Type } from 'class-transformer';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { getTenantContext, requireTenant } from '../../common/tenant/tenant-context';
@@ -93,6 +94,41 @@ class UpdateAdminPlanDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+}
+
+class PlatformSettingDto {
+  @IsString()
+  @Matches(/^[a-z0-9._-]{1,64}$/)
+  key!: string;
+
+  @IsString()
+  @MaxLength(512)
+  value!: string;
+}
+
+class UserStatusDto {
+  @IsIn(['active', 'blocked'])
+  status!: 'active' | 'blocked';
+}
+
+class ListUsersQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  search?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  page_size?: number;
 }
 
 @Controller('admin')
@@ -287,6 +323,50 @@ export class AdminController {
     const res = await this.admin.retryOutbox(id);
     this.audit.record({ actor: ctx.userId, tenantId: null, action: 'admin.outbox_retry', resource: 'outbox/' + id });
     return res;
+  }
+
+  // E14: platform settings with masked secrets. Values never leave the API.
+  @Get('platform/settings')
+  async platformSettings() {
+    this.requireAdmin();
+    return this.admin.listPlatformSettings();
+  }
+
+  @Patch('platform/settings')
+  async setPlatformSetting(@Body() dto: PlatformSettingDto) {
+    const ctx = this.requireAdmin();
+    const result = await this.admin.setPlatformSetting(dto.key, dto.value, ctx.userId);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: null,
+      action: 'platform.setting_set',
+      resource: 'setting/' + dto.key
+    });
+    return result;
+  }
+
+  // E14: platform user management. password_hash/totp_secret are never selected.
+  @Get('users')
+  async listUsers(@Query() query: ListUsersQueryDto) {
+    this.requireAdmin();
+    return this.admin.listUsers((query.search ?? '').trim(), query.page ?? 1, query.page_size ?? 20);
+  }
+
+  @Post('users/:userId/status')
+  async setUserStatus(@Param('userId', new ParseUUIDPipe()) userId: string, @Body() dto: UserStatusDto) {
+    const ctx = this.requireAdmin();
+    if (dto.status === 'blocked' && ctx.userId === userId) {
+      throw new HttpException({ code: 'CANNOT_BLOCK_SELF', message: 'You cannot block your own account' }, 400);
+    }
+    const user = await this.admin.setUserStatus(userId, dto.status);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: null,
+      action: 'admin.user_status',
+      resource: 'user/' + userId,
+      after: { status: dto.status }
+    });
+    return user;
   }
 }
 

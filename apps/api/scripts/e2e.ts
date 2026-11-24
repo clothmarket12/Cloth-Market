@@ -3048,6 +3048,95 @@ async function main(): Promise<void> {
     );
   }
 
+  console.log('\n=== 36. Platform settings & user management (E14) ===');
+  {
+    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    const e2eOwnerId = '66666666-6666-4666-8666-666666666666';
+    const e2eOwnerPhone = '03011119999';
+    const platformAdminId = '00000000-0000-4000-8000-000000000001';
+
+    const list0 = await api('/admin/platform/settings', 'GET', undefined, adminH);
+    check('E14 GET /admin/platform/settings → 200 array (may be empty)', list0.status === 200 && Array.isArray(list0.json), list0.status);
+
+    // Seed a real e2e owner user + role_assignment so the users endpoint has
+    // a tenant-linked row to find (superuser connection, idempotent).
+    await pg(
+      `INSERT INTO users (id, phone, name, status)
+       VALUES ($1, $2, 'E2E Owner', 'active')
+       ON CONFLICT (phone) DO UPDATE SET status = 'active'`,
+      [e2eOwnerId, e2eOwnerPhone]
+    );
+    await pg(
+      `INSERT INTO role_assignments (user_id, tenant_id, role, invite_status)
+       VALUES ($1, $2, 'owner', 'active')
+       ON CONFLICT (user_id, tenant_id) DO NOTHING`,
+      [e2eOwnerId, TENANT]
+    );
+
+    const rawValue = 'https://sms.example.com/key-4242';
+    const patch = await api('/admin/platform/settings', 'PATCH', { key: 'sms.gateway_url', value: rawValue }, adminH);
+    check(
+      'E14 PATCH platform setting → 200 masked preview (•••• + last4)',
+      patch.status === 200 &&
+        patch.json?.key === 'sms.gateway_url' &&
+        patch.json?.set === true &&
+        patch.json?.preview === '••••4242',
+      patch.json
+    );
+
+    const list1 = await api('/admin/platform/settings', 'GET', undefined, adminH);
+    const entry = Array.isArray(list1.json) ? list1.json.find((s: any) => s.key === 'sms.gateway_url') : undefined;
+    const bodyText = JSON.stringify(list1.json);
+    check(
+      'E14 GET settings after PATCH → set: true and raw value never appears',
+      !!entry && entry.set === true && entry.preview === '••••4242' && !bodyText.includes(rawValue),
+      entry
+    );
+
+    const badPatch = await api('/admin/platform/settings', 'PATCH', { key: 'Bad Key!', value: 'x' }, adminH);
+    check(
+      'E14 PATCH platform setting bad key → 400 VALIDATION_ERROR',
+      badPatch.status === 400 && badPatch.json?.code === 'VALIDATION_ERROR',
+      badPatch.json
+    );
+
+    const users = await api('/admin/users?search=' + e2eOwnerPhone, 'GET', undefined, adminH);
+    const found = users.json?.data?.find((u: any) => u.phone === e2eOwnerPhone);
+    check(
+      'E14 GET /admin/users search finds e2e owner with tenants entry',
+      users.status === 200 &&
+        !!found &&
+        Array.isArray(found.tenants) &&
+        found.tenants.length > 0 &&
+        found.tenants[0].tenantName &&
+        found.tenants[0].role === 'owner' &&
+        found.password_hash === undefined &&
+        found.totp_secret === undefined,
+      [users.status, found]
+    );
+
+    const block = await api('/admin/users/' + e2eOwnerId + '/status', 'POST', { status: 'blocked' }, adminH);
+    check(
+      'E14 POST user status blocked → status changes to blocked',
+      (block.status === 200 || block.status === 201) && block.json?.status === 'blocked',
+      [block.status, block.json]
+    );
+
+    // Authenticate with the seeded platform admin's own UUID so the
+    // CANNOT_BLOCK_SELF guard (ctx.userId === :userId) can be exercised.
+    const selfH = {
+      'X-Dev-User-Id': platformAdminId,
+      'X-Dev-Role': 'admin',
+      'X-Dev-Tenant-Id': TENANT
+    };
+    const selfBlock = await api('/admin/users/' + platformAdminId + '/status', 'POST', { status: 'blocked' }, selfH);
+    check(
+      'E14 blocking self → 400 CANNOT_BLOCK_SELF',
+      selfBlock.status === 400 && selfBlock.json?.code === 'CANNOT_BLOCK_SELF',
+      [selfBlock.status, selfBlock.json]
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

@@ -60,6 +60,40 @@ interface OutboxData {
   recent: OutboxEventRow[];
 }
 
+interface UserTenant {
+  tenantId: string;
+  tenantName: string;
+  role: string;
+}
+
+interface AdminUser {
+  id: string;
+  phone: string;
+  email: string;
+  name: string;
+  status: 'active' | 'blocked';
+  locale: string;
+  createdAt: string;
+  tenants: UserTenant[];
+}
+
+interface AdminUsersMeta {
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+interface AdminUsersResponse {
+  data: AdminUser[];
+  meta: AdminUsersMeta;
+}
+
+interface PlatformSetting {
+  key: string;
+  set: boolean;
+  preview: string;
+}
+
 async function api(path: string, method = 'GET', body?: unknown): Promise<unknown> {
   const res = await fetch(API + path, {
     method,
@@ -72,7 +106,7 @@ async function api(path: string, method = 'GET', body?: unknown): Promise<unknow
 }
 
 export default function App() {
-  const [tab, setTab] = useState<'shops' | 'billing' | 'outbox'>('shops');
+  const [tab, setTab] = useState<'shops' | 'billing' | 'outbox' | 'users' | 'settings'>('shops');
   const [shops, setShops] = useState<Shop[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -86,6 +120,17 @@ export default function App() {
   const [loginOtp, setLoginOtp] = useState('');
   const [loginTotp, setLoginTotp] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [usersMeta, setUsersMeta] = useState<AdminUsersMeta>({ page: 1, page_size: 20, total: 0 });
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [userInput, setUserInput] = useState('');
+  const [userQuery, setUserQuery] = useState('');
+  const [userPage, setUserPage] = useState(1);
+  const [settings, setSettings] = useState<PlatformSetting[] | null>(null);
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingKey, setSettingKey] = useState('');
+  const [settingValue, setSettingValue] = useState('');
+  const [settingSaving, setSettingSaving] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -114,6 +159,98 @@ export default function App() {
     // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
     void refresh();
   }, [refresh]);
+
+  // Users tab — debounced search (~300ms) or Enter applies immediately; both reset to page 1.
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setUserQuery(userInput);
+      setUserPage(1);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [userInput]);
+
+  const applyUserSearch = () => {
+    setUserQuery(userInput);
+    setUserPage(1);
+  };
+
+  const loadUsers = useCallback(async () => {
+    setUsersLoading(true);
+    try {
+      const qs = '?search=' + encodeURIComponent(userQuery) + '&page=' + userPage + '&page_size=20';
+      const res = (await api('/admin/users' + qs)) as AdminUsersResponse;
+      setUsers(res.data);
+      setUsersMeta(res.meta);
+      setError('');
+    } catch (e) {
+      setUsers(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [userQuery, userPage]);
+
+  useEffect(() => {
+    if (tab === 'users') {
+      // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on tab switch
+      void loadUsers();
+    }
+  }, [tab, loadUsers]);
+
+  const loadSettings = useCallback(async () => {
+    setSettingsLoading(true);
+    try {
+      setSettings((await api('/admin/platform/settings')) as PlatformSetting[]);
+      setError('');
+    } catch (e) {
+      setSettings(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSettingsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'settings') {
+      // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on tab switch
+      void loadSettings();
+    }
+  }, [tab, loadSettings]);
+
+  const setUserStatus = async (user: AdminUser, status: 'active' | 'blocked') => {
+    const verb = status === 'blocked' ? 'Block' : 'Unblock';
+    if (!window.confirm(verb + ' user ' + (user.name || user.phone) + ' (' + user.phone + ')?')) return;
+    try {
+      await api('/admin/users/' + user.id + '/status', 'POST', { status });
+      setError('');
+      await loadUsers();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const saveSetting = async () => {
+    const key = settingKey.trim();
+    if (!key) {
+      setError('Setting key is required.');
+      return;
+    }
+    if (!settingValue) {
+      setError('Setting value is required.');
+      return;
+    }
+    setSettingSaving(true);
+    try {
+      await api('/admin/platform/settings', 'PATCH', { key, value: settingValue });
+      setSettingValue('');
+      setError('');
+      await loadSettings();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSettingSaving(false);
+    }
+  };
 
   const act = async (id: string, action: 'approve' | 'suspend' | 'reactivate') => {
     try {
@@ -216,6 +353,8 @@ export default function App() {
 
   const pendingCount = shops.filter((s) => s.status === 'pending').length;
   const suspendedCount = shops.filter((s) => s.status === 'suspended').length;
+  const totalPages = Math.max(1, Math.ceil(usersMeta.total / usersMeta.page_size));
+  const blockedOnPage = users ? users.filter((u) => u.status === 'blocked').length : 0;
   // F-52 / M-12: Only count approved shops with active/trial/dunning subscriptions, amortized by cycle
   const mrr = shops
     .filter((s) => s.status === 'approved' && (!s.subscriptionStatus || ['active', 'trial', 'dunning'].includes(s.subscriptionStatus)))
@@ -232,6 +371,8 @@ export default function App() {
         <button className={'side-link' + (tab === 'shops' ? ' active' : '')} onClick={() => setTab('shops')}>⌂ Shops</button>
         <button className={'side-link' + (tab === 'billing' ? ' active' : '')} onClick={() => setTab('billing')}>💳 Billing</button>
         <button className={'side-link' + (tab === 'outbox' ? ' active' : '')} onClick={() => { setTab('outbox'); void refresh(); }}>📤 Outbox</button>
+        <button className={'side-link' + (tab === 'users' ? ' active' : '')} onClick={() => setTab('users')}>👥 Users</button>
+        <button className={'side-link' + (tab === 'settings' ? ' active' : '')} onClick={() => setTab('settings')}>⚙️ Settings</button>
         <div className="side-foot">
           <button className="side-link" onClick={() => setDark(!dark)}>
             {dark ? '☀️ Light mode' : '🌙 Dark mode'}
@@ -251,8 +392,8 @@ export default function App() {
       </aside>
       <main className="content">
         <div className="page-head">
-          <h2>{tab === 'shops' ? 'Shops' : tab === 'billing' ? 'Billing' : 'Outbox'}</h2>
-          <button className="btn ghost" onClick={() => void refresh()}>Refresh</button>
+          <h2>{tab === 'shops' ? 'Shops' : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : 'Settings'}</h2>
+          <button className="btn ghost" onClick={() => { void refresh(); if (tab === 'users') void loadUsers(); if (tab === 'settings') void loadSettings(); }}>Refresh</button>
         </div>
         {error && <p className="error">API error: {error} — is the API running on port 3000?</p>}
         {showLogin && (
@@ -373,6 +514,126 @@ export default function App() {
           </table>
           )}
         </>
+      )}
+      {tab === 'users' && (
+      <>
+      <div className="kpis">
+        <div className="kpi-card"><span className="label">Total users</span><span className="num">{usersMeta.total}</span></div>
+        <div className="kpi-card"><span className="label">Page</span><span className="num">{usersMeta.page} / {totalPages}</span></div>
+        <div className="kpi-card"><span className="label">Blocked on page</span><span className={'num' + (blockedOnPage > 0 ? ' warn' : '')}>{blockedOnPage}</span></div>
+      </div>
+      <div className="search-row" style={{ marginBottom: 16 }}>
+        <input
+          placeholder="Search by name, phone or email"
+          value={userInput}
+          onChange={(e) => setUserInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') applyUserSearch(); }}
+        />
+        <button className="btn small" onClick={applyUserSearch}>Search</button>
+      </div>
+      {usersLoading && <p className="muted">Loading…</p>}
+      {!usersLoading && users && users.length === 0 && (
+        <p className="muted">No users found{userQuery ? ' matching “' + userQuery + '”' : ''}.</p>
+      )}
+      {!usersLoading && users && users.length > 0 && (
+      <table>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Phone</th>
+            <th>Email</th>
+            <th>Status</th>
+            <th>Tenants</th>
+            <th>Created</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((u) => (
+            <tr key={u.id}>
+              <td>{u.name}</td>
+              <td>{u.phone}</td>
+              <td className="small">{u.email}</td>
+              <td>
+                <span className={'badge ' + (u.status === 'active' ? 'ok' : 'warn')}>{u.status}</span>
+              </td>
+              <td>
+                {u.tenants.length === 0 && <span className="small">—</span>}
+                {u.tenants.map((t) => (
+                  <span className="badge info" key={t.tenantId} style={{ marginRight: 4 }}>{t.tenantName} · {t.role}</span>
+                ))}
+              </td>
+              <td className="small">{new Date(u.createdAt).toLocaleDateString()}</td>
+              <td>
+                <button
+                  className={'btn small' + (u.status === 'blocked' ? '' : ' warn')}
+                  onClick={() => void setUserStatus(u, u.status === 'blocked' ? 'active' : 'blocked')}
+                >
+                  {u.status === 'blocked' ? 'Unblock' : 'Block'}
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      )}
+      <div className="row2" style={{ marginBottom: 28 }}>
+        <button className="btn small ghost" disabled={usersMeta.page <= 1} onClick={() => setUserPage(usersMeta.page - 1)}>
+          ← Prev
+        </button>
+        <span className="small">
+          Page {usersMeta.page} of {totalPages} · {usersMeta.total} user{usersMeta.total === 1 ? '' : 's'}
+        </span>
+        <button className="btn small ghost" disabled={usersMeta.page >= totalPages} onClick={() => setUserPage(usersMeta.page + 1)}>
+          Next →
+        </button>
+      </div>
+      </>
+      )}
+      {tab === 'settings' && (
+      <>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <h3>Set platform setting</h3>
+        <div className="search-row" style={{ marginTop: 8 }}>
+          <input placeholder="Setting key" value={settingKey} onChange={(e) => setSettingKey(e.target.value)} />
+          <input placeholder="Value" value={settingValue} onChange={(e) => setSettingValue(e.target.value)} />
+          <button
+            className="btn small"
+            disabled={settingSaving || !settingKey.trim() || !settingValue}
+            onClick={() => void saveSetting()}
+          >
+            {settingSaving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+        <p className="small" style={{ margin: '10px 0 0' }}>
+          Values are stored and shown masked. Never paste production secrets in this demo.
+        </p>
+      </div>
+      {settingsLoading && <p className="muted">Loading…</p>}
+      {!settingsLoading && settings && settings.length === 0 && (
+        <p className="muted">No platform settings configured yet.</p>
+      )}
+      {!settingsLoading && settings && settings.length > 0 && (
+      <table>
+        <thead>
+          <tr>
+            <th>Key</th>
+            <th>Value (masked)</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {settings.map((s) => (
+            <tr key={s.key}>
+              <td><code>{s.key}</code></td>
+              <td className="small">{s.preview}</td>
+              <td><span className={'badge ' + (s.set ? 'ok' : 'warn')}>{s.set ? 'set' : 'unset'}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      )}
+      </>
       )}
       {tab === 'shops' && (
       <>

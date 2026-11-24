@@ -28,6 +28,7 @@ import {
 import { ReportsService } from '../src/modules/reports/reports.service';
 import { OrdersRepository } from '../src/modules/orders/orders.repository';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
+import { maskSecretValue, PLATFORM_SETTING_KEY_RE, isValidSettingKey } from '../src/modules/admin/settings.util';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -565,6 +566,28 @@ async function runUnitTests(): Promise<void> {
     assert.ok(pdf.endsWith('%%EOF\n'));
     assert.ok(pdf.includes('No payments in this period'));
     assert.ok(pdf.includes('Rs 0.00'));
+  });
+
+  // E14: platform settings masking + key regex
+  await check('maskSecretValue: empty → (empty), ≤4 chars → ••••, long → •••• + last4', () => {
+    assert.equal(maskSecretValue(''), '(empty)');
+    assert.equal(maskSecretValue('a'), '••••');
+    assert.equal(maskSecretValue('ab'), '••••');
+    assert.equal(maskSecretValue('abcd'), '••••');
+    assert.equal(maskSecretValue('secret-value'), '••••alue');
+    assert.equal(maskSecretValue('https://sms.example.com/key-4242'), '••••4242');
+  });
+
+  await check('PLATFORM_SETTING_KEY_RE / isValidSettingKey accept a-z0-9._- and reject spaces, empties, overlong', () => {
+    assert.equal(isValidSettingKey('sms.gateway_url'), true);
+    assert.equal(isValidSettingKey('a'), true);
+    assert.equal(isValidSettingKey('a'.repeat(64)), true);
+    assert.equal(isValidSettingKey('Bad Key!'), false);
+    assert.equal(isValidSettingKey(''), false);
+    assert.equal(isValidSettingKey('UPPER'), false);
+    assert.equal(isValidSettingKey('a'.repeat(65)), false);
+    assert.equal(PLATFORM_SETTING_KEY_RE.test('sms.gateway_url'), true);
+    assert.equal(PLATFORM_SETTING_KEY_RE.test('sms gateway url'), false);
   });
 
   console.log(`=== All ${passed} unit test suites passed ===`);
