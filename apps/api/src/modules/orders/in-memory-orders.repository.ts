@@ -6,6 +6,7 @@ import {
   OrdersRepository,
   TRANSITIONS
 } from './orders.repository';
+import type { InvoicePdfData } from './invoice-pdf';
 
 @Injectable()
 export class InMemoryOrdersRepository extends OrdersRepository {
@@ -80,6 +81,35 @@ export class InMemoryOrdersRepository extends OrdersRepository {
 
   async findInvoiceByOrder(tenantId: string, orderId: string): Promise<InvoiceRecord | undefined> {
     return this.invoices.find((i) => i.tenantId === tenantId && i.orderId === orderId);
+  }
+
+  // FR-INV-003: in-memory fallback renders from the stored invoice record
+  // with an empty item table (no DB joins available) — degrade, never crash.
+  async findInvoicePdfData(tenantId: string, idOrNumber: string): Promise<InvoicePdfData | undefined> {
+    const trimmed = (idOrNumber ?? '').trim();
+    if (!trimmed) return undefined;
+    let inv = this.invoices.find(
+      (i) => i.tenantId === tenantId && i.number.toUpperCase() === trimmed.toUpperCase()
+    );
+    if (!inv) {
+      inv = this.invoices.find((i) => i.tenantId === tenantId && i.id === trimmed);
+    }
+    if (!inv) return undefined;
+    const order = inv.orderId
+      ? this.orders.find((o) => o.tenantId === tenantId && o.id === inv.orderId)
+      : undefined;
+    return {
+      invoice: { ...inv },
+      shop: { name: 'ClothMarket Shop' },
+      order: order
+        ? {
+            number: order.number,
+            customerName: order.customerSnapshot.name,
+            customerPhone: order.customerSnapshot.phone
+          }
+        : undefined,
+      items: []
+    };
   }
 
   async transition(

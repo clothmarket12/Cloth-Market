@@ -15,6 +15,7 @@ import {
   renderBars
 } from '../src/modules/catalog/code128';
 import { generateLabelSvg, generatePdf, LabelData, stackLabelsSvg } from '../src/modules/catalog/label.service';
+import { buildInvoicePdf, InvoicePdfData } from '../src/modules/orders/invoice-pdf';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -256,6 +257,93 @@ async function runUnitTests(): Promise<void> {
     assert.ok(many.includes('/Count 2'));
     assert.ok(many.includes('/Size 8'));
     assert.ok(many.endsWith('%%EOF\n'));
+  });
+
+  // 9. Invoice PDF generation (E7: FR-INV-003)
+  const invoicePdfData: InvoicePdfData = {
+    invoice: {
+      number: 'INV-2026-000007',
+      type: 'sale',
+      totalPaisa: 540000,
+      taxBreakdown: [{ taxClass: 'zero', rateBps: 0, amountPaisa: 0 }],
+      voided: false,
+      createdAt: '2026-11-24T09:30:00.000Z'
+    },
+    shop: { name: 'E7 Test Shop', city: 'Lahore', phone: '03001234567' },
+    order: { number: 'ORD-2026-000010', customerName: 'Asma Khan', customerPhone: '03009990000' },
+    items: [
+      { name: 'Embroidered Kameez', sku: 'E7-SKU-1', qty: 2, unitPricePaisa: 300000 },
+      { name: 'Cotton Dupatta', sku: 'E7-SKU-2', qty: 1, unitPricePaisa: 50000 }
+    ]
+  };
+
+  await check('buildInvoicePdf: %PDF- header, %%EOF footer, single A4 page, Helvetica, exact /Length', () => {
+    const pdf = buildInvoicePdf(invoicePdfData).toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(pdf.includes('/Type /Catalog'));
+    assert.ok(pdf.includes('/MediaBox [0 0 595 842]'));
+    assert.ok(pdf.includes('/Count 1'));
+    assert.ok(pdf.includes('/Size 6'));
+    assert.ok(pdf.includes('/BaseFont /Helvetica'));
+    assert.ok(pdf.includes('startxref'));
+    const lengthRe = /\/Length (\d+) >>\s*stream\n/g;
+    let m: RegExpExecArray | null;
+    let streamsChecked = 0;
+    while ((m = lengthRe.exec(pdf)) !== null) {
+      const bodyStart = m.index + m[0].length;
+      const endIdx = pdf.indexOf('endstream', bodyStart);
+      assert.ok(endIdx > 0, 'stream terminator present');
+      const stream = pdf.slice(bodyStart, endIdx - 1);
+      assert.equal(stream.length, Number(m[1]), 'stream /Length matches actual bytes');
+      streamsChecked += 1;
+    }
+    assert.equal(streamsChecked, 1);
+  });
+
+  await check('buildInvoicePdf content stream contains shop, title, invoice number, items, rupee amounts, footer', () => {
+    const pdf = buildInvoicePdf(invoicePdfData).toString('latin1');
+    assert.ok(pdf.includes('E7 Test Shop'));
+    assert.ok(pdf.includes('INVOICE'));
+    assert.ok(pdf.includes('INV-2026-000007'));
+    assert.ok(pdf.includes('Embroidered Kameez'));
+    assert.ok(pdf.includes('E7-SKU-1'));
+    assert.ok(pdf.includes('Rs 5,400.00')); // formatPaisa(540000)
+    assert.ok(pdf.includes('Rs 3,000.00')); // unit price
+    assert.ok(pdf.includes('Powered by ClothMarket'));
+    assert.ok(pdf.includes('Asma Khan'));
+    assert.ok(pdf.includes('03009990000'));
+  });
+
+  await check('buildInvoicePdf renders VOID watermark and void reason for voided invoices', () => {
+    const pdf = buildInvoicePdf({
+      ...invoicePdfData,
+      invoice: { ...invoicePdfData.invoice, voided: true, voidReason: 'Duplicate entry' }
+    }).toString('latin1');
+    assert.ok(pdf.includes('(VOID) Tj')); // rotated watermark glyph run
+    assert.ok(pdf.includes('VOIDED'));
+    assert.ok(pdf.includes('Duplicate entry'));
+  });
+
+  await check('buildInvoicePdf renders CREDIT NOTE title for credit invoices', () => {
+    const pdf = buildInvoicePdf({
+      ...invoicePdfData,
+      invoice: { ...invoicePdfData.invoice, type: 'credit', totalPaisa: 650000 }
+    }).toString('latin1');
+    assert.ok(pdf.includes('CREDIT NOTE'));
+    assert.ok(pdf.includes('Rs 6,500.00')); // credit note grand total
+  });
+
+  await check('buildInvoicePdf survives empty items and non-latin1 text (latin1 fallback)', () => {
+    const pdf = buildInvoicePdf({
+      ...invoicePdfData,
+      shop: { name: 'Caf\u00e9 \u2615 Shop' },
+      order: undefined,
+      items: []
+    }).toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(!pdf.includes('\u2615'), 'non-latin1 chars must be mapped out of the stream');
   });
 
   console.log(`=== All ${passed} unit test suites passed ===`);

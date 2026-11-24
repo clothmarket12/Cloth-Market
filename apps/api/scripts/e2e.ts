@@ -2823,6 +2823,66 @@ async function main(): Promise<void> {
     );
   }
 
+  // 33. Invoice PDF (E7: FR-INV-003)
+  console.log('\n=== 33. Invoice PDF (E7: FR-INV-003) ===');
+  {
+    const invSku = 'E7-INV-' + Date.now();
+    const invProd = await api('/products', 'POST', {
+      name: 'E7 Invoice Kameez',
+      taxClass: 'std',
+      status: 'active',
+      variants: [{ sku: invSku, pricePaisa: 200000, stock: 5 }]
+    });
+    const invVarId = invProd.json?.variants?.[0]?.id ?? '';
+    const invCart = await api('/pos/carts', 'POST', { device_id: 'e7-inv-dev-' + Date.now() });
+    await api('/pos/carts/' + invCart.json.id + '/items', 'POST', { variantId: invVarId, qty: 2 });
+    await api('/pos/carts/' + invCart.json.id + '/customer', 'POST', { phone: '03009990000' });
+    // 2 x 200000 + 17% GST = 468000
+    const invCo = await api(
+      '/pos/carts/' + invCart.json.id + '/checkout',
+      'POST',
+      { payments: [{ method: 'cash', amountPaisa: 468000 }] },
+      { 'Idempotency-Key': 'e7-inv-' + Date.now() }
+    );
+    const invNum = invCo.json?.invoice?.number ?? '';
+    check('E7 checkout produced an invoice number', invCo.status === 201 && !!invNum, [invCo.status, invNum]);
+
+    const pdfRes = await fetch(BASE + '/invoices/' + encodeURIComponent(invNum) + '/pdf?format=a4', {
+      headers: { 'X-Dev-Tenant-Id': TENANT, 'X-Dev-User-Id': USER }
+    });
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    const cd = pdfRes.headers.get('content-disposition') ?? '';
+    check(
+      'E7 GET /invoices/<number>/pdf → 200 application/pdf + attachment filename',
+      pdfRes.status === 200 &&
+        (pdfRes.headers.get('content-type') ?? '').startsWith('application/pdf') &&
+        cd.includes('attachment') &&
+        cd.includes(invNum),
+      [pdfRes.status, cd]
+    );
+    check(
+      'E7 invoice PDF body: %PDF- header, %%EOF footer, latin1 stream contains invoice number',
+      pdfBuf.subarray(0, 5).toString('latin1') === '%PDF-' &&
+        pdfBuf.toString('latin1').trimEnd().endsWith('%%EOF') &&
+        pdfBuf.toString('latin1').includes(invNum),
+      pdfBuf.length
+    );
+
+    const unknownPdf = await api('/invoices/E7-NOPE-' + Date.now() + '/pdf');
+    check(
+      'E7 GET /invoices/<unknown>/pdf → 404 INVOICE_NOT_FOUND',
+      unknownPdf.status === 404 && unknownPdf.json?.code === 'INVOICE_NOT_FOUND',
+      unknownPdf.json
+    );
+
+    const badFmt = await api('/invoices/' + encodeURIComponent(invNum) + '/pdf?format=bad');
+    check(
+      'E7 GET /invoices/<number>/pdf?format=bad → 400 VALIDATION_ERROR',
+      badFmt.status === 400 && badFmt.json?.code === 'VALIDATION_ERROR',
+      badFmt.json
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

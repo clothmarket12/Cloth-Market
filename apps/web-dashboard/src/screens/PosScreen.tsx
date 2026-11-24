@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, formatPaisa, getActiveTenantId } from '../lib/api';
+import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import type { CartLine, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
@@ -29,6 +29,7 @@ export default function PosScreen() {
   const [returnQty, setReturnQty] = useState('1');
   const [returnReason, setReturnReason] = useState('');
   const [opsNotice, setOpsNotice] = useState('');
+  const [printBusy, setPrintBusy] = useState(false);
 
   const search = async () => {
     try {
@@ -213,6 +214,50 @@ export default function PosScreen() {
     }
   };
 
+  // E7: open the completed sale's A4 invoice PDF. The PDF must be fetched as an
+  // authenticated blob (fetch + getAuthHeaders) — a raw <a href> cannot attach
+  // dev/JWT headers (E5 lesson). The tab is opened synchronously with the click
+  // so pop-up blockers allow it, then navigated once the blob URL is ready.
+  const printInvoice = async () => {
+    if (!done) return;
+    setPrintBusy(true);
+    setError('');
+    const win = window.open('', '_blank');
+    try {
+      const res = await fetch(
+        API + '/invoices/' + encodeURIComponent(done.invoice.number) + '/pdf?format=a4',
+        { headers: getAuthHeaders() }
+      );
+      if (!res.ok) {
+        // problem+json body — surface the server's message when readable.
+        let detail = String(res.status);
+        try {
+          const json = (await res.json()) as { message?: unknown };
+          if (typeof json.message === 'string') detail = json.message;
+        } catch {
+          // non-JSON error body
+        }
+        throw new Error(t('pos.invoicePrintError', { error: detail }));
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const tab = win ?? window.open(url, '_blank');
+      if (!tab) {
+        URL.revokeObjectURL(url);
+        throw new Error(t('pos.printBlocked'));
+      }
+      tab.location.href = url;
+      // Give the new tab time to load the blob before revoking it.
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setOpsNotice(t('pos.invoicePrinted', { invoice: done.invoice.number }));
+    } catch (e) {
+      if (win && !win.closed) win.close();
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPrintBusy(false);
+    }
+  };
+
   const quickCash = [500, 1000, 2000, 5000].map((n) => n * 100);
   const change = receivedPaisa - total;
 
@@ -220,9 +265,25 @@ export default function PosScreen() {
     return (
       <div>
         <h2 className="ok">{t('pos.saleComplete')} 🎉</h2>
-        <p>{t('pos.orderInvoice', { order: done.order.number, invoice: done.invoice.number })}</p>
+        <p>
+          {t('pos.orderInvoice', { order: done.order.number, invoice: done.invoice.number })}{' '}
+          <button className="btn small" disabled={printBusy} onClick={() => void printInvoice()}>
+            {t('pos.printInvoice')}
+          </button>
+        </p>
         <p>{t('pos.totalChange', { total: formatPaisa(done.order.totalPaisa), change: formatPaisa(done.change_due_paisa) })}</p>
-        <button className="btn" onClick={() => setDone(null)}>{t('pos.newSale')}</button>
+        {error && <p className="error">{error}</p>}
+        {opsNotice && <p className="ok" style={{ marginTop: 12 }}>{opsNotice}</p>}
+        <button
+          className="btn"
+          onClick={() => {
+            setDone(null);
+            setError('');
+            setOpsNotice('');
+          }}
+        >
+          {t('pos.newSale')}
+        </button>
       </div>
     );
   }

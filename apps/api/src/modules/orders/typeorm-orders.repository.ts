@@ -17,6 +17,7 @@ import {
   PaymentLineRecord,
   TRANSITIONS
 } from './orders.repository';
+import type { InvoicePdfData, InvoicePdfLineItem, InvoicePdfOrderInfo, InvoicePdfShop } from './invoice-pdf';
 
 @Injectable()
 export class TypeOrmOrdersRepository extends OrdersRepository {
@@ -359,6 +360,96 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       await this.scope(em, tenantId);
       const i = await em.getRepository(InvoiceEntity).findOne({ where: { orderId, tenantId } });
       return i ? this.invoiceToRecord(i) : undefined;
+    });
+  }
+
+  // FR-INV-003: invoice + shop + customer + line items for the A4 PDF.
+  // Resolution order per the fixed contract: number first, then uuid id.
+  // Credit notes may reference an invoice without items — render what exists.
+  async findInvoicePdfData(tenantId: string, idOrNumber: string): Promise<InvoicePdfData | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const trimmed = (idOrNumber ?? '').trim();
+      if (!trimmed) return undefined;
+
+      let inv = await em.getRepository(InvoiceEntity).findOne({
+        where: { number: trimmed.toUpperCase(), tenantId }
+      });
+      if (!inv && UUID_RE.test(trimmed)) {
+        inv = await em.getRepository(InvoiceEntity).findOne({ where: { id: trimmed, tenantId } });
+      }
+      if (!inv) return undefined;
+      const invoice = this.invoiceToRecord(inv);
+
+      // Tenants is a public registry (not RLS-scoped) — same pattern as the
+      // shop-name resolution in orders.controller.ts. Best effort: keep the
+      // default shop name when the lookup fails.
+      let shop: InvoicePdfShop = { name: 'ClothMarket Shop' };
+      try {
+        const tRows: { name: string; settings: Record<string, unknown> | null }[] = await em.query(
+          'SELECT name, settings FROM tenants WHERE id = $1 LIMIT 1',
+          [tenantId]
+        );
+        const t = tRows[0];
+        if (t) {
+          shop = { name: typeof t.name === 'string' && t.name.trim() ? t.name.trim() : 'ClothMarket Shop' };
+          const s = t.settings && typeof t.settings === 'object' ? t.settings : {};
+          const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+          shop.address = str(s.address) ?? str(s['address']);
+          shop.city = str(s.city) ?? str(s['city']);
+          shop.phone = str(s.phone) ?? str(s['phone']);
+        }
+      } catch {
+        /* keep default shop name */
+      }
+
+      let order: InvoicePdfOrderInfo | undefined;
+      let items: InvoicePdfLineItem[] = [];
+      if (inv.orderId) {
+        const oRows: {
+          number: string;
+          customer_name: string | null;
+          customer_phone: string | null;
+        }[] = await em.query(
+          `SELECT o.number,
+                  COALESCE(NULLIF(o.customer_snapshot->>'name', ''), c.name) AS customer_name,
+                  COALESCE(NULLIF(o.customer_snapshot->>'phone', ''), c.phone) AS customer_phone
+           FROM orders o
+           LEFT JOIN customers c ON c.id = o.customer_id
+           WHERE o.id = $1 AND o.tenant_id = $2
+           LIMIT 1`,
+          [inv.orderId, tenantId]
+        );
+        if (oRows[0]) {
+          order = {
+            number: oRows[0].number,
+            customerName: oRows[0].customer_name ?? undefined,
+            customerPhone: oRows[0].customer_phone ?? undefined
+          };
+        }
+
+        // Live product/variant names with the order-time snapshot as fallback.
+        const itemRows: { name: string; sku: string; qty: number; unit_price_paisa: string | number }[] =
+          await em.query(
+            `SELECT COALESCE(NULLIF(p.name, ''), oi.name_snapshot) AS name,
+                    COALESCE(NULLIF(v.sku, ''), oi.sku_snapshot) AS sku,
+                    oi.qty,
+                    oi.unit_price_paisa
+             FROM order_items oi
+             LEFT JOIN variants v ON v.id = oi.variant_id
+             LEFT JOIN products p ON p.id = v.product_id
+             WHERE oi.order_id = $1 AND oi.tenant_id = $2
+             ORDER BY oi.created_at, oi.id`,
+            [inv.orderId, tenantId]
+          );
+        items = itemRows.map((r) => ({
+          name: typeof r.name === 'string' ? r.name : '',
+          sku: typeof r.sku === 'string' ? r.sku : '',
+          qty: Number(r.qty),
+          unitPricePaisa: Number(r.unit_price_paisa)
+        }));
+      }
+      return { invoice, shop, order, items };
     });
   }
 

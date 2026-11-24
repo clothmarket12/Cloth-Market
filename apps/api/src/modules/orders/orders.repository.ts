@@ -68,6 +68,8 @@ export interface CreditNoteRecord {
   createdAt: string;
 }
 
+import type { InvoicePdfData } from './invoice-pdf';
+
 // BR-11: legal status transitions. Single source of truth lives in the
 // shared package so the web dashboard imports the same table.
 export { ORDER_TRANSITIONS as TRANSITIONS } from '@clothmarket/shared';
@@ -85,6 +87,10 @@ export abstract class OrdersRepository {
   abstract findOrderForUpdate(tenantId: string, orderId: string): Promise<OrderRecord | undefined>;
   abstract findInvoice(tenantId: string, invoiceId: string): Promise<InvoiceRecord | undefined>;
   abstract findInvoiceByOrder(tenantId: string, orderId: string): Promise<InvoiceRecord | undefined>;
+  // FR-INV-003: everything the print-ready A4 invoice needs (invoice + shop +
+  // customer + line items) resolved in one tenant-scoped read. Resolves the
+  // trimmed value by invoice number first, then by uuid id.
+  abstract findInvoicePdfData(tenantId: string, idOrNumber: string): Promise<InvoicePdfData | undefined>;
   abstract transition(
     tenantId: string,
     orderId: string,

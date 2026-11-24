@@ -1,8 +1,20 @@
-import { Body, Controller, Get, Headers, HttpException, Param, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpException,
+  Param,
+  Post,
+  Query,
+  Res,
+  StreamableFile
+} from '@nestjs/common';
 import { AuditService } from '../../common/audit/audit.service';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { PinService } from '../auth/pin.service';
 import { VoidInvoiceDto } from './dto/orders.dto';
+import { buildInvoicePdf } from './invoice-pdf';
 import { OrdersRepository } from './orders.repository';
 import { OrdersService } from './orders.service';
 
@@ -21,6 +33,39 @@ export class InvoiceController {
     const existing = await this.orders.findInvoice(ctx.tenantId, invoiceId);
     if (!existing) throw new HttpException('INVOICE_NOT_FOUND', 404);
     return existing;
+  }
+
+  // FR-INV-003: print-ready A4 invoice PDF. Resolves the trimmed path value
+  // by invoice number first, then uuid id (repository findInvoicePdfData).
+  @Get(':invoiceId/pdf')
+  async pdf(
+    @Param('invoiceId') invoiceId: string,
+    @Query('format') formatRaw: string | undefined,
+    @Res({ passthrough: true }) res: any
+  ): Promise<StreamableFile> {
+    const ctx = requireTenant();
+    const format = (formatRaw ?? 'a4').trim();
+    if (format !== 'a4') {
+      throw new HttpException(
+        { code: 'VALIDATION_ERROR', message: 'format must be "a4"' },
+        400
+      );
+    }
+    const data = await this.orders.findInvoicePdfData(ctx.tenantId, invoiceId);
+    if (!data) {
+      throw new HttpException(
+        { code: 'INVOICE_NOT_FOUND', message: 'Invoice not found' },
+        404
+      );
+    }
+    const pdf = buildInvoicePdf(data);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Length', String(pdf.length));
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="invoice-${sanitizeInvoiceFilename(data.invoice.number)}.pdf"`
+    );
+    return new StreamableFile(pdf);
   }
 
   // FR-INV-004 / BR-12 / F-09 / F-18: invoice void requires a PIN-verified elevation token
@@ -77,4 +122,10 @@ export class InvoiceController {
       throw new HttpException(message, status);
     }
   }
+}
+
+/** Header-safe filename segment (no quotes/CR/LF/backslash). */
+function sanitizeInvoiceFilename(segment: string): string {
+  const clean = segment.replace(/[^\w.-]/g, '_');
+  return (clean.length > 0 ? clean : 'invoice').slice(0, 80);
 }
