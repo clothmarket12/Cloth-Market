@@ -280,3 +280,46 @@ html[lang='ur'] h1, html[lang='ur'] h2, html[lang='ur'] h3, html[lang='ur'] h4 {
 }
 /* Grids and flex rows mirror automatically in RTL; only physical text-align
    needed explicit logical properties (see .side-link and th/td above). */
+
+/* ---------- Notification bell + panel ---------- */
+.notif-wrap { position: relative; }
+.notif-bell .notif-badge {
+  margin-inline-start: auto;
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+  display: inline-grid; place-items: center;
+  background: var(--accent-2); color: #161f2b;
+  font-size: 11.5px; font-weight: 800; line-height: 1;
+}
+.notif-panel {
+  position: absolute; bottom: -8px; z-index: 40; width: 348px;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-md);
+  display: flex; flex-direction: column;
+  max-height: min(72vh, 540px);
+}
+[dir='ltr'] .notif-panel { left: calc(100% + 12px); }
+[dir='rtl'] .notif-panel { right: calc(100% + 12px); }
+.notif-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 14px; border-bottom: 1px solid var(--line);
+}
+.notif-title { font-family: var(--font-display); font-weight: 700; font-size: 14px; }
+.notif-list { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.notif-state { padding: 18px 12px; text-align: center; margin: 0; }
+.notif-state .btn { margin-top: 8px; }
+.notif-row {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px;
+  border: none; background: transparent; border-radius: var(--r-sm);
+  font-family: var(--font-ui); font-size: 13px; color: var(--ink-2);
+  text-align: start; cursor: pointer; width: 100%;
+}
+.notif-row:hover { background: var(--surface-2); }
+.notif-row:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.notif-row.unread { color: var(--ink); font-weight: 700; }
+.notif-row.unread::before {
+  content: ''; width: 7px; height: 7px; margin-top: 6px; flex-shrink: 0;
+  border-radius: 50%; background: var(--primary);
+}
+.notif-msg { flex: 1; }
+.notif-time { flex-shrink: 0; font-size: 11.5px; font-weight: 500; }

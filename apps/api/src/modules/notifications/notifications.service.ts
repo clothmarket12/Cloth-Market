@@ -9,6 +9,8 @@ export interface NotificationInput {
   template: string;
   recipient: string;
   payload: Record<string, unknown>;
+  /** E12: preferred rendering language; defaults to 'en' when absent. */
+  lang?: 'en' | 'ur';
 }
 
 export interface NotificationRecord {
@@ -21,23 +23,78 @@ export interface NotificationRecord {
   payload: Record<string, unknown>;
   error?: string;
   at: string;
+  readAt?: string | null;
+  createdAt?: string;
 }
 
-// Bilingual-ready template catalogue (EN/UR comes with the template registry
-// in P2; placeholders keep the structure per FR-NTF-002/003).
-const TEMPLATES: Record<string, string> = {
-  sale_completed: 'Sale {order} completed — {total}. Thank you for shopping with us!',
-  order_placed: 'Order {order} placed — total {total}.',
-  order_shipped: 'Your order {order} is on its way. Tracking: {tracking}',
-  order_delivered: 'Order {order} delivered. Thank you for shopping with {shop}!',
-  order_cancelled: 'Order {order} was cancelled.',
-  return_approved: 'Your return for order {order} was approved — {resolution}.',
-  return_rejected: 'Your return for order {order} was declined. {reason}',
-  subscription_activated: 'Your {plan} plan is active until {until}.',
-  subscription_cancelled: 'Your {plan} subscription was cancelled.',
-  low_stock: 'Low stock: {sku} has {stock} left.',
-  pickup_code_issued: 'Your pickup code for order {order} at {shop} is {code}.'
+export type NotificationLang = 'en' | 'ur';
+
+// Bilingual template catalogue (E12 / FR-NTF-002/003): EN/UR variants for
+// every notification. {key} placeholders are substituted at render time.
+// Urdu is natural Pakistani customer-facing language aligned with the
+// mobile/web dictionaries.
+const TEMPLATES: Record<string, { en: string; ur: string }> = {
+  sale_completed: {
+    en: 'Sale {order} completed — {total}. Thank you for shopping with us!',
+    ur: 'فروخت {order} مکمل ہوئی — {total}۔ ہمارے ساتھ خریداری کا شکریہ!'
+  },
+  order_placed: {
+    en: 'Order {order} placed — total {total}.',
+    ur: 'آرڈر {order} درج ہو گیا — کل رقم {total}۔'
+  },
+  order_shipped: {
+    en: 'Your order {order} is on its way. Tracking: {tracking}',
+    ur: 'آپ کا آرڈر {order} روانہ ہو چکا ہے۔ ٹریکنگ: {tracking}'
+  },
+  order_delivered: {
+    en: 'Order {order} delivered. Thank you for shopping with {shop}!',
+    ur: 'آرڈر {order} ڈیلیور ہو گیا۔ {shop} کے ساتھ خریداری کا شکریہ!'
+  },
+  order_cancelled: {
+    en: 'Order {order} was cancelled.',
+    ur: 'آرڈر {order} منسوخ کر دیا گیا۔'
+  },
+  return_approved: {
+    en: 'Your return for order {order} was approved — {resolution}.',
+    ur: 'آرڈر {order} کی واپسی منظور ہو گئی — {resolution}۔'
+  },
+  return_rejected: {
+    en: 'Your return for order {order} was declined. {reason}',
+    ur: 'آرڈر {order} کی واپسی مسترد کر دی گئی۔ {reason}'
+  },
+  subscription_activated: {
+    en: 'Your {plan} plan is active until {until}.',
+    ur: 'آپ کا {plan} پلان {until} تک فعال ہے۔'
+  },
+  subscription_cancelled: {
+    en: 'Your {plan} subscription was cancelled.',
+    ur: 'آپ کی {plan} سبسکرپشن منسوخ کر دی گئی۔'
+  },
+  low_stock: {
+    en: 'Low stock: {sku} has {stock} left.',
+    ur: 'کم اسٹاک: {sku} کے صرف {stock} باقی ہیں۔'
+  },
+  pickup_code_issued: {
+    en: 'Your pickup code for order {order} at {shop} is {code}.',
+    ur: 'آرڈر {order} کے لیے {shop} پر آپ کا پک اپ کوڈ {code} ہے۔'
+  }
 };
+
+/**
+ * Pure template renderer (E12): substitute {key} placeholders from payload.
+ * Unknown templates fall back to the legacy EN '{title}' shape; missing
+ * placeholders render as empty strings; a missing language variant falls
+ * back to EN.
+ */
+export function renderTemplate(
+  template: string,
+  lang: NotificationLang,
+  payload: Record<string, unknown>
+): string {
+  const entry = TEMPLATES[template];
+  const source = entry?.[lang] ?? entry?.en ?? '{title}';
+  return source.replace(/\{(\w+)\}/g, (_m, key: string) => String(payload[key] ?? ''));
+}
 
 @Injectable()
 export class NotificationService {
@@ -48,11 +105,6 @@ export class NotificationService {
     private readonly outbox?: OutboxService
   ) {
     this.outbox?.registerHandler('notification', (event) => this.processOutboxEvent(event));
-  }
-
-  private render(template: string, payload: Record<string, unknown>): string {
-    const source = TEMPLATES[template] ?? '{title}';
-    return source.replace(/\{(\w+)\}/g, (_m, key: string) => String(payload[key] ?? ''));
   }
 
   // Dev dispatch / PR4-02 / P5-B06: Gateway adapter boundary with AbortSignal.timeout(5000),
@@ -151,7 +203,7 @@ export class NotificationService {
     // In-memory fallback (no DB configured): dispatch inline, keep only the
     // local ring buffer.
     if (!this.dataSource) {
-      const body = this.render(input.template, input.payload);
+      const body = renderTemplate(input.template, input.lang ?? 'en', input.payload);
       const result = await this.dispatch(input, body);
       this.pushLocal({
         ...input,
@@ -189,7 +241,8 @@ export class NotificationService {
         channel: input.channel,
         template: input.template,
         recipient: input.recipient,
-        payload: input.payload
+        payload: input.payload,
+        lang: input.lang ?? 'en'
       });
     });
     this.pushLocal({ ...input, status: 'queued', at: new Date().toISOString() });
@@ -205,8 +258,9 @@ export class NotificationService {
       template: string;
       recipient: string;
       payload: Record<string, unknown>;
+      lang?: NotificationInput['lang'];
     };
-    const body = this.render(p.template, p.payload);
+    const body = renderTemplate(p.template, p.lang ?? 'en', p.payload);
     const result = await this.dispatch(
       { tenantId: p.tenantId, channel: p.channel, template: p.template, recipient: p.recipient, payload: p.payload },
       body
@@ -237,17 +291,31 @@ export class NotificationService {
     if (this.local.length > 500) this.local.splice(0, this.local.length - 500);
   }
 
-  async list(tenantId: string): Promise<NotificationRecord[]> {
+  async list(
+    tenantId: string,
+    opts: { unread?: boolean; limit?: number } = {}
+  ): Promise<NotificationRecord[]> {
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 100);
     if (this.dataSource) {
       try {
+        const conditions = ['tenant_id = $1'];
+        const params: unknown[] = [tenantId];
+        if (opts.unread === true) conditions.push('read_at IS NULL');
+        else if (opts.unread === false) conditions.push('read_at IS NOT NULL');
+        params.push(limit);
         const rows: {
           id: string; tenant_id: string | null; channel: string; template: string; recipient: string | null;
           payload: Record<string, unknown>; status: string; error: string | null; sent_at: Date | null; created_at: Date | null;
+          read_at: Date | null;
         }[] = await withTx(this.dataSource, async (em) => {
           await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
           return em.query(
-            'SELECT id, tenant_id, channel, template, recipient, payload, status, error, sent_at, created_at FROM notifications WHERE tenant_id = $1 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT 100',
-            [tenantId]
+            `SELECT id, tenant_id, channel, template, recipient, payload, status, error, sent_at, created_at, read_at
+               FROM notifications
+              WHERE ${conditions.join(' AND ')}
+              ORDER BY COALESCE(sent_at, created_at) DESC
+              LIMIT $2`,
+            params
           );
         });
         return rows.map((r) => ({
@@ -259,12 +327,68 @@ export class NotificationService {
           status: r.status as NotificationRecord['status'],
           payload: r.payload ?? {},
           error: r.error ?? undefined,
-          at: new Date(r.sent_at ?? r.created_at ?? Date.now()).toISOString()
+          at: new Date(r.sent_at ?? r.created_at ?? Date.now()).toISOString(),
+          readAt: r.read_at ? new Date(r.read_at).toISOString() : null,
+          createdAt: new Date(r.created_at ?? Date.now()).toISOString()
         }));
       } catch (err) {
         console.error('[notify] list failed:', err instanceof Error ? err.message : String(err));
       }
     }
-    return [...this.local].reverse();
+    const fallback = [...this.local].reverse();
+    const filtered =
+      opts.unread === undefined
+        ? fallback
+        : fallback.filter((n) => (opts.unread ? !n.readAt : !!n.readAt));
+    return filtered.slice(0, limit);
+  }
+
+  /**
+   * E12: mark one of this tenant's notifications read. Idempotent — an
+   * already-read row keeps its original read_at. Returns null when the id
+   * does not belong to this tenant (RLS fail-closed), so callers 404.
+   */
+  async markRead(tenantId: string, id: string): Promise<{ id: string; readAt: string } | null> {
+    if (!this.dataSource) return null;
+    return withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+      const raw: { id: string; read_at: Date }[] = await em.query(
+        'UPDATE notifications SET read_at = COALESCE(read_at, now()) WHERE id = $1 AND tenant_id = $2 RETURNING id, read_at',
+        [id, tenantId]
+      );
+      const rows = (Array.isArray(raw?.[0]) ? raw[0] : raw) as typeof raw;
+      const row = rows?.[0];
+      if (!row) return null;
+      return { id: row.id, readAt: new Date(row.read_at).toISOString() };
+    });
+  }
+
+  /** E12: mark every unread notification of this tenant as read. */
+  async markAllRead(tenantId: string): Promise<{ count: number }> {
+    if (!this.dataSource) return { count: 0 };
+    return withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+      const raw: { id: string }[] = await em.query(
+        'UPDATE notifications SET read_at = now() WHERE tenant_id = $1 AND read_at IS NULL RETURNING id',
+        [tenantId]
+      );
+      const rows = (Array.isArray(raw?.[0]) ? raw[0] : raw) as typeof raw;
+      return { count: rows?.length ?? 0 };
+    });
+  }
+
+  /** E12: unread count for this tenant's inbox badge. */
+  async unreadCount(tenantId: string): Promise<{ count: number }> {
+    if (!this.dataSource) {
+      return { count: this.local.filter((n) => !n.readAt).length };
+    }
+    return withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+      const rows: { count: number }[] = await em.query(
+        'SELECT count(*)::int AS count FROM notifications WHERE tenant_id = $1 AND read_at IS NULL',
+        [tenantId]
+      );
+      return { count: Number(rows?.[0]?.count ?? 0) };
+    });
   }
 }

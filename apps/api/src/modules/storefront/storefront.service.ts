@@ -387,6 +387,15 @@ export class StorefrontService {
           recipient: normalizedPhone,
           payload: { order: created.number, total: created.totalPaisa }
         });
+        // E12: mirror the confirmation into the customer's in-app inbox so the
+        // order is visible without SMS delivery (same template/payload).
+        await this.notifications.send({
+          tenantId: shop.tenantId,
+          channel: 'in_app',
+          template: 'order_placed',
+          recipient: normalizedPhone,
+          payload: { order: created.number, total: created.totalPaisa }
+        });
 
         const response = {
           order: created,

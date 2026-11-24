@@ -299,6 +299,28 @@ const urStrings = {
   'status.inactive': 'غیر فعال',
   'status.refund': 'رقم واپسی',
   'status.replace': 'تبدیلی',
+
+  /* ---------- Notifications (bell + in-app center) ---------- */
+  'notif.bell': 'اطلاعات',
+  'notif.title': 'اطلاعات',
+  'notif.markAllRead': 'سب پڑھی ہوئی کریں',
+  'notif.empty': 'ابھی کوئی اطلاع نہیں۔',
+  'notif.loadError': 'اطلاعات لوڈ نہیں ہو سکیں',
+  'notif.timeNow': 'ابھی ابھی',
+  'notif.timeMin': '{n} منٹ',
+  'notif.timeHour': '{n} گھنٹے',
+  'notif.timeDay': '{n} دن',
+  'notif.saleCompleted': 'فروخت {order} مکمل — {total}۔',
+  'notif.orderPlaced': 'آرڈر {order} موصول — کل {total}۔',
+  'notif.orderShipped': 'آرڈر {order} روانہ ہو چکا ہے۔ ٹریکنگ: {tracking}',
+  'notif.orderDelivered': 'آرڈر {order} ڈیلیور ہو گیا۔',
+  'notif.orderCancelled': 'آرڈر {order} منسوخ کر دیا گیا۔',
+  'notif.returnApproved': 'آرڈر {order} کی واپسی منظور — {resolution}۔',
+  'notif.returnRejected': 'آرڈر {order} کی واپسی مسترد کر دی گئی۔ {reason}',
+  'notif.subscriptionActivated': '{plan} پلان {until} تک فعال ہے۔',
+  'notif.subscriptionCancelled': '{plan} سبسکرپشن منسوخ کر دی گئی۔',
+  'notif.lowStock': 'کم اسٹاک: {sku} کے صرف {stock} باقی ہیں۔',
+  'notif.pickupCodeIssued': 'آرڈر {order} کا پک اپ کوڈ {code} ہے۔',
 } satisfies Record<MessageKey, string>;
 
 export const ur: Messages = urStrings;

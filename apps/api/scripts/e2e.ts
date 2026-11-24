@@ -2666,6 +2666,81 @@ async function main(): Promise<void> {
     );
   }
 
+  // 31. Notifications read lifecycle + in_app inbox (E12)
+  console.log('\n=== 31. Notifications read lifecycle (E12) ===');
+  {
+    // Fresh minimal storefront checkout so the in_app order_placed record is
+    // deterministic for the TENANT tenant (shop slug e2e-shop).
+    const nfSku = 'E12-NF-' + Date.now();
+    const nfProd = await api('/products', 'POST', {
+      name: 'E12 Notifications Item',
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: nfSku, pricePaisa: 95000, stock: 3 }]
+    });
+    const nfVariant = nfProd.json?.variants?.[0]?.id ?? '';
+    const nfPhone = '0309' + String(10000000 + Math.floor(Math.random() * 89999999));
+    const nfCheckout = await api('/s/e2e-shop/checkout', 'POST', {
+      customer: { name: 'E12 Notifications Buyer', phone: nfPhone, address: 'Karachi' },
+      payment: 'cod',
+      items: [{ variantId: nfVariant, qty: 1 }]
+    });
+    const nfOrderNumber = nfCheckout.json?.order?.number;
+
+    // 1. unread filter + in_app wiring: the checkout must produce an unread
+    // in_app order_placed record carrying readAt/createdAt.
+    const nfUnread = await api('/notifications?unread=true&limit=100');
+    const nfInApp = Array.isArray(nfUnread.json)
+      ? nfUnread.json.find(
+          (n: { channel: string; template: string; payload: { order?: string }; readAt: string | null; createdAt: string }) =>
+            n.channel === 'in_app' &&
+            n.template === 'order_placed' &&
+            n.payload?.order === nfOrderNumber
+        )
+      : undefined;
+    check(
+      'E12 GET /notifications?unread=true includes in_app order_placed with readAt null + createdAt',
+      !!nfInApp && nfInApp.readAt === null && typeof nfInApp.createdAt === 'string',
+      [nfCheckout.status, nfUnread.status, nfInApp]
+    );
+
+    // 2. unread-count reflects at least the two fresh checkout notifications.
+    const count0 = await api('/notifications/unread-count');
+    check('E12 GET /notifications/unread-count >= 1', count0.status === 200 && count0.json?.count >= 1, count0.json);
+
+    // 3. mark one read → { id, readAt } with a non-null timestamp.
+    const mark = await api('/notifications/' + nfInApp.id + '/read', 'POST');
+    check(
+      'E12 POST /notifications/:id/read returns { id, readAt }',
+      mark.status === 201 && mark.json?.id === nfInApp.id && typeof mark.json?.readAt === 'string',
+      mark.json
+    );
+
+    // 4. unread-count decrements by exactly one.
+    const count1 = await api('/notifications/unread-count');
+    check(
+      'E12 unread-count decrements after marking one read',
+      count1.json?.count === count0.json?.count - 1,
+      [count0.json?.count, count1.json?.count]
+    );
+
+    // 5. read-all clears the rest and reports the affected count.
+    const readAll = await api('/notifications/read-all', 'POST');
+    check(
+      'E12 POST /notifications/read-all returns { count } >= 1',
+      readAll.status === 201 && typeof readAll.json?.count === 'number' && readAll.json.count >= 1,
+      readAll.json
+    );
+
+    // 6. a second read-all is idempotent (count 0).
+    const readAll2 = await api('/notifications/read-all', 'POST');
+    check(
+      'E12 second read-all returns count 0 (idempotent)',
+      readAll2.status === 201 && readAll2.json?.count === 0,
+      readAll2.json
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

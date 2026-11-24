@@ -6,6 +6,7 @@ import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.se
 import { OtpService, ConsoleSmsProvider } from '../src/modules/auth/otp.service';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { PinService } from '../src/modules/auth/pin.service';
+import { renderTemplate } from '../src/modules/notifications/notifications.service';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -109,6 +110,31 @@ async function runUnitTests(): Promise<void> {
     await auth.revokeRefreshToken(undefined, 'user-test-1');
     const afterLogout = await auth.rotateRefreshToken(rt);
     assert.equal(afterLogout, null);
+  });
+
+  // 6. Notification template rendering (E12: bilingual EN/UR catalogue)
+  await check('renderTemplate substitutes EN placeholders', () => {
+    assert.equal(
+      renderTemplate('order_placed', 'en', { order: 'ORD-42', total: 1500 }),
+      'Order ORD-42 placed — total 1500.'
+    );
+  });
+
+  await check('renderTemplate renders the Pakistani Urdu template', () => {
+    assert.equal(
+      renderTemplate('order_placed', 'ur', { order: 'ORD-42', total: 1500 }),
+      'آرڈر ORD-42 درج ہو گیا — کل رقم 1500۔'
+    );
+  });
+
+  await check('renderTemplate unknown template falls back to {title}', () => {
+    assert.equal(renderTemplate('no_such_template', 'en', { title: 'Fallback title' }), 'Fallback title');
+    assert.equal(renderTemplate('no_such_template', 'en', {}), '');
+  });
+
+  await check('renderTemplate missing var renders empty string', () => {
+    assert.equal(renderTemplate('order_cancelled', 'en', {}), 'Order  was cancelled.');
+    assert.equal(renderTemplate('order_cancelled', 'ur', {}), 'آرڈر  منسوخ کر دیا گیا۔');
   });
 
   console.log(`=== All ${passed} unit test suites passed ===`);

@@ -298,6 +298,28 @@ export const en = {
   'status.inactive': 'Inactive',
   'status.refund': 'Refund',
   'status.replace': 'Replace',
+
+  /* ---------- Notifications (bell + in-app center) ---------- */
+  'notif.bell': 'Notifications',
+  'notif.title': 'Notifications',
+  'notif.markAllRead': 'Mark all read',
+  'notif.empty': 'No notifications yet.',
+  'notif.loadError': 'Could not load notifications',
+  'notif.timeNow': 'just now',
+  'notif.timeMin': '{n}m',
+  'notif.timeHour': '{n}h',
+  'notif.timeDay': '{n}d',
+  'notif.saleCompleted': 'Sale {order} completed — {total}.',
+  'notif.orderPlaced': 'Order {order} placed — total {total}.',
+  'notif.orderShipped': 'Order {order} is on its way. Tracking: {tracking}',
+  'notif.orderDelivered': 'Order {order} delivered.',
+  'notif.orderCancelled': 'Order {order} was cancelled.',
+  'notif.returnApproved': 'Return for order {order} approved — {resolution}.',
+  'notif.returnRejected': 'Return for order {order} declined. {reason}',
+  'notif.subscriptionActivated': '{plan} plan active until {until}.',
+  'notif.subscriptionCancelled': '{plan} subscription was cancelled.',
+  'notif.lowStock': 'Low stock: {sku} has {stock} left.',
+  'notif.pickupCodeIssued': 'Pickup code for order {order} is {code}.',
 } as const satisfies Messages;
 
 export type MessageKey = keyof typeof en;

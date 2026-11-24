@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import NotificationBell from './components/NotificationBell';
 import { setAuthToken } from './lib/api';
 import { useI18n } from './lib/i18n';
 import CatalogScreen from './screens/CatalogScreen';
@@ -71,6 +72,7 @@ export default function App() {
             {dark ? '☀️ ' : '🌙 '}
             {dark ? t('nav.lightMode') : t('nav.darkMode')}
           </button>
+          <NotificationBell />
           <div className="notice warn">
             <span>⚠</span>
             <span className="small"><b>{supportActive ? t('app.supportSession') : t('app.demoMode')}</b><br/>{supportActive ? t('app.readOnlyJwt') : t('app.devIdentity')}</span>

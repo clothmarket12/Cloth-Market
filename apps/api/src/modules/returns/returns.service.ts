@@ -221,6 +221,14 @@ export class ReturnsService {
         recipient: req.customer_phone,
         payload: { order: req.order_number, resolution: input.resolution ?? 'refund' }
       });
+      // E12: mirror the approval into the customer's in-app inbox.
+      await this.notifications.send({
+        tenantId,
+        channel: 'in_app',
+        template: 'return_approved',
+        recipient: req.customer_phone,
+        payload: { order: req.order_number, resolution: input.resolution ?? 'refund' }
+      });
       this.audit.record({
         actor: userId,
         tenantId,
@@ -270,6 +278,14 @@ export class ReturnsService {
       await this.notifications.send({
         tenantId,
         channel: 'sms',
+        template: 'return_rejected',
+        recipient: reqs[0]?.customer_phone ?? '',
+        payload: { order: reqs[0]?.order_number ?? '', reason: note ?? 'not specified' }
+      });
+      // E12: mirror the rejection into the customer's in-app inbox.
+      await this.notifications.send({
+        tenantId,
+        channel: 'in_app',
         template: 'return_rejected',
         recipient: reqs[0]?.customer_phone ?? '',
         payload: { order: reqs[0]?.order_number ?? '', reason: note ?? 'not specified' }
