@@ -31,12 +31,8 @@ export class StaffService {
 
   async list(tenantId: string): Promise<StaffRecord[]> {
     const rows: { user_id: string; phone: string; name: string; role: string; invite_status: string }[] = await this.db.query(
-      `SELECT ra.user_id::text AS user_id, u.phone, u.name, ra.role::text AS role,
-              COALESCE(ra.invite_status, 'active') AS invite_status
-       FROM role_assignments ra
-       JOIN users u ON u.id = ra.user_id
-       WHERE ra.tenant_id = $1
-       ORDER BY ra.created_at ASC`,
+      `SELECT user_id::text AS user_id, phone, name, role, invite_status
+         FROM platform_list_staff($1::uuid)`,
       [tenantId]
     );
     return rows.map((r) => ({
@@ -104,12 +100,11 @@ export class StaffService {
       userId = userRows[0].id;
     }
 
-    await db.query(
-      `INSERT INTO role_assignments (user_id, tenant_id, role, invite_status)
-       VALUES ($1, $2, $3::role_name, 'pending')
-       ON CONFLICT (user_id, tenant_id) DO UPDATE SET role = EXCLUDED.role`,
-      [userId, tenantId, role]
-    );
+    await db.query('SELECT platform_staff_invite_upsert($1::uuid, $2::uuid, $3::role_name)', [
+      userId,
+      tenantId,
+      role
+    ]);
     return { userId, phone, role, devCode: otp.devCode };
   }
 
@@ -121,8 +116,7 @@ export class StaffService {
   ): Promise<StaffRecord> {
     if (role !== 'owner' && actorId && userId === actorId) {
       const owners: { cnt: string }[] = await this.db.query(
-        `SELECT count(*)::text AS cnt FROM role_assignments
-         WHERE tenant_id = $1 AND role = 'owner' AND user_id <> $2`,
+        'SELECT platform_staff_owner_count($1::uuid, $2::uuid)::text AS cnt',
         [tenantId, userId]
       );
       if (Number(owners[0]?.cnt ?? 0) === 0) {
@@ -132,14 +126,11 @@ export class StaffService {
         );
       }
     }
-    const rows: { user_id: string }[] = await this.db.query(
-      `UPDATE role_assignments SET role = $3::role_name
-       WHERE user_id = $1 AND tenant_id = $2
-       RETURNING user_id::text AS user_id`,
+    const rows: { updated: boolean }[] = await this.db.query(
+      'SELECT platform_staff_update_role($1::uuid, $2::uuid, $3::role_name) AS updated',
       [userId, tenantId, role]
     );
-    const updatedRows = Array.isArray(rows?.[0]) ? rows[0] : rows;
-    if (!updatedRows || updatedRows.length === 0) throw new HttpException('STAFF_NOT_FOUND', 404);
+    if (!rows?.[0]?.updated) throw new HttpException('STAFF_NOT_FOUND', 404);
     // F-024: Revoke refresh tokens on role change so the user must re-authenticate with updated role.
     await this.auth?.revokeRefreshToken(undefined, userId);
     const all = await this.list(tenantId);
@@ -159,12 +150,11 @@ export class StaffService {
     if (rows.length > 0 && (rows[0].phone === actorId || normalizePhone(rows[0].phone) === normalizePhone(actorId))) {
       throw new HttpException({ code: 'CANNOT_REMOVE_SELF', message: 'Owners cannot remove their own role' }, 409);
     }
-    const result: unknown[] = await this.db.query(
-      'DELETE FROM role_assignments WHERE user_id = $1 AND tenant_id = $2 RETURNING user_id',
+    const result: { deleted: boolean }[] = await this.db.query(
+      'SELECT platform_staff_delete($1::uuid, $2::uuid) AS deleted',
       [userId, tenantId]
     );
-    const deleted = Array.isArray(result?.[0]) ? result[0] : result;
-    if (!deleted || deleted.length === 0) throw new HttpException('STAFF_NOT_FOUND', 404);
+    if (!result?.[0]?.deleted) throw new HttpException('STAFF_NOT_FOUND', 404);
     // F-024: Immediately revoke active refresh sessions for the removed staff member.
     await this.auth?.revokeRefreshToken(undefined, userId);
   }

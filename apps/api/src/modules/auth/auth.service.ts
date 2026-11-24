@@ -144,27 +144,13 @@ export class AuthService {
 
       // F-10: verifying a staff_invite OTP activates pending role_assignments for this user.
       if (options?.purpose === 'staff_invite') {
-        await this.dataSource.query(
-          `UPDATE role_assignments
-           SET invite_status = 'active'
-           WHERE user_id = $1 AND COALESCE(invite_status, 'active') = 'pending'`,
-          [user.id]
-        );
+        await this.dataSource.query('SELECT platform_activate_staff_invites($1::uuid)', [user.id]);
       }
 
       const rows: { tenant_id: string; role: string; tenant_name: string; tenant_slug: string }[] =
         await this.dataSource.query(
-          `SELECT ra.tenant_id::text AS tenant_id,
-                  ra.role::text AS role,
-                  t.name AS tenant_name,
-                  t.slug AS tenant_slug
-           FROM role_assignments ra
-           JOIN tenants t ON t.id = ra.tenant_id
-           WHERE ra.user_id = $1
-             AND COALESCE(ra.invite_status, 'active') = 'active'
-             AND t.status = 'approved'
-             AND t.deleted_at IS NULL
-           ORDER BY CASE WHEN ra.tenant_id::text = $2 THEN 0 ELSE 1 END, ra.created_at DESC`,
+          `SELECT tenant_id::text AS tenant_id, role::text AS role, tenant_name, tenant_slug
+             FROM platform_user_memberships($1::uuid, $2::text)`,
           [user.id, options?.preferredTenantId ?? '']
         );
 
@@ -289,65 +275,15 @@ export class AuthService {
       return callerRole !== 'staff' && callerRole !== 'customer';
     }
     try {
-      const rows: {
-        user_exists: boolean;
-        is_admin: boolean;
-        has_manager_pin: boolean;
-        is_tenant_manager: boolean;
-        has_any_role: boolean;
-        is_customer: boolean;
-      }[] = await this.dataSource.query(
-        `SELECT
-           EXISTS (
-             SELECT 1 FROM users u
-             WHERE u.phone = $1 OR normalize_pk_phone(u.phone) = $1 OR u.id::text = $1
-           ) AS user_exists,
-           EXISTS (
-             SELECT 1 FROM users u
-             WHERE (u.phone = $1 OR normalize_pk_phone(u.phone) = $1 OR u.id::text = $1)
-               AND COALESCE(u.is_platform_admin, false) = true
-           ) AS is_admin,
-           EXISTS (
-             SELECT 1 FROM users u
-             WHERE (u.phone = $1 OR normalize_pk_phone(u.phone) = $1 OR u.id::text = $1)
-               AND u.manager_pin_hash IS NOT NULL
-           ) AS has_manager_pin,
-           EXISTS (
-             SELECT 1 FROM users u
-             JOIN role_assignments ra ON ra.user_id = u.id
-             WHERE (u.phone = $1 OR normalize_pk_phone(u.phone) = $1 OR u.id::text = $1)
-               AND ra.role::text IN ('owner', 'manager')
-               AND COALESCE(ra.invite_status, 'active') = 'active'
-               AND ($2::text IS NULL OR $2::text = '' OR ra.tenant_id::text = $2::text)
-           ) AS is_tenant_manager,
-           EXISTS (
-             SELECT 1 FROM users u
-             JOIN role_assignments ra ON ra.user_id = u.id
-             WHERE u.phone = $1 OR normalize_pk_phone(u.phone) = $1 OR u.id::text = $1
-           ) AS has_any_role,
-           EXISTS (
-             SELECT 1 FROM customers c
-             WHERE (c.phone = $1 OR normalize_pk_phone(c.phone) = $1)
-               AND ($2::text IS NULL OR $2::text = '' OR c.tenant_id::text = $2::text)
-           ) AS is_customer`,
+      const rows: { ok: boolean }[] = await this.dataSource.query(
+        `SELECT platform_is_manager_or_owner($1, NULLIF($2, '')::uuid) AS ok`,
         [phone, tenantId ?? '']
       );
-      const r = rows[0];
-      if (!r) return false;
-      if (r.is_admin || r.is_tenant_manager) return true;
-      // If the phone has role_assignments (e.g. 'staff') but is not an owner/manager, reject.
-      if (r.has_any_role) return false;
-      // If the phone has an explicitly configured manager_pin_hash (and is not a staff-only user),
-      // allow only if no specific tenant was requested (global elevation) or if user is admin/tenant manager.
-      if (r.has_manager_pin) {
-        if (tenantId) return r.is_admin || r.is_tenant_manager;
-        return true;
-      }
-      // If the phone belongs to a customer record, reject.
-      if (r.is_customer) return false;
+      if (rows[0]?.ok) return true;
       // If the caller is a staff or customer identity, an unassigned phone cannot self-elevate.
       if (callerRole === 'staff' || callerRole === 'customer') return false;
-      // In development with DEV_AUTH_ENABLED=true, allow synthetic owner dev phones used by test harnesses.
+      // Dev harnesses with synthetic owner phones (DEV_AUTH_ENABLED) may pass
+      // when no database-backed authorization applies.
       return process.env.NODE_ENV === 'development' && process.env.DEV_AUTH_ENABLED === 'true';
     } catch {
       return false;
@@ -394,27 +330,10 @@ export class AuthService {
         is_locked: boolean;
         authorized_role: boolean;
       }[] = await this.dataSource.query(
-        `SELECT u.id::text AS id,
-                u.manager_pin_hash,
-                COALESCE(u.pin_failed_attempts, 0) AS pin_failed_attempts,
-                (u.pin_locked_until IS NOT NULL AND u.pin_locked_until > now()) AS is_locked,
-                (
-                  COALESCE(u.is_platform_admin, false) = true
-                  OR NOT EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.user_id = u.id)
-                  OR EXISTS (
-                    SELECT 1 FROM role_assignments ra
-                    WHERE ra.user_id = u.id
-                      AND ra.role::text IN ('owner', 'manager')
-                      AND COALESCE(ra.invite_status, 'active') = 'active'
-                      AND ($2::text IS NULL OR $2::text = '' OR ra.tenant_id::text = $2::text)
-                  )
-                ) AS authorized_role
-           FROM users u
-          WHERE (u.phone = $1 OR normalize_pk_phone(u.phone) = $1 OR u.id::text = $1)
-            AND COALESCE(u.status::text, 'active') = 'active'
-          ORDER BY u.created_at ASC
-          LIMIT 1`,
-        [phone, tenantId ?? null]
+        `SELECT id::text AS id, manager_pin_hash,
+                pin_failed_attempts, is_locked, authorized_role
+           FROM platform_authorized_pin_user($1, NULLIF($2, '')::uuid, $3)`,
+        [phone, tenantId ?? null, process.env.NODE_ENV === 'development' && process.env.DEV_AUTH_ENABLED === 'true']
       );
 
       const user = userRows[0];
@@ -441,6 +360,11 @@ export class AuthService {
           `UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = $1::uuid`,
           [user.id]
         );
+        // Cycle-1 hardening: transparently re-hash legacy v1 (unsalted
+        // SHA-256) PINs to salted scrypt v2 on next successful verify.
+        if (user.manager_pin_hash && !user.manager_pin_hash.startsWith('scryptv1:')) {
+          void this.setManagerPin(phone, pin);
+        }
         return true;
       }
 

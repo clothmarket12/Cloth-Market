@@ -328,10 +328,14 @@ export class CatalogMediaController {
   ) {
     const ctx = requireTenant();
     const saved = await this.catalogService.saveLocalMedia(ctx.tenantId, file);
-    const base = (process.env.PUBLIC_MEDIA_BASE_URL || `${req.protocol}://${req.get('host')}`).replace(
-      /\/+$/,
-      ''
-    );
+    // Cycle-1 hardening: never reflect a client-supplied Host header into the
+    // returned URL — only loopback hosts are trusted; otherwise the public
+    // base comes from PUBLIC_MEDIA_BASE_URL.
+    const reqHost = String(req.get('host') ?? '');
+    const safeHost = /^(localhost|127\.0\.0\.1|\[::1\]|::1)(:\d+)?$/i.test(reqHost)
+      ? reqHost
+      : 'localhost:' + (process.env.PORT ?? 3000);
+    const base = (process.env.PUBLIC_MEDIA_BASE_URL || `${req.protocol}://${safeHost}`).replace(/\/+$/, '');
     return {
       url: `${base}/uploads/${saved.storageKey}`,
       storageKey: saved.storageKey,

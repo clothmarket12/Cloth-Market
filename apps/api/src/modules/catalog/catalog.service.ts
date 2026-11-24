@@ -62,7 +62,11 @@ export class CatalogService {
     const endpoint = process.env.S3_ENDPOINT || 'storage.clothmarket.pk';
     const bucket = process.env.S3_BUCKET || 'clothmarket-dev';
     const accessKey = process.env.S3_ACCESS_KEY || 'dev-access-key';
-    const secretKey = process.env.S3_SECRET_KEY || process.env.JWT_SECRET || 'dev-secret-key';
+    // Cycle-1 hardening: never fall back to the JWT secret (or any other
+    // credential class) for S3 signing. Production already refuses to boot
+    // without full S3 config; dev keeps a dedicated dev-key fallback so the
+    // presigned flow stays testable offline.
+    const secretKey = process.env.S3_SECRET_KEY || 'dev-secret-key';
     const region = process.env.S3_REGION || 'ap-south-1';
     const expiresIn = 900; // 15 minutes
     const now = new Date();

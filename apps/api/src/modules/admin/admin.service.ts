@@ -661,10 +661,6 @@ export class AdminService {
 
   private static readonly ROLE_ORDER = ['owner', 'staff', 'admin', 'customer'];
 
-  private static userSearchClause(alias: string): string {
-    return `($1 = '' OR ${alias}.phone ILIKE '%' || $1 || '%' OR COALESCE(${alias}.email, '') ILIKE '%' || $1 || '%' OR ${alias}.name ILIKE '%' || $1 || '%')`;
-  }
-
   private static shapeUserRow(r: Record<string, unknown>): Record<string, unknown> {
     const rawTenants = Array.isArray(r.tenants) ? (r.tenants as Record<string, unknown>[]) : [];
     const tenants = rawTenants
@@ -691,27 +687,14 @@ export class AdminService {
     pageSize: number
   ): Promise<{ data: Record<string, unknown>[]; meta: { page: number; page_size: number; total: number } }> {
     if (!this.dataSource) return { data: [], meta: { page, page_size: pageSize, total: 0 } };
-    const where = AdminService.userSearchClause('u');
     const rows: Record<string, unknown>[] = await this.dataSource.query(
-      `SELECT u.id::text AS id, u.phone, u.email, u.name, u.status::text AS status, u.locale,
-              u.created_at::text AS created_at,
-              COALESCE(
-                jsonb_agg(
-                  jsonb_build_object('tenantId', t.id::text, 'tenantName', t.name, 'role', ra.role::text)
-                ) FILTER (WHERE ra.user_id IS NOT NULL),
-                '[]'::jsonb
-              ) AS tenants
-         FROM users u
-         LEFT JOIN role_assignments ra ON ra.user_id = u.id
-         LEFT JOIN tenants t ON t.id = ra.tenant_id
-        WHERE ${where}
-        GROUP BY u.id, u.phone, u.email, u.name, u.status, u.locale, u.created_at
-        ORDER BY u.created_at ASC, u.id ASC
-        LIMIT $2 OFFSET $3`,
+      `SELECT id::text AS id, phone, email, name, status, locale,
+              created_at::text AS created_at, tenants
+         FROM platform_admin_users($1, $2, $3)`,
       [search, pageSize, (page - 1) * pageSize]
     );
     const countRows: { total: number }[] = await this.dataSource.query(
-      `SELECT COUNT(*)::int AS total FROM users u WHERE ${where}`,
+      'SELECT platform_admin_users_count($1)::int AS total',
       [search]
     );
     return {
@@ -723,19 +706,9 @@ export class AdminService {
   async getUserById(userId: string): Promise<Record<string, unknown> | undefined> {
     if (!this.dataSource) return undefined;
     const rows: Record<string, unknown>[] = await this.dataSource.query(
-      `SELECT u.id::text AS id, u.phone, u.email, u.name, u.status::text AS status, u.locale,
-              u.created_at::text AS created_at,
-              COALESCE(
-                jsonb_agg(
-                  jsonb_build_object('tenantId', t.id::text, 'tenantName', t.name, 'role', ra.role::text)
-                ) FILTER (WHERE ra.user_id IS NOT NULL),
-                '[]'::jsonb
-              ) AS tenants
-         FROM users u
-         LEFT JOIN role_assignments ra ON ra.user_id = u.id
-         LEFT JOIN tenants t ON t.id = ra.tenant_id
-        WHERE u.id = $1::uuid
-        GROUP BY u.id, u.phone, u.email, u.name, u.status, u.locale, u.created_at`,
+      `SELECT id::text AS id, phone, email, name, status, locale,
+              created_at::text AS created_at, tenants
+         FROM platform_admin_user($1::uuid)`,
       [userId]
     );
     if (!rows[0]) return undefined;
@@ -898,7 +871,12 @@ export class AdminService {
   buildAuditCsv(
     rows: { at: string; actor?: string | null; tenantId?: string | null; action: string; resource: string; reason?: string | null }[]
   ): string {
-    const field = (v: string): string => (/[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+    const field = (v: string): string => {
+      // CSV formula-injection guard (cycle-1 hardening): neutralize cells
+      // that spreadsheet apps would otherwise execute as formulas.
+      const safe = v.length > 0 && /^[=+\-@\t\r]/.test(v) ? "'" + v : v;
+      return /[",\r\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+    };
     const lines = ['at,actor,tenant_id,action,resource,reason'];
     for (const r of rows) {
       lines.push([r.at, r.actor ?? '', r.tenantId ?? '', r.action, r.resource, r.reason ?? ''].map(field).join(','));

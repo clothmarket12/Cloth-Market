@@ -24,12 +24,15 @@ async function bootstrap() {
     .filter(Boolean);
   app.enableCors({
     origin: (origin: string | undefined, cb: (err: Error | null, ok?: boolean) => void) => {
-      // ALLOW_TUNNEL_ORIGINS=true permits browser origins from ephemeral
-      // cloudflared quick tunnels (https://<name>.trycloudflare.com) so live
-      // tunnel demos can call the API. Off by default.
-      const tunnelAllowed =
-        process.env.ALLOW_TUNNEL_ORIGINS === 'true' &&
-        /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(origin ?? '');
+      // ALLOW_TUNNEL_HOSTS is an explicit comma-separated list of cloudflared
+      // quick-tunnel hostnames (e.g. foo.trycloudflare.com) permitted for
+      // live tunnel demos. Explicit list only — never a wildcard suffix.
+      const tunnelHosts = (process.env.ALLOW_TUNNEL_HOSTS ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const originHost = origin ? origin.replace(/^https?:\/\//, '').split('/')[0] : '';
+      const tunnelAllowed = tunnelHosts.length > 0 && originHost !== '' && tunnelHosts.includes(originHost);
       if (!origin || corsOrigins.includes(origin) || tunnelAllowed) cb(null, true);
       else cb(null, false);
     }

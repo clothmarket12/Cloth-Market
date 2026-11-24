@@ -64,8 +64,14 @@ export function formatPktYmdHm(iso: Date | string | number): string {
 
 // ---- CSV (RFC 4180) ----
 
+// CSV formula-injection guard: cells whose first character can be interpreted
+// as a formula in spreadsheet apps are prefixed so they stay inert text.
 function csvField(value: string): string {
-  return /[",\r\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
+  let safe = value;
+  if (safe.length > 0 && /^[=+\-@\t\r]/.test(safe)) {
+    safe = "'" + safe;
+  }
+  return /[",\r\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
 }
 
 /** RFC-4180 CSV from a column spec (header from labels, CRLF endings). */

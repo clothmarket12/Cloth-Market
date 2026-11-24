@@ -105,7 +105,18 @@ export class TenantMiddleware implements NestMiddleware {
           ? rawDevRole
           : 'owner';
       if (devUser && devUser.startsWith('admin')) {
-        ctx = { tenantId: '', userId: devUser, role: 'admin', scoped: false };
+        // Cycle-1 hardening: when DEV_ADMIN_TOKEN is configured, admin
+        // impersonation requires the matching X-Dev-Admin-Token header;
+        // otherwise the request falls back to the unprivileged customer
+        // context and admin routes 403 via requireAdmin.
+        const requiredToken = process.env.DEV_ADMIN_TOKEN;
+        const suppliedToken = req.headers?.['x-dev-admin-token'];
+        if (requiredToken && suppliedToken !== requiredToken) {
+          ctx = undefined;
+        } else {
+          console.warn('[dev-auth] admin identity accepted: ' + devUser);
+          ctx = { tenantId: '', userId: devUser, role: 'admin', scoped: false };
+        }
       } else if (devTenant && devUser) {
         ctx = { tenantId: devTenant, userId: devUser, role: devRole, scoped: false };
       }
@@ -160,17 +171,18 @@ export class TenantMiddleware implements NestMiddleware {
                EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid) AS user_exists,
                EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid AND COALESCE(u.status::text, 'active') = 'blocked') AS is_blocked,
                EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid AND COALESCE(u.is_platform_admin, false) = true) AS is_admin,
-               (SELECT ra.role::text
-                  FROM role_assignments ra
-                 WHERE ra.user_id = $1::uuid
-                   AND ra.tenant_id = $2::uuid
-                   AND COALESCE(ra.invite_status, 'active') = 'active'
-                 LIMIT 1) AS active_role`,
+               (SELECT platform_active_role($1::uuid, $2::uuid)) AS active_role`,
             [ctx.userId, ctx.tenantId]
           );
         const m = mrows[0];
         if (m?.is_blocked) {
           this.sendProblem(res, 403, 'USER_BLOCKED', 'User account is blocked', path);
+          return;
+        }
+        // Cycle-1 hardening: a UUID subject whose user row no longer exists
+        // is treated as revoked rather than skipped (12h JWT window).
+        if (m && !m.user_exists) {
+          this.sendProblem(res, 403, 'MEMBERSHIP_REVOKED', 'User account no longer exists', path);
           return;
         }
         if (m?.user_exists && !m.is_admin) {

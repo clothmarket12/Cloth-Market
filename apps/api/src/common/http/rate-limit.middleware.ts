@@ -34,6 +34,8 @@ export class RateLimitMiddleware implements NestMiddleware {
     const isStrict =
       path.includes('/auth/') ||
       path.includes('/storefront/otp/') ||
+      path.includes('/storefront/disputes') ||
+      path.includes('/storefront/reports') ||
       path.endsWith('/shops/register') ||
       (path.endsWith('/returns') && req?.method === 'POST') ||
       path.includes('/pos/checkout') ||
