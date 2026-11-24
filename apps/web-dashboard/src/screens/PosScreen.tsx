@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { api, formatPaisa, getActiveTenantId } from '../lib/api';
 import type { CartLine, Product } from '../lib/api';
+import { Ltr } from '../lib/bidi';
+import { useI18n } from '../lib/i18n';
 
 interface CheckoutResult {
   order: { number: string; totalPaisa: number };
@@ -9,6 +11,7 @@ interface CheckoutResult {
 }
 
 export default function PosScreen() {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -76,10 +79,10 @@ export default function PosScreen() {
   };
 
   const obtainElevationToken = async (): Promise<string> => {
-    const phone = window.prompt('Manager phone for PIN verification:', '03007778888');
-    if (!phone) throw new Error('Manager PIN required');
-    const pin = window.prompt('Enter 4–6 digit Manager PIN:', '');
-    if (!pin) throw new Error('Manager PIN required');
+    const phone = window.prompt(t('common.managerPhonePrompt'), '03007778888');
+    if (!phone) throw new Error(t('common.managerPinRequired'));
+    const pin = window.prompt(t('common.managerPinPrompt'), '');
+    if (!pin) throw new Error(t('common.managerPinRequired'));
     const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
       phone,
       pin,
@@ -100,7 +103,7 @@ export default function PosScreen() {
         { reason: voidReason.trim() || 'Counter void' },
         { 'X-Elevation-Token': token }
       );
-      setOpsNotice('Invoice ' + voidInvoiceNo.trim() + ' voided.');
+      setOpsNotice(t('pos.invoiceVoided', { invoice: voidInvoiceNo.trim() }));
       setVoidInvoiceNo('');
       setVoidReason('');
     } catch (e) {
@@ -123,7 +126,7 @@ export default function PosScreen() {
         },
         { 'X-Elevation-Token': token }
       );
-      setOpsNotice('Counter return processed for ' + returnInvoiceNo.trim());
+      setOpsNotice(t('pos.counterReturnProcessed', { invoice: returnInvoiceNo.trim() }));
       setReturnInvoiceNo('');
       setReturnVariantId('');
       setReturnReason('');
@@ -176,9 +179,9 @@ export default function PosScreen() {
           } catch (e) {
             const err = e as { code?: string };
             if (err.code !== 'PIN_REQUIRED' || attempt >= 2) throw e;
-            const phone = window.prompt('Manager phone for PIN verification:', '03007778888');
+            const phone = window.prompt(t('common.managerPhonePrompt'), '03007778888');
             if (!phone) throw e;
-            const pin = window.prompt('Enter 4–6 digit Manager PIN (or 6-digit OTP):', '');
+            const pin = window.prompt(t('common.managerPinPrompt'), '');
             if (!pin) throw e;
             const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
               phone,
@@ -216,10 +219,10 @@ export default function PosScreen() {
   if (done) {
     return (
       <div>
-        <h2 className="ok">Sale complete 🎉</h2>
-        <p>Order: <strong>{done.order.number}</strong> · Invoice: <strong>{done.invoice.number}</strong></p>
-        <p>Total: {formatPaisa(done.order.totalPaisa)} · Change due: {formatPaisa(done.change_due_paisa)}</p>
-        <button className="btn" onClick={() => setDone(null)}>New sale</button>
+        <h2 className="ok">{t('pos.saleComplete')} 🎉</h2>
+        <p>{t('pos.orderInvoice', { order: done.order.number, invoice: done.invoice.number })}</p>
+        <p>{t('pos.totalChange', { total: formatPaisa(done.order.totalPaisa), change: formatPaisa(done.change_due_paisa) })}</p>
+        <button className="btn" onClick={() => setDone(null)}>{t('pos.newSale')}</button>
       </div>
     );
   }
@@ -227,15 +230,15 @@ export default function PosScreen() {
   return (
     <div className="pos-layout">
       <div>
-        <h2>Scan & Sell</h2>
+        <h2>{t('pos.title')}</h2>
         <div className="search-row">
           <input
-            placeholder="Search name or SKU (barcode scanner types here)"
+            placeholder={t('pos.searchPlaceholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void search()}
           />
-          <button className="btn" onClick={() => void search()}>Search</button>
+          <button className="btn" onClick={() => void search()}>{t('common.search')}</button>
         </div>
         <div className="grid">
           {results.map((p) => {
@@ -244,43 +247,43 @@ export default function PosScreen() {
               <div className="card" key={p.id}>
                 <div className="ph">{variant?.sku ?? p.name}</div>
                 <h3>{p.name}</h3>
-                <span className="price">{variant ? formatPaisa(variant.pricePaisa) : ''}</span>
+                <span className="price">{variant ? <Ltr>{formatPaisa(variant.pricePaisa)}</Ltr> : ''}</span>
                 {variant && (
                   <select value={variant.id} onChange={(e) => setSelected({ ...selected, [p.id]: e.target.value })}>
                     {p.variants.map((v) => (
                       <option key={v.id} value={v.id}>
-                        {[v.size, v.color].filter(Boolean).join(' · ')} — {formatPaisa(v.pricePaisa)} ({v.stock})
+                        {t('pos.variantOption', { label: [v.size, v.color].filter(Boolean).join(' · '), price: formatPaisa(v.pricePaisa), stock: String(v.stock) })}
                       </option>
                     ))}
                   </select>
                 )}
-                <button className="btn" disabled={!variant || variant.stock === 0} onClick={() => add(p)}>Add</button>
+                <button className="btn" disabled={!variant || variant.stock === 0} onClick={() => add(p)}>{t('common.add')}</button>
               </div>
             );
           })}
         </div>
       </div>
       <div>
-        <h2>Cart</h2>
+        <h2>{t('pos.cart')}</h2>
         {cart.map((l) => (
           <div className="line" key={l.variantId}>
             <span>{l.name} · {l.sku}</span>
             <span className="stepper">
-              <button className="btn small" onClick={() => setQty(l.variantId, l.qty - 1)}>−</button>
-              {l.qty}
-              <button className="btn small" onClick={() => setQty(l.variantId, l.qty + 1)}>+</button>
+              <button className="btn small" aria-label={t('pos.decrement')} onClick={() => setQty(l.variantId, l.qty - 1)}>−</button>
+              <Ltr>{l.qty}</Ltr>
+              <button className="btn small" aria-label={t('pos.increment')} onClick={() => setQty(l.variantId, l.qty + 1)}>+</button>
             </span>
-            <strong>{formatPaisa(l.unitPricePaisa * l.qty)}</strong>
+            <strong><Ltr>{formatPaisa(l.unitPricePaisa * l.qty)}</Ltr></strong>
           </div>
         ))}
-        <p>Subtotal: <strong>{formatPaisa(subtotal)}</strong></p>
+        <p>{t('pos.subtotal', { amount: formatPaisa(subtotal) })}</p>
         <div className="row2">
           <select
             value={discount.type}
             onChange={(e) => setDiscount({ ...discount, type: e.target.value as 'percent' | 'amount' })}
           >
-            <option value="percent">Discount %</option>
-            <option value="amount">Discount Rs</option>
+            <option value="percent">{t('pos.discountPercent')}</option>
+            <option value="amount">{t('pos.discountRs')}</option>
           </select>
           <input
             type="number"
@@ -290,37 +293,37 @@ export default function PosScreen() {
             onChange={(e) => setDiscount({ ...discount, value: Number(e.target.value) })}
           />
         </div>
-        {discountPaisa > 0 && <p>Discount: −{formatPaisa(discountPaisa)}</p>}
-        {taxPaisa > 0 && <p>Tax (17% GST): +{formatPaisa(taxPaisa)}</p>}
-        <input placeholder="Customer phone (optional)" value={customer} onChange={(e) => setCustomer(e.target.value)} />
-        <h2>Payment (cash)</h2>
+        {discountPaisa > 0 && <p>{t('pos.discountLine', { amount: formatPaisa(discountPaisa) })}</p>}
+        {taxPaisa > 0 && <p>{t('pos.taxLine', { amount: formatPaisa(taxPaisa) })}</p>}
+        <input placeholder={t('pos.customerPhoneOptional')} value={customer} onChange={(e) => setCustomer(e.target.value)} />
+        <h2>{t('pos.paymentCash')}</h2>
         <div className="chips">
           {quickCash.map((paisa) => (
-            <button key={paisa} className="btn small" onClick={() => setReceived(String(paisa / 100))}>{formatPaisa(paisa)}</button>
+            <button key={paisa} className="btn small" onClick={() => setReceived(String(paisa / 100))}><Ltr>{formatPaisa(paisa)}</Ltr></button>
           ))}
-          <button className="btn small" onClick={() => setReceived(String(total / 100))}>Exact</button>
+          <button className="btn small" onClick={() => setReceived(String(total / 100))}>{t('pos.exact')}</button>
         </div>
-        <input placeholder="Cash received (Rs)" value={received} onChange={(e) => setReceived(e.target.value)} />
-        {change >= 0 && received !== '' && <p>Change: <strong>{formatPaisa(change)}</strong></p>}
+        <input placeholder={t('pos.cashReceived')} value={received} onChange={(e) => setReceived(e.target.value)} />
+        {change >= 0 && received !== '' && <p>{t('pos.change', { amount: formatPaisa(change) })}</p>}
         {error && <p className="error">{error}</p>}
         <button className="btn big" disabled={busy || cart.length === 0 || receivedPaisa < total} onClick={() => void checkout()}>
-          Charge {formatPaisa(total)}
+          {t('pos.charge', { total: formatPaisa(total) })}
         </button>
         {opsNotice && <p className="ok" style={{ marginTop: 12 }}>{opsNotice}</p>}
         <hr style={{ margin: '20px 0', border: 'none', borderTop: '1px solid var(--line)' }} />
-        <h3>Counter Return / Void Invoice (PIN required)</h3>
+        <h3>{t('pos.counterReturnVoid')}</h3>
         <div className="form" style={{ marginTop: 8 }}>
           <div className="search-row">
-            <input placeholder="Invoice # to void (e.g. INV-2026-000001)" value={voidInvoiceNo} onChange={(e) => setVoidInvoiceNo(e.target.value)} />
-            <input placeholder="Void reason" value={voidReason} onChange={(e) => setVoidReason(e.target.value)} />
-            <button className="btn small warn" disabled={!voidInvoiceNo.trim()} onClick={() => void voidInvoice()}>Void Invoice</button>
+            <input placeholder={t('pos.voidInvoicePlaceholder')} value={voidInvoiceNo} onChange={(e) => setVoidInvoiceNo(e.target.value)} />
+            <input placeholder={t('pos.voidReason')} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} />
+            <button className="btn small warn" disabled={!voidInvoiceNo.trim()} onClick={() => void voidInvoice()}>{t('pos.voidInvoice')}</button>
           </div>
           <div className="search-row" style={{ marginTop: 8 }}>
-            <input placeholder="Invoice # for return" value={returnInvoiceNo} onChange={(e) => setReturnInvoiceNo(e.target.value)} />
-            <input placeholder="Variant ID" value={returnVariantId} onChange={(e) => setReturnVariantId(e.target.value)} />
+            <input placeholder={t('pos.returnInvoicePlaceholder')} value={returnInvoiceNo} onChange={(e) => setReturnInvoiceNo(e.target.value)} />
+            <input placeholder={t('pos.variantId')} value={returnVariantId} onChange={(e) => setReturnVariantId(e.target.value)} />
             <input type="number" min={1} style={{ width: 70 }} value={returnQty} onChange={(e) => setReturnQty(e.target.value)} />
-            <input placeholder="Return reason" value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
-            <button className="btn small" disabled={!returnInvoiceNo.trim() || !returnVariantId.trim()} onClick={() => void posReturn()}>POS Return</button>
+            <input placeholder={t('pos.returnReason')} value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
+            <button className="btn small" disabled={!returnInvoiceNo.trim() || !returnVariantId.trim()} onClick={() => void posReturn()}>{t('pos.posReturn')}</button>
           </div>
         </div>
       </div>

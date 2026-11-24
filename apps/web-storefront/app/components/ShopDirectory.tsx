@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { API_BASE } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 interface Shop {
   slug: string;
@@ -13,6 +14,7 @@ interface Shop {
 }
 
 export default function ShopDirectory() {
+  const { t } = useI18n();
   const searchParams = useSearchParams();
   const cityFilter = (searchParams.get('city') ?? '').trim().toLowerCase();
   const [shops, setShops] = useState<Shop[]>([]);
@@ -24,15 +26,15 @@ export default function ShopDirectory() {
     setError('');
     try {
       const res = await fetch(API_BASE + '/marketplace/shops');
-      if (!res.ok) throw new Error('Could not load shops');
+      if (!res.ok) throw new Error(t('dir.loadShops'));
       const data: unknown = await res.json();
       setShops(Array.isArray(data) ? (data as Shop[]) : []);
     } catch {
-      setError('Could not load the shop directory right now.');
+      setError(t('dir.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadShops();
@@ -45,20 +47,27 @@ export default function ShopDirectory() {
   return (
     <section>
       <div className="section-head">
-        <h2>{cityFilter ? `Shops in ${searchParams.get('city')}` : 'Shops on ClothMarket'}</h2>
-        {cityFilter && <Link href="/#shops">Show all cities</Link>}
+        <h2>
+          {cityFilter
+            ? t('dir.shopsIn', { city: searchParams.get('city') ?? '' })
+            : t('dir.allShops')}
+        </h2>
+        {cityFilter && <Link href="/#shops">{t('dir.showAllCities')}</Link>}
       </div>
-      {loading && <p className="muted">Loading shops…</p>}
+      {loading && <p className="muted">{t('home.loadingShops')}</p>}
       {error && (
         <div className="notice warn" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
           <span>{error}</span>
           <button type="button" className="btn small ghost" onClick={() => void loadShops()}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}
       {!loading && !error && visibleShops.length === 0 && (
-        <p className="muted">No shops found{cityFilter ? ` in ${searchParams.get('city')}` : ''}.</p>
+        <p className="muted">
+          {t('dir.none')}
+          {cityFilter ? t('dir.inCity', { city: searchParams.get('city') ?? '' }) : ''}.
+        </p>
       )}
       <div className="grid">
         {visibleShops.map((s) => (
@@ -81,10 +90,11 @@ export default function ShopDirectory() {
             </span>
             <h3>{s.shop_name}</h3>
             <span className="muted">
-              {s.city ? s.city + ' · ' : ''}{s.product_count} items
+              {s.city ? s.city + ' · ' : ''}
+              {t('dir.items', { count: s.product_count })}
             </span>
             <Link className="btn" href={'/s/' + encodeURIComponent(s.slug)}>
-              Browse shop
+              {t('dir.browse')}
             </Link>
           </div>
         ))}

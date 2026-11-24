@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, formatPaisa } from '../lib/api';
+import { Ltr } from '../lib/bidi';
+import { useI18n } from '../lib/i18n';
 
 interface Customer {
   id: string;
@@ -20,6 +22,7 @@ interface CustomerPage {
 }
 
 export default function CustomersScreen() {
+  const { t } = useI18n();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -63,11 +66,11 @@ export default function CustomersScreen() {
 
   return (
     <div>
-      <h2>Customers</h2>
+      <h2>{t('customers.title')}</h2>
       {error && <p className="error">{error}</p>}
       <div className="row">
         <input
-          placeholder="Search name / phone"
+          placeholder={t('customers.searchPlaceholder')}
           value={q}
           onChange={(e) => { setQ(e.target.value); setPage(1); }}
         />
@@ -76,21 +79,21 @@ export default function CustomersScreen() {
           disabled={selected.length !== 2 || busy}
           onClick={() => void merge()}
         >
-          Merge ({selected.length}/2)
+          {t('customers.merge', { selected: String(selected.length) })}
         </button>
       </div>
-      {busy && <p className="muted">Loading…</p>}
+      {busy && <p className="muted">{t('common.loading')}</p>}
       <table>
         <thead>
           <tr>
-            <th>Select</th>
-            <th>Name</th>
-            <th>Phone</th>
-            <th>Email</th>
-            <th>Addresses</th>
-            <th>Orders</th>
-            <th>Total spent</th>
-            <th>Last order</th>
+            <th>{t('customers.colSelect')}</th>
+            <th>{t('customers.colName')}</th>
+            <th>{t('customers.colPhone')}</th>
+            <th>{t('customers.colEmail')}</th>
+            <th>{t('customers.colAddresses')}</th>
+            <th>{t('customers.colOrders')}</th>
+            <th>{t('customers.colTotalSpent')}</th>
+            <th>{t('customers.colLastOrder')}</th>
           </tr>
         </thead>
         <tbody>
@@ -99,28 +102,29 @@ export default function CustomersScreen() {
               <td>
                 <input
                   type="checkbox"
+                  aria-label={t('customers.selectRow', { name: c.name || c.phone })}
                   checked={selected.includes(c.id)}
                   onChange={() => toggle(c.id)}
                 />
               </td>
               <td>{c.name || '—'}</td>
-              <td>{c.phone}</td>
+              <td><Ltr>{c.phone}</Ltr></td>
               <td>{c.email || '—'}</td>
-              <td>{(c.addresses ?? []).length}</td>
-              <td>{c.totalOrders}</td>
-              <td>{formatPaisa(c.totalSpentPaisa)}</td>
-              <td>{c.lastOrderAt ? new Date(c.lastOrderAt).toLocaleDateString('en-PK') : '—'}</td>
+              <td><Ltr>{(c.addresses ?? []).length}</Ltr></td>
+              <td><Ltr>{c.totalOrders}</Ltr></td>
+              <td><Ltr>{formatPaisa(c.totalSpentPaisa)}</Ltr></td>
+              <td><Ltr>{c.lastOrderAt ? new Date(c.lastOrderAt).toLocaleDateString('en-PK') : '—'}</Ltr></td>
             </tr>
           ))}
           {customers.length === 0 && !busy && (
-            <tr><td colSpan={8} className="muted">No customers found.</td></tr>
+            <tr><td colSpan={8} className="muted">{t('customers.noCustomers')}</td></tr>
           )}
         </tbody>
       </table>
       <div className="row">
-        <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-        <span className="muted">Page {meta.page} of {totalPages} · {meta.total} customers</span>
-        <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next</button>
+        <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('common.previous')}</button>
+        <span className="muted">{t('customers.pageInfo', { page: String(meta.page), pages: String(totalPages), total: String(meta.total) })}</span>
+        <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>{t('common.next')}</button>
       </div>
     </div>
   );

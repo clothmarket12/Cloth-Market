@@ -100,11 +100,20 @@ h2 { font-size: 20px; }
 .side-link {
   display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px;
   background: transparent; border: none; color: #cfd6e0; font-family: var(--font-ui);
-  font-weight: 600; font-size: 14px; cursor: pointer; text-align: left;
+  font-weight: 600; font-size: 14px; cursor: pointer; text-align: start;
 }
 .side-link:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
 .side-link.active { background: var(--primary); color: #fff; }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding: 0 4px; }
+/* EN/اردو language toggle (sidebar footer) */
+.lang-toggle { display: flex; gap: 6px; }
+.lang-toggle button {
+  flex: 1; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(207, 214, 224, 0.25);
+  background: transparent; color: #cfd6e0; font-family: var(--font-ui);
+  font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.lang-toggle button:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
+.lang-toggle button.on { background: var(--primary); border-color: var(--primary); color: #fff; }
 .side-user { gap: 10px; padding: 10px 8px; }
 .side-name { color: #fff; display: block; }
 .avatar {
@@ -237,7 +246,7 @@ table {
   width: 100%; border-collapse: collapse; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden;
 }
-th, td { text-align: left; padding: 11px 12px; font-size: 14px; border-bottom: 1px solid var(--line); }
+th, td { text-align: start; padding: 11px 12px; font-size: 14px; border-bottom: 1px solid var(--line); }
 th { background: var(--surface-2); color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 
 tr:last-child td { border-bottom: none; }
@@ -262,3 +271,12 @@ tr:last-child td { border-bottom: none; }
 .notice .small { font-size: 12px; }
 .error { color: var(--danger); font-size: 14px; }
 .ok { color: var(--success); }
+
+/* ---------- Urdu (RTL) typography ---------- */
+/* Urdu uses Noto Naskh Arabic (loaded in index.html); English keeps Outfit + Manrope. */
+html[lang='ur'] body { font-family: 'Noto Naskh Arabic', 'Manrope', sans-serif; line-height: 1.75; }
+html[lang='ur'] h1, html[lang='ur'] h2, html[lang='ur'] h3, html[lang='ur'] h4 {
+  font-family: 'Noto Naskh Arabic', 'Outfit', sans-serif;
+}
+/* Grids and flex rows mirror automatically in RTL; only physical text-align
+   needed explicit logical properties (see .side-link and th/td above). */

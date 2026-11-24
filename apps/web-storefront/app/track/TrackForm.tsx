@@ -2,9 +2,11 @@
 
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { Ltr, useI18n } from '@/lib/i18n';
 import { API_BASE, formatPaisa, normalizePhone, requestReturn, TrackResult } from '@/lib/api';
 
 export default function TrackForm() {
+  const { t } = useI18n();
   const search = useSearchParams();
   const [number, setNumber] = useState(search.get('number') ?? '');
   const [phone, setPhone] = useState(search.get('phone') ?? '');
@@ -35,7 +37,7 @@ export default function TrackForm() {
         API_BASE + '/track/' + encodeURIComponent(cleanNumber) + '?' + qs.toString()
       );
       if (res.status === 404) {
-        setError('Order not found — check the order number and phone number.');
+        setError(t('track.notFound'));
         setResult(null);
         return;
       }
@@ -44,14 +46,14 @@ export default function TrackForm() {
         setError(
           typeof body?.message === 'string'
             ? body.message
-            : 'Unable to track order right now. Please try again.'
+            : t('track.failed')
         );
         setResult(null);
         return;
       }
       setResult((await res.json()) as TrackResult);
     } catch {
-      setError('Unable to reach order tracking right now. Please check your connection and retry.');
+      setError(t('track.unreachable'));
     } finally {
       setBusy(false);
     }
@@ -76,7 +78,7 @@ export default function TrackForm() {
         reason: returnReason.trim(),
         ...(slug.trim() ? { slug: slug.trim() } : {})
       });
-      setReturnMsg('Return request submitted — the shop will review it.');
+      setReturnMsg(t('track.returnSubmitted'));
       setReturnFor(null);
       setReturnReason('');
       await track();
@@ -89,7 +91,7 @@ export default function TrackForm() {
 
   return (
     <section className="hero">
-      <h1>Track your order</h1>
+      <h1>{t('track.title')}</h1>
       <form
         className="form"
         onSubmit={(e) => {
@@ -98,16 +100,16 @@ export default function TrackForm() {
         }}
       >
         <label>
-          Order number
+          {t('track.orderNumber')}
           <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="ORD-2026-000001" required />
         </label>
         <label>
-          Phone used at checkout
+          {t('track.phoneUsed')}
           <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="03001234567" inputMode="tel" required />
         </label>
         {error && <p className="error">{error}</p>}
         <button type="submit" className="btn" disabled={busy || !number.trim() || !phone.trim()}>
-          {busy ? 'Tracking…' : 'Track'}
+          {busy ? t('track.tracking') : t('track.track')}
         </button>
       </form>
       {result && (
@@ -121,7 +123,7 @@ export default function TrackForm() {
             >
               {result.status}
             </span>
-            {result.tracking_no ? ' · Tracking: ' + result.tracking_no : ''}
+            {result.tracking_no ? ' · ' + t('track.trackingNo', { no: result.tracking_no }) : ''}
           </p>
           <ol className="timeline">
             {result.timeline.map((t, i) => (
@@ -139,12 +141,12 @@ export default function TrackForm() {
           )}
           {result.status === 'delivered' && result.return_eligible === false && (
             <div className="notice warn" style={{ marginTop: 16 }}>
-              <span>The 7-day return window for this delivered order has expired.</span>
+              <span>{t('track.returnExpired')}</span>
             </div>
           )}
           {result.items && result.items.length > 0 && (
             <div className="items">
-              <h2>Items</h2>
+              <h2>{t('track.items')}</h2>
               {result.items.map((item) => {
                 const remaining = Math.max(item.qty - item.returned_qty - item.pending_qty, 0);
                 const open = returnFor === item.order_item_id;
@@ -158,14 +160,20 @@ export default function TrackForm() {
                       <strong>{item.name}</strong>
                       <span className="muted">
                         {' '}
-                        · {item.sku} · {item.qty} × {formatPaisa(item.unit_price_paisa)}
+                        · {item.sku} · {item.qty} × <Ltr>{formatPaisa(item.unit_price_paisa)}</Ltr>
                       </span>
                       <div>
-                        {item.returned_qty > 0 && <span className="badge ok">Returned ×{item.returned_qty}</span>}
-                        {item.pending_qty > 0 && <span className="badge info">Return pending ×{item.pending_qty}</span>}
+                        {item.returned_qty > 0 && (
+                          <span className="badge ok">{t('track.returnedCount', { count: item.returned_qty })}</span>
+                        )}
+                        {item.pending_qty > 0 && (
+                          <span className="badge info">{t('track.pendingCount', { count: item.pending_qty })}</span>
+                        )}
                         {item.request_status === 'rejected' && item.pending_qty === 0 && (
                           <span className="badge err">
-                            Return declined{item.rejection_note ? ': ' + item.rejection_note : ''}
+                            {item.rejection_note
+                              ? t('track.declinedNote', { note: item.rejection_note })
+                              : t('track.declined')}
                           </span>
                         )}
                       </div>
@@ -181,13 +189,13 @@ export default function TrackForm() {
                           setReturnMsg('');
                         }}
                       >
-                        Request return
+                        {t('track.requestReturn')}
                       </button>
                     )}
                     {open && (
                       <div className="return-form">
                         <label>
-                          Quantity (max {remaining})
+                          {t('track.qtyMax', { max: remaining })}
                           <input
                             type="number"
                             min={1}
@@ -202,11 +210,11 @@ export default function TrackForm() {
                           />
                         </label>
                         <label>
-                          Reason
+                          {t('track.reason')}
                           <input
                             value={returnReason}
                             onChange={(e) => setReturnReason(e.target.value)}
-                            placeholder="Wrong size / damaged / changed my mind"
+                            placeholder={t('track.reasonPlaceholder')}
                           />
                         </label>
                         {returnError && <p className="error">{returnError}</p>}
@@ -217,10 +225,10 @@ export default function TrackForm() {
                             disabled={returnBusy || !returnReason.trim()}
                             onClick={() => void submitReturn(item.order_item_id, remaining)}
                           >
-                            {returnBusy ? 'Submitting…' : 'Submit request'}
+                            {returnBusy ? t('track.submitting') : t('track.submit')}
                           </button>
                           <button type="button" className="btn ghost" onClick={() => setReturnFor(null)}>
-                            Cancel
+                            {t('track.cancel')}
                           </button>
                         </div>
                       </div>

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, formatPaisa } from '../lib/api';
 import type { Order } from '../lib/api';
+import { Ltr } from '../lib/bidi';
+import { useI18n } from '../lib/i18n';
 // F-12: Use DIRECT_ORDER_TRANSITIONS so generic 'delivered' button is not rendered;
 // 'delivered' is reached via COD Delivered reconciliation.
 import { DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
 
 export default function OrdersScreen() {
+  const { t } = useI18n();
   const [orders, setOrders] = useState<Order[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [page, setPage] = useState(1);
@@ -26,6 +29,27 @@ export default function OrdersScreen() {
 
   useEffect(() => refresh(), [refresh]);
 
+  const statusLabel = (status: string): string => {
+    switch (status) {
+      case 'pending':
+        return t('status.pending');
+      case 'confirmed':
+        return t('status.confirmed');
+      case 'processing':
+        return t('status.processing');
+      case 'shipped':
+        return t('status.shipped');
+      case 'delivered':
+        return t('status.delivered');
+      case 'returned':
+        return t('status.returned');
+      case 'cancelled':
+        return t('status.cancelled');
+      default:
+        return status;
+    }
+  };
+
   const act = async (id: string, to: string) => {
     try {
       await api('/orders/' + id + '/status', 'POST', { to });
@@ -36,9 +60,9 @@ export default function OrdersScreen() {
   };
 
   const fulfill = async (id: string) => {
-    const courier = window.prompt('Courier (tcs / leopard / self):', 'tcs');
+    const courier = window.prompt(t('orders.courierPrompt'), 'tcs');
     if (!courier) return;
-    const tracking = window.prompt('Tracking number:', '');
+    const tracking = window.prompt(t('orders.trackingPrompt'), '');
     if (!tracking) return;
     try {
       await api('/orders/' + id + '/fulfill', 'POST', { courier, tracking_no: tracking });
@@ -51,7 +75,7 @@ export default function OrdersScreen() {
   const codDelivered = async (id: string, totalPaisa: number, codFlag = true) => {
     let codAmountPaisa = 0;
     if (codFlag) {
-      const amount = window.prompt('COD collected (Rs):', String(totalPaisa / 100));
+      const amount = window.prompt(t('orders.codCollectedPrompt'), String(totalPaisa / 100));
       if (amount === null) return;
       codAmountPaisa = Math.round(Number(amount) * 100);
     }
@@ -66,14 +90,14 @@ export default function OrdersScreen() {
   const pickupCode = async (id: string) => {
     try {
       const res = await api<{ code: string }>('/orders/' + id + '/pickup-code', 'POST', {});
-      window.alert('Pickup code issued: ' + res.code + '. Share with customer and click Verify Pickup.');
+      window.alert(t('orders.pickupIssued', { code: res.code }));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
 
   const verifyPickup = async (id: string) => {
-    const code = window.prompt('Enter 4-digit pickup code:');
+    const code = window.prompt(t('orders.enterPickupCode'));
     if (!code) return;
     try {
       await api('/orders/' + id + '/pickup-code', 'POST', { code });
@@ -87,49 +111,49 @@ export default function OrdersScreen() {
 
   return (
     <div>
-      <h2>Orders</h2>
+      <h2>{t('orders.title')}</h2>
       <div className="search-row" style={{ marginBottom: 12 }}>
         <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-          <option value="">All statuses</option>
-          <option value="pending">pending</option>
-          <option value="confirmed">confirmed</option>
-          <option value="processing">processing</option>
-          <option value="shipped">shipped</option>
-          <option value="delivered">delivered</option>
-          <option value="returned">returned</option>
-          <option value="cancelled">cancelled</option>
+          <option value="">{t('common.allStatuses')}</option>
+          <option value="pending">{t('status.pending')}</option>
+          <option value="confirmed">{t('status.confirmed')}</option>
+          <option value="processing">{t('status.processing')}</option>
+          <option value="shipped">{t('status.shipped')}</option>
+          <option value="delivered">{t('status.delivered')}</option>
+          <option value="returned">{t('status.returned')}</option>
+          <option value="cancelled">{t('status.cancelled')}</option>
         </select>
-        <button className="btn small" onClick={refresh}>Refresh</button>
+        <button className="btn small" onClick={refresh}>{t('common.refresh')}</button>
       </div>
       {error && <p className="error">{error}</p>}
       <table>
         <thead>
-          <tr><th>Number</th><th>Source</th><th>Status</th><th>Total</th><th>Paid</th><th>Actions</th></tr>
+          <tr><th>{t('orders.colNumber')}</th><th>{t('orders.colSource')}</th><th>{t('orders.colStatus')}</th><th>{t('orders.colTotal')}</th><th>{t('orders.colPaid')}</th><th>{t('orders.colActions')}</th></tr>
         </thead>
         <tbody>
           {orders.map((o) => (
             <tr key={o.id}>
-              <td>{o.number}</td>
+              <td><Ltr>{o.number}</Ltr></td>
               <td>{o.source}</td>
-              <td><span className="badge info">{o.status}</span></td>
-              <td>{formatPaisa(o.totalPaisa)}</td>
-              <td>{formatPaisa(o.paidPaisa)}</td>
+              <td><span className="badge info">{statusLabel(o.status)}</span></td>
+              <td><Ltr>{formatPaisa(o.totalPaisa)}</Ltr></td>
+              <td><Ltr>{formatPaisa(o.paidPaisa)}</Ltr></td>
               <td>
                 {(DIRECT_ORDER_TRANSITIONS[o.status] ?? []).map((to) => (
-                  <button key={to} className="btn small" onClick={() => void act(o.id, to)}>{to}</button>
+                  <button key={to} className="btn small" onClick={() => void act(o.id, to)}>{statusLabel(to)}</button>
                 ))}
                 {o.status === 'processing' && (
-                  <button className="btn small" onClick={() => void fulfill(o.id)}>Fulfill</button>
+                  <button className="btn small" onClick={() => void fulfill(o.id)}>{t('orders.fulfill')}</button>
                 )}{' '}
                 {(o.status === 'confirmed' || o.status === 'processing') && (
                   <>
-                    <button className="btn small ghost" onClick={() => void pickupCode(o.id)}>Pickup OTP</button>{' '}
-                    <button className="btn small ghost" onClick={() => void verifyPickup(o.id)}>Verify Pickup</button>
+                    <button className="btn small ghost" onClick={() => void pickupCode(o.id)}>{t('orders.pickupOtp')}</button>{' '}
+                    <button className="btn small ghost" onClick={() => void verifyPickup(o.id)}>{t('orders.verifyPickup')}</button>
                   </>
                 )}
                 {o.status === 'shipped' && (
                   <button className="btn small" onClick={() => void codDelivered(o.id, o.totalPaisa, o.codFlag ?? o.paidPaisa < o.totalPaisa)}>
-                    {(o.codFlag ?? o.paidPaisa < o.totalPaisa) ? 'COD delivered' : 'Mark delivered'}
+                    {(o.codFlag ?? o.paidPaisa < o.totalPaisa) ? t('orders.codDelivered') : t('orders.markDelivered')}
                   </button>
                 )}
               </td>
@@ -138,9 +162,9 @@ export default function OrdersScreen() {
         </tbody>
       </table>
       <div className="row" style={{ marginTop: 12 }}>
-        <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button>
-        <span className="muted">Page {page} of {totalPages} · {total} orders</span>
-        <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>Next</button>
+        <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('common.previous')}</button>
+        <span className="muted">{t('orders.pageInfo', { page: String(page), pages: String(totalPages), total: String(total) })}</span>
+        <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>{t('common.next')}</button>
       </div>
     </div>
   );

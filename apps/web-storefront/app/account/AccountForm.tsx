@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { Ltr, useI18n } from '@/lib/i18n';
 import {
   API_BASE,
   CustomerAuthError,
@@ -25,6 +26,7 @@ function badgeClass(status: string): string {
 }
 
 export default function AccountForm() {
+  const { t } = useI18n();
   const [slug, setSlug] = useState('demo-shop');
   const [shops, setShops] = useState<{ slug: string; shop_name: string }[]>([]);
   const [phone, setPhone] = useState('');
@@ -53,9 +55,9 @@ export default function AccountForm() {
         setMe(null);
         setStep('request');
       }
-      setError(err instanceof Error ? err.message : 'Could not load your account');
+      setError(err instanceof Error ? err.message : t('account.loadFailed'));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -83,7 +85,7 @@ export default function AccountForm() {
   async function sendCode() {
     const normPhone = normalizePhone(phone);
     if (!/^\+?[0-9]{10,15}$/.test(normPhone)) {
-      setError('Please enter a valid 11-digit Pakistani phone number.');
+      setError(t('account.phoneInvalid'));
       return;
     }
     setBusy(true);
@@ -94,7 +96,7 @@ export default function AccountForm() {
       setResendCooldown(60);
       setStep('code');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send code');
+      setError(err instanceof Error ? err.message : t('account.sendFailed'));
     } finally {
       setBusy(false);
     }
@@ -109,7 +111,7 @@ export default function AccountForm() {
       localStorage.setItem(SLUG_KEY, slug);
       await loadMe(res.access_token);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid or expired code');
+      setError(err instanceof Error ? err.message : t('account.invalidCode'));
     } finally {
       setBusy(false);
     }
@@ -135,12 +137,12 @@ export default function AccountForm() {
       const data = await updateCustomerAddresses(token, nextAddresses);
       setMe(data);
       setAddresses(data.profile.addresses ?? []);
-      setAddressMsg('Saved');
+      setAddressMsg(t('account.saved'));
     } catch (err) {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
         signOut();
       }
-      setAddressMsg(err instanceof Error ? err.message : 'Could not save addresses');
+      setAddressMsg(err instanceof Error ? err.message : t('account.saveFailed'));
     } finally {
       setSavingAddresses(false);
     }
@@ -149,39 +151,43 @@ export default function AccountForm() {
   if (step === 'signed-in' && me) {
     return (
       <section className="account">
-        <h1>My account</h1>
+        <h1>{t('account.title')}</h1>
         <div className="account-box" style={{ maxWidth: 640 }}>
           <div className="row" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
             <span className="avatar-lg">{(me.profile.name?.[0] ?? 'C').toUpperCase()}</span>
             <div>
-              <strong>{me.profile.name || 'Customer'}</strong>
-              <div className="muted">{me.profile.phone} · Shop: {slug}</div>
+              <strong>{me.profile.name || t('account.customer')}</strong>
+              <div className="muted">
+                {me.profile.phone} · {t('account.shopPrefix', { slug })}
+              </div>
               <div style={{ marginTop: 4 }}>
                 <span className="badge info">
-                  Loyalty balance: {me.profile.loyalty_balance ?? 0} pts
+                  {t('account.loyalty', { pts: me.profile.loyalty_balance ?? 0 })}
                 </span>
               </div>
             </div>
-            <button type="button" className="btn ghost" style={{ marginLeft: 'auto' }} onClick={signOut}>
-              Sign out
+            <button type="button" className="btn ghost" style={{ marginInlineStart: 'auto' }} onClick={signOut}>
+              {t('account.signOut')}
             </button>
           </div>
         </div>
 
         <div className="items">
-          <h2>Orders ({me.orders.length})</h2>
-          {me.orders.length === 0 && <p className="muted">No orders yet.</p>}
+          <h2>{t('account.orders', { count: me.orders.length })}</h2>
+          {me.orders.length === 0 && <p className="muted">{t('account.noOrders')}</p>}
           {me.orders.map((o) => (
             <div key={o.number} className="item-row">
               <div>
                 <strong>{o.number}</strong>
                 <div className="muted">
-                  {new Date(o.created_at).toLocaleString()} · {o.cod_flag ? 'COD' : 'Prepaid'}
+                  {new Date(o.created_at).toLocaleString()} · {o.cod_flag ? t('checkout.cod') : t('account.prepaid')}
                 </div>
               </div>
               <div className="row" style={{ gap: 10 }}>
                 <span className={'badge ' + badgeClass(o.status)}>{o.status}</span>
-                <strong>{formatPaisa(o.total_paisa)}</strong>
+                <strong>
+                  <Ltr>{formatPaisa(o.total_paisa)}</Ltr>
+                </strong>
                 <Link
                   className="btn small ghost"
                   href={
@@ -193,7 +199,7 @@ export default function AccountForm() {
                     encodeURIComponent(slug)
                   }
                 >
-                  Track / Return →
+                  {t('account.trackReturn')}
                 </Link>
               </div>
             </div>
@@ -201,14 +207,14 @@ export default function AccountForm() {
         </div>
 
         <div className="items">
-          <h2>Address book ({addresses.length}/20)</h2>
-          {addresses.length === 0 && <p className="muted">No saved addresses.</p>}
+          <h2>{t('account.addressBook', { count: addresses.length })}</h2>
+          {addresses.length === 0 && <p className="muted">{t('account.noAddresses')}</p>}
           {addresses.map((a, i) => (
             <div key={a + '-' + i} className="item-row">
               <span>{a}</span>
               <button
                 type="button"
-                aria-label={`Remove address ${a}`}
+                aria-label={t('account.removeAddress', { address: a })}
                 className="btn ghost"
                 disabled={savingAddresses}
                 onClick={() => {
@@ -233,8 +239,8 @@ export default function AccountForm() {
             }}
           >
             <input
-              aria-label="New delivery address"
-              placeholder="House, street, city"
+              aria-label={t('account.newAddressAria')}
+              placeholder={t('account.addressPlaceholder')}
               value={newAddress}
               onChange={(e) => setNewAddress(e.target.value)}
               style={{ flex: 1 }}
@@ -245,29 +251,29 @@ export default function AccountForm() {
               className="btn ghost"
               disabled={!newAddress.trim() || savingAddresses || addresses.length >= 20}
             >
-              Add
+              {t('account.add')}
             </button>
           </form>
           <div className="row">
             <button type="button" className="btn" disabled={savingAddresses} onClick={() => void persistAddresses(addresses)}>
-              {savingAddresses ? 'Saving…' : 'Save addresses'}
+              {savingAddresses ? t('account.saving') : t('account.saveAddresses')}
             </button>
             {addressMsg && <span className="muted">{addressMsg}</span>}
           </div>
         </div>
 
         <div className="items">
-          <h2>Returns ({me.returns.length})</h2>
-          {me.returns.length === 0 && <p className="muted">No return requests.</p>}
+          <h2>{t('account.returns', { count: me.returns.length })}</h2>
+          {me.returns.length === 0 && <p className="muted">{t('account.noReturns')}</p>}
           {me.returns.map((r) => (
             <div key={r.id} className="item-row">
               <div>
                 <strong>{r.item_name}</strong>
                 <div className="muted">
-                  {r.order_number} · qty {r.requested_qty} · {r.reason}
+                  {r.order_number} · {t('account.qty', { qty: r.requested_qty })} · {r.reason}
                 </div>
-                {r.resolution && <div className="muted">Resolution: {r.resolution}</div>}
-                {r.rejection_note && <div className="err">Note: {r.rejection_note}</div>}
+                {r.resolution && <div className="muted">{t('account.resolution', { text: r.resolution })}</div>}
+                {r.rejection_note && <div className="err">{t('account.note', { text: r.rejection_note })}</div>}
               </div>
               <span className={'badge ' + badgeClass(r.status)}>{r.status}</span>
             </div>
@@ -279,7 +285,7 @@ export default function AccountForm() {
 
   return (
     <section className="account">
-      <h1>My account</h1>
+      <h1>{t('account.title')}</h1>
       <form
         className="account-box"
         onSubmit={(e) => {
@@ -289,7 +295,7 @@ export default function AccountForm() {
         }}
       >
         <label className="field">
-          Shop
+          {t('account.shop')}
           {shops.length > 0 ? (
             <select
               value={slug}
@@ -313,7 +319,7 @@ export default function AccountForm() {
           )}
         </label>
         <label className="field">
-          Phone
+          {t('account.phoneLabel')}
           <input
             value={phone}
             disabled={step === 'code'}
@@ -324,23 +330,23 @@ export default function AccountForm() {
         </label>
         {step === 'request' ? (
           <button type="submit" className="btn" disabled={busy || !phone.trim() || !slug.trim()}>
-            {busy ? 'Sending…' : 'Send code'}
+            {busy ? t('account.sending') : t('account.sendCode')}
           </button>
         ) : (
           <>
             <label className="field">
-              Verification code
+              {t('account.verificationCode')}
               <input
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                placeholder="6-digit code"
+                placeholder={t('account.codePlaceholder')}
                 inputMode="numeric"
               />
             </label>
-            {devCode && <p className="muted">Dev code (SMS is logged server-side): {devCode}</p>}
+            {devCode && <p className="muted">{t('account.devCode', { code: devCode })}</p>}
             <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
               <button type="submit" className="btn" disabled={busy || code.trim().length !== 6}>
-                {busy ? 'Verifying…' : 'Sign in'}
+                {busy ? t('account.verifying') : t('account.signIn')}
               </button>
               <button
                 type="button"
@@ -348,7 +354,7 @@ export default function AccountForm() {
                 disabled={busy || resendCooldown > 0}
                 onClick={() => void sendCode()}
               >
-                {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend code'}
+                {resendCooldown > 0 ? t('account.resendIn', { s: resendCooldown }) : t('account.resend')}
               </button>
               <button
                 type="button"
@@ -360,7 +366,7 @@ export default function AccountForm() {
                   setError('');
                 }}
               >
-                Change phone
+                {t('account.changePhone')}
               </button>
             </div>
           </>

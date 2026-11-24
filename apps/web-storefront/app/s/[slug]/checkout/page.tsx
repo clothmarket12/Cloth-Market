@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import LangToggle from '../../../components/LangToggle';
+import { Ltr, useI18n } from '@/lib/i18n';
 import { CartLine, clearCart, loadCart, saveCart, updateCartQty } from '@/lib/cart';
 import {
   API_BASE,
@@ -15,6 +17,7 @@ import {
 } from '@/lib/api';
 
 export default function CheckoutPage() {
+  const { t } = useI18n();
   const params = useParams<{ slug: string }>();
   const slug = String(params.slug ?? '');
   const [cart, setCart] = useState<CartLine[]>(() => loadCart(slug));
@@ -50,7 +53,7 @@ export default function CheckoutPage() {
         getShopProducts(slug, 1, 100).catch(() => ({ data: [] }))
       ]);
       if (!zonesRes.ok) {
-        throw new Error('Could not load delivery zones');
+        throw new Error(t('checkout.zonesFailed'));
       }
       const z: unknown = await zonesRes.json();
       const zoneList = Array.isArray(z) ? z : [];
@@ -91,15 +94,15 @@ export default function CheckoutPage() {
         if (changed) {
           saveCart(refreshed, slug);
           setCart(refreshed);
-          setPriceNotice('Cart prices were updated to match the latest shop prices.');
+          setPriceNotice(t('checkout.priceUpdated'));
         }
       }
     } catch {
-      setZonesError('Unable to load delivery zones. Please retry before placing your order.');
+      setZonesError(t('checkout.zonesRetry'));
     } finally {
       setZonesLoading(false);
     }
-  }, [slug, zoneId]);
+  }, [slug, zoneId, t]);
 
   useEffect(() => {
     void loadCheckoutData();
@@ -132,7 +135,7 @@ export default function CheckoutPage() {
 
   const submit = async () => {
     if (!isPhoneValid) {
-      setError('Please enter a valid 11-digit Pakistani phone number (e.g. 03001234567).');
+      setError(t('checkout.phoneInvalid'));
       return;
     }
     setBusy(true);
@@ -156,7 +159,7 @@ export default function CheckoutPage() {
             ? body.detail
             : typeof body?.message === 'string'
               ? body.message
-              : 'Could not place your order. Please check your details and try again.';
+              : t('checkout.placeFailed');
         setError(msg);
         // F-066: Preserve Idempotency-Key on 409 CHECKOUT_IN_PROGRESS, 429, and 5xx so retry deduplicates.
         const preserveKey =
@@ -170,7 +173,7 @@ export default function CheckoutPage() {
       clearCart(slug);
     } catch {
       // Network failure / timeout: preserve idemKey so retry does not create a duplicate order!
-      setError('Network error while placing order. Your cart is safe — click Place COD order to retry.');
+      setError(t('checkout.network'));
     } finally {
       setBusy(false);
     }
@@ -182,16 +185,21 @@ export default function CheckoutPage() {
         <header className="header">
           <span className="brand"><span className="mark">C</span> ClothMarket</span>
           <nav className="links">
-            <Link href={'/s/' + encodeURIComponent(slug)}>← Back to shop</Link>
+            <Link href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</Link>
+            <LangToggle />
           </nav>
         </header>
         <div className="success-wrap">
           <div className="tick">✓</div>
-          <h1>Order placed 🎉</h1>
+          <h1>{t('checkout.orderPlaced')}</h1>
           <p style={{ margin: '10px 0 4px' }}>
-            Order <strong>{order.number}</strong> · Total <strong>{formatPaisa(order.totalPaisa)}</strong> (COD)
+            {t('checkout.order')} <strong>{order.number}</strong> · {t('checkout.total')}{' '}
+            <strong>
+              <Ltr>{formatPaisa(order.totalPaisa)}</Ltr>
+            </strong>{' '}
+            ({t('checkout.cod')})
           </p>
-          <p className="muted">We&apos;ve sent a confirmation. Track it any time.</p>
+          <p className="muted">{t('checkout.sent')}</p>
           <div className="row" style={{ justifyContent: 'center', marginTop: 18 }}>
             <Link
               className="btn"
@@ -204,10 +212,10 @@ export default function CheckoutPage() {
                 encodeURIComponent(slug)
               }
             >
-              Track order
+              {t('checkout.track')}
             </Link>
             <Link className="btn ghost" href={'/s/' + encodeURIComponent(slug)}>
-              Keep shopping
+              {t('checkout.keepShopping')}
             </Link>
           </div>
         </div>
@@ -218,7 +226,7 @@ export default function CheckoutPage() {
   if (!hydrated) {
     return (
       <main className="container">
-        <p className="muted">Loading your cart…</p>
+        <p className="muted">{t('checkout.loadingCart')}</p>
       </main>
     );
   }
@@ -226,8 +234,8 @@ export default function CheckoutPage() {
   if (cart.length === 0) {
     return (
       <main className="container">
-        <p>Your cart is empty.</p>
-        <Link className="btn" href={'/s/' + encodeURIComponent(slug)}>Browse products</Link>
+        <p>{t('checkout.empty')}</p>
+        <Link className="btn" href={'/s/' + encodeURIComponent(slug)}>{t('checkout.browseProducts')}</Link>
       </main>
     );
   }
@@ -235,18 +243,19 @@ export default function CheckoutPage() {
   return (
     <main className="container">
       <header className="header">
-        <span className="brand"><span className="mark">C</span> Checkout</span>
+        <span className="brand"><span className="mark">C</span> {t('checkout.title')}</span>
         <nav className="links">
-          <Link href={'/s/' + encodeURIComponent(slug)}>← Shop</Link>
+          <Link href={'/s/' + encodeURIComponent(slug)}>{t('checkout.shopLink')}</Link>
+          <LangToggle />
         </nav>
       </header>
 
       <div className="steps">
-        <span className="s on"><span className="n">1</span> Delivery</span>
+        <span className="s on"><span className="n">1</span> {t('checkout.stepDelivery')}</span>
         <span className="sep"></span>
-        <span className="s"><span className="n">2</span> Payment</span>
+        <span className="s"><span className="n">2</span> {t('checkout.stepPayment')}</span>
         <span className="sep"></span>
-        <span className="s"><span className="n">3</span> Confirmation</span>
+        <span className="s"><span className="n">3</span> {t('checkout.stepConfirmation')}</span>
       </div>
 
       {priceNotice && (
@@ -259,7 +268,7 @@ export default function CheckoutPage() {
         <div className="notice warn" style={{ marginBottom: 16, justifyContent: 'space-between', alignItems: 'center' }}>
           <span>{zonesError}</span>
           <button type="button" className="btn small ghost" onClick={() => void loadCheckoutData()}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}
@@ -273,13 +282,13 @@ export default function CheckoutPage() {
       >
         <div>
           <div className="form" style={{ maxWidth: 'none' }}>
-            <h3 style={{ marginBottom: 4 }}>Delivery details</h3>
+            <h3 style={{ marginBottom: 4 }}>{t('checkout.deliveryDetails')}</h3>
             <label>
-              Name
+              {t('checkout.name')}
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ahmed Khan" required />
             </label>
             <label>
-              Phone
+              {t('checkout.phone')}
               <input
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
@@ -289,28 +298,32 @@ export default function CheckoutPage() {
               />
             </label>
             <label>
-              Delivery address
+              {t('checkout.address')}
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                placeholder="House, street, city"
+                placeholder={t('account.addressPlaceholder')}
                 required
               />
             </label>
             <label>
-              Delivery zone
+              {t('checkout.zone')}
               <select
                 value={zoneId}
                 onChange={(e) => setZoneId(e.target.value)}
                 disabled={zonesLoading || !!zonesError}
               >
                 <option value="">
-                  {zonesLoading ? 'Loading delivery zones…' : zones.length === 0 ? 'Standard delivery' : 'Select a delivery zone'}
+                  {zonesLoading
+                    ? t('checkout.zonesLoading')
+                    : zones.length === 0
+                      ? t('checkout.standardDelivery')
+                      : t('checkout.selectZone')}
                 </option>
                 {zones.map((z) => (
                   <option key={z.id} value={z.id}>
-                    {z.city} ({z.deliveryDays}d) — {formatPaisa(z.chargePaisa)}
-                    {z.freeAbovePaisa ? ' · free above ' + formatPaisa(z.freeAbovePaisa) : ''}
+                    {z.city} ({z.deliveryDays}d) — <Ltr>{formatPaisa(z.chargePaisa)}</Ltr>
+                    {z.freeAbovePaisa ? t('checkout.freeAbove', { price: formatPaisa(z.freeAbovePaisa) }) : ''}
                   </option>
                 ))}
               </select>
@@ -319,19 +332,19 @@ export default function CheckoutPage() {
           </div>
 
           <div className="form" style={{ maxWidth: 'none', marginTop: 16 }}>
-            <h3 style={{ marginBottom: 4 }}>Payment</h3>
+            <h3 style={{ marginBottom: 4 }}>{t('checkout.stepPayment')}</h3>
             <div className="pay-opt sel">
-              <span className="ic">COD</span>
+              <span className="ic">{t('checkout.cod')}</span>
               <span>
-                <b>Cash on delivery</b>
-                <span className="muted">Pay the rider when it arrives — most popular</span>
+                <b>{t('checkout.codTitle')}</b>
+                <span className="muted">{t('checkout.codSub')}</span>
               </span>
             </div>
           </div>
         </div>
 
         <aside className="card summary">
-          <h3>Order summary</h3>
+          <h3>{t('checkout.summary')}</h3>
           <div className="lines">
             {cart.map((l) => (
               <div className="line" key={l.variantId} style={{ border: 'none', background: 'transparent', padding: '8px 0' }}>
@@ -341,7 +354,7 @@ export default function CheckoutPage() {
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <button
                     type="button"
-                    aria-label={`Decrease quantity for ${l.name}`}
+                    aria-label={t('checkout.decreaseQty', { name: l.name })}
                     className="btn ghost"
                     style={{ padding: '2px 8px' }}
                     onClick={() => changeQty(l.variantId, l.qty - 1)}
@@ -351,7 +364,7 @@ export default function CheckoutPage() {
                   <span>{l.qty}</span>
                   <button
                     type="button"
-                    aria-label={`Increase quantity for ${l.name}`}
+                    aria-label={t('checkout.increaseQty', { name: l.name })}
                     className="btn ghost"
                     style={{ padding: '2px 8px' }}
                     disabled={l.maxStock !== undefined && l.qty >= l.maxStock}
@@ -359,22 +372,44 @@ export default function CheckoutPage() {
                   >
                     +
                   </button>
-                  <strong>{formatPaisa(l.unitPricePaisa * l.qty)}</strong>
+                  <strong>
+                    <Ltr>{formatPaisa(l.unitPricePaisa * l.qty)}</Ltr>
+                  </strong>
                 </span>
               </div>
             ))}
           </div>
-          <div className="sum-row"><span>Subtotal</span><span>{formatPaisa(total)}</span></div>
+          <div className="sum-row">
+            <span>{t('checkout.subtotal')}</span>
+            <span>
+              <Ltr>{formatPaisa(total)}</Ltr>
+            </span>
+          </div>
           {taxPaisa > 0 && (
-            <div className="sum-row"><span>Tax (GST)</span><span>{formatPaisa(taxPaisa)}</span></div>
+            <div className="sum-row">
+              <span>{t('checkout.tax')}</span>
+              <span>
+                <Ltr>{formatPaisa(taxPaisa)}</Ltr>
+              </span>
+            </div>
           )}
           {shippingPaisa > 0 && (
-            <div className="sum-row"><span>Delivery</span><span>{formatPaisa(shippingPaisa)}</span></div>
+            <div className="sum-row">
+              <span>{t('checkout.delivery')}</span>
+              <span>
+                <Ltr>{formatPaisa(shippingPaisa)}</Ltr>
+              </span>
+            </div>
           )}
-          <div className="sum-row grand"><span>Total</span><span>{formatPaisa(grandTotalPaisa)}</span></div>
+          <div className="sum-row grand">
+            <span>{t('checkout.total')}</span>
+            <span>
+              <Ltr>{formatPaisa(grandTotalPaisa)}</Ltr>
+            </span>
+          </div>
           <div className="notice info" style={{ margin: '12px 0' }}>
             <span>💬</span>
-            <span className="small">You&apos;ll get an order-confirmation SMS and a live tracking link.</span>
+            <span className="small">{t('checkout.sms')}</span>
           </div>
           <button
             type="submit"
@@ -390,10 +425,10 @@ export default function CheckoutPage() {
               (zones.length > 0 && !zoneId)
             }
           >
-            {busy ? 'Placing order…' : 'Place COD order · ' + formatPaisa(grandTotalPaisa)}
+            {busy ? t('checkout.placing') : t('checkout.placeCod', { total: formatPaisa(grandTotalPaisa) })}
           </button>
           <p className="muted" style={{ textAlign: 'center', marginTop: 10 }}>
-            By ordering you agree to the shop&apos;s return policy (7 days from delivery).
+            {t('checkout.agree')}
           </p>
         </aside>
       </form>

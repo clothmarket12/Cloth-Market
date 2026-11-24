@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getActiveTenantId } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 // FR-ORD-008: shop-side view of customer return requests with approve/reject.
 interface ReturnRequest {
@@ -17,6 +18,7 @@ interface ReturnRequest {
 }
 
 export default function ReturnsScreen() {
+  const { t } = useI18n();
   const [statusFilter, setStatusFilter] = useState('pending');
   const [rows, setRows] = useState<ReturnRequest[]>([]);
   const [error, setError] = useState('');
@@ -42,13 +44,30 @@ export default function ReturnsScreen() {
     void load();
   }, [load]);
 
+  const statusLabel = (status: string): string => {
+    switch (status) {
+      case 'pending':
+        return t('status.pending');
+      case 'approved':
+        return t('status.approved');
+      case 'rejected':
+        return t('status.rejected');
+      case 'refund':
+        return t('status.refund');
+      case 'replace':
+        return t('status.replace');
+      default:
+        return status;
+    }
+  };
+
   const resolve = async (id: string, action: 'refund' | 'replace' | 'restock' | 'reject') => {
     setNotice('');
     setError('');
     try {
       let note = '';
       if (action === 'reject') {
-        const prompted = window.prompt('Rejection note (optional):', '');
+        const prompted = window.prompt(t('returns.rejectionPrompt'), '');
         if (prompted === null) return;
         note = prompted;
       }
@@ -73,9 +92,9 @@ export default function ReturnsScreen() {
         } catch (e) {
           const err = e as { code?: string };
           if (err.code !== 'PIN_REQUIRED' || attempt >= 2) throw e;
-          const phone = window.prompt('Manager phone for PIN verification:', '03007778888');
+          const phone = window.prompt(t('common.managerPhonePrompt'), '03007778888');
           if (!phone) throw e;
-          const pin = window.prompt('Enter 4–6 digit Manager PIN:', '');
+          const pin = window.prompt(t('common.managerPinPrompt'), '');
           if (!pin) throw e;
           const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
             phone,
@@ -86,7 +105,7 @@ export default function ReturnsScreen() {
           elevationToken = v.elevation_token;
         }
       }
-      setNotice(action === 'reject' ? 'Return rejected.' : 'Return approved.');
+      setNotice(action === 'reject' ? t('returns.rejectedNotice') : t('returns.approvedNotice'));
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -97,16 +116,16 @@ export default function ReturnsScreen() {
     <div>
       <div className="search-row" style={{ marginBottom: 14 }}>
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-          <option value="pending">Pending</option>
-          <option value="approved">Approved</option>
-          <option value="rejected">Rejected</option>
-          <option value="">All</option>
+          <option value="pending">{t('returns.pending')}</option>
+          <option value="approved">{t('returns.approved')}</option>
+          <option value="rejected">{t('returns.rejected')}</option>
+          <option value="">{t('returns.all')}</option>
         </select>
-        <button className="btn" onClick={() => void load()}>{busy ? 'Loading…' : 'Refresh'}</button>
+        <button className="btn" onClick={() => void load()}>{busy ? t('common.loading') : t('common.refresh')}</button>
       </div>
       {error && <p className="error">{error}</p>}
       {notice && <p className="ok">{notice}</p>}
-      {rows.length === 0 && !busy && <p className="muted">No return requests.</p>}
+      {rows.length === 0 && !busy && <p className="muted">{t('returns.noRequests')}</p>}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
         {rows.map((r) => (
           <div className="card" key={r.id}>
@@ -114,17 +133,17 @@ export default function ReturnsScreen() {
               <strong>{r.item_name}</strong> <span className="muted">({r.sku})</span>
             </p>
             <p className="muted">
-              Order {r.order_number} · {r.customer_phone} · {new Date(r.created_at).toLocaleString()}
+              {t('returns.orderLine', { order: r.order_number, phone: r.customer_phone, date: new Date(r.created_at).toLocaleString() })}
             </p>
-            <p>Qty: <strong>{r.requested_qty}</strong> — {r.reason}</p>
-            <span className={'badge ' + (r.status === 'pending' ? '' : r.status === 'approved' ? 'ok' : 'warn')}>{r.status}</span>
-            {r.resolution && <span className="muted"> · {r.resolution}</span>}
+            <p>{t('returns.qtyLine', { qty: String(r.requested_qty), reason: r.reason })}</p>
+            <span className={'badge ' + (r.status === 'pending' ? '' : r.status === 'approved' ? 'ok' : 'warn')}>{statusLabel(r.status)}</span>
+            {r.resolution && <span className="muted"> · {statusLabel(r.resolution)}</span>}
             {r.status === 'pending' && (
               <div className="search-row" style={{ marginTop: 10 }}>
-                <button className="btn small" onClick={() => void resolve(r.id, 'refund')}>Approve (refund)</button>
-                <button className="btn small" onClick={() => void resolve(r.id, 'restock')}>Refund + restock</button>
-                <button className="btn small" onClick={() => void resolve(r.id, 'replace')}>Replace + restock</button>
-                <button className="btn small warn" onClick={() => void resolve(r.id, 'reject')}>Reject</button>
+                <button className="btn small" onClick={() => void resolve(r.id, 'refund')}>{t('returns.approveRefund')}</button>
+                <button className="btn small" onClick={() => void resolve(r.id, 'restock')}>{t('returns.refundRestock')}</button>
+                <button className="btn small" onClick={() => void resolve(r.id, 'replace')}>{t('returns.replaceRestock')}</button>
+                <button className="btn small warn" onClick={() => void resolve(r.id, 'reject')}>{t('returns.reject')}</button>
               </div>
             )}
           </div>

@@ -3,12 +3,15 @@
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import LangToggle from '../../components/LangToggle';
+import { Ltr, useI18n } from '@/lib/i18n';
 import { addToCart, loadCart } from '@/lib/cart';
 import { formatPaisa, getShop, getShopProduct, getShopProducts, Product, ShopInfo } from '@/lib/api';
 
 const PAGE_SIZE = 24;
 
 export default function ShopPage() {
+  const { t } = useI18n();
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
   const slug = String(params.slug ?? '');
@@ -54,12 +57,12 @@ export default function ShopPage() {
       const msg = err instanceof Error ? err.message : '';
       if (msg === 'SHOP_NOT_FOUND') {
         setNotFound(true);
-        setError('This shop could not be found.');
+        setError(t('shop.notFound'));
       } else {
-        setError('Unable to load this shop right now. Please try again.');
+        setError(t('shop.loadFailed'));
       }
     }
-  }, [slug]);
+  }, [slug, t]);
 
   // Fetch shop metadata once per slug change (not on every search keystroke).
   useEffect(() => {
@@ -133,11 +136,11 @@ export default function ShopPage() {
           <div className="row">
             {!notFound && (
               <button type="button" className="btn small" onClick={() => void loadShopDetails()}>
-                Retry
+                {t('common.retry')}
               </button>
             )}
             <Link className="btn small ghost" href="/">
-              Browse shops
+              {t('nav.browseShops')}
             </Link>
           </div>
         </div>
@@ -173,18 +176,19 @@ export default function ShopPage() {
       <header className="header">
         <span className="brand"><span className="mark">C</span> {shop.name}</span>
         <nav className="links">
-          <Link href="/">Shops</Link>
-          <Link href="/track">Track order</Link>
-          <Link href={'/s/' + encodeURIComponent(slug) + '/checkout'}>Cart ({cartCount})</Link>
+          <Link href="/">{t('nav.shops')}</Link>
+          <Link href="/track">{t('nav.trackOrder')}</Link>
+          <Link href={'/s/' + encodeURIComponent(slug) + '/checkout'}>{t('nav.cart', { count: cartCount })}</Link>
+          <LangToggle />
         </nav>
       </header>
       <section className="hero">
-        <span className="eyebrow">Shop · {shop.city ?? 'Online'}</span>
+        <span className="eyebrow">{t('shop.eyebrow', { city: shop.city ?? t('shop.online') })}</span>
         <h1>{shop.name}</h1>
         <p>
           {shop.description
             ? shop.description + (shop.city ? ' · ' + shop.city : '')
-            : 'Handpicked ' + (shop.city ?? 'local') + ' fashion — browse, order and pay on delivery.'}
+            : t('shop.fallback', { city: shop.city ?? t('shop.local') })}
           {shop.deliveryNote ? ' · ' + shop.deliveryNote : ''}
         </p>
         <form
@@ -197,8 +201,8 @@ export default function ShopPage() {
           }}
         >
           <input
-            aria-label="Filter products in this shop"
-            placeholder="Filter products in this shop…"
+            aria-label={t('shop.filterAria')}
+            placeholder={t('shop.filterPlaceholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -212,7 +216,7 @@ export default function ShopPage() {
                 setPage(1);
               }}
             >
-              Clear
+              {t('shop.clear')}
             </button>
           )}
         </form>
@@ -227,7 +231,7 @@ export default function ShopPage() {
                 setPage(1);
               }}
             >
-              All
+              {t('shop.all')}
             </button>
             {shop.category_items.map((cat) => (
               <button
@@ -247,7 +251,7 @@ export default function ShopPage() {
         )}
       </section>
       {visibleProducts.length === 0 && !loadingProducts && (
-        <p className="muted" style={{ marginBottom: 24 }}>No matching products found in this shop.</p>
+        <p className="muted" style={{ marginBottom: 24 }}>{t('shop.noProducts')}</p>
       )}
       <div className="grid">
         {visibleProducts.map((p) => {
@@ -268,28 +272,32 @@ export default function ShopPage() {
               <h3>{p.name}</h3>
               {p.description && <p className="muted" style={{ margin: 0 }}>{p.description}</p>}
               <div className="row" style={{ gap: 8 }}>
-                <span className="price">{variant ? formatPaisa(variant.pricePaisa) : ''}</span>
+                <span className="price">
+                  <Ltr>{variant ? formatPaisa(variant.pricePaisa) : ''}</Ltr>
+                </span>
                 {variant?.compareAtPaisa && variant.compareAtPaisa > variant.pricePaisa && (
                   <span className="muted" style={{ textDecoration: 'line-through' }}>
-                    {formatPaisa(variant.compareAtPaisa)}
+                    <Ltr>{formatPaisa(variant.compareAtPaisa)}</Ltr>
                   </span>
                 )}
               </div>
               {variant && (
                 <select
-                  aria-label={`Select variant for ${p.name}`}
+                  aria-label={t('shop.selectVariant', { name: p.name })}
                   value={variant.id}
                   onChange={(e) => setSelected({ ...selected, [p.id]: e.target.value })}
                 >
                   {p.variants.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {[v.size, v.color].filter(Boolean).join(' · ') || v.sku} — {formatPaisa(v.pricePaisa)}
+                      {[v.size, v.color].filter(Boolean).join(' · ') || v.sku} — <Ltr>{formatPaisa(v.pricePaisa)}</Ltr>
                     </option>
                   ))}
                 </select>
               )}
               <span className="muted">
-                {variant && variant.stock > 0 ? variant.stock + ' in stock' : 'Out of stock'}
+                {variant && variant.stock > 0
+                  ? t('shop.inStock', { count: variant.stock })
+                  : t('shop.outOfStock')}
               </span>
               <button
                 type="button"
@@ -297,7 +305,7 @@ export default function ShopPage() {
                 disabled={!variant || variant.stock <= 0}
                 onClick={() => add(p)}
               >
-                Add to cart
+                {t('shop.addToCart')}
               </button>
             </div>
           );
@@ -311,7 +319,7 @@ export default function ShopPage() {
             disabled={loadingProducts}
             onClick={() => setPage((p) => p + 1)}
           >
-            {loadingProducts ? 'Loading…' : `Load more (${catalog.length} of ${total})`}
+            {loadingProducts ? t('common.loading') : t('shop.loadMore', { shown: catalog.length, total })}
           </button>
         </div>
       )}

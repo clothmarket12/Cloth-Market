@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, formatPaisa } from '../lib/api';
+import { Ltr } from '../lib/bidi';
+import { useI18n } from '../lib/i18n';
 
 interface Zone {
   id: string;
@@ -12,6 +14,7 @@ interface Zone {
 }
 
 export default function ShippingScreen() {
+  const { t } = useI18n();
   const [zones, setZones] = useState<Zone[]>([]);
   const [error, setError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -95,64 +98,64 @@ export default function ShippingScreen() {
 
   return (
     <div>
-      <h2>Delivery zones</h2>
+      <h2>{t('shipping.title')}</h2>
       {error && <p className="error">{error}</p>}
       <table>
         <thead>
-          <tr><th>City</th><th>Areas</th><th>Charge</th><th>Free above</th><th>Days</th><th>Status</th><th>Actions</th></tr>
+          <tr><th>{t('shipping.colCity')}</th><th>{t('shipping.colAreas')}</th><th>{t('shipping.colCharge')}</th><th>{t('shipping.colFreeAbove')}</th><th>{t('shipping.colDays')}</th><th>{t('shipping.colStatus')}</th><th>{t('shipping.colActions')}</th></tr>
         </thead>
         <tbody>
           {zones.map((z) => (
             <tr key={z.id}>
               <td>{z.city}</td>
               <td>{z.areas.join(', ')}</td>
-              <td>{formatPaisa(z.chargePaisa)}</td>
-              <td>{z.freeAbovePaisa ? formatPaisa(z.freeAbovePaisa) : '—'}</td>
-              <td>{z.deliveryDays}</td>
+              <td><Ltr>{formatPaisa(z.chargePaisa)}</Ltr></td>
+              <td>{z.freeAbovePaisa ? <Ltr>{formatPaisa(z.freeAbovePaisa)}</Ltr> : '—'}</td>
+              <td><Ltr>{z.deliveryDays}</Ltr></td>
               <td>
                 <span className={'badge ' + ((z.active ?? true) ? 'ok' : 'warn')}>
-                  {(z.active ?? true) ? 'active' : 'inactive'}
+                  {(z.active ?? true) ? t('status.active') : t('status.inactive')}
                 </span>
               </td>
               <td>
-                <button className="btn small" onClick={() => startEdit(z)}>Edit</button>{' '}
+                <button className="btn small" onClick={() => startEdit(z)}>{t('common.edit')}</button>{' '}
                 <button className="btn small" onClick={() => void toggleActive(z)}>
-                  {(z.active ?? true) ? 'Deactivate' : 'Activate'}
+                  {(z.active ?? true) ? t('shipping.deactivate') : t('shipping.activate')}
                 </button>{' '}
-                <button className="btn small warn" onClick={() => void deleteZone(z.id)}>Delete</button>
+                <button className="btn small warn" onClick={() => void deleteZone(z.id)}>{t('common.delete')}</button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <h3>{editingId ? 'Edit zone' : 'Add zone'}</h3>
+      <h3>{editingId ? t('shipping.editZone') : t('shipping.addZone')}</h3>
       <div className="form">
         <label>
-          City
-          <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Karachi" />
+          {t('shipping.cityLabel')}
+          <input value={city} onChange={(e) => setCity(e.target.value)} placeholder={t('shipping.cityPlaceholder')} />
         </label>
         <label>
-          Areas (comma separated)
-          <input value={areas} onChange={(e) => setAreas(e.target.value)} placeholder="Clifton, Saddar" />
+          {t('shipping.areasLabel')}
+          <input value={areas} onChange={(e) => setAreas(e.target.value)} placeholder={t('shipping.areasPlaceholder')} />
         </label>
         <label>
-          Delivery charge (Rs)
+          {t('shipping.chargeLabel')}
           <input type="number" value={charge} onChange={(e) => setCharge(e.target.value)} placeholder="300" />
         </label>
         <label>
-          Free above (Rs, optional)
+          {t('shipping.freeAboveLabel')}
           <input type="number" value={freeAbove} onChange={(e) => setFreeAbove(e.target.value)} placeholder="5000" />
         </label>
         <label>
-          Delivery days
+          {t('shipping.daysLabel')}
           <input type="number" value={days} onChange={(e) => setDays(e.target.value)} placeholder="2" />
         </label>
         <div className="row">
           <button className="btn" disabled={!city || !charge} onClick={() => void addZone()}>
-            {editingId ? 'Update zone' : 'Save zone'}
+            {editingId ? t('shipping.updateZone') : t('shipping.saveZone')}
           </button>
           {editingId && (
-            <button className="btn ghost" onClick={resetForm}>Cancel</button>
+            <button className="btn ghost" onClick={resetForm}>{t('common.cancel')}</button>
           )}
         </div>
       </div>

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { API_BASE, formatPaisa } from '@/lib/api';
+import { Ltr, useI18n } from '@/lib/i18n';
 
 interface Result {
   product_id: string;
@@ -17,6 +18,7 @@ interface Result {
 }
 
 export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?: string }) {
+  const { t } = useI18n();
   const searchParams = useSearchParams();
   const [q, setQ] = useState(initialQuery);
   const [city, setCity] = useState('');
@@ -44,7 +46,7 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
             encodeURIComponent(cityText.trim())
         );
         if (!res.ok) {
-          throw new Error('Marketplace search is temporarily unavailable.');
+          throw new Error(t('search.unavailable'));
         }
         const data: unknown = await res.json();
         const rows = Array.isArray(data) ? (data as Result[]) : [];
@@ -54,13 +56,13 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
         setSearched(true);
       } catch (err) {
         setResults([]);
-        setError(err instanceof Error ? err.message : 'Could not complete search. Please try again.');
+        setError(err instanceof Error ? err.message : t('search.failed'));
         setSearched(true);
       } finally {
         setBusy(false);
       }
     },
-    [q, city, maxPricePaisa]
+    [q, city, maxPricePaisa, t]
   );
 
   // F-027: React to URL searchParams changes when clicking homepage chips or bento links.
@@ -87,32 +89,32 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
         }}
       >
         <input
-          aria-label="Search products across all shops"
-          placeholder="Search all shops — e.g. kameez, SHL-M-WHT"
+          aria-label={t('search.aria')}
+          placeholder={t('search.placeholder')}
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
         <input
-          aria-label="Filter by city"
-          placeholder="City (optional)"
+          aria-label={t('search.cityAria')}
+          placeholder={t('search.cityPlaceholder')}
           value={city}
           onChange={(e) => setCity(e.target.value)}
         />
         <button type="submit" className="btn" disabled={busy}>
-          {busy ? 'Searching…' : 'Search'}
+          {busy ? t('search.searching') : t('search.submit')}
         </button>
       </form>
       {error && (
         <div className="notice warn" style={{ marginTop: 14, alignItems: 'center', justifyContent: 'space-between' }}>
           <span>{error}</span>
           <button type="button" className="btn small ghost" onClick={() => void search()}>
-            Retry
+            {t('common.retry')}
           </button>
         </div>
       )}
       {searched && !error && (
         <div className="grid" style={{ marginTop: 16 }}>
-          {results.length === 0 && <p className="muted">No items found across shops.</p>}
+          {results.length === 0 && <p className="muted">{t('search.noResults')}</p>}
           {results.map((r) => {
             const imgKey = r.product_id + '-' + r.sku;
             return (
@@ -128,14 +130,16 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
                   <div className="ph">{r.sku}</div>
                 )}
                 <h3>{r.product_name}</h3>
-                <span className="price">{formatPaisa(r.price_paisa)}</span>
+                <span className="price">
+                  <Ltr>{formatPaisa(r.price_paisa)}</Ltr>
+                </span>
                 <span className="muted">
                   {r.sku} · {r.shop_name}
                   {r.city ? ' · ' + r.city : ''}
                 </span>
                 {/* FR-MKT-003: deep link to the product on the source shop. */}
                 <Link className="btn" href={'/s/' + encodeURIComponent(r.shop_slug) + '?product=' + encodeURIComponent(r.product_id)}>
-                  View on {r.shop_name}
+                  {t('search.viewOn', { name: r.shop_name })}
                 </Link>
               </div>
             );
