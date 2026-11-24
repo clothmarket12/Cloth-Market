@@ -2741,6 +2741,88 @@ async function main(): Promise<void> {
     );
   }
 
+  // 32. Label printing (E5: FR-BAR-005/006)
+  console.log('\n=== 32. Label printing (E5: FR-BAR-005/006) ===');
+  {
+    const lblSku = 'E5-LBL-' + Date.now();
+    const lblSku2 = 'E5-LBL2-' + Date.now();
+    await api('/products', 'POST', {
+      name: 'E5 Label Kameez — Embroidered Summer Collection',
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: lblSku, pricePaisa: 149900, stock: 5 }]
+    });
+    await api('/products', 'POST', {
+      name: 'E5 Label Kurta',
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: lblSku2, pricePaisa: 80000, stock: 5 }]
+    });
+
+    const svgRes = await fetch(BASE + '/labels/' + encodeURIComponent(lblSku) + '?format=svg', {
+      headers: { 'X-Dev-Tenant-Id': TENANT, 'X-Dev-User-Id': USER }
+    });
+    const svgText = await svgRes.text();
+    check(
+      'E5 GET /labels/:code?format=svg → 200 image/svg+xml containing SKU',
+      svgRes.status === 200 &&
+        (svgRes.headers.get('content-type') ?? '').startsWith('image/svg+xml') &&
+        svgText.includes('<svg') &&
+        svgText.includes(lblSku),
+      [svgRes.status, svgRes.headers.get('content-type')]
+    );
+
+    const pdfRes = await fetch(BASE + '/labels/' + encodeURIComponent(lblSku) + '?format=pdf', {
+      headers: { 'X-Dev-Tenant-Id': TENANT, 'X-Dev-User-Id': USER }
+    });
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    check(
+      'E5 GET /labels/:code?format=pdf → 200 %PDF- + attachment filename',
+      pdfRes.status === 200 &&
+        (pdfRes.headers.get('content-type') ?? '').startsWith('application/pdf') &&
+        (pdfRes.headers.get('content-disposition') ?? '').includes('attachment') &&
+        pdfBuf.subarray(0, 5).toString('latin1') === '%PDF-',
+      [pdfRes.status, pdfRes.headers.get('content-disposition')]
+    );
+
+    const unknownCode = 'E5-NOPE-' + Date.now();
+    const unknown = await api('/labels/' + encodeURIComponent(unknownCode));
+    check(
+      'E5 GET /labels/<unknown> → 404 LABEL_UNKNOWN_CODE with detail=code',
+      unknown.status === 404 && unknown.json?.code === 'LABEL_UNKNOWN_CODE' && unknown.json?.detail === unknownCode,
+      unknown.json
+    );
+
+    const fiftyOne = Array.from({ length: 51 }, (_, i) => 'E5-X-' + i);
+    const tooBig = await api('/labels/batch', 'POST', { codes: fiftyOne });
+    check(
+      'E5 POST /labels/batch with 51 codes → 400 LABEL_BATCH_TOO_LARGE',
+      tooBig.status === 400 && tooBig.json?.code === 'LABEL_BATCH_TOO_LARGE',
+      tooBig.json
+    );
+
+    const batchRes = await fetch(BASE + '/labels/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Dev-Tenant-Id': TENANT, 'X-Dev-User-Id': USER },
+      body: JSON.stringify({ codes: [lblSku, lblSku2], format: 'pdf' })
+    });
+    const batchBuf = Buffer.from(await batchRes.arrayBuffer());
+    check(
+      'E5 POST /labels/batch with 2 known codes → 200 application/pdf (%PDF- header)',
+      batchRes.status === 200 &&
+        (batchRes.headers.get('content-type') ?? '').startsWith('application/pdf') &&
+        batchBuf.subarray(0, 5).toString('latin1') === '%PDF-',
+      [batchRes.status, batchRes.headers.get('content-type')]
+    );
+
+    const badCount = await api('/labels/' + encodeURIComponent(lblSku) + '?count=11');
+    check(
+      'E5 GET /labels/:code?count=11 → 400 VALIDATION_ERROR',
+      badCount.status === 400 && badCount.json?.code === 'VALIDATION_ERROR',
+      badCount.json
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

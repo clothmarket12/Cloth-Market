@@ -146,6 +146,23 @@ export const en = {
   'catalog.uploadFailed': 'Upload failed (HTTP {status})',
   'catalog.uploadNoUrl': 'Upload succeeded but returned no url',
 
+  /* ---------- Labels (E5) ---------- */
+  'labels.printOne': 'Print label',
+  'labels.printSelected': 'Print selected ({n})',
+  'labels.downloadPdf': 'Download PDF',
+  'labels.close': 'Close',
+  'labels.count': 'Count',
+  'labels.decrementCount': 'Fewer copies',
+  'labels.incrementCount': 'More copies',
+  'labels.previewTitle': 'Label preview — {sku}',
+  'labels.previewAlt': 'Code 128 barcode label for {sku}',
+  'labels.previewFailed': 'Label preview could not be loaded.',
+  'labels.printError': 'Could not print labels: {error}',
+  'labels.batchLimitNotice': 'You can print up to 50 labels at a time.',
+  'labels.emptySelection': 'Select at least one variant to print.',
+  'labels.selectVariant': 'Select {sku} for label printing',
+  'labels.batchDone': 'Printed {n} labels.',
+
   /* ---------- Customers ---------- */
   'customers.title': 'Customers',
   'customers.searchPlaceholder': 'Search name / phone',

@@ -41,6 +41,9 @@ interface VariantDraft {
 
 const emptyVariant = (): VariantDraft => ({ sku: '', size: '', color: '', price: '', stock: '0', threshold: '0' });
 
+/** Backend contract: POST /labels/batch accepts at most 50 codes. */
+const BATCH_LABEL_LIMIT = 50;
+
 export default function CatalogScreen() {
   const { t } = useI18n();
   const [products, setProducts] = useState<Product[]>([]);
@@ -52,6 +55,16 @@ export default function CatalogScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  // E5 label printing: per-variant single-label dialog + batch selection.
+  const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  const [labelDialog, setLabelDialog] = useState<{ code: string; sku: string } | null>(null);
+  const [labelCount, setLabelCount] = useState(1);
+  const [labelPreviewFailed, setLabelPreviewFailed] = useState(false);
+  const [labelPreviewUrl, setLabelPreviewUrl] = useState('');
+  const [labelBusy, setLabelBusy] = useState(false);
+  const labelDialogRef = useRef<HTMLDivElement>(null);
+  const labelTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
@@ -263,6 +276,165 @@ export default function CatalogScreen() {
     }
   };
 
+  /* ---------- E5 label printing ---------- */
+
+  const openLabelDialog = (variant: Variant, trigger: HTMLButtonElement) => {
+    labelTriggerRef.current = trigger;
+    setError('');
+    setLabelDialog({ code: variant.sku, sku: variant.sku });
+    setLabelCount(1);
+    setLabelPreviewFailed(false);
+    setLabelPreviewUrl('');
+    void loadLabelPreview(variant.sku, 1);
+  };
+
+  const closeLabelDialog = () => {
+    setLabelDialog(null);
+    setLabelPreviewFailed(false);
+    setLabelPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return '';
+    });
+    labelTriggerRef.current?.focus();
+  };
+
+  const changeLabelCount = (delta: number) => {
+    const next = Math.min(10, Math.max(1, labelCount + delta));
+    setLabelCount(next);
+    setLabelPreviewFailed(false);
+    if (labelDialog) void loadLabelPreview(labelDialog.code, next);
+  };
+
+  // Fetch the SVG preview as an authenticated blob — an <img src> cannot
+  // attach dev/JWT headers, so the raw URL would fail tenant auth.
+  const loadLabelPreview = useCallback(
+    async (code: string, count: number) => {
+      // Callers (openLabelDialog / changeLabelCount) reset the failed flag.
+      try {
+        const res = await fetch(API + '/labels/' + encodeURIComponent(code) + '?format=svg&count=' + count, {
+          headers: getAuthHeaders()
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        setLabelPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return url;
+        });
+      } catch {
+        setLabelPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return '';
+        });
+        setLabelPreviewFailed(true);
+      }
+    },
+    []
+  );
+
+  // Authenticated single-label PDF download (blob → object URL → anchor).
+  const downloadSinglePdf = async () => {
+    if (!labelDialog) return;
+    setLabelBusy(true);
+    setError('');
+    try {
+      const res = await fetch(
+        API + '/labels/' + encodeURIComponent(labelDialog.code) + '?format=pdf&count=' + labelCount,
+        { headers: getAuthHeaders() }
+      );
+      if (!res.ok) {
+        let detail = String(res.status);
+        try {
+          const json = (await res.json()) as { message?: unknown };
+          if (typeof json.message === 'string') detail = json.message;
+        } catch {
+          // non-JSON error body
+        }
+        throw new Error(t('labels.printError', { error: detail }));
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'label-' + labelDialog.code.replace(/[^\w.-]/g, '_') + '.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLabelBusy(false);
+    }
+  };
+
+  const toggleLabelSelection = (sku: string, checked: boolean) => {
+    if (checked && !selectedCodes.includes(sku) && selectedCodes.length >= BATCH_LABEL_LIMIT) {
+      setNotice(t('labels.batchLimitNotice'));
+      return;
+    }
+    setSelectedCodes((prev) =>
+      checked ? (prev.includes(sku) ? prev : [...prev, sku]) : prev.filter((s) => s !== sku)
+    );
+  };
+
+  const printSelected = async () => {
+    if (selectedCodes.length === 0) {
+      setNotice(t('labels.emptySelection'));
+      return;
+    }
+    setError('');
+    setLabelBusy(true);
+    try {
+      const codes = [...new Set(selectedCodes)];
+      const res = await fetch(API + '/labels/batch', {
+        method: 'POST',
+        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codes, format: 'pdf' })
+      });
+      if (!res.ok) {
+        // problem+json body — surface the server's message when readable.
+        let detail = String(res.status);
+        try {
+          const json = (await res.json()) as { message?: unknown };
+          if (typeof json.message === 'string') detail = json.message;
+        } catch {
+          // non-JSON error body
+        }
+        throw new Error(t('labels.printError', { error: detail }));
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'labels.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(t('labels.batchDone', { n: codes.length }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLabelBusy(false);
+    }
+  };
+
+  // Escape closes the dialog and returns focus to the trigger button.
+  useEffect(() => {
+    if (!labelDialog) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLabelDialog(null);
+        setLabelPreviewFailed(false);
+        labelTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    labelDialogRef.current?.focus();
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [labelDialog]);
+
   const totalStock = (p: Product) => p.variants.reduce((s, v) => s + v.stock, 0);
   const lowStock = (p: Product) => p.variants.filter((v) => v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold).length;
   const imageUrls = images.split(',').map((s) => s.trim()).filter(Boolean);
@@ -391,6 +563,16 @@ export default function CatalogScreen() {
       </button>
 
       <h3>{t('catalog.products')} <Ltr>({products.length})</Ltr></h3>
+      <div className="batch-row">
+        <button
+          className="btn small"
+          disabled={selectedCodes.length === 0 || labelBusy}
+          onClick={() => void printSelected()}
+        >
+          {t('labels.printSelected', { n: selectedCodes.length })}
+        </button>
+        {selectedCodes.length >= BATCH_LABEL_LIMIT && <span className="muted">{t('labels.batchLimitNotice')}</span>}
+      </div>
       <table>
         <thead>
           <tr>
@@ -419,10 +601,21 @@ export default function CatalogScreen() {
               <td>
                 {p.variants.map((v) => (
                   <div className="line" key={v.id}>
-                    <span>
-                      {t('catalog.variantLine', { label: [v.size, v.color].filter(Boolean).join(' · ') || v.sku, price: formatPaisa(v.pricePaisa), stock: String(v.stock) })}
+                    <span className="variant-cell">
+                      <input
+                        type="checkbox"
+                        checked={selectedCodes.includes(v.sku)}
+                        aria-label={t('labels.selectVariant', { sku: v.sku })}
+                        onChange={(e) => toggleLabelSelection(v.sku, e.target.checked)}
+                      />
+                      <span>
+                        {t('catalog.variantLine', { label: [v.size, v.color].filter(Boolean).join(' · ') || v.sku, price: formatPaisa(v.pricePaisa), stock: String(v.stock) })}
+                      </span>
                     </span>
                     <span>
+                      <button className="btn small ghost" aria-label={t('labels.printOne')} onClick={(e) => openLabelDialog(v, e.currentTarget)}>
+                        {t('labels.printOne')}
+                      </button>{' '}
                       <button className="btn small" onClick={() => void adjust(p.id, v.id, v.sku, 1)}>+1</button>{' '}
                       <button className="btn small" onClick={() => void adjust(p.id, v.id, v.sku, -1)}>−1</button>
                     </span>
@@ -434,6 +627,74 @@ export default function CatalogScreen() {
         </tbody>
       </table>
       {!busy && products.length === 0 && <p className="muted">{t('catalog.noProducts')}</p>}
+
+      {labelDialog && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeLabelDialog();
+          }}
+        >
+          <div
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('labels.previewTitle', { sku: labelDialog.sku })}
+            ref={labelDialogRef}
+            tabIndex={-1}
+          >
+            <div className="dialog-head">
+              <span className="dialog-title">{t('labels.previewTitle', { sku: labelDialog.sku })}</span>
+              <button type="button" className="btn small ghost" onClick={closeLabelDialog}>
+                {t('labels.close')}
+              </button>
+            </div>
+            <div className="label-preview">
+              {labelPreviewFailed ? (
+                <p className="error">{t('labels.previewFailed')}</p>
+              ) : (
+                <img
+                  src={labelPreviewUrl || undefined}
+                  alt={t('labels.previewAlt', { sku: labelDialog.sku })}
+                  onError={() => setLabelPreviewFailed(true)}
+                />
+              )}
+            </div>
+            <div className="label-actions">
+              <span className="stepper">
+                <span className="muted">{t('labels.count')}</span>
+                <button
+                  type="button"
+                  className="btn small"
+                  aria-label={t('labels.decrementCount')}
+                  disabled={labelCount <= 1}
+                  onClick={() => changeLabelCount(-1)}
+                >
+                  −
+                </button>
+                <Ltr>{labelCount}</Ltr>
+                <button
+                  type="button"
+                  className="btn small"
+                  aria-label={t('labels.incrementCount')}
+                  disabled={labelCount >= 10}
+                  onClick={() => changeLabelCount(1)}
+                >
+                  +
+                </button>
+              </span>
+              <button
+                type="button"
+                className="btn"
+                disabled={labelBusy}
+                onClick={() => void downloadSinglePdf()}
+              >
+                {t('labels.downloadPdf')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

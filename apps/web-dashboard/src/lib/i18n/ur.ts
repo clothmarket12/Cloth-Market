@@ -147,6 +147,23 @@ const urStrings = {
   'catalog.uploadFailed': 'اپ لوڈ ناکام (HTTP {status})',
   'catalog.uploadNoUrl': 'اپ لوڈ کامیاب لیکن کوئی یو آر ایل واپس نہیں آیا',
 
+  /* ---------- لیبل (E5) ---------- */
+  'labels.printOne': 'لیبل پرنٹ کریں',
+  'labels.printSelected': 'منتخب پرنٹ کریں ({n})',
+  'labels.downloadPdf': 'پی ڈی ایف ڈاؤن لوڈ کریں',
+  'labels.close': 'بند کریں',
+  'labels.count': 'تعداد',
+  'labels.decrementCount': 'کاپیاں کم کریں',
+  'labels.incrementCount': 'کاپیاں بڑھائیں',
+  'labels.previewTitle': 'لیبل کا پیش منظر — {sku}',
+  'labels.previewAlt': 'کوڈ 128 بارکوڈ لیبل — {sku}',
+  'labels.previewFailed': 'لیبل کا پیش منظر لوڈ نہیں ہو سکا۔',
+  'labels.printError': 'لیبل پرنٹ نہیں ہو سکے: {error}',
+  'labels.batchLimitNotice': 'ایک بار میں زیادہ سے زیادہ 50 لیبل پرنٹ ہو سکتے ہیں۔',
+  'labels.emptySelection': 'پرنٹ کے لیے کم از کم ایک ویریئنٹ منتخب کریں۔',
+  'labels.selectVariant': 'لیبل پرنٹنگ کے لیے {sku} منتخب کریں',
+  'labels.batchDone': '{n} لیبل پرنٹ ہو گئے۔',
+
   /* ---------- Customers ---------- */
   'customers.title': 'کسٹمرز',
   'customers.searchPlaceholder': 'نام / فون تلاش کریں',

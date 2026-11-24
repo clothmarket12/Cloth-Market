@@ -7,6 +7,14 @@ import { OtpService, ConsoleSmsProvider } from '../src/modules/auth/otp.service'
 import { AuthService } from '../src/modules/auth/auth.service';
 import { PinService } from '../src/modules/auth/pin.service';
 import { renderTemplate } from '../src/modules/notifications/notifications.service';
+import {
+  checksum,
+  CODE128_START_C,
+  CODE128_STOP_CODE,
+  encodeCode128,
+  renderBars
+} from '../src/modules/catalog/code128';
+import { generateLabelSvg, generatePdf, LabelData, stackLabelsSvg } from '../src/modules/catalog/label.service';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -135,6 +143,119 @@ async function runUnitTests(): Promise<void> {
   await check('renderTemplate missing var renders empty string', () => {
     assert.equal(renderTemplate('order_cancelled', 'en', {}), 'Order  was cancelled.');
     assert.equal(renderTemplate('order_cancelled', 'ur', {}), 'آرڈر  منسوخ کر دیا گیا۔');
+  });
+
+  // 7. Code 128 encoder (E5: FR-BAR-005)
+  await check('Code 128 "1234" START C vector: checkDigit 82, values [105,12,34] + STOP', () => {
+    const enc = encodeCode128('1234');
+    assert.equal(enc.checkDigit, 82);
+    assert.equal(checksum([105, 12, 34]), 82); // (105 + 12*1 + 34*2) % 103
+    const values = [...enc.encodedText].map((c) => c.charCodeAt(0));
+    assert.equal(values[0], CODE128_START_C);
+    assert.deepEqual(values.slice(0, -2), [105, 12, 34]);
+    assert.equal(values[values.length - 1], CODE128_STOP_CODE);
+    // Start + two digit pairs + check symbol (4 x 11 modules) + 13-module stop.
+    assert.equal(enc.widths.reduce((a, b) => a + b, 0), 4 * 11 + 13);
+    // renderBars emits one rect per bar element (3 per symbol, 4 in the stop).
+    const bars = renderBars(enc.widths);
+    assert.ok(bars.includes('<rect'));
+    assert.equal((bars.match(/<rect/g) ?? []).length, 4 * 3 + 4);
+  });
+
+  await check('Code 128 "AB-12 34567" round-trips: re-derived value sequence matches checksum formula', () => {
+    const enc = encodeCode128('AB-12 34567');
+    const values = [...enc.encodedText].map((c) => c.charCodeAt(0));
+    assert.equal(values[values.length - 1], CODE128_STOP_CODE);
+    const checkVal = values[values.length - 2];
+    assert.equal(checkVal, enc.checkDigit);
+    assert.equal(checksum(values.slice(0, -2)), checkVal);
+    // The string mixes letters, '-', space and digits: a code-set switch must appear.
+    const dataPart = values.slice(1, -2);
+    assert.ok(dataPart.some((v) => v === 99 || v === 100), 'expected a code-set switch');
+  });
+
+  await check('Code 128 "00123456789012" (EAN-13) starts in C and checksums', () => {
+    const enc = encodeCode128('00123456789012');
+    const values = [...enc.encodedText].map((c) => c.charCodeAt(0));
+    assert.equal(values[0], CODE128_START_C);
+    assert.equal(values[1], 0); // first pair "00"
+    assert.equal(checksum(values.slice(0, -2)), enc.checkDigit);
+  });
+
+  await check('Code 128 rejects empty input and non-printable/non-ASCII chars', () => {
+    assert.throws(() => encodeCode128(''), /CODE128_EMPTY/);
+    assert.throws(() => encodeCode128('héllo'), /CODE128_CHARSET/);
+    assert.throws(() => encodeCode128('a\u0001b'), /CODE128_CHARSET/);
+  });
+
+  // 8. Label SVG + PDF generation (E5: FR-BAR-006)
+  await check('generateLabelSvg: svg shell, truncated name, sku, price, bars, deterministic', () => {
+    const data: LabelData = {
+      name: 'Embroidered Kameez Summer Collection Lahore',
+      sku: 'E5-ABC-123',
+      code: '8964001234567',
+      priceRs: 'Rs 2,999.00'
+    };
+    const svg = generateLabelSvg(data);
+    assert.ok(svg.startsWith('<svg '));
+    assert.ok(svg.includes('viewBox="0 0 300 120"'));
+    assert.ok(svg.includes('E5-ABC-123'));
+    assert.ok(svg.includes('Rs 2,999.00'));
+    assert.ok(svg.includes('<rect'));
+    assert.ok(svg.includes('Embroidered Kameez Summ')); // truncated to 26 incl '...'
+    assert.ok(!svg.includes('Lahore'), 'over-long name must be truncated');
+    assert.equal(svg, generateLabelSvg(data)); // deterministic
+  });
+
+  await check('stackLabelsSvg stacks N labels with gap in one document', () => {
+    const d: LabelData = { name: 'X', sku: 'S-1', code: '1234', priceRs: 'Rs 10.00' };
+    const sheet = stackLabelsSvg([d, d, d]);
+    assert.ok(sheet.includes('height="376"')); // 3*120 + 2*8
+    assert.ok(sheet.includes('viewBox="0 0 300 376"'));
+    assert.equal((sheet.match(/<g transform="translate\(0,/g) ?? []).length, 3);
+  });
+
+  await check('generatePdf: %PDF- header, %%EOF, xref/trailer, exact /Length values', () => {
+    const labels: LabelData[] = [
+      { name: 'Label One', sku: 'SKU-1', code: '1234567890', priceRs: 'Rs 1,000.00' },
+      { name: 'Label Two', sku: 'SKU-2', code: 'AB-12', priceRs: 'Rs 500.00' }
+    ];
+    const pdf = generatePdf(labels).toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(pdf.includes('/Type /Catalog'));
+    assert.ok(pdf.includes('/Count 1')); // page count object
+    assert.ok(pdf.includes('/Size 6')); // 0..5: catalog, pages, page, stream, font
+    assert.ok(pdf.includes('/BaseFont /Helvetica'));
+    assert.ok(pdf.includes('startxref'));
+    assert.ok(pdf.includes('SKU-1'));
+    assert.ok(pdf.includes('SKU-2'));
+    const lengthRe = /\/Length (\d+) >>\s*stream\n/g;
+    let m: RegExpExecArray | null;
+    let streamsChecked = 0;
+    while ((m = lengthRe.exec(pdf)) !== null) {
+      const bodyStart = m.index + m[0].length;
+      const endIdx = pdf.indexOf('endstream', bodyStart);
+      assert.ok(endIdx > 0, 'stream terminator present');
+      const stream = pdf.slice(bodyStart, endIdx - 1);
+      assert.equal(stream.length, Number(m[1]), 'stream /Length matches actual bytes');
+      streamsChecked += 1;
+    }
+    assert.equal(streamsChecked, 1); // one page
+  });
+
+  await check('generatePdf paginates 25 labels across two pages', () => {
+    const many = generatePdf(
+      Array.from({ length: 25 }, (_, i) => ({
+        name: 'Label ' + i,
+        sku: 'S-' + i,
+        code: String(1000 + i),
+        priceRs: 'Rs 100.00'
+      }))
+    ).toString('latin1');
+    assert.ok(many.includes('/Count 2'));
+    assert.ok(many.includes('/Size 8'));
+    assert.ok(many.endsWith('%%EOF\n'));
   });
 
   console.log(`=== All ${passed} unit test suites passed ===`);

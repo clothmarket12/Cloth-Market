@@ -56,6 +56,10 @@ export class ProblemFilter implements ExceptionFilter {
           detail = b.message;
         }
         if (typeof b.code === 'string' && !Array.isArray(b.message)) code = b.code;
+        // Preserve an explicit RFC 7807 `detail` override from the exception
+        // body (e.g. LABEL_UNKNOWN_CODE carries the offending code so clients
+        // can surface it without parsing the human-readable detail text).
+        if (typeof b.detail === 'string') extra.detail = b.detail;
         if (typeof b.field === 'string') extra.field = b.field;
         if (typeof b.retry_after_seconds === 'number') extra.retry_after_seconds = b.retry_after_seconds;
         if (typeof b.threshold_percent === 'number') extra.threshold_percent = b.threshold_percent;
