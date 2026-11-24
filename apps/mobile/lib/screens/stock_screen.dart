@@ -2,7 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
 import '../models.dart';
+import '../widgets/ltr_text.dart';
 import '../widgets/manager_pin_dialog.dart';
 
 class StockScreen extends StatefulWidget {
@@ -72,13 +74,14 @@ class _StockScreenState extends State<StockScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Inventory & Stock'),
+        title: Text(l10n.inventoryAndStock),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh',
+            tooltip: l10n.refresh,
             onPressed: _refresh,
           ),
         ],
@@ -92,7 +95,7 @@ class _StockScreenState extends State<StockScreen> {
               children: [
                 TextField(
                   decoration: InputDecoration(
-                    hintText: 'Search product, SKU, or barcode...',
+                    hintText: l10n.stockSearchHint,
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
@@ -119,7 +122,7 @@ class _StockScreenState extends State<StockScreen> {
                 Row(
                   children: [
                     FilterChip(
-                      label: const Text('All Items'),
+                      label: Text(l10n.allItems),
                       selected: !_lowStockOnly,
                       onSelected: (val) {
                         setState(() => _lowStockOnly = false);
@@ -128,7 +131,7 @@ class _StockScreenState extends State<StockScreen> {
                     const SizedBox(width: 8),
                     FilterChip(
                       avatar: const Icon(Icons.warning_amber, size: 16, color: Color(0xFFC47F17)),
-                      label: const Text('Low Stock Only'),
+                      label: Text(l10n.lowStockOnly),
                       selected: _lowStockOnly,
                       onSelected: (val) {
                         setState(() => _lowStockOnly = true);
@@ -163,7 +166,7 @@ class _StockScreenState extends State<StockScreen> {
                             const SizedBox(height: 12),
                             FilledButton(
                               onPressed: _refresh,
-                              child: const Text('Retry'),
+                              child: Text(l10n.retry),
                             ),
                           ],
                         ),
@@ -180,9 +183,7 @@ class _StockScreenState extends State<StockScreen> {
                   if (filteredProducts.isEmpty) {
                     return Center(
                       child: Text(
-                        _lowStockOnly
-                            ? 'No products are currently low on stock.'
-                            : 'No products found.',
+                        _lowStockOnly ? l10n.noLowStock : l10n.noProducts,
                       ),
                     );
                   }
@@ -240,18 +241,19 @@ class _StockScreenState extends State<StockScreen> {
   }
 
   Widget _buildVariantRow(Product product, Variant variant) {
+    final l10n = AppLocalizations.of(context)!;
     Color badgeColor = Colors.green;
     IconData badgeIcon = Icons.check_circle_outline;
-    String badgeText = '${variant.stock} in stock';
+    String badgeText = l10n.inStock(variant.stock);
 
     if (variant.stock <= 0) {
       badgeColor = Colors.red;
       badgeIcon = Icons.remove_circle_outline;
-      badgeText = variant.stock < 0 ? '${variant.stock} (Negative)' : 'Out of stock';
+      badgeText = variant.stock < 0 ? l10n.stockNegative(variant.stock) : l10n.outOfStock;
     } else if (variant.isLowStock) {
       badgeColor = const Color(0xFFC47F17);
       badgeIcon = Icons.warning_amber;
-      badgeText = '${variant.stock} left (Low)';
+      badgeText = l10n.stockLeftLow(variant.stock);
     }
 
     return Container(
@@ -270,7 +272,7 @@ class _StockScreenState extends State<StockScreen> {
               children: [
                 Row(
                   children: [
-                    Text(
+                    LtrText(
                       variant.sku,
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                     ),
@@ -284,13 +286,13 @@ class _StockScreenState extends State<StockScreen> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
+                LtrText(
                   formatPaisa(variant.pricePaisa),
                   style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
                 ),
                 if (variant.lowStockThreshold > 0)
                   Text(
-                    'Threshold: ${variant.lowStockThreshold}',
+                    l10n.thresholdLine(variant.lowStockThreshold),
                     style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
                   ),
               ],
@@ -329,7 +331,7 @@ class _StockScreenState extends State<StockScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 ),
                 icon: const Icon(Icons.edit, size: 14),
-                label: const Text('Adjust', style: TextStyle(fontSize: 12)),
+                label: Text(l10n.adjust, style: const TextStyle(fontSize: 12)),
                 onPressed: () => _showAdjustStockDialog(product, variant),
               ),
             ],
@@ -373,10 +375,12 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
     try {
       if (wouldBeNegative) {
         if (!mounted) return;
+        final l10n = AppLocalizations.of(context)!;
         elevationToken = await promptManagerPinElevation(
           context,
-          title: 'Manager Authorization',
-          reason: 'Allowing negative stock (${widget.variant.sku}: $projectedStock) requires Manager PIN.',
+          title: l10n.managerAuthorization,
+          reason: l10n.negativeStockElevationReason(
+              widget.variant.sku, projectedStock),
         );
         if (elevationToken == null) {
           return;
@@ -405,10 +409,11 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
               attempt == 0) {
             if (!mounted) rethrow;
             setState(() => _submitting = false);
+            final l10n = AppLocalizations.of(context)!;
             final tok = await promptManagerPinElevation(
               context,
-              title: 'Manager Authorization',
-              reason: 'Adjusting negative stock requires Manager PIN.',
+              title: l10n.managerAuthorization,
+              reason: l10n.adjustNegativeReason,
             );
             if (tok == null) rethrow;
             elevationToken = tok;
@@ -424,7 +429,8 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '${widget.variant.sku}: Stock adjusted by $_delta (New stock: $projectedStock)',
+            AppLocalizations.of(context)!
+                .stockAdjusted(widget.variant.sku, _delta, projectedStock),
           ),
           backgroundColor: Colors.green,
         ),
@@ -440,6 +446,7 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final currentStock = widget.variant.stock;
     final projectedStock = currentStock + _delta;
     final wouldBeNegative = projectedStock < 0;
@@ -451,7 +458,7 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'Adjust Stock: ${widget.variant.sku}',
+              l10n.adjustStockTitle(widget.variant.sku),
               style: const TextStyle(fontSize: 16),
             ),
           ),
@@ -467,9 +474,10 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
-            Text('Current Stock: $currentStock'),
+            Text(l10n.currentStockLine(currentStock)),
             const SizedBox(height: 12),
-            const Text('Quick Presets:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+            Text(l10n.quickPresets,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -493,10 +501,11 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
             TextField(
               controller: _customDeltaCtrl,
               keyboardType: const TextInputType.numberWithOptions(signed: true),
-              decoration: const InputDecoration(
-                labelText: 'Adjustment Delta (+ / -)',
-                hintText: 'e.g. 5 or -2',
-                border: OutlineInputBorder(),
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: l10n.adjustmentDelta,
+                hintText: l10n.deltaHint,
+                border: const OutlineInputBorder(),
               ),
               onChanged: (val) {
                 final parsed = int.tryParse(val.trim());
@@ -508,30 +517,30 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: _reason,
-              decoration: const InputDecoration(
-                labelText: 'Reason',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.reasonLabel,
+                border: const OutlineInputBorder(),
               ),
-              items: const [
+              items: [
                 DropdownMenuItem(
                   value: 'count_adjustment',
-                  child: Text('Inventory Count / Audit'),
+                  child: Text(l10n.reasonCountAdjustment),
                 ),
                 DropdownMenuItem(
                   value: 'received',
-                  child: Text('Shipment Received'),
+                  child: Text(l10n.reasonReceived),
                 ),
                 DropdownMenuItem(
                   value: 'damaged',
-                  child: Text('Damaged / Written-off'),
+                  child: Text(l10n.reasonDamaged),
                 ),
                 DropdownMenuItem(
                   value: 'sale',
-                  child: Text('Manual POS Sale Adjustment'),
+                  child: Text(l10n.reasonSale),
                 ),
                 DropdownMenuItem(
                   value: 'return',
-                  child: Text('Customer Return Restock'),
+                  child: Text(l10n.reasonReturn),
                 ),
               ],
               onChanged: (val) {
@@ -541,10 +550,10 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _noteCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Note (optional)',
-                hintText: 'e.g. Box damaged in storage',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.noteOptional,
+                hintText: l10n.noteHint,
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 14),
@@ -561,7 +570,7 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Projected Stock: $currentStock → $projectedStock',
+                    l10n.projectedStock(currentStock, projectedStock),
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
                       color: wouldBeNegative ? Colors.red.shade800 : Colors.green.shade800,
@@ -569,9 +578,9 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
                   ),
                   if (wouldBeNegative) ...[
                     const SizedBox(height: 4),
-                    const Text(
-                      '⚠️ Negative stock adjustment requires Manager PIN elevation.',
-                      style: TextStyle(fontSize: 11.5, color: Colors.red),
+                    Text(
+                      l10n.negativeStockWarning,
+                      style: const TextStyle(fontSize: 11.5, color: Colors.red),
                     ),
                   ],
                 ],
@@ -590,7 +599,7 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
       actions: [
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: _submitting ? null : _submit,
@@ -600,7 +609,7 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                 )
-              : const Text('Apply'),
+              : Text(l10n.apply),
         ),
       ],
     );

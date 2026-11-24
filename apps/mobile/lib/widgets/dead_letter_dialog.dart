@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
 import '../offline_queue.dart';
+import 'ltr_text.dart';
 import 'manager_pin_dialog.dart';
 
 /// Comprehensive Dead-Letter Conflict Resolution dialog (PR4-04).
@@ -40,11 +42,12 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
 
   Future<void> _reconcileStockAndSync(PendingSale sale) async {
     setState(() => _busy = true);
+    final l10n = AppLocalizations.of(context)!;
     try {
       final token = await promptManagerPinElevation(
         context,
-        title: 'Physical Inventory Reconciliation',
-        reason: 'Customer took items while offline. Enter Manager PIN to adjust inventory and sync sale ${sale.id}.',
+        title: l10n.physicalInventoryReconciliation,
+        reason: l10n.reconcileElevationReason(sale.id),
       );
       if (token == null) {
         setState(() => _busy = false);
@@ -62,7 +65,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
               variantId: variantId,
               delta: qty,
               reason: 'count_adjustment',
-              note: 'Reconciliation for offline sale ${sale.id}',
+              note: l10n.reconciliationNote(sale.id),
               allowNegative: true,
               elevationToken: token,
             );
@@ -77,8 +80,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Inventory reconciled. Syncing sale with Manager elevation...'),
+        SnackBar(
+          content: Text(l10n.inventoryReconciled),
           backgroundColor: Colors.green,
         ),
       );
@@ -86,7 +89,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Reconciliation failed: ${e.toString()}'),
+          content: Text(l10n.reconciliationFailed(e.toString())),
           backgroundColor: Colors.red,
         ),
       );
@@ -96,6 +99,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
   }
 
   Future<void> _showModifyItemsDialog(PendingSale sale) async {
+    final l10n = AppLocalizations.of(context)!;
     final editableItems = sale.items
         .map((i) => Map<String, dynamic>.from(i))
         .toList();
@@ -113,7 +117,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
           final refundDuePaisa = sale.paidAmountPaisa - computedTotalPaisa;
 
           return AlertDialog(
-            title: const Text('Modify Items for Sale'),
+            title: Text(l10n.modifyItemsTitle),
             content: SizedBox(
               width: 360,
               child: SingleChildScrollView(
@@ -121,9 +125,9 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Remove or reduce quantity of conflicting items to resolve sync error.',
-                      style: TextStyle(fontSize: 12.5),
+                    Text(
+                      l10n.modifyItemsDescription,
+                      style: const TextStyle(fontSize: 12.5),
                     ),
                     const SizedBox(height: 12),
                     ...editableItems.asMap().entries.map((entry) {
@@ -147,7 +151,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    item['name']?.toString() ?? 'Item',
+                                    item['name']?.toString() ?? l10n.item,
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                   ),
                                   Text(
@@ -193,15 +197,19 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Original Paid:', style: TextStyle(fontSize: 12.5)),
-                        Text(formatPaisa(sale.paidAmountPaisa), style: const TextStyle(fontSize: 12.5)),
+                        Text(l10n.originalPaid,
+                            style: const TextStyle(fontSize: 12.5)),
+                        Text(formatPaisa(sale.paidAmountPaisa),
+                            style: const TextStyle(fontSize: 12.5)),
                       ],
                     ),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('New Total:', style: TextStyle(fontWeight: FontWeight.bold)),
-                        Text(formatPaisa(computedTotalPaisa), style: const TextStyle(fontWeight: FontWeight.bold)),
+                        Text(l10n.newTotal,
+                            style: const TextStyle(fontWeight: FontWeight.bold)),
+                        Text(formatPaisa(computedTotalPaisa),
+                            style: const TextStyle(fontWeight: FontWeight.bold)),
                       ],
                     ),
                     if (refundDuePaisa > 0) ...[
@@ -218,7 +226,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                'Refund ${formatPaisa(refundDuePaisa)} cash to customer.',
+                                l10n.refundCashToCustomer(formatPaisa(refundDuePaisa)),
                                 style: const TextStyle(
                                   color: Colors.green,
                                   fontWeight: FontWeight.bold,
@@ -237,7 +245,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel'),
+                child: Text(l10n.cancel),
               ),
               FilledButton(
                 onPressed: editableItems.isEmpty
@@ -260,13 +268,13 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                         Navigator.of(ctx).pop();
                         await pendingSales.syncNow();
                         messenger.showSnackBar(
-                          const SnackBar(
-                            content: Text('Sale items modified and re-queued for sync.'),
+                          SnackBar(
+                            content: Text(l10n.itemsModified),
                             backgroundColor: Colors.teal,
                           ),
                         );
                       },
-                child: const Text('Save & Resync'),
+                child: Text(l10n.saveAndResync),
               ),
             ],
           );
@@ -276,6 +284,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
   }
 
   Future<void> _showAuditedDiscardDialog(PendingSale sale) async {
+    final l10n = AppLocalizations.of(context)!;
     String selectedReason = 'Customer abandoned / goods returned to shelf';
     final customReasonCtrl = TextEditingController();
 
@@ -288,7 +297,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
               children: [
                 Icon(Icons.warning, color: Colors.red.shade700),
                 const SizedBox(width: 8),
-                const Text('Audited Discard'),
+                Text(l10n.auditedDiscard),
               ],
             ),
             content: SingleChildScrollView(
@@ -307,16 +316,16 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '⚠️ Cash Recorded: ${formatPaisa(sale.paidAmountPaisa)}',
+                          l10n.cashRecorded(formatPaisa(sale.paidAmountPaisa)),
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: Colors.red.shade900,
                           ),
                         ),
                         const SizedBox(height: 4),
-                        const Text(
-                          'Discarding will remove this offline sale from the register queue without recording an invoice in sales reports.',
-                          style: TextStyle(fontSize: 12),
+                        Text(
+                          l10n.discardWarning,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ],
                     ),
@@ -324,26 +333,26 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: selectedReason,
-                    decoration: const InputDecoration(
-                      labelText: 'Audit Reason',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.auditReason,
+                      border: const OutlineInputBorder(),
                     ),
-                    items: const [
+                    items: [
                       DropdownMenuItem(
                         value: 'Customer abandoned / goods returned to shelf',
-                        child: Text('Customer cancelled / returned goods'),
+                        child: Text(l10n.discardReasonCancelled),
                       ),
                       DropdownMenuItem(
                         value: 'Duplicate offline entry',
-                        child: Text('Duplicate offline entry'),
+                        child: Text(l10n.discardReasonDuplicate),
                       ),
                       DropdownMenuItem(
                         value: 'Training or test transaction',
-                        child: Text('Training / test transaction'),
+                        child: Text(l10n.discardReasonTraining),
                       ),
                       DropdownMenuItem(
                         value: 'Manager authorized write-off',
-                        child: Text('Manager authorized write-off'),
+                        child: Text(l10n.discardReasonManager),
                       ),
                     ],
                     onChanged: (v) {
@@ -354,9 +363,9 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                   const SizedBox(height: 8),
                   TextField(
                     controller: customReasonCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Additional Notes',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.additionalNotes,
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ],
@@ -365,12 +374,12 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('Cancel'),
+                child: Text(l10n.cancel),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: Colors.red.shade800),
                 onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('Confirm Discard'),
+                child: Text(l10n.confirmDiscard),
               ),
             ],
           );
@@ -386,7 +395,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Offline sale discarded. Reason: $reason'),
+          content: Text(l10n.saleDiscarded(reason)),
           backgroundColor: Colors.grey.shade800,
         ),
       );
@@ -396,6 +405,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return ListenableBuilder(
       listenable: pendingSales,
       builder: (context, _) {
@@ -404,12 +414,12 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
 
         if (failedSales.isEmpty && pendingOnlySales.isEmpty) {
           return AlertDialog(
-            title: const Text('Offline Sales Queue'),
-            content: const Text('All offline transactions have synced successfully.'),
+            title: Text(l10n.offlineSalesQueue),
+            content: Text(l10n.allSynced),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
-                child: const Text('Close'),
+                child: Text(l10n.close),
               ),
             ],
           );
@@ -428,8 +438,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
               Expanded(
                 child: Text(
                   failedSales.isNotEmpty
-                      ? 'Dead-Letter Conflict (${failedSales.length})'
-                      : 'Queued Offline Sales (${pendingOnlySales.length})',
+                      ? l10n.deadLetterConflict(failedSales.length)
+                      : l10n.queuedOfflineSales(pendingOnlySales.length),
                   style: const TextStyle(fontSize: 16),
                 ),
               ),
@@ -451,7 +461,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                           children: failedSales.map((s) {
                             final isSel = s.id == sale.id;
                             return Padding(
-                              padding: const EdgeInsets.only(right: 6, bottom: 8),
+                              padding: const EdgeInsetsDirectional.only(end: 6, bottom: 8),
                               child: ChoiceChip(
                                 label: Text(s.id.substring(0, 8)),
                                 selected: isSel,
@@ -483,7 +493,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  'Conflict: ${sale.conflictType.name.toUpperCase()}',
+                                  l10n.conflictLabel(sale.conflictType.name.toUpperCase()),
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: Colors.red.shade900,
@@ -495,7 +505,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            sale.lastError ?? 'Checkout rejected by backend during offline replay.',
+                            sale.lastError ?? l10n.checkoutRejectedFallback,
                             style: const TextStyle(fontSize: 12, color: Colors.black87),
                           ),
                         ],
@@ -508,14 +518,15 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       children: [
                         Expanded(
                           child: Text(
-                            'Sale ID: ${sale.id.length > 8 ? sale.id.substring(0, 8) : sale.id}',
+                            l10n.saleIdLine(
+                                sale.id.length > 8 ? sale.id.substring(0, 8) : sale.id),
                             style: const TextStyle(fontSize: 12),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          'Cash: ${formatPaisa(sale.paidAmountPaisa)}',
+                          l10n.cashLine(formatPaisa(sale.paidAmountPaisa)),
                           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                         ),
                       ],
@@ -523,7 +534,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                     const SizedBox(height: 8),
 
                     // Itemized breakdown
-                    const Text('Sale Items:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    Text(l10n.saleItems,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 4),
                     ...sale.items.map((i) {
                       final sku = i['sku']?.toString() ?? '';
@@ -541,15 +553,20 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                           children: [
                             Expanded(
                               child: Text(
-                                '${i['qty']}x ${i['name'] ?? 'Item'} ($sku)',
+                                l10n.qtyNameSku(
+                                  ((i['qty'] ?? 1) as num).toInt(),
+                                  i['name']?.toString() ?? l10n.item,
+                                  sku,
+                                ),
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: isConflict ? FontWeight.bold : FontWeight.normal,
                                 ),
                               ),
                             ),
-                            Text(
-                              formatPaisa(((i['qty'] ?? 1) as num).toInt() * ((i['unitPricePaisa'] ?? 0) as num).toInt()),
+                            LtrText(
+                              formatPaisa(((i['qty'] ?? 1) as num).toInt() *
+                                  ((i['unitPricePaisa'] ?? 0) as num).toInt()),
                               style: const TextStyle(fontSize: 12),
                             ),
                           ],
@@ -559,7 +576,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                     const SizedBox(height: 12),
 
                     // Resolution Actions
-                    const Text('Resolution Actions:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    Text(l10n.resolutionActions,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 6),
                     // Action 1: Reconcile Stock & Sync
                     FilledButton.icon(
@@ -568,7 +586,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                         minimumSize: const Size.fromHeight(38),
                       ),
                       icon: const Icon(Icons.sync_alt, size: 16),
-                      label: const Text('Reconcile Stock & Sync (Recommended)', style: TextStyle(fontSize: 12.5)),
+                      label: Text(l10n.reconcileStockSync,
+                          style: const TextStyle(fontSize: 12.5)),
                       onPressed: _busy ? null : () => _reconcileStockAndSync(sale),
                     ),
                     const SizedBox(height: 6),
@@ -578,7 +597,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
                             icon: const Icon(Icons.edit, size: 14),
-                            label: const Text('Modify Items', style: TextStyle(fontSize: 12)),
+                            label: Text(l10n.modifyItems, style: const TextStyle(fontSize: 12)),
                             onPressed: _busy ? null : () => _showModifyItemsDialog(sale),
                           ),
                         ),
@@ -591,7 +610,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                               side: BorderSide(color: Colors.red.shade300),
                             ),
                             icon: const Icon(Icons.delete_forever, size: 14),
-                            label: const Text('Discard Sale', style: TextStyle(fontSize: 12)),
+                            label: Text(l10n.discardSale, style: const TextStyle(fontSize: 12)),
                             onPressed: _busy ? null : () => _showAuditedDiscardDialog(sale),
                           ),
                         ),
@@ -609,8 +628,9 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                         return ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
-                          title: Text('${s.items.length} item(s) · Total: ${formatPaisa(s.totalAmountPaisa)}'),
-                          subtitle: Text('Queued ${s.createdAt}'),
+                          title: Text(l10n.pendingSaleLine(
+                              s.items.length, formatPaisa(s.totalAmountPaisa))),
+                          subtitle: Text(l10n.queuedAt(s.createdAt)),
                           trailing: IconButton(
                             icon: const Icon(Icons.refresh),
                             onPressed: () => pendingSales.syncNow(),
@@ -626,11 +646,11 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
           actions: [
             TextButton(
               onPressed: () => pendingSales.syncNow(),
-              child: const Text('Sync All'),
+              child: Text(l10n.syncAll),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Close'),
+              child: Text(l10n.close),
             ),
           ],
         );

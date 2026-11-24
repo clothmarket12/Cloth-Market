@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
+import '../widgets/ltr_text.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({
@@ -50,8 +52,9 @@ class _TodayScreenState extends State<TodayScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: const Text('Today')),
+      appBar: AppBar(title: Text(l10n.tabToday)),
       body: RefreshIndicator(
         onRefresh: () async {
           setState(() {
@@ -69,12 +72,37 @@ class _TodayScreenState extends State<TodayScreen> {
             }
             final k = snapshot.data!;
             final mix = (k['payment_mix'] as Map<String, dynamic>? ?? const {});
-            final cards = <(String, String, bool)>[
-              ('Sales today', formatPaisa((k['sales_paisa'] as num).toInt()), false),
-              ('Orders', k['orders'].toString(), false),
-              ('Avg order', formatPaisa((k['avg_order_paisa'] as num).toInt()), false),
-              ('Low stock', k['low_stock_count'].toString(), (k['low_stock_count'] as num) > 0),
-              ('Refunds', formatPaisa((k['refunds_paisa'] as num).toInt()), false),
+            final cards = <({String label, String value, int? navTab, bool highlight})>[
+              (
+                label: l10n.salesToday,
+                value: formatPaisa((k['sales_paisa'] as num).toInt()),
+                navTab: null,
+                highlight: false,
+              ),
+              (
+                label: l10n.tabOrders,
+                value: k['orders'].toString(),
+                navTab: null,
+                highlight: false,
+              ),
+              (
+                label: l10n.avgOrder,
+                value: formatPaisa((k['avg_order_paisa'] as num).toInt()),
+                navTab: null,
+                highlight: false,
+              ),
+              (
+                label: l10n.lowStock,
+                value: k['low_stock_count'].toString(),
+                navTab: 1,
+                highlight: (k['low_stock_count'] as num) > 0,
+              ),
+              (
+                label: l10n.refunds,
+                value: formatPaisa((k['refunds_paisa'] as num).toInt()),
+                navTab: 3,
+                highlight: false,
+              ),
             ];
             return ListView(
               padding: const EdgeInsets.all(16),
@@ -88,34 +116,33 @@ class _TodayScreenState extends State<TodayScreen> {
                   childAspectRatio: 1.6,
                   children: cards
                       .map((c) {
-                        final isLowStock = c.$1 == 'Low stock';
-                        final isRefunds = c.$1 == 'Refunds';
                         return Card(
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
-                            onTap: isLowStock
-                                ? () => widget.onNavigateTab?.call(1)
-                                : isRefunds
-                                    ? () => widget.onNavigateTab?.call(3)
-                                    : null,
+                            onTap: c.navTab == null
+                                ? null
+                                : () => widget.onNavigateTab?.call(c.navTab!),
                             child: Padding(
                               padding: const EdgeInsets.all(12),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Text(c.$1, style: Theme.of(context).textTheme.bodySmall),
+                                  Text(c.label,
+                                      style: Theme.of(context).textTheme.bodySmall),
                                   FittedBox(
                                     fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(c.$2,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleLarge
-                                            ?.copyWith(
-                                                color: c.$3
-                                                    ? const Color(0xFFC47F17)
-                                                    : null)),
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: LtrText(
+                                      c.value,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge
+                                          ?.copyWith(
+                                              color: c.highlight
+                                                  ? const Color(0xFFC47F17)
+                                                  : null),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -126,22 +153,25 @@ class _TodayScreenState extends State<TodayScreen> {
                       .toList(),
                 ),
                 const SizedBox(height: 16),
-                Text('Payment mix', style: Theme.of(context).textTheme.titleMedium),
-                if (mix.isEmpty) const Text('No payments yet'),
+                Text(l10n.paymentMix, style: Theme.of(context).textTheme.titleMedium),
+                if (mix.isEmpty) Text(l10n.noPayments),
                 ...mix.entries.map((e) => ListTile(
                       dense: true,
                       title: Text(e.key),
-                      trailing: Text(formatPaisa((e.value as num).toInt())),
+                      trailing: LtrText(formatPaisa((e.value as num).toInt())),
                     )),
                 if ((k['low_stock_items'] as List<dynamic>? ?? const []).isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  Text('Low-stock alerts', style: Theme.of(context).textTheme.titleMedium),
+                  Text(l10n.lowStockAlerts, style: Theme.of(context).textTheme.titleMedium),
                   ...(k['low_stock_items'] as List<dynamic>).map((item) {
                     final m = item as Map<String, dynamic>;
                     return ListTile(
                       dense: true,
-                      title: Text('${m['product_name'] ?? ''} · ${m['sku'] ?? ''}'),
-                      trailing: Text('${m['stock']} left (min ${m['threshold']})'),
+                      title: Text(l10n.cartLineTitle(
+                          '${m['product_name'] ?? ''}', '${m['sku'] ?? ''}')),
+                      trailing: LtrText(l10n.stockLeftMin(
+                          (m['stock'] as num?)?.toInt() ?? 0,
+                          (m['threshold'] as num?)?.toInt() ?? 0)),
                       onTap: () => widget.onNavigateTab?.call(1),
                     );
                   }),

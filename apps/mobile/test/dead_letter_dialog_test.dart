@@ -10,6 +10,8 @@ import 'package:clothmarket_mobile/api.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
 import 'package:clothmarket_mobile/widgets/dead_letter_dialog.dart';
 
+import 'localized_app.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -41,8 +43,8 @@ void main() {
     sale.lastError = 'ApiException(409): Not enough stock for KUR-CONFLICT';
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
+      localizedApp(
+        const Scaffold(
           body: DeadLetterResolutionDialog(),
         ),
       ),
@@ -100,8 +102,8 @@ void main() {
     });
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
+      localizedApp(
+        const Scaffold(
           body: DeadLetterResolutionDialog(),
         ),
       ),
@@ -149,8 +151,8 @@ void main() {
     sale.lastError = 'ApiException(409): STOCK_INSUFFICIENT';
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
+      localizedApp(
+        const Scaffold(
           body: DeadLetterResolutionDialog(),
         ),
       ),

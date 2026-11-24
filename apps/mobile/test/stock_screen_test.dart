@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:clothmarket_mobile/api.dart';
 import 'package:clothmarket_mobile/screens/stock_screen.dart';
 
+import 'localized_app.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -60,9 +62,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: StockScreen(),
-      ),
+      localizedApp(const StockScreen()),
     );
     await tester.pumpAndSettle();
 
@@ -106,9 +106,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: StockScreen(),
-      ),
+      localizedApp(const StockScreen()),
     );
     await tester.pumpAndSettle();
 
@@ -170,9 +168,7 @@ void main() {
     });
 
     await tester.pumpWidget(
-      const MaterialApp(
-        home: StockScreen(),
-      ),
+      localizedApp(const StockScreen()),
     );
     await tester.pumpAndSettle();
 

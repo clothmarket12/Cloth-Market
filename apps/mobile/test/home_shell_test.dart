@@ -10,6 +10,8 @@ import 'package:clothmarket_mobile/api.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
 import 'package:clothmarket_mobile/screens/home_shell.dart';
 
+import 'localized_app.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -48,9 +50,7 @@ void main() {
 
   testWidgets('HomeShell renders 5 navigation destinations and navigates smoothly', (WidgetTester tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: HomeShell(),
-      ),
+      localizedApp(const HomeShell()),
     );
     await tester.pumpAndSettle();
 

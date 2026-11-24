@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
 import '../models.dart';
 
 // F-12 / F-50: Direct status transitions exclude 'delivered' because delivery
@@ -77,30 +78,58 @@ class _OrdersScreenState extends State<OrdersScreen> {
     }
   }
 
+  /// Maps backend order status tokens to localized labels. The English
+  /// values are identical to the raw tokens, so nothing changes in English.
+  String _statusLabel(String status) {
+    final l10n = AppLocalizations.of(context)!;
+    switch (status) {
+      case 'pending':
+        return l10n.statusPending;
+      case 'confirmed':
+        return l10n.statusConfirmed;
+      case 'processing':
+        return l10n.statusProcessing;
+      case 'shipped':
+        return l10n.statusShipped;
+      case 'delivered':
+        return l10n.statusDelivered;
+      case 'returned':
+        return l10n.statusReturned;
+      case 'cancelled':
+        return l10n.statusCancelled;
+      default:
+        return status;
+    }
+  }
+
   Future<void> _fulfill(Order order) async {
     final courierCtrl = TextEditingController(text: 'TCS');
     final trackingCtrl = TextEditingController(text: 'TRK-${order.number}');
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Fulfill ${order.number}'),
+        title: Text(l10n.fulfillTitle(order.number)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: courierCtrl,
-              decoration: const InputDecoration(labelText: 'Courier (e.g. TCS, Leopards, Self)'),
+              decoration: InputDecoration(labelText: l10n.courierLabel),
             ),
             const SizedBox(height: 8),
             TextField(
               controller: trackingCtrl,
-              decoration: const InputDecoration(labelText: 'Tracking number'),
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(labelText: l10n.trackingNumber),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Dispatch')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false), child: Text(l10n.cancel)),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true), child: Text(l10n.dispatch)),
         ],
       ),
     );
@@ -126,23 +155,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Future<void> _codDelivered(Order order) async {
     int collectedPaisa = 0;
     if (order.codFlag) {
+      final l10n = AppLocalizations.of(context)!;
       final amountCtrl = TextEditingController(
         text: (order.totalPaisa / 100).toStringAsFixed(0),
       );
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('COD Delivery · ${order.number}'),
+          title: Text(l10n.codDeliveryTitle(order.number)),
           content: TextField(
             controller: amountCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textDirection: TextDirection.ltr,
             decoration: InputDecoration(
-              labelText: 'Cash collected (Rs, max ${(order.totalPaisa / 100).toStringAsFixed(0)})',
+              labelText: l10n.cashCollectedLabel(
+                  (order.totalPaisa / 100).toStringAsFixed(0)),
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Confirm')),
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text(l10n.cancel)),
+            FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(l10n.confirm)),
           ],
         ),
       );
@@ -169,13 +205,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
       final res = await api.post('/orders/${order.id}/pickup-code', {});
       final code = res['code']?.toString() ?? '';
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context)!;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text('Pickup OTP · ${order.number}'),
-          content: Text('Customer / Courier Pickup Code: $code'),
+          title: Text(l10n.pickupOtpTitle(order.number)),
+          content: Text(l10n.pickupCodeMessage(code)),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+            TextButton(
+                onPressed: () => Navigator.of(ctx).pop(), child: Text(l10n.close)),
           ],
         ),
       );
@@ -189,20 +227,24 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _verifyPickupCode(Order order) async {
     final codeCtrl = TextEditingController();
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Verify Pickup · ${order.number}'),
+        title: Text(l10n.verifyPickupTitle(order.number)),
         content: TextField(
           controller: codeCtrl,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Enter 4-digit Pickup OTP',
+          textDirection: TextDirection.ltr,
+          decoration: InputDecoration(
+            labelText: l10n.enterPickupOtp,
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Verify')),
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false), child: Text(l10n.cancel)),
+          FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true), child: Text(l10n.verify)),
         ],
       ),
     );
@@ -222,8 +264,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: const Text('Orders')),
+      appBar: AppBar(title: Text(l10n.tabOrders)),
       body: Column(
         children: [
           Padding(
@@ -233,10 +276,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 Expanded(
                   child: TextField(
                     controller: _query,
-                    decoration: const InputDecoration(
-                      labelText: 'Search order # or phone',
+                    decoration: InputDecoration(
+                      labelText: l10n.ordersSearchHint,
                       isDense: true,
-                      border: OutlineInputBorder(),
+                      border: const OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => setState(() {
                       _page = 1;
@@ -247,15 +290,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 const SizedBox(width: 8),
                 DropdownButton<String>(
                   value: _statusFilter,
-                  items: const [
-                    DropdownMenuItem(value: '', child: Text('All')),
-                    DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                    DropdownMenuItem(value: 'confirmed', child: Text('Confirmed')),
-                    DropdownMenuItem(value: 'processing', child: Text('Processing')),
-                    DropdownMenuItem(value: 'shipped', child: Text('Shipped')),
-                    DropdownMenuItem(value: 'delivered', child: Text('Delivered')),
-                    DropdownMenuItem(value: 'returned', child: Text('Returned')),
-                    DropdownMenuItem(value: 'cancelled', child: Text('Cancelled')),
+                  items: [
+                    DropdownMenuItem(value: '', child: Text(l10n.filterAll)),
+                    DropdownMenuItem(
+                        value: 'pending', child: Text(l10n.statusPending)),
+                    DropdownMenuItem(
+                        value: 'confirmed', child: Text(l10n.statusConfirmed)),
+                    DropdownMenuItem(
+                        value: 'processing', child: Text(l10n.statusProcessing)),
+                    DropdownMenuItem(
+                        value: 'shipped', child: Text(l10n.statusShipped)),
+                    DropdownMenuItem(
+                        value: 'delivered', child: Text(l10n.statusDelivered)),
+                    DropdownMenuItem(
+                        value: 'returned', child: Text(l10n.statusReturned)),
+                    DropdownMenuItem(
+                        value: 'cancelled', child: Text(l10n.statusCancelled)),
                   ],
                   onChanged: (v) => setState(() {
                     _statusFilter = v ?? '';
@@ -280,7 +330,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   }
                   final orders = snapshot.data!;
                   if (orders.isEmpty) {
-                    return const Center(child: Text('No orders yet'));
+                    return Center(child: Text(l10n.noOrders));
                   }
                   return ListView.separated(
                     itemCount: orders.length,
@@ -288,35 +338,36 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     itemBuilder: (context, i) {
                       final o = orders[i];
                       return ListTile(
-                        title: Text('${o.number} · ${o.status}'),
-                        subtitle: Text('${o.source} · ${formatPaisa(o.totalPaisa)}'),
+                        title: Text(l10n.orderNumberStatus(o.number, o.status)),
+                        subtitle:
+                            Text(l10n.orderSourcePrice(o.source, formatPaisa(o.totalPaisa))),
                         trailing: Wrap(
                           spacing: 4,
                           children: [
                             if (o.status == 'confirmed' || o.status == 'processing')
                               OutlinedButton(
                                 onPressed: () => _issuePickupCode(o),
-                                child: const Text('Pickup OTP'),
+                                child: Text(l10n.pickupOtp),
                               ),
                             if (o.status == 'confirmed' || o.status == 'processing')
                               OutlinedButton(
                                 onPressed: () => _verifyPickupCode(o),
-                                child: const Text('Verify Pickup'),
+                                child: Text(l10n.verifyPickup),
                               ),
                             if (o.status == 'processing')
                               FilledButton.tonal(
                                 onPressed: () => _fulfill(o),
-                                child: const Text('Ship'),
+                                child: Text(l10n.ship),
                               ),
                             if (o.status == 'shipped')
                               FilledButton.tonal(
                                 onPressed: () => _codDelivered(o),
-                                child: const Text('Mark Delivered'),
+                                child: Text(l10n.markDelivered),
                               ),
                             ...(_next[o.status] ?? const <String>[]).map(
                               (to) => FilledButton.tonal(
                                 onPressed: () => _act(o, to),
-                                child: Text(to),
+                                child: Text(_statusLabel(to)),
                               ),
                             ),
                           ],
@@ -341,9 +392,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               _future = _load();
                             })
                         : null,
-                    child: const Text('Previous'),
+                    child: Text(l10n.previous),
                   ),
-                  Text('Page $_page ($_total orders)'),
+                  Text(l10n.pageInfo(_page, _total)),
                   TextButton(
                     onPressed: _page * 20 < _total
                         ? () => setState(() {
@@ -351,7 +402,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               _future = _load();
                             })
                         : null,
-                    child: const Text('Next'),
+                    child: Text(l10n.next),
                   ),
                 ],
               ),

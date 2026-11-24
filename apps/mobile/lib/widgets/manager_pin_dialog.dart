@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
 
 /// Reusable dialog modal for Manager PIN elevation across POS discounts,
 /// Return approvals/rejections, Stock overrides, and Dead-letter resolution.
@@ -44,12 +45,13 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
   Future<void> _verify() async {
     final phone = _phoneController.text.trim();
     final pin = _pinController.text.trim();
+    final l10n = AppLocalizations.of(context)!;
     if (phone.isEmpty) {
-      setState(() => _error = 'Please enter manager phone number.');
+      setState(() => _error = l10n.pleaseEnterManagerPhone);
       return;
     }
     if (pin.length < 4 || pin.length > 6) {
-      setState(() => _error = 'Manager PIN must be 4 to 6 digits.');
+      setState(() => _error = l10n.pinLengthError);
       return;
     }
 
@@ -68,7 +70,7 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
       if (token.isEmpty) {
         setState(() {
           _verifying = false;
-          _error = 'Invalid PIN or unauthorized role.';
+          _error = l10n.invalidPin;
         });
         return;
       }
@@ -84,6 +86,7 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return AlertDialog(
       title: Row(
         children: [
@@ -105,11 +108,12 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
             TextField(
               controller: _phoneController,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Manager Phone',
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: l10n.managerPhoneLabel,
                 hintText: '+923001234567',
-                prefixIcon: Icon(Icons.phone),
-                border: OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.phone),
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -118,11 +122,12 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
               keyboardType: TextInputType.number,
               obscureText: true,
               maxLength: 6,
-              decoration: const InputDecoration(
-                labelText: 'Manager PIN (4–6 digits)',
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: l10n.managerPinLabel,
                 hintText: '1234',
-                prefixIcon: Icon(Icons.lock),
-                border: OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.lock),
+                border: const OutlineInputBorder(),
               ),
               onSubmitted: (_) => _verify(),
             ),
@@ -154,7 +159,7 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
       actions: [
         TextButton(
           onPressed: _verifying ? null : () => Navigator.of(context).pop(null),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: _verifying ? null : _verify,
@@ -164,7 +169,7 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                 )
-              : const Text('Authorize'),
+              : Text(l10n.authorize),
         ),
       ],
     );

@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../offline_queue.dart';
 import '../widgets/dead_letter_dialog.dart';
+import '../widgets/ltr_text.dart';
 import 'dev_login.dart';
 
 /// W1/W2 from docs/Wireframes.md: scan-first POS with cart, tax, PIN elevation,
@@ -80,7 +82,7 @@ class _PosScreenState extends State<PosScreen> {
       if (cached.isNotEmpty) {
         setState(() {
           _results = cached;
-          _error = 'Offline mode — showing cached catalog (${cached.length} item(s))';
+          _error = AppLocalizations.of(context)!.offlineCatalog(cached.length);
         });
       } else {
         setState(() => _error = e.toString());
@@ -96,7 +98,10 @@ class _PosScreenState extends State<PosScreen> {
     if (existing.isNotEmpty) {
       if (existing.first.qty >= variant.stock) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Only ${variant.stock} unit(s) of ${variant.sku} in stock.')),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!
+                .stockLimitMessage(variant.stock, variant.sku)),
+          ),
         );
         return;
       }
@@ -119,7 +124,10 @@ class _PosScreenState extends State<PosScreen> {
     _invalidateIdempotencyKey();
     if (line.maxStock != null && qty > line.maxStock!) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Only ${line.maxStock} unit(s) of ${line.sku} in stock.')),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!
+              .stockLimitMessage(line.maxStock!, line.sku)),
+        ),
       );
       return;
     }
@@ -155,7 +163,9 @@ class _PosScreenState extends State<PosScreen> {
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Unknown barcode $code — create a product first.')),
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.unknownBarcode(code)),
+          ),
         );
       }
     }
@@ -234,20 +244,23 @@ class _PosScreenState extends State<PosScreen> {
         _cartIdempotencyKey = null;
         _error = null;
       });
+      final l10n = AppLocalizations.of(context)!;
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Sale complete'),
+          title: Text(l10n.saleComplete),
           content: Text(
-            'Order ${order['number']}\n'
-            'Invoice ${invoice['number']}\n'
-            'Total ${formatPaisa(totalPaid)}\n'
-            'Change ${formatPaisa(change)}',
+            l10n.saleCompleteBody(
+              order['number'].toString(),
+              invoice['number'].toString(),
+              formatPaisa(totalPaid),
+              formatPaisa(change),
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('New sale'),
+              child: Text(l10n.newSale),
             ),
           ],
         ),
@@ -289,9 +302,11 @@ class _PosScreenState extends State<PosScreen> {
           _error = null;
         });
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('No connection — sale saved offline. It will sync automatically.'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.offlineSaleSaved),
+          ),
+        );
       }
     } finally {
       setState(() => _busy = false);
@@ -302,32 +317,33 @@ class _PosScreenState extends State<PosScreen> {
   Future<_PinEntry?> _promptPin() async {
     final phone = TextEditingController(text: api.userPhone ?? '+923001234567');
     final code = TextEditingController();
+    final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<_PinEntry>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Manager PIN required'),
+        title: Text(l10n.managerPinRequired),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Discounts above 20% require a 4–6 digit Manager PIN (default dev PIN: 1234).',
-            ),
+            Text(l10n.managerPinRequiredBody),
             const SizedBox(height: 12),
             TextField(
               controller: code,
               keyboardType: TextInputType.number,
               obscureText: true,
               maxLength: 6,
-              decoration: const InputDecoration(
-                labelText: 'Manager PIN (4-6 digits)',
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: l10n.managerPinPromptLabel,
                 hintText: '1234',
               ),
             ),
             TextField(
               controller: phone,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Manager phone',
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: l10n.managerPhone,
                 hintText: '+923001234567',
               ),
             ),
@@ -336,12 +352,12 @@ class _PosScreenState extends State<PosScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           TextButton(
             onPressed: () =>
                 Navigator.of(ctx).pop(_PinEntry(phone.text.trim(), code.text.trim())),
-            child: const Text('Verify'),
+            child: Text(l10n.verify),
           ),
         ],
       ),
@@ -370,18 +386,19 @@ class _PosScreenState extends State<PosScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Scan & Sell'),
+        title: Text(l10n.scanAndSell),
         actions: [
           IconButton(
             icon: const Icon(Icons.qr_code_scanner),
-            tooltip: 'Scan barcode',
+            tooltip: l10n.scanBarcode,
             onPressed: _scan,
           ),
           IconButton(
             icon: const Icon(Icons.logout),
-            tooltip: 'Sign out / Switch shop',
+            tooltip: l10n.signOutSwitchShop,
             onPressed: () async {
               await api.logout();
               if (!context.mounted) return;
@@ -394,7 +411,7 @@ class _PosScreenState extends State<PosScreen> {
       ),
       floatingActionButton: FloatingActionButton(
         heroTag: 'pos-scan-fab',
-        tooltip: 'Scan barcode',
+        tooltip: l10n.scanBarcode,
         onPressed: _scan,
         child: const Icon(Icons.qr_code_scanner),
       ),
@@ -423,14 +440,17 @@ class _PosScreenState extends State<PosScreen> {
                         Expanded(
                           child: Text(
                             hasFailed
-                                ? '${pendingSales.failedCount} offline sale(s) need attention (${pendingSales.pendingCount} pending) — Tap to review'
-                                : '${pendingSales.items.length} offline sale(s) queued — Tap to review or sync',
+                                ? l10n.offlineSalesNeedAttention(
+                                    pendingSales.failedCount,
+                                    pendingSales.pendingCount,
+                                  )
+                                : l10n.offlineSalesQueued(pendingSales.items.length),
                             style: const TextStyle(fontSize: 12.5),
                           ),
                         ),
                         TextButton(
                           onPressed: _showOfflineQueueDialog,
-                          child: const Text('Review'),
+                          child: Text(l10n.review),
                         ),
                       ],
                     ),
@@ -444,16 +464,16 @@ class _PosScreenState extends State<PosScreen> {
             Expanded(
               child: TextField(
                 controller: _search,
-                decoration: const InputDecoration(
-                  labelText: 'Search name or SKU',
-                  hintText: 'e.g. kameez or SKU',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: l10n.searchNameOrSku,
+                  hintText: l10n.searchHint,
+                  border: const OutlineInputBorder(),
                 ),
                 onSubmitted: (_) => _searchProducts(),
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton(onPressed: _searchProducts, child: const Text('Search')),
+            FilledButton(onPressed: _searchProducts, child: Text(l10n.search)),
           ]),
           const SizedBox(height: 12),
           if (_results.isNotEmpty)
@@ -472,7 +492,11 @@ class _PosScreenState extends State<PosScreen> {
                         .map((v) => DropdownMenuItem(
                               value: v.id,
                               child: Text(
-                                '${v.label.isEmpty ? v.sku : v.label} — ${formatPaisa(v.pricePaisa)} (${v.stock})',
+                                l10n.variantOption(
+                                  v.label.isEmpty ? v.sku : v.label,
+                                  formatPaisa(v.pricePaisa),
+                                  v.stock,
+                                ),
                               ),
                             ))
                         .toList(),
@@ -480,16 +504,16 @@ class _PosScreenState extends State<PosScreen> {
                   ),
                   trailing: FilledButton(
                     onPressed: variant.stock == 0 ? null : () => _add(p, variant),
-                    child: const Text('Add'),
+                    child: Text(l10n.add),
                   ),
                 ),
               );
             }),
           const Divider(height: 24),
-          Text('Cart', style: Theme.of(context).textTheme.titleMedium),
+          Text(l10n.cart, style: Theme.of(context).textTheme.titleMedium),
           ..._cart.map((l) => ListTile(
                 dense: true,
-                title: Text('${l.name} · ${l.sku}'),
+                title: Text(l10n.cartLineTitle(l.name, l.sku)),
                 subtitle: Row(children: [
                   IconButton(
                     icon: const Icon(Icons.remove_circle_outline),
@@ -501,23 +525,23 @@ class _PosScreenState extends State<PosScreen> {
                     onPressed: () => _setQty(l, l.qty + 1),
                   ),
                 ]),
-                trailing: Text(formatPaisa(l.totalPaisa)),
+                trailing: LtrText(formatPaisa(l.totalPaisa)),
               )),
-          Text('Subtotal: ${formatPaisa(_subtotal)}',
+          Text(l10n.subtotal(formatPaisa(_subtotal)),
               style: Theme.of(context).textTheme.titleMedium),
           if (_taxPaisa > 0)
-            Text('Tax (17% GST): ${formatPaisa(_taxPaisa)}',
+            Text(l10n.taxGst(formatPaisa(_taxPaisa)),
                 style: Theme.of(context).textTheme.bodyMedium),
           const SizedBox(height: 8),
           Row(children: [
             Expanded(
               child: DropdownButtonFormField<String>(
                 initialValue: _discountType,
-                decoration: const InputDecoration(
-                    labelText: 'Discount', border: OutlineInputBorder()),
-                items: const [
-                  DropdownMenuItem(value: 'percent', child: Text('Percent')),
-                  DropdownMenuItem(value: 'amount', child: Text('Rupees')),
+                decoration: InputDecoration(
+                    labelText: l10n.discount, border: const OutlineInputBorder()),
+                items: [
+                  DropdownMenuItem(value: 'percent', child: Text(l10n.percent)),
+                  DropdownMenuItem(value: 'amount', child: Text(l10n.rupees)),
                 ],
                 onChanged: (v) {
                   _invalidateIdempotencyKey();
@@ -530,8 +554,11 @@ class _PosScreenState extends State<PosScreen> {
               child: TextField(
                 controller: _discount,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                    labelText: 'Value', hintText: '0', border: OutlineInputBorder()),
+                textDirection: TextDirection.ltr,
+                decoration: InputDecoration(
+                    labelText: l10n.value,
+                    hintText: '0',
+                    border: const OutlineInputBorder()),
                 onChanged: (v) {
                   _invalidateIdempotencyKey();
                   setState(() => _discountValue = double.tryParse(v) ?? 0);
@@ -539,26 +566,27 @@ class _PosScreenState extends State<PosScreen> {
               ),
             ),
           ]),
-          if (_discountPaisa > 0) Text('Discount: −${formatPaisa(_discountPaisa)}'),
+          if (_discountPaisa > 0) Text(l10n.discountLine(formatPaisa(_discountPaisa))),
           const SizedBox(height: 8),
           TextField(
             controller: _customer,
-            decoration: const InputDecoration(
-                labelText: 'Customer phone (optional)',
+            textDirection: TextDirection.ltr,
+            decoration: InputDecoration(
+                labelText: l10n.customerPhoneOptional,
                 hintText: '03001234567',
-                border: OutlineInputBorder()),
+                border: const OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
-          Text('Cash received', style: Theme.of(context).textTheme.titleMedium),
+          Text(l10n.cashReceived, style: Theme.of(context).textTheme.titleMedium),
           Wrap(spacing: 8, children: [
             for (final paisa in [50000, 100000, 200000, 500000])
               ActionChip(
-                label: Text(formatPaisa(paisa)),
+                label: LtrText(formatPaisa(paisa)),
                 onPressed: () =>
                     setState(() => _received.text = (paisa / 100).toStringAsFixed(0)),
               ),
             ActionChip(
-              label: const Text('Exact'),
+              label: Text(l10n.exact),
               onPressed: () =>
                   setState(() => _received.text = (_total / 100).toStringAsFixed(2)),
             ),
@@ -567,13 +595,14 @@ class _PosScreenState extends State<PosScreen> {
           TextField(
             controller: _received,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textDirection: TextDirection.ltr,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              labelText: 'Received (Rs)',
+              labelText: l10n.receivedRs,
               hintText: '0.00',
               border: const OutlineInputBorder(),
               suffixText: _receivedPaisa >= _total
-                  ? 'Change ${formatPaisa(_receivedPaisa - _total)}'
+                  ? l10n.changeLabel(formatPaisa(_receivedPaisa - _total))
                   : null,
             ),
           ),
@@ -587,7 +616,7 @@ class _PosScreenState extends State<PosScreen> {
           FilledButton(
             onPressed:
                 (_cart.isEmpty || _receivedPaisa < _total || _busy) ? null : _charge,
-            child: Text('Charge ${formatPaisa(_total)}'),
+            child: Text(l10n.chargeTotal(formatPaisa(_total))),
           ),
         ],
       ),
@@ -608,7 +637,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Scan barcode')),
+      appBar: AppBar(title: Text(AppLocalizations.of(context)!.scanBarcode)),
       body: MobileScanner(
         onDetect: (capture) {
           if (_popped) return;

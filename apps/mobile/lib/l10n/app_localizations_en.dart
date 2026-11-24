@@ -1,0 +1,814 @@
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for English (`en`).
+class AppLocalizationsEn extends AppLocalizations {
+  AppLocalizationsEn([String locale = 'en']) : super(locale);
+
+  @override
+  String get appTitle => 'ClothMarket POS';
+
+  @override
+  String get devLoginSubtitle => 'Staff OTP Sign-In & Dev Connection';
+
+  @override
+  String get apiBaseUrl => 'API base URL';
+
+  @override
+  String get devBaseUrlHelp =>
+      'Emulator: 10.0.2.2 · iOS sim: localhost · Device: PC LAN IP';
+
+  @override
+  String get chipEmulator => 'Emulator';
+
+  @override
+  String get chipUsbAdbReverse => 'USB (adb reverse)';
+
+  @override
+  String chipLan(String ip) {
+    return 'LAN $ip';
+  }
+
+  @override
+  String get phoneNumber => 'Phone number';
+
+  @override
+  String get sendOtp => 'Send OTP';
+
+  @override
+  String get sixDigitOtp => '6-digit OTP';
+
+  @override
+  String get twoFaCode => '2FA code (if enabled)';
+
+  @override
+  String get verifyOtpSignIn => 'Verify OTP & Sign In';
+
+  @override
+  String get tenantIdDev => 'Tenant ID (dev)';
+
+  @override
+  String get userIdDev => 'User ID (dev)';
+
+  @override
+  String get continueAction => 'Continue';
+
+  @override
+  String get otpSent => 'OTP sent';
+
+  @override
+  String otpSentDevCode(String code) {
+    return 'OTP sent (dev code: $code)';
+  }
+
+  @override
+  String get languageLabel => 'Language';
+
+  @override
+  String get languageEnglish => 'EN';
+
+  @override
+  String get languageUrdu => 'اردو';
+
+  @override
+  String get tabPos => 'POS';
+
+  @override
+  String get tabInventory => 'Inventory';
+
+  @override
+  String get tabOrders => 'Orders';
+
+  @override
+  String get tabReturns => 'Returns';
+
+  @override
+  String get tabToday => 'Today';
+
+  @override
+  String get scanAndSell => 'Scan & Sell';
+
+  @override
+  String get scanBarcode => 'Scan barcode';
+
+  @override
+  String get signOutSwitchShop => 'Sign out / Switch shop';
+
+  @override
+  String offlineSalesNeedAttention(int failed, int pending) {
+    return '$failed offline sale(s) need attention ($pending pending) — Tap to review';
+  }
+
+  @override
+  String offlineSalesQueued(int count) {
+    return '$count offline sale(s) queued — Tap to review or sync';
+  }
+
+  @override
+  String get review => 'Review';
+
+  @override
+  String get searchNameOrSku => 'Search name or SKU';
+
+  @override
+  String get searchHint => 'e.g. kameez or SKU';
+
+  @override
+  String get search => 'Search';
+
+  @override
+  String get add => 'Add';
+
+  @override
+  String variantOption(String label, String price, int stock) {
+    return '$label — $price ($stock)';
+  }
+
+  @override
+  String get cart => 'Cart';
+
+  @override
+  String cartLineTitle(String name, String sku) {
+    return '$name · $sku';
+  }
+
+  @override
+  String stockLimitMessage(int stock, String sku) {
+    return 'Only $stock unit(s) of $sku in stock.';
+  }
+
+  @override
+  String unknownBarcode(String code) {
+    return 'Unknown barcode $code — create a product first.';
+  }
+
+  @override
+  String subtotal(String amount) {
+    return 'Subtotal: $amount';
+  }
+
+  @override
+  String taxGst(String amount) {
+    return 'Tax (17% GST): $amount';
+  }
+
+  @override
+  String get discount => 'Discount';
+
+  @override
+  String get percent => 'Percent';
+
+  @override
+  String get rupees => 'Rupees';
+
+  @override
+  String get value => 'Value';
+
+  @override
+  String discountLine(String amount) {
+    return 'Discount: −$amount';
+  }
+
+  @override
+  String get customerPhoneOptional => 'Customer phone (optional)';
+
+  @override
+  String get cashReceived => 'Cash received';
+
+  @override
+  String get exact => 'Exact';
+
+  @override
+  String get receivedRs => 'Received (Rs)';
+
+  @override
+  String changeLabel(String amount) {
+    return 'Change $amount';
+  }
+
+  @override
+  String chargeTotal(String total) {
+    return 'Charge $total';
+  }
+
+  @override
+  String get saleComplete => 'Sale complete';
+
+  @override
+  String saleCompleteBody(
+    String order,
+    String invoice,
+    String total,
+    String change,
+  ) {
+    return 'Order $order\nInvoice $invoice\nTotal $total\nChange $change';
+  }
+
+  @override
+  String get newSale => 'New sale';
+
+  @override
+  String get offlineSaleSaved =>
+      'No connection — sale saved offline. It will sync automatically.';
+
+  @override
+  String get managerPinRequired => 'Manager PIN required';
+
+  @override
+  String get managerPinRequiredBody =>
+      'Discounts above 20% require a 4–6 digit Manager PIN (default dev PIN: 1234).';
+
+  @override
+  String get managerPinPromptLabel => 'Manager PIN (4-6 digits)';
+
+  @override
+  String get managerPhone => 'Manager phone';
+
+  @override
+  String get cancel => 'Cancel';
+
+  @override
+  String get verify => 'Verify';
+
+  @override
+  String offlineCatalog(int count) {
+    return 'Offline mode — showing cached catalog ($count item(s))';
+  }
+
+  @override
+  String get ordersSearchHint => 'Search order # or phone';
+
+  @override
+  String get filterAll => 'All';
+
+  @override
+  String get statusPending => 'Pending';
+
+  @override
+  String get statusApproved => 'Approved';
+
+  @override
+  String get statusConfirmed => 'Confirmed';
+
+  @override
+  String get statusProcessing => 'Processing';
+
+  @override
+  String get statusShipped => 'Shipped';
+
+  @override
+  String get statusDelivered => 'Delivered';
+
+  @override
+  String get statusReturned => 'Returned';
+
+  @override
+  String get statusCancelled => 'Cancelled';
+
+  @override
+  String get statusRejected => 'Rejected';
+
+  @override
+  String fulfillTitle(String number) {
+    return 'Fulfill $number';
+  }
+
+  @override
+  String get courierLabel => 'Courier (e.g. TCS, Leopards, Self)';
+
+  @override
+  String get trackingNumber => 'Tracking number';
+
+  @override
+  String get dispatch => 'Dispatch';
+
+  @override
+  String codDeliveryTitle(String number) {
+    return 'COD Delivery · $number';
+  }
+
+  @override
+  String cashCollectedLabel(String max) {
+    return 'Cash collected (Rs, max $max)';
+  }
+
+  @override
+  String get confirm => 'Confirm';
+
+  @override
+  String pickupOtpTitle(String number) {
+    return 'Pickup OTP · $number';
+  }
+
+  @override
+  String pickupCodeMessage(String code) {
+    return 'Customer / Courier Pickup Code: $code';
+  }
+
+  @override
+  String verifyPickupTitle(String number) {
+    return 'Verify Pickup · $number';
+  }
+
+  @override
+  String get enterPickupOtp => 'Enter 4-digit Pickup OTP';
+
+  @override
+  String get close => 'Close';
+
+  @override
+  String get noOrders => 'No orders yet';
+
+  @override
+  String orderNumberStatus(String number, String status) {
+    return '$number · $status';
+  }
+
+  @override
+  String orderSourcePrice(String source, String price) {
+    return '$source · $price';
+  }
+
+  @override
+  String get pickupOtp => 'Pickup OTP';
+
+  @override
+  String get verifyPickup => 'Verify Pickup';
+
+  @override
+  String get ship => 'Ship';
+
+  @override
+  String get markDelivered => 'Mark Delivered';
+
+  @override
+  String get previous => 'Previous';
+
+  @override
+  String get next => 'Next';
+
+  @override
+  String pageInfo(int page, int total) {
+    return 'Page $page ($total orders)';
+  }
+
+  @override
+  String get returnRequests => 'Return Requests';
+
+  @override
+  String get posReturnTooltip => 'In-Store POS Return';
+
+  @override
+  String get refresh => 'Refresh';
+
+  @override
+  String get returnsSearchHint => 'Search by Order #, SKU, Item, Phone...';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
+  String get noReturnRequests => 'No return requests found.';
+
+  @override
+  String get posReturn => 'POS Return';
+
+  @override
+  String get returnRequestFallback => 'Return Request';
+
+  @override
+  String skuLine(String sku) {
+    return 'SKU: $sku';
+  }
+
+  @override
+  String orderCustomerLine(String order, String phone) {
+    return 'Order: $order · Customer: $phone';
+  }
+
+  @override
+  String qtyLine(int qty) {
+    return 'Qty: $qty';
+  }
+
+  @override
+  String reasonLine(String reason) {
+    return 'Reason: $reason';
+  }
+
+  @override
+  String resolutionLine(String resolution) {
+    return 'Resolution: $resolution';
+  }
+
+  @override
+  String createdLine(String date) {
+    return 'Created: $date';
+  }
+
+  @override
+  String get refund => 'Refund';
+
+  @override
+  String get restockAndRefund => 'Restock & Refund';
+
+  @override
+  String get replace => 'Replace';
+
+  @override
+  String get reject => 'Reject';
+
+  @override
+  String get rejectReturnTitle => 'Reject Return Request';
+
+  @override
+  String itemLine(String name, String sku) {
+    return 'Item: $name ($sku)';
+  }
+
+  @override
+  String get rejectionNote => 'Rejection reason / note';
+
+  @override
+  String get rejectionHint =>
+      'e.g. Return window expired, item damaged by customer';
+
+  @override
+  String get posReturnDialogTitle => 'In-Store POS Return';
+
+  @override
+  String get posReturnDescription =>
+      'Process an immediate customer return against an existing invoice.';
+
+  @override
+  String get invoiceNumberOrId => 'Invoice # or ID';
+
+  @override
+  String get invoiceHint => 'e.g. INV-2026-000001';
+
+  @override
+  String get variantId => 'Variant ID';
+
+  @override
+  String get variantIdHint => 'UUID of returned variant';
+
+  @override
+  String get quantity => 'Quantity';
+
+  @override
+  String get cash => 'Cash';
+
+  @override
+  String get original => 'Original';
+
+  @override
+  String get reasonLabel => 'Reason';
+
+  @override
+  String get processReturn => 'Process Return';
+
+  @override
+  String get fillPosReturnFields =>
+      'Please fill invoice, variant ID, and valid qty.';
+
+  @override
+  String get returnRejected => 'Return request rejected.';
+
+  @override
+  String get returnApproved => 'Return request approved successfully.';
+
+  @override
+  String get managerAuthorization => 'Manager Authorization';
+
+  @override
+  String get returnsElevationReason =>
+      'Resolving return requests requires Manager PIN elevation.';
+
+  @override
+  String get posReturnElevationReason =>
+      'POS Returns require Manager PIN elevation.';
+
+  @override
+  String get posReturnSuccess => 'POS Return processed successfully.';
+
+  @override
+  String get inventoryAndStock => 'Inventory & Stock';
+
+  @override
+  String get stockSearchHint => 'Search product, SKU, or barcode...';
+
+  @override
+  String get allItems => 'All Items';
+
+  @override
+  String get lowStockOnly => 'Low Stock Only';
+
+  @override
+  String get noLowStock => 'No products are currently low on stock.';
+
+  @override
+  String get noProducts => 'No products found.';
+
+  @override
+  String inStock(int count) {
+    return '$count in stock';
+  }
+
+  @override
+  String get outOfStock => 'Out of stock';
+
+  @override
+  String stockNegative(int count) {
+    return '$count (Negative)';
+  }
+
+  @override
+  String stockLeftLow(int count) {
+    return '$count left (Low)';
+  }
+
+  @override
+  String thresholdLine(int threshold) {
+    return 'Threshold: $threshold';
+  }
+
+  @override
+  String get adjust => 'Adjust';
+
+  @override
+  String adjustStockTitle(String sku) {
+    return 'Adjust Stock: $sku';
+  }
+
+  @override
+  String currentStockLine(int count) {
+    return 'Current Stock: $count';
+  }
+
+  @override
+  String get quickPresets => 'Quick Presets:';
+
+  @override
+  String get adjustmentDelta => 'Adjustment Delta (+ / -)';
+
+  @override
+  String get deltaHint => 'e.g. 5 or -2';
+
+  @override
+  String get reasonCountAdjustment => 'Inventory Count / Audit';
+
+  @override
+  String get reasonReceived => 'Shipment Received';
+
+  @override
+  String get reasonDamaged => 'Damaged / Written-off';
+
+  @override
+  String get reasonSale => 'Manual POS Sale Adjustment';
+
+  @override
+  String get reasonReturn => 'Customer Return Restock';
+
+  @override
+  String get noteOptional => 'Note (optional)';
+
+  @override
+  String get noteHint => 'e.g. Box damaged in storage';
+
+  @override
+  String projectedStock(int current, int projected) {
+    return 'Projected Stock: $current → $projected';
+  }
+
+  @override
+  String get negativeStockWarning =>
+      '⚠️ Negative stock adjustment requires Manager PIN elevation.';
+
+  @override
+  String get apply => 'Apply';
+
+  @override
+  String negativeStockElevationReason(String sku, int projected) {
+    return 'Allowing negative stock ($sku: $projected) requires Manager PIN.';
+  }
+
+  @override
+  String get adjustNegativeReason =>
+      'Adjusting negative stock requires Manager PIN.';
+
+  @override
+  String stockAdjusted(String sku, int delta, int newStock) {
+    return '$sku: Stock adjusted by $delta (New stock: $newStock)';
+  }
+
+  @override
+  String get salesToday => 'Sales today';
+
+  @override
+  String get avgOrder => 'Avg order';
+
+  @override
+  String get lowStock => 'Low stock';
+
+  @override
+  String get refunds => 'Refunds';
+
+  @override
+  String get paymentMix => 'Payment mix';
+
+  @override
+  String get noPayments => 'No payments yet';
+
+  @override
+  String get lowStockAlerts => 'Low-stock alerts';
+
+  @override
+  String stockLeftMin(int stock, int threshold) {
+    return '$stock left (min $threshold)';
+  }
+
+  @override
+  String get managerPinLabel => 'Manager PIN (4–6 digits)';
+
+  @override
+  String get managerPhoneLabel => 'Manager Phone';
+
+  @override
+  String get authorize => 'Authorize';
+
+  @override
+  String get pleaseEnterManagerPhone => 'Please enter manager phone number.';
+
+  @override
+  String get pinLengthError => 'Manager PIN must be 4 to 6 digits.';
+
+  @override
+  String get invalidPin => 'Invalid PIN or unauthorized role.';
+
+  @override
+  String get physicalInventoryReconciliation =>
+      'Physical Inventory Reconciliation';
+
+  @override
+  String reconcileElevationReason(String id) {
+    return 'Customer took items while offline. Enter Manager PIN to adjust inventory and sync sale $id.';
+  }
+
+  @override
+  String reconciliationNote(String id) {
+    return 'Reconciliation for offline sale $id';
+  }
+
+  @override
+  String get inventoryReconciled =>
+      'Inventory reconciled. Syncing sale with Manager elevation...';
+
+  @override
+  String reconciliationFailed(String error) {
+    return 'Reconciliation failed: $error';
+  }
+
+  @override
+  String get modifyItemsTitle => 'Modify Items for Sale';
+
+  @override
+  String get modifyItemsDescription =>
+      'Remove or reduce quantity of conflicting items to resolve sync error.';
+
+  @override
+  String get item => 'Item';
+
+  @override
+  String get originalPaid => 'Original Paid:';
+
+  @override
+  String get newTotal => 'New Total:';
+
+  @override
+  String refundCashToCustomer(String amount) {
+    return 'Refund $amount cash to customer.';
+  }
+
+  @override
+  String get saveAndResync => 'Save & Resync';
+
+  @override
+  String get itemsModified => 'Sale items modified and re-queued for sync.';
+
+  @override
+  String get discardReasonAbandoned =>
+      'Customer abandoned / goods returned to shelf';
+
+  @override
+  String get discardReasonCancelled => 'Customer cancelled / returned goods';
+
+  @override
+  String get discardReasonDuplicate => 'Duplicate offline entry';
+
+  @override
+  String get discardReasonTrainingValue => 'Training or test transaction';
+
+  @override
+  String get discardReasonTraining => 'Training / test transaction';
+
+  @override
+  String get discardReasonManager => 'Manager authorized write-off';
+
+  @override
+  String get auditedDiscard => 'Audited Discard';
+
+  @override
+  String cashRecorded(String amount) {
+    return '⚠️ Cash Recorded: $amount';
+  }
+
+  @override
+  String get discardWarning =>
+      'Discarding will remove this offline sale from the register queue without recording an invoice in sales reports.';
+
+  @override
+  String get auditReason => 'Audit Reason';
+
+  @override
+  String get additionalNotes => 'Additional Notes';
+
+  @override
+  String get confirmDiscard => 'Confirm Discard';
+
+  @override
+  String saleDiscarded(String reason) {
+    return 'Offline sale discarded. Reason: $reason';
+  }
+
+  @override
+  String get offlineSalesQueue => 'Offline Sales Queue';
+
+  @override
+  String get allSynced => 'All offline transactions have synced successfully.';
+
+  @override
+  String deadLetterConflict(int count) {
+    return 'Dead-Letter Conflict ($count)';
+  }
+
+  @override
+  String queuedOfflineSales(int count) {
+    return 'Queued Offline Sales ($count)';
+  }
+
+  @override
+  String conflictLabel(String type) {
+    return 'Conflict: $type';
+  }
+
+  @override
+  String get checkoutRejectedFallback =>
+      'Checkout rejected by backend during offline replay.';
+
+  @override
+  String saleIdLine(String id) {
+    return 'Sale ID: $id';
+  }
+
+  @override
+  String cashLine(String amount) {
+    return 'Cash: $amount';
+  }
+
+  @override
+  String get saleItems => 'Sale Items:';
+
+  @override
+  String qtyNameSku(int qty, String name, String sku) {
+    return '${qty}x $name ($sku)';
+  }
+
+  @override
+  String get resolutionActions => 'Resolution Actions:';
+
+  @override
+  String get reconcileStockSync => 'Reconcile Stock & Sync (Recommended)';
+
+  @override
+  String get modifyItems => 'Modify Items';
+
+  @override
+  String get discardSale => 'Discard Sale';
+
+  @override
+  String pendingSaleLine(int items, String amount) {
+    return '$items item(s) · Total: $amount';
+  }
+
+  @override
+  String queuedAt(String createdAt) {
+    return 'Queued $createdAt';
+  }
+
+  @override
+  String get syncAll => 'Sync All';
+}

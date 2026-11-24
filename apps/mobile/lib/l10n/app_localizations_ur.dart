@@ -1,0 +1,814 @@
+// ignore: unused_import
+import 'package:intl/intl.dart' as intl;
+
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for Urdu (`ur`).
+class AppLocalizationsUr extends AppLocalizations {
+  AppLocalizationsUr([String locale = 'ur']) : super(locale);
+
+  @override
+  String get appTitle => 'کلاتھ مارکیٹ پوس';
+
+  @override
+  String get devLoginSubtitle => 'اسٹاف او ٹی پی سائن اِن اور ڈیو کنکشن';
+
+  @override
+  String get apiBaseUrl => 'اے پی آئی بیس یو آر ایل';
+
+  @override
+  String get devBaseUrlHelp =>
+      'ایمولیٹر: 10.0.2.2 · آئی او ایس سم: localhost · ڈیوائس: پی سی لین آئی پی';
+
+  @override
+  String get chipEmulator => 'ایمولیٹر';
+
+  @override
+  String get chipUsbAdbReverse => 'یو ایس بی (adb ریورس)';
+
+  @override
+  String chipLan(String ip) {
+    return 'لین $ip';
+  }
+
+  @override
+  String get phoneNumber => 'فون نمبر';
+
+  @override
+  String get sendOtp => 'او ٹی پی بھیجیں';
+
+  @override
+  String get sixDigitOtp => '6 ہندسوں کا او ٹی پی';
+
+  @override
+  String get twoFaCode => 'ٹو فیکٹر کوڈ (اگر فعال ہو)';
+
+  @override
+  String get verifyOtpSignIn => 'او ٹی پی کی تصدیق کریں اور سائن اِن کریں';
+
+  @override
+  String get tenantIdDev => 'ٹیننٹ آئی ڈی (ڈیو)';
+
+  @override
+  String get userIdDev => 'یوزر آئی ڈی (ڈیو)';
+
+  @override
+  String get continueAction => 'جاری رکھیں';
+
+  @override
+  String get otpSent => 'او ٹی پی بھیج دیا گیا';
+
+  @override
+  String otpSentDevCode(String code) {
+    return 'او ٹی پی بھیج دیا گیا (ڈیو کوڈ: $code)';
+  }
+
+  @override
+  String get languageLabel => 'زبان';
+
+  @override
+  String get languageEnglish => 'EN';
+
+  @override
+  String get languageUrdu => 'اردو';
+
+  @override
+  String get tabPos => 'پوس';
+
+  @override
+  String get tabInventory => 'اسٹاک';
+
+  @override
+  String get tabOrders => 'آرڈرز';
+
+  @override
+  String get tabReturns => 'واپسی';
+
+  @override
+  String get tabToday => 'آج';
+
+  @override
+  String get scanAndSell => 'اسکین کریں اور بیچیں';
+
+  @override
+  String get scanBarcode => 'بارکوڈ اسکین کریں';
+
+  @override
+  String get signOutSwitchShop => 'سائن آؤٹ / دکان تبدیل کریں';
+
+  @override
+  String offlineSalesNeedAttention(int failed, int pending) {
+    return '$failed آف لائن سیلز پر توجہ درکار ہے ($pending زیر التوا) — جائزہ لینے کے لیے تھپتھپائیں';
+  }
+
+  @override
+  String offlineSalesQueued(int count) {
+    return '$count آف لائن سیلز قطار میں ہیں — جائزہ یا سنک کے لیے تھپتھپائیں';
+  }
+
+  @override
+  String get review => 'جائزہ';
+
+  @override
+  String get searchNameOrSku => 'نام یا ایس کے یو تلاش کریں';
+
+  @override
+  String get searchHint => 'مثلاً قمیض یا SKU';
+
+  @override
+  String get search => 'تلاش کریں';
+
+  @override
+  String get add => 'شامل کریں';
+
+  @override
+  String variantOption(String label, String price, int stock) {
+    return '$label — $price ($stock)';
+  }
+
+  @override
+  String get cart => 'ٹوکری';
+
+  @override
+  String cartLineTitle(String name, String sku) {
+    return '$name · $sku';
+  }
+
+  @override
+  String stockLimitMessage(int stock, String sku) {
+    return 'اسٹاک میں $sku کے صرف $stock یونٹ ہیں۔';
+  }
+
+  @override
+  String unknownBarcode(String code) {
+    return 'نامعلوم بارکوڈ $code — پہلے پروڈکٹ بنائیں۔';
+  }
+
+  @override
+  String subtotal(String amount) {
+    return 'ذیلی کل: $amount';
+  }
+
+  @override
+  String taxGst(String amount) {
+    return 'ٹیکس (17% جی ایس ٹی): $amount';
+  }
+
+  @override
+  String get discount => 'رعایت';
+
+  @override
+  String get percent => 'فیصد';
+
+  @override
+  String get rupees => 'روپے';
+
+  @override
+  String get value => 'رقم';
+
+  @override
+  String discountLine(String amount) {
+    return 'رعایت: −$amount';
+  }
+
+  @override
+  String get customerPhoneOptional => 'کسٹمر فون (اختیاری)';
+
+  @override
+  String get cashReceived => 'موصول شدہ نقد';
+
+  @override
+  String get exact => 'ٹھیک رقم';
+
+  @override
+  String get receivedRs => 'موصول (روپے)';
+
+  @override
+  String changeLabel(String amount) {
+    return 'واپسی $amount';
+  }
+
+  @override
+  String chargeTotal(String total) {
+    return 'وصول کریں $total';
+  }
+
+  @override
+  String get saleComplete => 'فروخت مکمل';
+
+  @override
+  String saleCompleteBody(
+    String order,
+    String invoice,
+    String total,
+    String change,
+  ) {
+    return 'آرڈر $order\nانوائس $invoice\nکل $total\nواپسی $change';
+  }
+
+  @override
+  String get newSale => 'نئی فروخت';
+
+  @override
+  String get offlineSaleSaved =>
+      'کوئی کنکشن نہیں — فروخت آف لائن محفوظ ہو گئی۔ یہ خود بخود سنک ہو گی۔';
+
+  @override
+  String get managerPinRequired => 'مینیجر پن درکار ہے';
+
+  @override
+  String get managerPinRequiredBody =>
+      '20% سے زیادہ رعایت کے لیے 4 سے 6 ہندسوں کا مینیجر پن درکار ہے (ڈیفالٹ ڈیو پن: 1234)۔';
+
+  @override
+  String get managerPinPromptLabel => 'مینیجر پن (4-6 ہندسے)';
+
+  @override
+  String get managerPhone => 'مینیجر کا فون';
+
+  @override
+  String get cancel => 'منسوخ کریں';
+
+  @override
+  String get verify => 'تصدیق کریں';
+
+  @override
+  String offlineCatalog(int count) {
+    return 'آف لائن موڈ — کیشڈ کیٹلاگ دکھایا جا رہا ہے ($count آئٹمز)';
+  }
+
+  @override
+  String get ordersSearchHint => 'آرڈر نمبر یا فون تلاش کریں';
+
+  @override
+  String get filterAll => 'تمام';
+
+  @override
+  String get statusPending => 'زیر التوا';
+
+  @override
+  String get statusApproved => 'منظور شدہ';
+
+  @override
+  String get statusConfirmed => 'تصدیق شدہ';
+
+  @override
+  String get statusProcessing => 'پروسیسنگ میں';
+
+  @override
+  String get statusShipped => 'شپ شدہ';
+
+  @override
+  String get statusDelivered => 'ڈیلیور شدہ';
+
+  @override
+  String get statusReturned => 'واپس شدہ';
+
+  @override
+  String get statusCancelled => 'منسوخ شدہ';
+
+  @override
+  String get statusRejected => 'مسترد شدہ';
+
+  @override
+  String fulfillTitle(String number) {
+    return 'آرڈر مکمل کریں $number';
+  }
+
+  @override
+  String get courierLabel => 'کورئیر (مثلاً TCS، لیپرڈز، خود)';
+
+  @override
+  String get trackingNumber => 'ٹریکنگ نمبر';
+
+  @override
+  String get dispatch => 'بھیجیں';
+
+  @override
+  String codDeliveryTitle(String number) {
+    return 'سی او ڈی ڈیلیوری · $number';
+  }
+
+  @override
+  String cashCollectedLabel(String max) {
+    return 'وصول شدہ نقد (روپے، زیادہ سے زیادہ $max)';
+  }
+
+  @override
+  String get confirm => 'تصدیق کریں';
+
+  @override
+  String pickupOtpTitle(String number) {
+    return 'پک اپ او ٹی پی · $number';
+  }
+
+  @override
+  String pickupCodeMessage(String code) {
+    return 'کسٹمر / کورئیر پک اپ کوڈ: $code';
+  }
+
+  @override
+  String verifyPickupTitle(String number) {
+    return 'پک اپ کی تصدیق · $number';
+  }
+
+  @override
+  String get enterPickupOtp => '4 ہندسوں کا پک اپ او ٹی پی درج کریں';
+
+  @override
+  String get close => 'بند کریں';
+
+  @override
+  String get noOrders => 'ابھی کوئی آرڈر نہیں';
+
+  @override
+  String orderNumberStatus(String number, String status) {
+    return '$number · $status';
+  }
+
+  @override
+  String orderSourcePrice(String source, String price) {
+    return '$source · $price';
+  }
+
+  @override
+  String get pickupOtp => 'پک اپ او ٹی پی';
+
+  @override
+  String get verifyPickup => 'پک اپ کی تصدیق';
+
+  @override
+  String get ship => 'شپ کریں';
+
+  @override
+  String get markDelivered => 'ڈیلیورڈ کریں';
+
+  @override
+  String get previous => 'پچھلا';
+
+  @override
+  String get next => 'اگلا';
+
+  @override
+  String pageInfo(int page, int total) {
+    return 'صفحہ $page ($total آرڈرز)';
+  }
+
+  @override
+  String get returnRequests => 'واپسی کی درخواستیں';
+
+  @override
+  String get posReturnTooltip => 'دکان پر پوس واپسی';
+
+  @override
+  String get refresh => 'تازہ کریں';
+
+  @override
+  String get returnsSearchHint =>
+      'آرڈر نمبر، ایس کے یو، آئٹم، فون سے تلاش کریں...';
+
+  @override
+  String get retry => 'دوبارہ کوشش کریں';
+
+  @override
+  String get noReturnRequests => 'واپسی کی کوئی درخواست نہیں ملی۔';
+
+  @override
+  String get posReturn => 'پوس واپسی';
+
+  @override
+  String get returnRequestFallback => 'واپسی کی درخواست';
+
+  @override
+  String skuLine(String sku) {
+    return 'ایس کے یو: $sku';
+  }
+
+  @override
+  String orderCustomerLine(String order, String phone) {
+    return 'آرڈر: $order · کسٹمر: $phone';
+  }
+
+  @override
+  String qtyLine(int qty) {
+    return 'مقدار: $qty';
+  }
+
+  @override
+  String reasonLine(String reason) {
+    return 'وجہ: $reason';
+  }
+
+  @override
+  String resolutionLine(String resolution) {
+    return 'حل: $resolution';
+  }
+
+  @override
+  String createdLine(String date) {
+    return 'بنائی گئی: $date';
+  }
+
+  @override
+  String get refund => 'رقم واپسی';
+
+  @override
+  String get restockAndRefund => 'دوبارہ اسٹاک اور رقم واپسی';
+
+  @override
+  String get replace => 'تبدیل کریں';
+
+  @override
+  String get reject => 'مسترد کریں';
+
+  @override
+  String get rejectReturnTitle => 'واپسی کی درخواست مسترد کریں';
+
+  @override
+  String itemLine(String name, String sku) {
+    return 'آئٹم: $name ($sku)';
+  }
+
+  @override
+  String get rejectionNote => 'مسترد کرنے کی وجہ / نوٹ';
+
+  @override
+  String get rejectionHint => 'مثلاً واپسی کی مدت ختم، کسٹمر سے آئٹم خراب ہوا';
+
+  @override
+  String get posReturnDialogTitle => 'دکان پر پوس واپسی';
+
+  @override
+  String get posReturnDescription =>
+      'موجودہ انوائس کے خلاف فوری کسٹمر واپسی کریں۔';
+
+  @override
+  String get invoiceNumberOrId => 'انوائس نمبر یا آئی ڈی';
+
+  @override
+  String get invoiceHint => 'مثلاً INV-2026-000001';
+
+  @override
+  String get variantId => 'ویریئنٹ آئی ڈی';
+
+  @override
+  String get variantIdHint => 'واپس کیے گئے ویریئنٹ کی UUID';
+
+  @override
+  String get quantity => 'مقدار';
+
+  @override
+  String get cash => 'نقد';
+
+  @override
+  String get original => 'اصل طریقہ';
+
+  @override
+  String get reasonLabel => 'وجہ';
+
+  @override
+  String get processReturn => 'واپسی پراسیس کریں';
+
+  @override
+  String get fillPosReturnFields =>
+      'براہ کرم انوائس، ویریئنٹ آئی ڈی اور درست مقدار درج کریں۔';
+
+  @override
+  String get returnRejected => 'واپسی کی درخواست مسترد کر دی گئی۔';
+
+  @override
+  String get returnApproved => 'واپسی کی درخواست کامیابی سے منظور کر لی گئی۔';
+
+  @override
+  String get managerAuthorization => 'مینیجر کی اجازت';
+
+  @override
+  String get returnsElevationReason =>
+      'واپسی کی درخواستیں حل کرنے کے لیے مینیجر پن کی اجازت درکار ہے۔';
+
+  @override
+  String get posReturnElevationReason =>
+      'پوس واپسی کے لیے مینیجر پن کی اجازت درکار ہے۔';
+
+  @override
+  String get posReturnSuccess => 'پوس واپسی کامیابی سے مکمل ہو گئی۔';
+
+  @override
+  String get inventoryAndStock => 'انوینٹری اور اسٹاک';
+
+  @override
+  String get stockSearchHint => 'پروڈکٹ، ایس کے یو یا بارکوڈ تلاش کریں...';
+
+  @override
+  String get allItems => 'تمام آئٹمز';
+
+  @override
+  String get lowStockOnly => 'صرف کم اسٹاک';
+
+  @override
+  String get noLowStock => 'اس وقت کوئی پروڈکٹ کم اسٹاک پر نہیں ہے۔';
+
+  @override
+  String get noProducts => 'کوئی پروڈکٹ نہیں ملا۔';
+
+  @override
+  String inStock(int count) {
+    return '$count اسٹاک میں';
+  }
+
+  @override
+  String get outOfStock => 'اسٹاک ختم';
+
+  @override
+  String stockNegative(int count) {
+    return '$count (منفی)';
+  }
+
+  @override
+  String stockLeftLow(int count) {
+    return '$count باقی (کم)';
+  }
+
+  @override
+  String thresholdLine(int threshold) {
+    return 'حد: $threshold';
+  }
+
+  @override
+  String get adjust => 'ایڈجسٹ کریں';
+
+  @override
+  String adjustStockTitle(String sku) {
+    return 'اسٹاک ایڈجسٹ کریں: $sku';
+  }
+
+  @override
+  String currentStockLine(int count) {
+    return 'موجودہ اسٹاک: $count';
+  }
+
+  @override
+  String get quickPresets => 'فوری اختیارات:';
+
+  @override
+  String get adjustmentDelta => 'ایڈجسٹمنٹ ڈیلٹا (+ / -)';
+
+  @override
+  String get deltaHint => 'مثلاً 5 یا -2';
+
+  @override
+  String get reasonCountAdjustment => 'انوینٹری گنتی / آڈٹ';
+
+  @override
+  String get reasonReceived => 'شپمنٹ موصول ہوئی';
+
+  @override
+  String get reasonDamaged => 'خراب / منسوخ';
+
+  @override
+  String get reasonSale => 'دستی پوس سیل ایڈجسٹمنٹ';
+
+  @override
+  String get reasonReturn => 'کسٹمر واپسی دوبارہ اسٹاک';
+
+  @override
+  String get noteOptional => 'نوٹ (اختیاری)';
+
+  @override
+  String get noteHint => 'مثلاً اسٹوریج میں باکس خراب ہو گیا';
+
+  @override
+  String projectedStock(int current, int projected) {
+    return 'متوقع اسٹاک: $current → $projected';
+  }
+
+  @override
+  String get negativeStockWarning =>
+      '⚠️ منفی اسٹاک ایڈجسٹمنٹ کے لیے مینیجر پن کی اجازت درکار ہے۔';
+
+  @override
+  String get apply => 'لاگو کریں';
+
+  @override
+  String negativeStockElevationReason(String sku, int projected) {
+    return 'منفی اسٹاک کی اجازت ($sku: $projected) کے لیے مینیجر پن درکار ہے۔';
+  }
+
+  @override
+  String get adjustNegativeReason =>
+      'منفی اسٹاک ایڈجسٹ کرنے کے لیے مینیجر پن درکار ہے۔';
+
+  @override
+  String stockAdjusted(String sku, int delta, int newStock) {
+    return '$sku: اسٹاک $delta سے ایڈجسٹ ہوا (نیا اسٹاک: $newStock)';
+  }
+
+  @override
+  String get salesToday => 'آج کی فروخت';
+
+  @override
+  String get avgOrder => 'اوسط آرڈر';
+
+  @override
+  String get lowStock => 'کم اسٹاک';
+
+  @override
+  String get refunds => 'رقم واپسی';
+
+  @override
+  String get paymentMix => 'ادائیگیوں کی ترکیب';
+
+  @override
+  String get noPayments => 'ابھی کوئی ادائیگی نہیں';
+
+  @override
+  String get lowStockAlerts => 'کم اسٹاک الرٹس';
+
+  @override
+  String stockLeftMin(int stock, int threshold) {
+    return '$stock باقی (کم از کم $threshold)';
+  }
+
+  @override
+  String get managerPinLabel => 'مینیجر پن (4–6 ہندسے)';
+
+  @override
+  String get managerPhoneLabel => 'مینیجر کا فون';
+
+  @override
+  String get authorize => 'اجازت دیں';
+
+  @override
+  String get pleaseEnterManagerPhone => 'براہ کرم مینیجر کا فون نمبر درج کریں۔';
+
+  @override
+  String get pinLengthError => 'مینیجر پن 4 سے 6 ہندسوں کا ہونا چاہیے۔';
+
+  @override
+  String get invalidPin => 'غلط پن یا غیر مجاز کردار۔';
+
+  @override
+  String get physicalInventoryReconciliation => 'فزیکل انوینٹری مصالحت';
+
+  @override
+  String reconcileElevationReason(String id) {
+    return 'کسٹمر نے آف لائن آئٹمز لے لیے۔ انوینٹری ایڈجسٹ اور سیل $id سنک کرنے کے لیے مینیجر پن درج کریں۔';
+  }
+
+  @override
+  String reconciliationNote(String id) {
+    return 'آف لائن سیل $id کی مصالحت';
+  }
+
+  @override
+  String get inventoryReconciled =>
+      'انوینٹری مصالحت ہو گئی۔ سیل مینیجر اجازت کے ساتھ سنک ہو رہی ہے...';
+
+  @override
+  String reconciliationFailed(String error) {
+    return 'مصالحت ناکام: $error';
+  }
+
+  @override
+  String get modifyItemsTitle => 'سیل کے آئٹمز تبدیل کریں';
+
+  @override
+  String get modifyItemsDescription =>
+      'سنک کی خرابی دور کرنے کے لیے متضاد آئٹمز ہٹائیں یا ان کی مقدار کم کریں۔';
+
+  @override
+  String get item => 'آئٹم';
+
+  @override
+  String get originalPaid => 'اصل ادائیگی:';
+
+  @override
+  String get newTotal => 'نیا کل:';
+
+  @override
+  String refundCashToCustomer(String amount) {
+    return 'کسٹمر کو $amount نقد واپس کریں۔';
+  }
+
+  @override
+  String get saveAndResync => 'محفوظ کریں اور دوبارہ سنک کریں';
+
+  @override
+  String get itemsModified =>
+      'سیل کے آئٹمز تبدیل ہو گئے اور دوبارہ سنک کے لیے قطار میں ڈال دیے گئے۔';
+
+  @override
+  String get discardReasonAbandoned =>
+      'کسٹمر واپس چلا گیا / سامان شیلف پر واپس';
+
+  @override
+  String get discardReasonCancelled => 'کسٹمر نے منسوخ کیا / سامان واپس';
+
+  @override
+  String get discardReasonDuplicate => 'ڈپلیکیٹ آف لائن اندراج';
+
+  @override
+  String get discardReasonTrainingValue => 'ٹریننگ یا ٹیسٹ ٹرانزیکشن';
+
+  @override
+  String get discardReasonTraining => 'ٹریننگ / ٹیسٹ ٹرانزیکشن';
+
+  @override
+  String get discardReasonManager => 'مینیجر کی مجاز رٹ آف';
+
+  @override
+  String get auditedDiscard => 'آڈٹ شدہ منسوخی';
+
+  @override
+  String cashRecorded(String amount) {
+    return '⚠️ ریکارڈ شدہ نقد: $amount';
+  }
+
+  @override
+  String get discardWarning =>
+      'منسوخ کرنے سے یہ آف لائن سیل رجسٹر کی قطار سے ہٹ جائے گی اور سیلز رپورٹس میں انوائس ریکارڈ نہیں ہو گی۔';
+
+  @override
+  String get auditReason => 'آڈٹ کی وجہ';
+
+  @override
+  String get additionalNotes => 'اضافی نوٹس';
+
+  @override
+  String get confirmDiscard => 'منسوخی کی تصدیق کریں';
+
+  @override
+  String saleDiscarded(String reason) {
+    return 'آف لائن سیل منسوخ کر دی گئی۔ وجہ: $reason';
+  }
+
+  @override
+  String get offlineSalesQueue => 'آف لائن سیلز قطار';
+
+  @override
+  String get allSynced => 'تمام آف لائن ٹرانزیکشنز کامیابی سے سنک ہو گئی ہیں۔';
+
+  @override
+  String deadLetterConflict(int count) {
+    return 'ڈیڈ لیٹر تنازع ($count)';
+  }
+
+  @override
+  String queuedOfflineSales(int count) {
+    return 'قطار میں آف لائن سیلز ($count)';
+  }
+
+  @override
+  String conflictLabel(String type) {
+    return 'تنازع: $type';
+  }
+
+  @override
+  String get checkoutRejectedFallback =>
+      'آف لائن ری پلے کے دوران بیک اینڈ نے چیک آؤٹ مسترد کر دیا۔';
+
+  @override
+  String saleIdLine(String id) {
+    return 'سیل آئی ڈی: $id';
+  }
+
+  @override
+  String cashLine(String amount) {
+    return 'نقد: $amount';
+  }
+
+  @override
+  String get saleItems => 'سیل آئٹمز:';
+
+  @override
+  String qtyNameSku(int qty, String name, String sku) {
+    return '${qty}x $name ($sku)';
+  }
+
+  @override
+  String get resolutionActions => 'حل کے اقدامات:';
+
+  @override
+  String get reconcileStockSync => 'اسٹاک مصالحت اور سنک (تجویز کردہ)';
+
+  @override
+  String get modifyItems => 'آئٹمز تبدیل کریں';
+
+  @override
+  String get discardSale => 'سیل منسوخ کریں';
+
+  @override
+  String pendingSaleLine(int items, String amount) {
+    return '$items آئٹمز · کل: $amount';
+  }
+
+  @override
+  String queuedAt(String createdAt) {
+    return 'قطار میں $createdAt';
+  }
+
+  @override
+  String get syncAll => 'سب سنک کریں';
+}

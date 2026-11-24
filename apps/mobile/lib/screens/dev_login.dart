@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
+import '../locale.dart';
 import 'home_shell.dart';
 
 /// Authentication & connection screen supporting both OTP/JWT login (F-01, F-02)
@@ -53,6 +55,12 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
 
   void _setBase(String url) => setState(() => _base.text = url);
 
+  /// E16: switches the app language and persists the choice immediately.
+  Future<void> _changeLanguage(String languageCode) async {
+    appLocale.value = Locale(languageCode);
+    await saveLanguage(languageCode);
+  }
+
   @override
   void dispose() {
     _base.dispose();
@@ -69,6 +77,7 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
       _busy = true;
       _statusMessage = null;
     });
+    final l10n = AppLocalizations.of(context)!;
     try {
       api.baseUrl = _base.text.trim();
       final res = await api.post('/auth/otp/request', {
@@ -79,7 +88,8 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
       if (devCode != null) {
         _otp.text = devCode;
       }
-      setState(() => _statusMessage = 'OTP sent${devCode != null ? ' (dev code: $devCode)' : ''}');
+      setState(() =>
+          _statusMessage = devCode != null ? l10n.otpSentDevCode(devCode) : l10n.otpSent);
     } catch (e) {
       setState(() => _statusMessage = e.toString());
     } finally {
@@ -140,6 +150,8 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final currentLanguage = Localizations.localeOf(context).languageCode;
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -152,21 +164,54 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
               children: [
                 const Icon(Icons.storefront, size: 56, color: Color(0xFF0E6F66)),
                 const SizedBox(height: 12),
-                Text('ClothMarket POS',
+                Text(l10n.appTitle,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 4),
-                Text('Staff OTP Sign-In & Dev Connection',
+                Text(l10n.devLoginSubtitle,
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
+                // E16: accessible EN/اردو language switcher; persists immediately.
+                Semantics(
+                  label: l10n.languageLabel,
+                  child: SegmentedButton<String>(
+                    segments: [
+                      ButtonSegment(
+                        value: 'en',
+                        label: Text(l10n.languageEnglish),
+                      ),
+                      ButtonSegment(
+                        value: 'ur',
+                        label: Text(l10n.languageUrdu),
+                      ),
+                    ],
+                    selected: {currentLanguage == 'ur' ? 'ur' : 'en'},
+                    onSelectionChanged: (selection) =>
+                        _changeLanguage(selection.first),
+                    style: ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: WidgetStateProperty.resolveWith(
+                        (states) => states.contains(WidgetState.selected)
+                            ? const Color(0xFF0E6F66)
+                            : const Color(0xFFFFFDF9),
+                      ),
+                      foregroundColor: WidgetStateProperty.resolveWith(
+                        (states) => states.contains(WidgetState.selected)
+                            ? Colors.white
+                            : const Color(0xFF161F2B),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
                 TextField(
                   controller: _base,
-                  decoration: const InputDecoration(
-                    labelText: 'API base URL',
+                  decoration: InputDecoration(
+                    labelText: l10n.apiBaseUrl,
                     hintText: 'http://10.0.2.2:3000/api/v1',
-                    helperText: 'Emulator: 10.0.2.2 · iOS sim: localhost · Device: PC LAN IP',
-                    border: OutlineInputBorder(),
+                    helperText: l10n.devBaseUrlHelp,
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -175,16 +220,16 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                   runSpacing: 4,
                   children: [
                     ActionChip(
-                      label: const Text('Emulator'),
+                      label: Text(l10n.chipEmulator),
                       onPressed: () => _setBase('http://10.0.2.2:3000/api/v1'),
                     ),
                     ActionChip(
-                      label: const Text('USB (adb reverse)'),
+                      label: Text(l10n.chipUsbAdbReverse),
                       onPressed: () => _setBase('http://localhost:3000/api/v1'),
                     ),
                     if (_lanIp != null)
                       ActionChip(
-                        label: Text('LAN $_lanIp'),
+                        label: Text(l10n.chipLan(_lanIp!)),
                         onPressed: () => _setBase('http://$_lanIp:3000/api/v1'),
                       ),
                   ],
@@ -196,17 +241,18 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                       child: TextField(
                         controller: _phone,
                         keyboardType: TextInputType.phone,
-                        decoration: const InputDecoration(
-                          labelText: 'Phone number',
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: l10n.phoneNumber,
                           hintText: '+923001234567',
-                          border: OutlineInputBorder(),
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton(
                       onPressed: _busy ? null : _requestOtp,
-                      child: const Text('Send OTP'),
+                      child: Text(l10n.sendOtp),
                     ),
                   ],
                 ),
@@ -217,9 +263,10 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                       child: TextField(
                         controller: _otp,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '6-digit OTP',
-                          border: OutlineInputBorder(),
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: l10n.sixDigitOtp,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -228,9 +275,10 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                       child: TextField(
                         controller: _totp,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: '2FA code (if enabled)',
-                          border: OutlineInputBorder(),
+                        textDirection: TextDirection.ltr,
+                        decoration: InputDecoration(
+                          labelText: l10n.twoFaCode,
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                     ),
@@ -244,28 +292,28 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                 const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: _busy ? null : _verifyOtpAndContinue,
-                  child: const Text('Verify OTP & Sign In'),
+                  child: Text(l10n.verifyOtpSignIn),
                 ),
                 const Divider(height: 24),
                 TextField(
                   controller: _tenant,
-                  decoration: const InputDecoration(
-                    labelText: 'Tenant ID (dev)',
+                  decoration: InputDecoration(
+                    labelText: l10n.tenantIdDev,
                     hintText: '11111111-1111-4111-8111-111111111111',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _user,
-                  decoration: const InputDecoration(
-                    labelText: 'User ID (dev)',
+                  decoration: InputDecoration(
+                    labelText: l10n.userIdDev,
                     hintText: '00000000-0000-4000-8000-000000000002',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 20),
-                FilledButton(onPressed: _continue, child: const Text('Continue')),
+                FilledButton(onPressed: _continue, child: Text(l10n.continueAction)),
               ],
             ),
           ),

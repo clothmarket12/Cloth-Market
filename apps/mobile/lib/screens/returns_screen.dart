@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../widgets/manager_pin_dialog.dart';
 
@@ -85,10 +86,11 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
         } on ApiException catch (e) {
           if (e.code == 'PIN_REQUIRED' && attempt == 0) {
             if (!mounted) return;
+            final l10n = AppLocalizations.of(context)!;
             final token = await promptManagerPinElevation(
               context,
-              title: 'Manager Authorization',
-              reason: 'Resolving return requests requires Manager PIN elevation.',
+              title: l10n.managerAuthorization,
+              reason: l10n.returnsElevationReason,
             );
             if (token == null) {
               setState(() => _isProcessing = false);
@@ -102,12 +104,11 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       }
 
       if (!mounted) return;
+      final l10n = AppLocalizations.of(context)!;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            action == 'reject'
-                ? 'Return request rejected.'
-                : 'Return request approved successfully.',
+            action == 'reject' ? l10n.returnRejected : l10n.returnApproved,
           ),
           backgroundColor: action == 'reject' ? Colors.orange.shade800 : Colors.green.shade800,
         ),
@@ -147,8 +148,8 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
     if (success == true) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('POS Return processed successfully.'),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.posReturnSuccess),
           backgroundColor: Colors.green,
         ),
       );
@@ -158,18 +159,19 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Return Requests'),
+        title: Text(l10n.returnRequests),
         actions: [
           IconButton(
             icon: const Icon(Icons.add_shopping_cart),
-            tooltip: 'In-Store POS Return',
+            tooltip: l10n.posReturnTooltip,
             onPressed: _showPosReturnDialog,
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Refresh',
+            tooltip: l10n.refresh,
             onPressed: _refresh,
           ),
         ],
@@ -183,7 +185,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
               children: [
                 TextField(
                   decoration: InputDecoration(
-                    hintText: 'Search by Order #, SKU, Item, Phone...',
+                    hintText: l10n.returnsSearchHint,
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
@@ -201,13 +203,13 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      _buildFilterChip('Pending', 'pending'),
+                      _buildFilterChip(l10n.statusPending, 'pending'),
                       const SizedBox(width: 8),
-                      _buildFilterChip('Approved', 'approved'),
+                      _buildFilterChip(l10n.statusApproved, 'approved'),
                       const SizedBox(width: 8),
-                      _buildFilterChip('Rejected', 'rejected'),
+                      _buildFilterChip(l10n.statusRejected, 'rejected'),
                       const SizedBox(width: 8),
-                      _buildFilterChip('All', 'all'),
+                      _buildFilterChip(l10n.filterAll, 'all'),
                     ],
                   ),
                 ),
@@ -238,7 +240,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                             const SizedBox(height: 12),
                             FilledButton(
                               onPressed: _refresh,
-                              child: const Text('Retry'),
+                              child: Text(l10n.retry),
                             ),
                           ],
                         ),
@@ -256,8 +258,8 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                   }).toList();
 
                   if (filtered.isEmpty) {
-                    return const Center(
-                      child: Text('No return requests found.'),
+                    return Center(
+                      child: Text(l10n.noReturnRequests),
                     );
                   }
 
@@ -278,7 +280,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showPosReturnDialog,
         icon: const Icon(Icons.assignment_return),
-        label: const Text('POS Return'),
+        label: Text(l10n.posReturn),
       ),
     );
   }
@@ -300,6 +302,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   }
 
   Widget _buildReturnCard(ReturnRequest r) {
+    final l10n = AppLocalizations.of(context)!;
     final isPending = r.status.toLowerCase() == 'pending';
     final isApproved = r.status.toLowerCase() == 'approved';
     final isRejected = r.status.toLowerCase() == 'rejected';
@@ -324,12 +327,12 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        r.itemName.isNotEmpty ? r.itemName : 'Return Request',
+                        r.itemName.isNotEmpty ? r.itemName : l10n.returnRequestFallback,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                       ),
                       if (r.sku.isNotEmpty)
                         Text(
-                          'SKU: ${r.sku}',
+                          l10n.skuLine(r.sku),
                           style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
                         ),
                     ],
@@ -355,20 +358,20 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Order: ${r.orderNumber} · Customer: ${r.customerPhone}',
+              l10n.orderCustomerLine(r.orderNumber, r.customerPhone),
               style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
             ),
             const SizedBox(height: 4),
             Row(
               children: [
                 Text(
-                  'Qty: ${r.requestedQty}',
+                  l10n.qtyLine(r.requestedQty),
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'Reason: ${r.reason}',
+                    l10n.reasonLine(r.reason),
                     style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -378,14 +381,14 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
             if (r.resolution != null && r.resolution!.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                'Resolution: ${r.resolution}',
+                l10n.resolutionLine(r.resolution!),
                 style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.bold, fontSize: 12),
               ),
             ],
             if (r.createdAt.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                'Created: ${r.createdAt}',
+                l10n.createdLine(r.createdAt),
                 style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
               ),
             ],
@@ -397,17 +400,17 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                   children: [
                     FilledButton.tonal(
                       onPressed: _isProcessing ? null : () => _resolveReturn(r, 'refund'),
-                      child: const Text('Refund'),
+                      child: Text(l10n.refund),
                     ),
                     const SizedBox(width: 6),
                     FilledButton.tonal(
                       onPressed: _isProcessing ? null : () => _resolveReturn(r, 'restock'),
-                      child: const Text('Restock & Refund'),
+                      child: Text(l10n.restockAndRefund),
                     ),
                     const SizedBox(width: 6),
                     FilledButton.tonal(
                       onPressed: _isProcessing ? null : () => _resolveReturn(r, 'replace'),
-                      child: const Text('Replace'),
+                      child: Text(l10n.replace),
                     ),
                     const SizedBox(width: 6),
                     OutlinedButton(
@@ -416,7 +419,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                         side: BorderSide(color: Colors.red.shade400),
                       ),
                       onPressed: _isProcessing ? null : () => _promptReject(r),
-                      child: const Text('Reject'),
+                      child: Text(l10n.reject),
                     ),
                   ],
                 ),
@@ -448,20 +451,21 @@ class _RejectDialogState extends State<_RejectDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return AlertDialog(
-      title: const Text('Reject Return Request'),
+      title: Text(l10n.rejectReturnTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Item: ${widget.request.itemName} (${widget.request.sku})'),
+          Text(l10n.itemLine(widget.request.itemName, widget.request.sku)),
           const SizedBox(height: 12),
           TextField(
             controller: _noteCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Rejection reason / note',
-              hintText: 'e.g. Return window expired, item damaged by customer',
-              border: OutlineInputBorder(),
+            decoration: InputDecoration(
+              labelText: l10n.rejectionNote,
+              hintText: l10n.rejectionHint,
+              border: const OutlineInputBorder(),
             ),
             maxLines: 2,
           ),
@@ -470,12 +474,12 @@ class _RejectDialogState extends State<_RejectDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
           onPressed: () => Navigator.of(context).pop(_noteCtrl.text.trim()),
-          child: const Text('Reject'),
+          child: Text(l10n.reject),
         ),
       ],
     );
@@ -513,7 +517,7 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
     final qty = int.tryParse(_qtyCtrl.text.trim()) ?? 0;
     if (invoice.isEmpty || variantId.isEmpty || qty <= 0) {
       setState(() {
-        _dialogError = 'Please fill invoice, variant ID, and valid qty.';
+        _dialogError = AppLocalizations.of(context)!.fillPosReturnFields;
       });
       return;
     }
@@ -543,10 +547,11 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
         } on ApiException catch (e) {
           if (e.code == 'PIN_REQUIRED' && attempt == 0) {
             if (!mounted) rethrow;
+            final l10n = AppLocalizations.of(context)!;
             final tok = await promptManagerPinElevation(
               context,
-              title: 'Manager Authorization',
-              reason: 'POS Returns require Manager PIN elevation.',
+              title: l10n.managerAuthorization,
+              reason: l10n.posReturnElevationReason,
             );
             if (tok == null) rethrow;
             elevationToken = tok;
@@ -568,12 +573,13 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     return AlertDialog(
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.assignment_return, color: Color(0xFFC47F17)),
-          SizedBox(width: 8),
-          Text('In-Store POS Return'),
+          const Icon(Icons.assignment_return, color: Color(0xFFC47F17)),
+          const SizedBox(width: 8),
+          Text(l10n.posReturnDialogTitle),
         ],
       ),
       content: SingleChildScrollView(
@@ -581,26 +587,28 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Process an immediate customer return against an existing invoice.',
-              style: TextStyle(fontSize: 12.5),
+            Text(
+              l10n.posReturnDescription,
+              style: const TextStyle(fontSize: 12.5),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _invoiceCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Invoice # or ID',
-                hintText: 'e.g. INV-2026-000001',
-                border: OutlineInputBorder(),
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: l10n.invoiceNumberOrId,
+                hintText: l10n.invoiceHint,
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _variantCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Variant ID',
-                hintText: 'UUID of returned variant',
-                border: OutlineInputBorder(),
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(
+                labelText: l10n.variantId,
+                hintText: l10n.variantIdHint,
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
@@ -610,9 +618,10 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
                   child: TextField(
                     controller: _qtyCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Quantity',
-                      border: OutlineInputBorder(),
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(
+                      labelText: l10n.quantity,
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ),
@@ -620,13 +629,14 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     initialValue: _refundMethod,
-                    decoration: const InputDecoration(
-                      labelText: 'Refund',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.refund,
+                      border: const OutlineInputBorder(),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                      DropdownMenuItem(value: 'original', child: Text('Original')),
+                    items: [
+                      DropdownMenuItem(value: 'cash', child: Text(l10n.cash)),
+                      DropdownMenuItem(
+                          value: 'original', child: Text(l10n.original)),
                     ],
                     onChanged: (v) {
                       if (v != null) setState(() => _refundMethod = v);
@@ -638,9 +648,9 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
             const SizedBox(height: 10),
             TextField(
               controller: _reasonCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Reason',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.reasonLabel,
+                border: const OutlineInputBorder(),
               ),
             ),
             if (_dialogError != null) ...[
@@ -656,7 +666,7 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
       actions: [
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: _submitting ? null : _submit,
@@ -666,7 +676,7 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                 )
-              : const Text('Process Return'),
+              : Text(l10n.processReturn),
         ),
       ],
     );

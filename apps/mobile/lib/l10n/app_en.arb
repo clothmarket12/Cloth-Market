@@ -1,0 +1,532 @@
+{
+  "@@locale": "en",
+
+  "appTitle": "ClothMarket POS",
+  "devLoginSubtitle": "Staff OTP Sign-In & Dev Connection",
+  "apiBaseUrl": "API base URL",
+  "devBaseUrlHelp": "Emulator: 10.0.2.2 · iOS sim: localhost · Device: PC LAN IP",
+  "chipEmulator": "Emulator",
+  "chipUsbAdbReverse": "USB (adb reverse)",
+  "chipLan": "LAN {ip}",
+  "@chipLan": {
+    "placeholders": {
+      "ip": {"type": "String"}
+    }
+  },
+  "phoneNumber": "Phone number",
+  "sendOtp": "Send OTP",
+  "sixDigitOtp": "6-digit OTP",
+  "twoFaCode": "2FA code (if enabled)",
+  "verifyOtpSignIn": "Verify OTP & Sign In",
+  "tenantIdDev": "Tenant ID (dev)",
+  "userIdDev": "User ID (dev)",
+  "continueAction": "Continue",
+  "otpSent": "OTP sent",
+  "otpSentDevCode": "OTP sent (dev code: {code})",
+  "@otpSentDevCode": {
+    "placeholders": {
+      "code": {"type": "String"}
+    }
+  },
+  "languageLabel": "Language",
+  "languageEnglish": "EN",
+  "languageUrdu": "اردو",
+
+  "tabPos": "POS",
+  "tabInventory": "Inventory",
+  "tabOrders": "Orders",
+  "tabReturns": "Returns",
+  "tabToday": "Today",
+
+  "scanAndSell": "Scan & Sell",
+  "scanBarcode": "Scan barcode",
+  "signOutSwitchShop": "Sign out / Switch shop",
+  "offlineSalesNeedAttention": "{failed} offline sale(s) need attention ({pending} pending) — Tap to review",
+  "@offlineSalesNeedAttention": {
+    "placeholders": {
+      "failed": {"type": "int"},
+      "pending": {"type": "int"}
+    }
+  },
+  "offlineSalesQueued": "{count} offline sale(s) queued — Tap to review or sync",
+  "@offlineSalesQueued": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "review": "Review",
+  "searchNameOrSku": "Search name or SKU",
+  "searchHint": "e.g. kameez or SKU",
+  "search": "Search",
+  "add": "Add",
+  "variantOption": "{label} — {price} ({stock})",
+  "@variantOption": {
+    "placeholders": {
+      "label": {"type": "String"},
+      "price": {"type": "String"},
+      "stock": {"type": "int"}
+    }
+  },
+  "cart": "Cart",
+  "cartLineTitle": "{name} · {sku}",
+  "@cartLineTitle": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "sku": {"type": "String"}
+    }
+  },
+  "stockLimitMessage": "Only {stock} unit(s) of {sku} in stock.",
+  "@stockLimitMessage": {
+    "placeholders": {
+      "stock": {"type": "int"},
+      "sku": {"type": "String"}
+    }
+  },
+  "unknownBarcode": "Unknown barcode {code} — create a product first.",
+  "@unknownBarcode": {
+    "placeholders": {
+      "code": {"type": "String"}
+    }
+  },
+  "subtotal": "Subtotal: {amount}",
+  "@subtotal": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "taxGst": "Tax (17% GST): {amount}",
+  "@taxGst": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "discount": "Discount",
+  "percent": "Percent",
+  "rupees": "Rupees",
+  "value": "Value",
+  "discountLine": "Discount: −{amount}",
+  "@discountLine": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "customerPhoneOptional": "Customer phone (optional)",
+  "cashReceived": "Cash received",
+  "exact": "Exact",
+  "receivedRs": "Received (Rs)",
+  "changeLabel": "Change {amount}",
+  "@changeLabel": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "chargeTotal": "Charge {total}",
+  "@chargeTotal": {
+    "placeholders": {
+      "total": {"type": "String"}
+    }
+  },
+  "saleComplete": "Sale complete",
+  "saleCompleteBody": "Order {order}\nInvoice {invoice}\nTotal {total}\nChange {change}",
+  "@saleCompleteBody": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "invoice": {"type": "String"},
+      "total": {"type": "String"},
+      "change": {"type": "String"}
+    }
+  },
+  "newSale": "New sale",
+  "offlineSaleSaved": "No connection — sale saved offline. It will sync automatically.",
+  "managerPinRequired": "Manager PIN required",
+  "managerPinRequiredBody": "Discounts above 20% require a 4–6 digit Manager PIN (default dev PIN: 1234).",
+  "managerPinPromptLabel": "Manager PIN (4-6 digits)",
+  "managerPhone": "Manager phone",
+  "cancel": "Cancel",
+  "verify": "Verify",
+  "offlineCatalog": "Offline mode — showing cached catalog ({count} item(s))",
+  "@offlineCatalog": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+
+  "ordersSearchHint": "Search order # or phone",
+  "filterAll": "All",
+  "statusPending": "Pending",
+  "statusApproved": "Approved",
+  "statusConfirmed": "Confirmed",
+  "statusProcessing": "Processing",
+  "statusShipped": "Shipped",
+  "statusDelivered": "Delivered",
+  "statusReturned": "Returned",
+  "statusCancelled": "Cancelled",
+  "statusRejected": "Rejected",
+  "fulfillTitle": "Fulfill {number}",
+  "@fulfillTitle": {
+    "placeholders": {
+      "number": {"type": "String"}
+    }
+  },
+  "courierLabel": "Courier (e.g. TCS, Leopards, Self)",
+  "trackingNumber": "Tracking number",
+  "dispatch": "Dispatch",
+  "codDeliveryTitle": "COD Delivery · {number}",
+  "@codDeliveryTitle": {
+    "placeholders": {
+      "number": {"type": "String"}
+    }
+  },
+  "cashCollectedLabel": "Cash collected (Rs, max {max})",
+  "@cashCollectedLabel": {
+    "placeholders": {
+      "max": {"type": "String"}
+    }
+  },
+  "confirm": "Confirm",
+  "pickupOtpTitle": "Pickup OTP · {number}",
+  "@pickupOtpTitle": {
+    "placeholders": {
+      "number": {"type": "String"}
+    }
+  },
+  "pickupCodeMessage": "Customer / Courier Pickup Code: {code}",
+  "@pickupCodeMessage": {
+    "placeholders": {
+      "code": {"type": "String"}
+    }
+  },
+  "verifyPickupTitle": "Verify Pickup · {number}",
+  "@verifyPickupTitle": {
+    "placeholders": {
+      "number": {"type": "String"}
+    }
+  },
+  "enterPickupOtp": "Enter 4-digit Pickup OTP",
+  "close": "Close",
+  "noOrders": "No orders yet",
+  "orderNumberStatus": "{number} · {status}",
+  "@orderNumberStatus": {
+    "placeholders": {
+      "number": {"type": "String"},
+      "status": {"type": "String"}
+    }
+  },
+  "orderSourcePrice": "{source} · {price}",
+  "@orderSourcePrice": {
+    "placeholders": {
+      "source": {"type": "String"},
+      "price": {"type": "String"}
+    }
+  },
+  "pickupOtp": "Pickup OTP",
+  "verifyPickup": "Verify Pickup",
+  "ship": "Ship",
+  "markDelivered": "Mark Delivered",
+  "previous": "Previous",
+  "next": "Next",
+  "pageInfo": "Page {page} ({total} orders)",
+  "@pageInfo": {
+    "placeholders": {
+      "page": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
+
+  "returnRequests": "Return Requests",
+  "posReturnTooltip": "In-Store POS Return",
+  "refresh": "Refresh",
+  "returnsSearchHint": "Search by Order #, SKU, Item, Phone...",
+  "retry": "Retry",
+  "noReturnRequests": "No return requests found.",
+  "posReturn": "POS Return",
+  "returnRequestFallback": "Return Request",
+  "skuLine": "SKU: {sku}",
+  "@skuLine": {
+    "placeholders": {
+      "sku": {"type": "String"}
+    }
+  },
+  "orderCustomerLine": "Order: {order} · Customer: {phone}",
+  "@orderCustomerLine": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "phone": {"type": "String"}
+    }
+  },
+  "qtyLine": "Qty: {qty}",
+  "@qtyLine": {
+    "placeholders": {
+      "qty": {"type": "int"}
+    }
+  },
+  "reasonLine": "Reason: {reason}",
+  "@reasonLine": {
+    "placeholders": {
+      "reason": {"type": "String"}
+    }
+  },
+  "resolutionLine": "Resolution: {resolution}",
+  "@resolutionLine": {
+    "placeholders": {
+      "resolution": {"type": "String"}
+    }
+  },
+  "createdLine": "Created: {date}",
+  "@createdLine": {
+    "placeholders": {
+      "date": {"type": "String"}
+    }
+  },
+  "refund": "Refund",
+  "restockAndRefund": "Restock & Refund",
+  "replace": "Replace",
+  "reject": "Reject",
+  "rejectReturnTitle": "Reject Return Request",
+  "itemLine": "Item: {name} ({sku})",
+  "@itemLine": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "sku": {"type": "String"}
+    }
+  },
+  "rejectionNote": "Rejection reason / note",
+  "rejectionHint": "e.g. Return window expired, item damaged by customer",
+  "posReturnDialogTitle": "In-Store POS Return",
+  "posReturnDescription": "Process an immediate customer return against an existing invoice.",
+  "invoiceNumberOrId": "Invoice # or ID",
+  "invoiceHint": "e.g. INV-2026-000001",
+  "variantId": "Variant ID",
+  "variantIdHint": "UUID of returned variant",
+  "quantity": "Quantity",
+  "cash": "Cash",
+  "original": "Original",
+  "reasonLabel": "Reason",
+  "processReturn": "Process Return",
+  "fillPosReturnFields": "Please fill invoice, variant ID, and valid qty.",
+  "returnRejected": "Return request rejected.",
+  "returnApproved": "Return request approved successfully.",
+  "managerAuthorization": "Manager Authorization",
+  "returnsElevationReason": "Resolving return requests requires Manager PIN elevation.",
+  "posReturnElevationReason": "POS Returns require Manager PIN elevation.",
+  "posReturnSuccess": "POS Return processed successfully.",
+
+  "inventoryAndStock": "Inventory & Stock",
+  "stockSearchHint": "Search product, SKU, or barcode...",
+  "allItems": "All Items",
+  "lowStockOnly": "Low Stock Only",
+  "noLowStock": "No products are currently low on stock.",
+  "noProducts": "No products found.",
+  "inStock": "{count} in stock",
+  "@inStock": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "outOfStock": "Out of stock",
+  "stockNegative": "{count} (Negative)",
+  "@stockNegative": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "stockLeftLow": "{count} left (Low)",
+  "@stockLeftLow": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "thresholdLine": "Threshold: {threshold}",
+  "@thresholdLine": {
+    "placeholders": {
+      "threshold": {"type": "int"}
+    }
+  },
+  "adjust": "Adjust",
+  "adjustStockTitle": "Adjust Stock: {sku}",
+  "@adjustStockTitle": {
+    "placeholders": {
+      "sku": {"type": "String"}
+    }
+  },
+  "currentStockLine": "Current Stock: {count}",
+  "@currentStockLine": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "quickPresets": "Quick Presets:",
+  "adjustmentDelta": "Adjustment Delta (+ / -)",
+  "deltaHint": "e.g. 5 or -2",
+  "reasonCountAdjustment": "Inventory Count / Audit",
+  "reasonReceived": "Shipment Received",
+  "reasonDamaged": "Damaged / Written-off",
+  "reasonSale": "Manual POS Sale Adjustment",
+  "reasonReturn": "Customer Return Restock",
+  "noteOptional": "Note (optional)",
+  "noteHint": "e.g. Box damaged in storage",
+  "projectedStock": "Projected Stock: {current} → {projected}",
+  "@projectedStock": {
+    "placeholders": {
+      "current": {"type": "int"},
+      "projected": {"type": "int"}
+    }
+  },
+  "negativeStockWarning": "⚠️ Negative stock adjustment requires Manager PIN elevation.",
+  "apply": "Apply",
+  "negativeStockElevationReason": "Allowing negative stock ({sku}: {projected}) requires Manager PIN.",
+  "@negativeStockElevationReason": {
+    "placeholders": {
+      "sku": {"type": "String"},
+      "projected": {"type": "int"}
+    }
+  },
+  "adjustNegativeReason": "Adjusting negative stock requires Manager PIN.",
+  "stockAdjusted": "{sku}: Stock adjusted by {delta} (New stock: {newStock})",
+  "@stockAdjusted": {
+    "placeholders": {
+      "sku": {"type": "String"},
+      "delta": {"type": "int"},
+      "newStock": {"type": "int"}
+    }
+  },
+
+  "salesToday": "Sales today",
+  "avgOrder": "Avg order",
+  "lowStock": "Low stock",
+  "refunds": "Refunds",
+  "paymentMix": "Payment mix",
+  "noPayments": "No payments yet",
+  "lowStockAlerts": "Low-stock alerts",
+  "stockLeftMin": "{stock} left (min {threshold})",
+  "@stockLeftMin": {
+    "placeholders": {
+      "stock": {"type": "int"},
+      "threshold": {"type": "int"}
+    }
+  },
+
+  "managerPinLabel": "Manager PIN (4–6 digits)",
+  "managerPhoneLabel": "Manager Phone",
+  "authorize": "Authorize",
+  "pleaseEnterManagerPhone": "Please enter manager phone number.",
+  "pinLengthError": "Manager PIN must be 4 to 6 digits.",
+  "invalidPin": "Invalid PIN or unauthorized role.",
+
+  "physicalInventoryReconciliation": "Physical Inventory Reconciliation",
+  "reconcileElevationReason": "Customer took items while offline. Enter Manager PIN to adjust inventory and sync sale {id}.",
+  "@reconcileElevationReason": {
+    "placeholders": {
+      "id": {"type": "String"}
+    }
+  },
+  "reconciliationNote": "Reconciliation for offline sale {id}",
+  "@reconciliationNote": {
+    "placeholders": {
+      "id": {"type": "String"}
+    }
+  },
+  "inventoryReconciled": "Inventory reconciled. Syncing sale with Manager elevation...",
+  "reconciliationFailed": "Reconciliation failed: {error}",
+  "@reconciliationFailed": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "modifyItemsTitle": "Modify Items for Sale",
+  "modifyItemsDescription": "Remove or reduce quantity of conflicting items to resolve sync error.",
+  "item": "Item",
+  "originalPaid": "Original Paid:",
+  "newTotal": "New Total:",
+  "refundCashToCustomer": "Refund {amount} cash to customer.",
+  "@refundCashToCustomer": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "saveAndResync": "Save & Resync",
+  "itemsModified": "Sale items modified and re-queued for sync.",
+  "discardReasonAbandoned": "Customer abandoned / goods returned to shelf",
+  "discardReasonCancelled": "Customer cancelled / returned goods",
+  "discardReasonDuplicate": "Duplicate offline entry",
+  "discardReasonTrainingValue": "Training or test transaction",
+  "discardReasonTraining": "Training / test transaction",
+  "discardReasonManager": "Manager authorized write-off",
+  "auditedDiscard": "Audited Discard",
+  "cashRecorded": "⚠️ Cash Recorded: {amount}",
+  "@cashRecorded": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "discardWarning": "Discarding will remove this offline sale from the register queue without recording an invoice in sales reports.",
+  "auditReason": "Audit Reason",
+  "additionalNotes": "Additional Notes",
+  "confirmDiscard": "Confirm Discard",
+  "saleDiscarded": "Offline sale discarded. Reason: {reason}",
+  "@saleDiscarded": {
+    "placeholders": {
+      "reason": {"type": "String"}
+    }
+  },
+  "offlineSalesQueue": "Offline Sales Queue",
+  "allSynced": "All offline transactions have synced successfully.",
+  "deadLetterConflict": "Dead-Letter Conflict ({count})",
+  "@deadLetterConflict": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "queuedOfflineSales": "Queued Offline Sales ({count})",
+  "@queuedOfflineSales": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "conflictLabel": "Conflict: {type}",
+  "@conflictLabel": {
+    "placeholders": {
+      "type": {"type": "String"}
+    }
+  },
+  "checkoutRejectedFallback": "Checkout rejected by backend during offline replay.",
+  "saleIdLine": "Sale ID: {id}",
+  "@saleIdLine": {
+    "placeholders": {
+      "id": {"type": "String"}
+    }
+  },
+  "cashLine": "Cash: {amount}",
+  "@cashLine": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "saleItems": "Sale Items:",
+  "qtyNameSku": "{qty}x {name} ({sku})",
+  "@qtyNameSku": {
+    "placeholders": {
+      "qty": {"type": "int"},
+      "name": {"type": "String"},
+      "sku": {"type": "String"}
+    }
+  },
+  "resolutionActions": "Resolution Actions:",
+  "reconcileStockSync": "Reconcile Stock & Sync (Recommended)",
+  "modifyItems": "Modify Items",
+  "discardSale": "Discard Sale",
+  "pendingSaleLine": "{items} item(s) · Total: {amount}",
+  "@pendingSaleLine": {
+    "placeholders": {
+      "items": {"type": "int"},
+      "amount": {"type": "String"}
+    }
+  },
+  "queuedAt": "Queued {createdAt}",
+  "@queuedAt": {
+    "placeholders": {
+      "createdAt": {"type": "String"}
+    }
+  },
+  "syncAll": "Sync All"
+}
