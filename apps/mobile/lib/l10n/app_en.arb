@@ -528,5 +528,112 @@
       "createdAt": {"type": "String"}
     }
   },
-  "syncAll": "Sync All"
+  "syncAll": "Sync All",
+
+  "notifTitle": "Notifications",
+  "notifEmpty": "No notifications yet.",
+  "notifMarkAllRead": "Mark all as read",
+  "notifLoadError": "Couldn't load notifications. Check your connection.",
+  "notifTimeNow": "just now",
+  "notifTimeMin": "{m}m",
+  "@notifTimeMin": {
+    "placeholders": {
+      "m": {"type": "String"}
+    }
+  },
+  "notifTimeHour": "{h}h",
+  "@notifTimeHour": {
+    "placeholders": {
+      "h": {"type": "String"}
+    }
+  },
+  "notifTimeDay": "{d}d",
+  "@notifTimeDay": {
+    "placeholders": {
+      "d": {"type": "String"}
+    }
+  },
+  "notifBellTooltip": "Notifications",
+  "notifUnreadBadge": "{count} unread notifications",
+  "@notifUnreadBadge": {
+    "placeholders": {
+      "count": {"type": "String"}
+    }
+  },
+  "notifSaleCompleted": "Sale {order} completed — {total}.",
+  "@notifSaleCompleted": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "notifOrderPlaced": "Order {order} placed — total {total}.",
+  "@notifOrderPlaced": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "notifOrderShipped": "Order {order} is on its way. Tracking: {tracking}",
+  "@notifOrderShipped": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "tracking": {"type": "String"}
+    }
+  },
+  "notifOrderDelivered": "Order {order} delivered — thanks for shopping with {shop}!",
+  "@notifOrderDelivered": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "shop": {"type": "String"}
+    }
+  },
+  "notifOrderCancelled": "Order {order} was cancelled.",
+  "@notifOrderCancelled": {
+    "placeholders": {
+      "order": {"type": "String"}
+    }
+  },
+  "notifReturnApproved": "Return for order {order} approved — {resolution}.",
+  "@notifReturnApproved": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "resolution": {"type": "String"}
+    }
+  },
+  "notifReturnRejected": "Return for order {order} declined. {reason}",
+  "@notifReturnRejected": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "reason": {"type": "String"}
+    }
+  },
+  "notifSubscriptionActivated": "{plan} plan active until {until}.",
+  "@notifSubscriptionActivated": {
+    "placeholders": {
+      "plan": {"type": "String"},
+      "until": {"type": "String"}
+    }
+  },
+  "notifSubscriptionCancelled": "{plan} subscription was cancelled.",
+  "@notifSubscriptionCancelled": {
+    "placeholders": {
+      "plan": {"type": "String"}
+    }
+  },
+  "notifLowStock": "Low stock: {sku} — only {stock} left.",
+  "@notifLowStock": {
+    "placeholders": {
+      "sku": {"type": "String"},
+      "stock": {"type": "String"}
+    }
+  },
+  "notifPickupCodeIssued": "Pickup code for order {order} at {shop}: {code}",
+  "@notifPickupCodeIssued": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "shop": {"type": "String"},
+      "code": {"type": "String"}
+    }
+  }
 }

@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../offline_queue.dart';
+import 'notifications_screen.dart';
 import 'orders_screen.dart';
 import 'pos_screen.dart';
 import 'returns_screen.dart';
@@ -23,6 +25,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // (IndexedStack keeps them alive, otherwise lists go stale after a sale).
   final ValueNotifier<int> _tab = ValueNotifier<int>(0);
   Timer? _syncTimer;
+  int _unread = 0;
 
   @override
   void initState() {
@@ -30,6 +33,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     pendingSales.load();
     pendingSales.syncNow();
+    _loadUnread();
     _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) => pendingSales.syncNow());
   }
 
@@ -37,6 +41,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       pendingSales.syncNow();
+      _loadUnread();
     }
   }
 
@@ -53,12 +58,52 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _index = i;
       _tab.value = i;
     });
+    _loadUnread();
+  }
+
+  /// Best-effort unread badge count; keeps the previous value on failure.
+  Future<void> _loadUnread() async {
+    try {
+      final body = await api.get('/notifications/unread-count');
+      final count =
+          body is Map && body['count'] is num ? (body['count'] as num).toInt() : 0;
+      if (!mounted || count == _unread) return;
+      setState(() => _unread = count);
+    } catch (_) {
+      // Network loss: badge simply stays as-is.
+    }
+  }
+
+  Future<void> _openInbox() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const NotificationsScreen()),
+    );
+    _loadUnread();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
+      appBar: AppBar(
+        title: Text(l10n.appTitle),
+        actions: [
+          IconButton(
+            tooltip: l10n.notifBellTooltip,
+            onPressed: _openInbox,
+            icon: Badge.count(
+              count: _unread,
+              isLabelVisible: _unread > 0,
+              child: Semantics(
+                label: _unread > 0
+                    ? l10n.notifUnreadBadge('$_unread')
+                    : l10n.notifBellTooltip,
+                child: const Icon(Icons.notifications_outlined),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: IndexedStack(
         index: _index,
         children: [

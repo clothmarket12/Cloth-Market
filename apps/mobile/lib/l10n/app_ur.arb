@@ -232,5 +232,112 @@
   "discardSale": "سیل منسوخ کریں",
   "pendingSaleLine": "{items} آئٹمز · کل: {amount}",
   "queuedAt": "قطار میں {createdAt}",
-  "syncAll": "سب سنک کریں"
+  "syncAll": "سب سنک کریں",
+
+  "notifTitle": "اطلاعات",
+  "notifEmpty": "ابھی کوئی اطلاع نہیں ہے۔",
+  "notifMarkAllRead": "سب کو پڑھا ہوا بنائیں",
+  "notifLoadError": "اطلاعات لوڈ نہیں ہو سکیں۔ کنکشن چیک کریں۔",
+  "notifTimeNow": "ابھی ابھی",
+  "notifTimeMin": "{m} منٹ قبل",
+  "@notifTimeMin": {
+    "placeholders": {
+      "m": {"type": "String"}
+    }
+  },
+  "notifTimeHour": "{h} گھنٹے قبل",
+  "@notifTimeHour": {
+    "placeholders": {
+      "h": {"type": "String"}
+    }
+  },
+  "notifTimeDay": "{d} دن قبل",
+  "@notifTimeDay": {
+    "placeholders": {
+      "d": {"type": "String"}
+    }
+  },
+  "notifBellTooltip": "اطلاعات",
+  "notifUnreadBadge": "{count} نئی اطلاعات",
+  "@notifUnreadBadge": {
+    "placeholders": {
+      "count": {"type": "String"}
+    }
+  },
+  "notifSaleCompleted": "فروخت {order} مکمل ہوئی — {total}۔",
+  "@notifSaleCompleted": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "notifOrderPlaced": "آرڈر {order} درج ہو گیا — کل رقم {total}۔",
+  "@notifOrderPlaced": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "total": {"type": "String"}
+    }
+  },
+  "notifOrderShipped": "آرڈر {order} روانہ ہو چکا ہے۔ ٹریکنگ: {tracking}",
+  "@notifOrderShipped": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "tracking": {"type": "String"}
+    }
+  },
+  "notifOrderDelivered": "آرڈر {order} ڈیلیور ہو گیا — {shop} سے خریداری کا شکریہ!",
+  "@notifOrderDelivered": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "shop": {"type": "String"}
+    }
+  },
+  "notifOrderCancelled": "آرڈر {order} منسوخ کر دیا گیا۔",
+  "@notifOrderCancelled": {
+    "placeholders": {
+      "order": {"type": "String"}
+    }
+  },
+  "notifReturnApproved": "آرڈر {order} کی واپسی منظور ہو گئی — {resolution}۔",
+  "@notifReturnApproved": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "resolution": {"type": "String"}
+    }
+  },
+  "notifReturnRejected": "آرڈر {order} کی واپسی مسترد کر دی گئی۔ {reason}",
+  "@notifReturnRejected": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "reason": {"type": "String"}
+    }
+  },
+  "notifSubscriptionActivated": "{plan} پلان {until} تک فعال ہے۔",
+  "@notifSubscriptionActivated": {
+    "placeholders": {
+      "plan": {"type": "String"},
+      "until": {"type": "String"}
+    }
+  },
+  "notifSubscriptionCancelled": "{plan} سبسکرپشن منسوخ کر دی گئی۔",
+  "@notifSubscriptionCancelled": {
+    "placeholders": {
+      "plan": {"type": "String"}
+    }
+  },
+  "notifLowStock": "کم اسٹاک: {sku} کے صرف {stock} باقی ہیں۔",
+  "@notifLowStock": {
+    "placeholders": {
+      "sku": {"type": "String"},
+      "stock": {"type": "String"}
+    }
+  },
+  "notifPickupCodeIssued": "آرڈر {order} کے لیے {shop} پر پک اپ کوڈ {code} ہے۔",
+  "@notifPickupCodeIssued": {
+    "placeholders": {
+      "order": {"type": "String"},
+      "shop": {"type": "String"},
+      "code": {"type": "String"}
+    }
+  }
 }

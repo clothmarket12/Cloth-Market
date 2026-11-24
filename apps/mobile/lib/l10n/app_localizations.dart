@@ -1446,6 +1446,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sync All'**
   String get syncAll;
+
+  /// No description provided for @notifTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get notifTitle;
+
+  /// No description provided for @notifEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No notifications yet.'**
+  String get notifEmpty;
+
+  /// No description provided for @notifMarkAllRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark all as read'**
+  String get notifMarkAllRead;
+
+  /// No description provided for @notifLoadError.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load notifications. Check your connection.'**
+  String get notifLoadError;
+
+  /// No description provided for @notifTimeNow.
+  ///
+  /// In en, this message translates to:
+  /// **'just now'**
+  String get notifTimeNow;
+
+  /// No description provided for @notifTimeMin.
+  ///
+  /// In en, this message translates to:
+  /// **'{m}m'**
+  String notifTimeMin(String m);
+
+  /// No description provided for @notifTimeHour.
+  ///
+  /// In en, this message translates to:
+  /// **'{h}h'**
+  String notifTimeHour(String h);
+
+  /// No description provided for @notifTimeDay.
+  ///
+  /// In en, this message translates to:
+  /// **'{d}d'**
+  String notifTimeDay(String d);
+
+  /// No description provided for @notifBellTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get notifBellTooltip;
+
+  /// No description provided for @notifUnreadBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} unread notifications'**
+  String notifUnreadBadge(String count);
+
+  /// No description provided for @notifSaleCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Sale {order} completed — {total}.'**
+  String notifSaleCompleted(String order, String total);
+
+  /// No description provided for @notifOrderPlaced.
+  ///
+  /// In en, this message translates to:
+  /// **'Order {order} placed — total {total}.'**
+  String notifOrderPlaced(String order, String total);
+
+  /// No description provided for @notifOrderShipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Order {order} is on its way. Tracking: {tracking}'**
+  String notifOrderShipped(String order, String tracking);
+
+  /// No description provided for @notifOrderDelivered.
+  ///
+  /// In en, this message translates to:
+  /// **'Order {order} delivered — thanks for shopping with {shop}!'**
+  String notifOrderDelivered(String order, String shop);
+
+  /// No description provided for @notifOrderCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Order {order} was cancelled.'**
+  String notifOrderCancelled(String order);
+
+  /// No description provided for @notifReturnApproved.
+  ///
+  /// In en, this message translates to:
+  /// **'Return for order {order} approved — {resolution}.'**
+  String notifReturnApproved(String order, String resolution);
+
+  /// No description provided for @notifReturnRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Return for order {order} declined. {reason}'**
+  String notifReturnRejected(String order, String reason);
+
+  /// No description provided for @notifSubscriptionActivated.
+  ///
+  /// In en, this message translates to:
+  /// **'{plan} plan active until {until}.'**
+  String notifSubscriptionActivated(String plan, String until);
+
+  /// No description provided for @notifSubscriptionCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'{plan} subscription was cancelled.'**
+  String notifSubscriptionCancelled(String plan);
+
+  /// No description provided for @notifLowStock.
+  ///
+  /// In en, this message translates to:
+  /// **'Low stock: {sku} — only {stock} left.'**
+  String notifLowStock(String sku, String stock);
+
+  /// No description provided for @notifPickupCodeIssued.
+  ///
+  /// In en, this message translates to:
+  /// **'Pickup code for order {order} at {shop}: {code}'**
+  String notifPickupCodeIssued(String order, String shop, String code);
 }
 
 class _AppLocalizationsDelegate

@@ -811,4 +811,97 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get syncAll => 'سب سنک کریں';
+
+  @override
+  String get notifTitle => 'اطلاعات';
+
+  @override
+  String get notifEmpty => 'ابھی کوئی اطلاع نہیں ہے۔';
+
+  @override
+  String get notifMarkAllRead => 'سب کو پڑھا ہوا بنائیں';
+
+  @override
+  String get notifLoadError => 'اطلاعات لوڈ نہیں ہو سکیں۔ کنکشن چیک کریں۔';
+
+  @override
+  String get notifTimeNow => 'ابھی ابھی';
+
+  @override
+  String notifTimeMin(String m) {
+    return '$m منٹ قبل';
+  }
+
+  @override
+  String notifTimeHour(String h) {
+    return '$h گھنٹے قبل';
+  }
+
+  @override
+  String notifTimeDay(String d) {
+    return '$d دن قبل';
+  }
+
+  @override
+  String get notifBellTooltip => 'اطلاعات';
+
+  @override
+  String notifUnreadBadge(String count) {
+    return '$count نئی اطلاعات';
+  }
+
+  @override
+  String notifSaleCompleted(String order, String total) {
+    return 'فروخت $order مکمل ہوئی — $total۔';
+  }
+
+  @override
+  String notifOrderPlaced(String order, String total) {
+    return 'آرڈر $order درج ہو گیا — کل رقم $total۔';
+  }
+
+  @override
+  String notifOrderShipped(String order, String tracking) {
+    return 'آرڈر $order روانہ ہو چکا ہے۔ ٹریکنگ: $tracking';
+  }
+
+  @override
+  String notifOrderDelivered(String order, String shop) {
+    return 'آرڈر $order ڈیلیور ہو گیا — $shop سے خریداری کا شکریہ!';
+  }
+
+  @override
+  String notifOrderCancelled(String order) {
+    return 'آرڈر $order منسوخ کر دیا گیا۔';
+  }
+
+  @override
+  String notifReturnApproved(String order, String resolution) {
+    return 'آرڈر $order کی واپسی منظور ہو گئی — $resolution۔';
+  }
+
+  @override
+  String notifReturnRejected(String order, String reason) {
+    return 'آرڈر $order کی واپسی مسترد کر دی گئی۔ $reason';
+  }
+
+  @override
+  String notifSubscriptionActivated(String plan, String until) {
+    return '$plan پلان $until تک فعال ہے۔';
+  }
+
+  @override
+  String notifSubscriptionCancelled(String plan) {
+    return '$plan سبسکرپشن منسوخ کر دی گئی۔';
+  }
+
+  @override
+  String notifLowStock(String sku, String stock) {
+    return 'کم اسٹاک: $sku کے صرف $stock باقی ہیں۔';
+  }
+
+  @override
+  String notifPickupCodeIssued(String order, String shop, String code) {
+    return 'آرڈر $order کے لیے $shop پر پک اپ کوڈ $code ہے۔';
+  }
 }

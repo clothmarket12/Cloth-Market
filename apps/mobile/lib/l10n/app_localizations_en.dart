@@ -811,4 +811,98 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get syncAll => 'Sync All';
+
+  @override
+  String get notifTitle => 'Notifications';
+
+  @override
+  String get notifEmpty => 'No notifications yet.';
+
+  @override
+  String get notifMarkAllRead => 'Mark all as read';
+
+  @override
+  String get notifLoadError =>
+      'Couldn\'t load notifications. Check your connection.';
+
+  @override
+  String get notifTimeNow => 'just now';
+
+  @override
+  String notifTimeMin(String m) {
+    return '${m}m';
+  }
+
+  @override
+  String notifTimeHour(String h) {
+    return '${h}h';
+  }
+
+  @override
+  String notifTimeDay(String d) {
+    return '${d}d';
+  }
+
+  @override
+  String get notifBellTooltip => 'Notifications';
+
+  @override
+  String notifUnreadBadge(String count) {
+    return '$count unread notifications';
+  }
+
+  @override
+  String notifSaleCompleted(String order, String total) {
+    return 'Sale $order completed — $total.';
+  }
+
+  @override
+  String notifOrderPlaced(String order, String total) {
+    return 'Order $order placed — total $total.';
+  }
+
+  @override
+  String notifOrderShipped(String order, String tracking) {
+    return 'Order $order is on its way. Tracking: $tracking';
+  }
+
+  @override
+  String notifOrderDelivered(String order, String shop) {
+    return 'Order $order delivered — thanks for shopping with $shop!';
+  }
+
+  @override
+  String notifOrderCancelled(String order) {
+    return 'Order $order was cancelled.';
+  }
+
+  @override
+  String notifReturnApproved(String order, String resolution) {
+    return 'Return for order $order approved — $resolution.';
+  }
+
+  @override
+  String notifReturnRejected(String order, String reason) {
+    return 'Return for order $order declined. $reason';
+  }
+
+  @override
+  String notifSubscriptionActivated(String plan, String until) {
+    return '$plan plan active until $until.';
+  }
+
+  @override
+  String notifSubscriptionCancelled(String plan) {
+    return '$plan subscription was cancelled.';
+  }
+
+  @override
+  String notifLowStock(String sku, String stock) {
+    return 'Low stock: $sku — only $stock left.';
+  }
+
+  @override
+  String notifPickupCodeIssued(String order, String shop, String code) {
+    return 'Pickup code for order $order at $shop: $code';
+  }
 }
