@@ -17,6 +17,16 @@ export class ReportsService {
     if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime()) || fromDate > toDate) {
       throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
     }
+    // Cycle-4: cap the report window so a single request cannot materialize
+    // unbounded order rows (KPIs/trend aggregate over the same window).
+    const maxDays = Number(process.env.REPORT_MAX_WINDOW_DAYS ?? 366);
+    const spanDays = (toDate.getTime() - fromDate.getTime()) / 86_400_000;
+    if (Number.isFinite(maxDays) && maxDays > 0 && spanDays > maxDays) {
+      throw new HttpException(
+        { code: 'INVALID_DATE_RANGE', message: `Report window exceeds the ${Math.floor(maxDays)}-day limit` },
+        400
+      );
+    }
     return { fromDate, toDate };
   }
 

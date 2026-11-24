@@ -40,6 +40,9 @@ async function bootstrap() {
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   // RFC 7807 problem+json for every error (API-Spec.md section 1).
   app.useGlobalFilters(new ProblemFilter());
+  // Cycle-4 reliability: run Nest lifecycle hooks so the outbox worker can
+  // drain in-flight batches on SIGTERM/SIGINT instead of aborting mid-fetch.
+  app.enableShutdownHooks();
   // Static serving for locally uploaded media. Registered outside the
   // '/api/v1' router, so files resolve at /uploads/... on the API port.
   app.useStaticAssets(UPLOADS_ROOT, {

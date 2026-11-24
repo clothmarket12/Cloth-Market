@@ -49,7 +49,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
-      - name: Apply migrations (001-024)
+      - name: Apply all migrations (001-034)
         working-directory: apps/api
         run: npx ts-node scripts/migrate.ts --super
       - name: Run e2e, challenger, and financial suites
@@ -67,3 +67,64 @@ jobs:
           pnpm test:e2e
           pnpm test:challenger
           pnpm test:financial
+
+  browser-e2e:
+    # Cycle-4: Playwright browser suite (tests/e2e) as a release gate.
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clothmarket
+          POSTGRES_PASSWORD: clothmarket_dev
+          POSTGRES_DB: clothmarket
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clothmarket"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - name: Apply all migrations (001-034)
+        working-directory: apps/api
+        run: npx ts-node scripts/migrate.ts --super
+      - name: Install Playwright browsers
+        working-directory: tests/e2e
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run browser suite
+        working-directory: tests/e2e
+        env:
+          JWT_SECRET: ci-secret
+          DEV_AUTH_ENABLED: 'true'
+          NODE_ENV: development
+        run: pnpm test
+
+  mobile:
+    # Cycle-4: Flutter analyze + tests as a release gate.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.4'
+          channel: stable
+      - name: Flutter analyze and test
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+

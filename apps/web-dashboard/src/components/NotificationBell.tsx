@@ -127,10 +127,13 @@ export default function NotificationBell() {
     }
   }, []);
 
-  // Unread badge: refresh on mount + poll every 30s.
+  // Unread badge: refresh on mount + poll every 30s, skipping hidden tabs
+  // (cycle-4 perf: no background polling while the tab is invisible).
   useEffect(() => {
     refreshCount();
-    const timer = setInterval(refreshCount, POLL_MS);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') refreshCount();
+    }, POLL_MS);
     return () => clearInterval(timer);
   }, [refreshCount]);
 

@@ -124,6 +124,8 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
                     className="card-img"
                     src={r.image}
                     alt={r.product_name}
+                    loading="lazy"
+                    decoding="async"
                     onError={() => setBrokenImages((prev) => ({ ...prev, [imgKey]: true }))}
                   />
                 ) : (

@@ -17,7 +17,25 @@ export function runInTx<T>(em: EntityManager, fn: () => Promise<T>): Promise<T> 
 export async function withTx<T>(dataSource: DataSource, fn: (em: EntityManager) => Promise<T>): Promise<T> {
   const ambient = getTxEntityManager();
   if (ambient) return fn(ambient);
-  return dataSource.transaction((em) => storage.run(em, () => fn(em)));
+  // Cycle-4 reliability: retry transient serialization/deadlock failures
+  // (SQLSTATE 40001/40P01) up to 3 times with jittered backoff before
+  // surfacing the error. Callbacks must be side-effect-free outside the
+  // transaction, which every repository honors (work happens via `em`).
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      await new Promise((r) => setTimeout(r, 20 + Math.floor(Math.random() * 60) * attempt));
+    }
+    try {
+      return await dataSource.transaction((em) => storage.run(em, () => fn(em)));
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (code !== '40001' && code !== '40P01') throw err;
+      lastError = err;
+    }
+  }
+  throw lastError;
 }
 /**
  * Run async work OUTSIDE any ambient transaction context. Background jobs

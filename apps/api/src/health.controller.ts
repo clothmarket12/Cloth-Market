@@ -21,7 +21,9 @@ export class HealthController {
       }
     }
     const payload = {
-      status: db === 'ok' ? 'ok' : 'degraded',
+      // Cycle-4: reflect a backed-up delivery queue so orchestrators can
+      // alert on degraded status without losing DB-connectivity signal.
+      status: db === 'ok' && outboxStuck === 0 ? 'ok' : 'degraded',
       db,
       outbox_stuck: outboxStuck,
       uptime: process.uptime(),
