@@ -1,9 +1,12 @@
-// E13 / FR-RPT-002: CSV + PDF export of the sales report.
+// E13 / FR-RPT-002 + E9 / FR-RPT-003: CSV + PDF export for reports.
 //
 // Self-contained dependency-free minimal PDF writer (ISO 32000) using the
 // same technique as orders/invoice-pdf.ts (objects, exact xref offsets,
 // Helvetica/WinAnsi, latin1 content streams) but deliberately duplicated so
 // the reports module stays decoupled from the orders module.
+//
+// E9: generalized into a small column-based exporter (buildCsv / buildTablePdf)
+// so the sales export (E13) and payment statements (E9) share one writer.
 import { formatPaisa, PKT_OFFSET_MS } from '@clothmarket/shared';
 
 export interface SalesReportRow {
@@ -14,6 +17,38 @@ export interface SalesReportRow {
   paid_paisa: number;
   created_at: string;
 }
+
+/** E9 payment statement row — the JSON contract of GET /reports/statements. */
+export interface StatementRow {
+  order_number: string;
+  /** PKT `YYYY-MM-DD HH:mm` (already formatted by the service). */
+  date: string;
+  source: string;
+  payment_method: string;
+  gross_paisa: number;
+  refunds_paisa: number;
+  commission_paisa: number;
+  net_paisa: number;
+}
+
+/** Generic exporter column descriptor (CSV header label + PDF placement). */
+export interface ExportColumn {
+  key: string;
+  /** CSV header cell (lowercase as authored). */
+  label: string;
+  /** Left text anchor for left-aligned PDF columns (default page margin). */
+  x?: number;
+  /** Right text anchor for right-aligned PDF columns (money). */
+  right?: number;
+  /** Render values with formatPaisa in the PDF. */
+  money?: boolean;
+  /** Truncate cell text to this many characters in the PDF. */
+  max?: number;
+  /** PDF font size (default 8). */
+  size?: number;
+}
+
+export type ExportRow = Record<string, string | number>;
 
 /** PKT (UTC+5, no DST) `YYYY-MM-DD HH:mm` for CSV/PDF created_at cells. */
 export function formatPktYmdHm(iso: Date | string | number): string {
@@ -33,19 +68,12 @@ function csvField(value: string): string {
   return /[",\r\n]/.test(value) ? '"' + value.replace(/"/g, '""') + '"' : value;
 }
 
-export function buildSalesCsv(rows: SalesReportRow[]): string {
-  const lines = ['number,source,status,total_paisa,paid_paisa,created_at'];
+/** RFC-4180 CSV from a column spec (header from labels, CRLF endings). */
+export function buildCsv<T extends object>(columns: ExportColumn[], rows: T[]): string {
+  const lines = [columns.map((c) => c.label).join(',')];
   for (const r of rows) {
-    lines.push(
-      [
-        csvField(r.number),
-        csvField(r.source),
-        csvField(r.status),
-        String(r.total_paisa),
-        String(r.paid_paisa),
-        csvField(formatPktYmdHm(r.created_at))
-      ].join(',')
-    );
+    const record = r as ExportRow;
+    lines.push(columns.map((c) => csvField(String(record[c.key] ?? ''))).join(','));
   }
   return lines.join('\r\n') + '\r\n';
 }
@@ -118,48 +146,79 @@ export const SALES_PAGE_H = 842;
 
 const M = 42; // page margin
 const RIGHT = SALES_PAGE_W - M;
-const COL_SOURCE_X = M + 83;
-const COL_STATUS_X = M + 143;
-const COL_TOTAL_R = M + 308;
-const COL_PAID_R = M + 413;
-const COL_CREATED_X = M + 421;
 const ROW_H = 14;
 const HEADER_BAND_BOTTOM = 778; // band occupies 778..792 (14pt tall)
 const FIRST_ROW_Y = 766;
 const ROW_BOTTOM_LIMIT = 78; // rows stop when the next baseline would fall below
 const TITLE_Y = 805;
-const NUMBER_MAX = 16;
-const SOURCE_MAX = 12;
-const STATUS_MAX = 12;
 
-function columnHeaderParts(): string[] {
+// E13 sales table: six columns with the original fixed anchors.
+const SALES_COLUMNS: ExportColumn[] = [
+  { key: 'number', label: 'number', x: M, max: 16 },
+  { key: 'source', label: 'source', x: M + 83, max: 12 },
+  { key: 'status', label: 'status', x: M + 143, max: 12 },
+  { key: 'total_paisa', label: 'total_paisa', right: M + 308, money: true },
+  { key: 'paid_paisa', label: 'paid_paisa', right: M + 413, money: true },
+  { key: 'created_at', label: 'created_at', x: M + 421 }
+];
+
+// E9 statement table: eight compact columns, money right-aligned at 7pt.
+const STATEMENT_COLUMNS: ExportColumn[] = [
+  { key: 'order_number', label: 'order_number', x: M, max: 16 },
+  { key: 'date', label: 'date', x: M + 78 },
+  { key: 'source', label: 'source', x: M + 156, max: 9 },
+  { key: 'payment_method', label: 'payment_method', x: M + 202, max: 9 },
+  { key: 'gross_paisa', label: 'gross_paisa', right: M + 290, money: true, size: 7 },
+  { key: 'refunds_paisa', label: 'refunds_paisa', right: M + 336, money: true, size: 7 },
+  { key: 'commission_paisa', label: 'commission_paisa', right: M + 382, money: true, size: 7 },
+  { key: 'net_paisa', label: 'net_paisa', right: RIGHT, money: true, size: 7 }
+];
+
+function cellText(column: ExportColumn, value: string | number): string {
+  let text = String(value ?? '');
+  if (column.money) text = formatPaisa(Number(value) || 0);
+  if (column.max !== undefined) text = truncate(text, column.max);
+  return text;
+}
+
+function columnHeaderParts(columns: ExportColumn[]): string[] {
   const hy = HEADER_BAND_BOTTOM + 4;
-  return [
-    pdfRect(M, HEADER_BAND_BOTTOM, RIGHT - M, 14, 0.92),
-    pdfText('NUMBER', M, hy, 8),
-    pdfText('SOURCE', COL_SOURCE_X, hy, 8),
-    pdfText('STATUS', COL_STATUS_X, hy, 8),
-    pdfTextRight('TOTAL', COL_TOTAL_R, hy, 8),
-    pdfTextRight('PAID', COL_PAID_R, hy, 8),
-    pdfText('CREATED', COL_CREATED_X, hy, 8)
-  ];
+  const parts = [pdfRect(M, HEADER_BAND_BOTTOM, RIGHT - M, 14, 0.92)];
+  for (const c of columns) {
+    const label = c.label.toUpperCase();
+    const size = c.size ?? 8;
+    if (c.right !== undefined) parts.push(pdfTextRight(label, c.right, hy, size));
+    else parts.push(pdfText(label, c.x ?? M, hy, size));
+  }
+  return parts;
 }
 
-function rowParts(row: SalesReportRow, y: number): string[] {
-  return [
-    pdfText(truncate(row.number, NUMBER_MAX), M, y, 8),
-    pdfText(truncate(row.source, SOURCE_MAX), COL_SOURCE_X, y, 8),
-    pdfText(truncate(row.status, STATUS_MAX), COL_STATUS_X, y, 8),
-    pdfTextRight(formatPaisa(row.total_paisa), COL_TOTAL_R, y, 8),
-    pdfTextRight(formatPaisa(row.paid_paisa), COL_PAID_R, y, 8),
-    pdfText(formatPktYmdHm(row.created_at), COL_CREATED_X, y, 8)
-  ];
+function rowParts(columns: ExportColumn[], row: ExportRow, y: number): string[] {
+  const parts: string[] = [];
+  for (const c of columns) {
+    const text = cellText(c, row[c.key]);
+    const size = c.size ?? 8;
+    if (c.right !== undefined) parts.push(pdfTextRight(text, c.right, y, size));
+    else parts.push(pdfText(text, c.x ?? M, y, size));
+  }
+  return parts;
 }
 
-function buildContentStreams(rows: SalesReportRow[], fromKey: string, toKey: string): string[] {
+interface TablePdfOptions<T extends object = ExportRow> {
+  title: string;
+  columns: ExportColumn[];
+  rows: T[];
+  emptyText: string;
+  /** Values rendered in the footer totals row (only columns present here). */
+  totals?: ExportRow;
+  /** Font size for the footer totals cells (default 8; sales uses 10). */
+  totalsSize?: number;
+}
+
+function buildContentStreams<T extends object>(opts: TablePdfOptions<T>): string[] {
   const streams: string[] = [];
   let parts: string[] = [];
-  const startPage = () => parts.push(...columnHeaderParts());
+  const startPage = () => parts.push(...columnHeaderParts(opts.columns));
   const closePage = () => {
     parts.push(
       pdfText('Powered by ClothMarket', (SALES_PAGE_W - textWidth('Powered by ClothMarket', 8)) / 2, 30, 8, 0.4)
@@ -169,43 +228,48 @@ function buildContentStreams(rows: SalesReportRow[], fromKey: string, toKey: str
   };
 
   startPage();
-  parts.push(pdfText(`Sales report ${fromKey} to ${toKey}`, M, TITLE_Y, 13));
+  parts.push(pdfText(opts.title, M, TITLE_Y, 13));
 
   let y = FIRST_ROW_Y;
-  if (rows.length === 0) {
-    parts.push(pdfText('No sales in this period', M, y, 10, 0.4));
+  if (opts.rows.length === 0) {
+    parts.push(pdfText(opts.emptyText, M, y, 10, 0.4));
     y -= ROW_H * 2;
   } else {
-    for (const row of rows) {
+    for (const row of opts.rows) {
       if (y < ROW_BOTTOM_LIMIT) {
         closePage();
         startPage();
         y = FIRST_ROW_Y;
       }
-      parts.push(...rowParts(row, y));
+      parts.push(...rowParts(opts.columns, row as ExportRow, y));
       y -= ROW_H;
     }
   }
 
   // Footer totals row on the final page.
-  const totalPaisa = rows.reduce((sum, r) => sum + r.total_paisa, 0);
-  const paidPaisa = rows.reduce((sum, r) => sum + r.paid_paisa, 0);
-  const lastRowY = y + ROW_H;
-  parts.push(pdfLine(M, lastRowY - 16, RIGHT, lastRowY - 16, 1));
-  parts.push(pdfText('TOTAL', M, lastRowY - 30, 10));
-  parts.push(pdfTextRight(formatPaisa(totalPaisa), COL_TOTAL_R, lastRowY - 30, 10));
-  parts.push(pdfTextRight(formatPaisa(paidPaisa), COL_PAID_R, lastRowY - 30, 10));
+  if (opts.totals) {
+    const totalsSize = opts.totalsSize ?? 8;
+    const lastRowY = y + ROW_H;
+    parts.push(pdfLine(M, lastRowY - 16, RIGHT, lastRowY - 16, 1));
+    parts.push(pdfText('TOTAL', M, lastRowY - 30, 10));
+    for (const c of opts.columns) {
+      if (!(c.key in opts.totals)) continue;
+      const text = cellText(c, opts.totals[c.key]);
+      if (c.right !== undefined) parts.push(pdfTextRight(text, c.right, lastRowY - 30, totalsSize));
+      else parts.push(pdfText(text, c.x ?? M, lastRowY - 30, totalsSize));
+    }
+  }
   closePage();
   return streams;
 }
 
 /**
- * A4 portrait sales report PDF: title, six-column table (one row per sale),
- * footer totals row. Object layout: 1 Catalog, 2 Pages, then per page a
- * Page/Contents pair, then the shared Helvetica font object.
+ * A4 portrait table PDF: title, column header band, one row per record,
+ * optional footer totals row. Object layout: 1 Catalog, 2 Pages, then per
+ * page a Page/Contents pair, then the shared Helvetica font object.
  */
-export function buildSalesPdf(rows: SalesReportRow[], fromKey: string, toKey: string): Buffer {
-  const streams = buildContentStreams(rows, fromKey, toKey);
+export function buildTablePdf<T extends object>(opts: TablePdfOptions<T>): Buffer {
+  const streams = buildContentStreams(opts);
   const pageCount = streams.length;
   const fontObj = 3 + pageCount * 2;
   const objects: Buffer[] = [Buffer.alloc(0)];
@@ -252,4 +316,49 @@ export function buildSalesPdf(rows: SalesReportRow[], fromKey: string, toKey: st
   chunks.push(Buffer.from(xref, 'latin1'));
 
   return Buffer.concat(chunks);
+}
+
+/** E13: A4 portrait sales report CSV (six-column RFC-4180 layout). */
+export function buildSalesCsv(rows: SalesReportRow[]): string {
+  return buildCsv(
+    SALES_COLUMNS,
+    rows.map((r) => ({ ...r, created_at: formatPktYmdHm(r.created_at) }))
+  );
+}
+
+/** E13: A4 portrait sales report PDF (six-column table + footer totals). */
+export function buildSalesPdf(rows: SalesReportRow[], fromKey: string, toKey: string): Buffer {
+  return buildTablePdf({
+    title: `Sales report ${fromKey} to ${toKey}`,
+    columns: SALES_COLUMNS,
+    rows: rows.map((r) => ({ ...r, created_at: formatPktYmdHm(r.created_at) })),
+    emptyText: 'No sales in this period',
+    totals: {
+      total_paisa: rows.reduce((sum, r) => sum + r.total_paisa, 0),
+      paid_paisa: rows.reduce((sum, r) => sum + r.paid_paisa, 0)
+    },
+    totalsSize: 10
+  });
+}
+
+/** E9: payment statement CSV (same eight-column layout as the JSON rows). */
+export function buildStatementsCsv(rows: StatementRow[]): string {
+  return buildCsv(STATEMENT_COLUMNS, rows);
+}
+
+/** E9: A4 portrait payment statement PDF (eight compact columns + totals). */
+export function buildStatementsPdf(rows: StatementRow[], fromKey: string, toKey: string): Buffer {
+  return buildTablePdf({
+    title: `Payment statement ${fromKey} to ${toKey}`,
+    columns: STATEMENT_COLUMNS,
+    rows,
+    emptyText: 'No payments in this period',
+    totals: {
+      gross_paisa: rows.reduce((sum, r) => sum + r.gross_paisa, 0),
+      refunds_paisa: rows.reduce((sum, r) => sum + r.refunds_paisa, 0),
+      commission_paisa: rows.reduce((sum, r) => sum + r.commission_paisa, 0),
+      net_paisa: rows.reduce((sum, r) => sum + r.net_paisa, 0)
+    },
+    totalsSize: 7
+  });
 }

@@ -2953,6 +2953,101 @@ async function main(): Promise<void> {
     );
   }
 
+  // 35. Payment statements (E9: FR-RPT-003)
+  console.log('\n=== 35. Payment statements (E9: FR-RPT-003) ===');
+  {
+    const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
+    // Deliver a fresh COD order inside the current PKT window so the
+    // statements row set contains a known delivered order.
+    const stSku = 'E9-STMT-' + Date.now();
+    const stProd = await api(
+      '/products',
+      'POST',
+      {
+        name: 'E9 Statement Kameez',
+        taxClass: 'zero',
+        status: 'active',
+        variants: [{ sku: stSku, pricePaisa: 100000, stock: 5 }]
+      },
+      demHeaders
+    );
+    const stVariant = stProd.json?.variants?.[0]?.id ?? '';
+    const stCo = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Statement Buyer', phone: '03009992222', address: 'Lahore' },
+        payment: 'cod',
+        items: [{ variantId: stVariant, qty: 1 }]
+      })
+    });
+    const stCoJson = await stCo.json();
+    const stOrderNo = stCoJson?.order?.number ?? '';
+    const stOrderId = stCoJson?.order?.id ?? '';
+    check('E9 checkout produced an order number', stCo.status === 201 && !!stOrderNo, [stCo.status, stOrderNo]);
+    await api('/orders/' + stOrderId + '/status', 'POST', { to: 'confirmed' }, demHeaders);
+    await api('/orders/' + stOrderId + '/status', 'POST', { to: 'processing' }, demHeaders);
+    await api(
+      '/orders/' + stOrderId + '/fulfill',
+      'POST',
+      { courier: 'tcs', tracking_no: 'E9-TRK-' + Date.now() },
+      demHeaders
+    );
+    await api('/orders/' + stOrderId + '/cod-delivered', 'POST', { cod_amount_paisa: 100000 }, demHeaders);
+
+    const stmt = await api('/reports/statements', 'GET', undefined, demHeaders);
+    const row = Array.isArray(stmt.json) ? stmt.json.find((r: any) => r.order_number === stOrderNo) : undefined;
+    check(
+      'E9 GET /reports/statements → 200 array with delivered order row (shape; commission value not asserted)',
+      stmt.status === 200 &&
+        Array.isArray(stmt.json) &&
+        !!row &&
+        typeof row.order_number === 'string' &&
+        /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(row.date)) &&
+        typeof row.source === 'string' &&
+        typeof row.payment_method === 'string' &&
+        typeof row.gross_paisa === 'number' &&
+        typeof row.refunds_paisa === 'number' &&
+        typeof row.commission_paisa === 'number' &&
+        typeof row.net_paisa === 'number',
+      row ?? stmt.json
+    );
+
+    const stFetchHdrs = { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-User-Id': USER };
+    const stCsvRes = await fetch(BASE + '/reports/statements?format=csv', { headers: stFetchHdrs });
+    const stCsvText = await stCsvRes.text();
+    check(
+      'E9 GET /reports/statements?format=csv → 200 text/csv, attachment, header line + known order',
+      stCsvRes.status === 200 &&
+        (stCsvRes.headers.get('content-type') ?? '').startsWith('text/csv') &&
+        (stCsvRes.headers.get('content-disposition') ?? '').includes('attachment') &&
+        stCsvText.startsWith(
+          'order_number,date,source,payment_method,gross_paisa,refunds_paisa,commission_paisa,net_paisa'
+        ) &&
+        stCsvText.includes(stOrderNo),
+      [stCsvRes.status, stCsvRes.headers.get('content-type'), stCsvRes.headers.get('content-disposition')]
+    );
+
+    const stPdfRes = await fetch(BASE + '/reports/statements?format=pdf', { headers: stFetchHdrs });
+    const stPdfBuf = Buffer.from(await stPdfRes.arrayBuffer());
+    check(
+      'E9 GET /reports/statements?format=pdf → 200 %PDF- + %%EOF + attachment disposition',
+      stPdfRes.status === 200 &&
+        (stPdfRes.headers.get('content-type') ?? '').startsWith('application/pdf') &&
+        (stPdfRes.headers.get('content-disposition') ?? '').includes('attachment') &&
+        stPdfBuf.subarray(0, 5).toString('latin1') === '%PDF-' &&
+        stPdfBuf.toString('latin1').trimEnd().endsWith('%%EOF'),
+      [stPdfRes.status, stPdfRes.headers.get('content-type'), stPdfRes.headers.get('content-disposition')]
+    );
+
+    const stBad = await api('/reports/statements?from=bad', 'GET', undefined, demHeaders);
+    check(
+      'E9 GET /reports/statements?from=bad → 400 INVALID_DATE_RANGE',
+      stBad.status === 400 && stBad.json?.code === 'INVALID_DATE_RANGE',
+      stBad.json
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

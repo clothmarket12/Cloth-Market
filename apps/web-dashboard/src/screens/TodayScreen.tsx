@@ -19,6 +19,15 @@ interface TrendPoint {
   orders: number;
 }
 
+type ExportJob = 'sales-csv' | 'sales-pdf' | 'statement-csv' | 'statement-pdf';
+
+const EXPORT_JOBS: Record<ExportJob, { endpoint: 'sales' | 'statements'; format: 'csv' | 'pdf'; fallback: string }> = {
+  'sales-csv': { endpoint: 'sales', format: 'csv', fallback: 'sales-report.csv' },
+  'sales-pdf': { endpoint: 'sales', format: 'pdf', fallback: 'sales-report.pdf' },
+  'statement-csv': { endpoint: 'statements', format: 'csv', fallback: 'payment-statement.csv' },
+  'statement-pdf': { endpoint: 'statements', format: 'pdf', fallback: 'payment-statement.pdf' }
+};
+
 /** Pull a safe filename from Content-Disposition, else fall back. */
 function filenameFromDisposition(disposition: string | null, fallback: string): string {
   if (!disposition) return fallback;
@@ -34,7 +43,7 @@ export default function TodayScreen() {
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [error, setError] = useState('');
-  const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null);
+  const [exporting, setExporting] = useState<ExportJob | null>(null);
   const [exportError, setExportError] = useState('');
 
   useEffect(() => {
@@ -46,14 +55,15 @@ export default function TodayScreen() {
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
-  // The screen reports on the API default (PKT today window) — no explicit range,
-  // so the export omits from/to and lets the backend default the same window.
-  const exportReport = async (format: 'csv' | 'pdf') => {
+  // Both the sales and statement reports use the API default (PKT today window), so
+  // the exports omit from/to and let the backend default the same window.
+  const exportReport = async (job: ExportJob) => {
     if (exporting) return;
-    setExporting(format);
+    setExporting(job);
     setExportError('');
     try {
-      const res = await fetch(`${API}/reports/sales?format=${format}`, { headers: getAuthHeaders() });
+      const { endpoint, format, fallback } = EXPORT_JOBS[job];
+      const res = await fetch(`${API}/reports/${endpoint}?format=${format}`, { headers: getAuthHeaders() });
       if (!res.ok) {
         let message = res.statusText;
         try {
@@ -65,10 +75,7 @@ export default function TodayScreen() {
         throw new Error(message || 'HTTP ' + res.status);
       }
       const blob = await res.blob();
-      const filename = filenameFromDisposition(
-        res.headers.get('content-disposition'),
-        format === 'csv' ? 'sales-report.csv' : 'sales-report.pdf'
-      );
+      const filename = filenameFromDisposition(res.headers.get('content-disposition'), fallback);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -159,23 +166,53 @@ export default function TodayScreen() {
           </div>
         </>
       )}
-      <div className="row2" style={{ marginTop: 14 }}>
-        <button
-          type="button"
-          className="btn small ghost"
-          onClick={() => void exportReport('csv')}
-          disabled={exporting !== null}
-        >
-          {t('today.exportCsv')}
-        </button>
-        <button
-          type="button"
-          className="btn small ghost"
-          onClick={() => void exportReport('pdf')}
-          disabled={exporting !== null}
-        >
-          {t('today.exportPdf')}
-        </button>
+      <div className="exports">
+        <div className="export-group">
+          <span className="export-label">{t('today.salesExportGroup')}</span>
+          <div className="row2">
+            <button
+              type="button"
+              className="btn small ghost"
+              onClick={() => void exportReport('sales-csv')}
+              disabled={exporting !== null}
+              aria-busy={exporting === 'sales-csv'}
+            >
+              {t('today.exportCsv')}
+            </button>
+            <button
+              type="button"
+              className="btn small ghost"
+              onClick={() => void exportReport('sales-pdf')}
+              disabled={exporting !== null}
+              aria-busy={exporting === 'sales-pdf'}
+            >
+              {t('today.exportPdf')}
+            </button>
+          </div>
+        </div>
+        <div className="export-group">
+          <span className="export-label">{t('today.statementExportGroup')}</span>
+          <div className="row2">
+            <button
+              type="button"
+              className="btn small ghost"
+              onClick={() => void exportReport('statement-csv')}
+              disabled={exporting !== null}
+              aria-busy={exporting === 'statement-csv'}
+            >
+              {t('today.statementCsv')}
+            </button>
+            <button
+              type="button"
+              className="btn small ghost"
+              onClick={() => void exportReport('statement-pdf')}
+              disabled={exporting !== null}
+              aria-busy={exporting === 'statement-pdf'}
+            >
+              {t('today.statementPdf')}
+            </button>
+          </div>
+        </div>
       </div>
       {exportError && (
         <p className="error" role="alert" style={{ marginTop: 8 }}>

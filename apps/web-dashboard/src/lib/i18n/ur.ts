@@ -62,6 +62,10 @@ const urStrings = {
   'today.barTitle': '{date}: {sales} · {orders} آرڈرز',
   'today.exportCsv': 'CSV ایکسپورٹ کریں',
   'today.exportPdf': 'PDF ایکسپورٹ کریں',
+  'today.statementCsv': 'اسٹیٹمنٹ CSV',
+  'today.statementPdf': 'اسٹیٹمنٹ PDF',
+  'today.salesExportGroup': 'فروخت',
+  'today.statementExportGroup': 'اسٹیٹمنٹ',
   'today.exportError': 'ایکسپورٹ ناکام رہا: {error}',
 
   /* ---------- POS ---------- */

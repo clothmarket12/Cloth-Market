@@ -61,6 +61,10 @@ export const en = {
   'today.barTitle': '{date}: {sales} · {orders} orders',
   'today.exportCsv': 'Export CSV',
   'today.exportPdf': 'Export PDF',
+  'today.statementCsv': 'Statement CSV',
+  'today.statementPdf': 'Statement PDF',
+  'today.salesExportGroup': 'Sales',
+  'today.statementExportGroup': 'Statement',
   'today.exportError': 'Export failed: {error}',
 
   /* ---------- POS ---------- */

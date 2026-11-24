@@ -2,7 +2,7 @@ import { Controller, Get, HttpException, Query, Res, StreamableFile } from '@nes
 import { toPktDateKey } from '@clothmarket/shared';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { ReportsService } from './reports.service';
-import { buildSalesCsv, buildSalesPdf } from './sales-export';
+import { buildSalesCsv, buildSalesPdf, buildStatementsCsv, buildStatementsPdf } from './sales-export';
 
 /** Header-safe filename segment (no quotes/CR/LF/backslash). */
 function sanitizeSegment(segment: string): string {
@@ -72,5 +72,41 @@ export class SalesReportController {
     const ctx = requireTenant();
     const parsed = Number(days);
     return this.reports.trend(ctx.tenantId, Number.isFinite(parsed) && parsed > 0 && parsed <= 90 ? parsed : 14);
+  }
+
+  // FR-RPT-003 / E9: per-order payment statements — JSON by default, CSV/PDF via ?format=.
+  @Get('statements')
+  async statements(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('format') formatRaw?: string,
+    @Res({ passthrough: true }) res?: any
+  ): Promise<unknown | StreamableFile> {
+    const ctx = requireTenant();
+    const format = formatRaw === undefined ? 'json' : formatRaw;
+    if (typeof format !== 'string' || !['json', 'csv', 'pdf'].includes(format.trim())) {
+      throw new HttpException(
+        { code: 'VALIDATION_ERROR', message: 'format must be "json", "csv" or "pdf"' },
+        400
+      );
+    }
+    const normalized = format.trim();
+    if (normalized === 'json') {
+      return this.reports.statements(ctx.tenantId, from, to);
+    }
+    const { rows, fromDate, toDate } = await this.reports.statementsExport(ctx.tenantId, from, to);
+    const fromKey = toPktDateKey(fromDate);
+    const toKey = toPktDateKey(toDate);
+    const stem = `statements-${sanitizeSegment(fromKey)}-${sanitizeSegment(toKey)}`;
+    if (normalized === 'csv') {
+      res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res?.setHeader('Content-Disposition', `attachment; filename="${stem}.csv"`);
+      return buildStatementsCsv(rows);
+    }
+    const pdf = buildStatementsPdf(rows, fromKey, toKey);
+    res?.setHeader('Content-Type', 'application/pdf');
+    res?.setHeader('Content-Length', String(pdf.length));
+    res?.setHeader('Content-Disposition', `attachment; filename="${stem}.pdf"`);
+    return new StreamableFile(pdf);
   }
 }

@@ -2,7 +2,8 @@ import { HttpException, Injectable } from '@nestjs/common';
 import { getPktDayRange, toPktDateKey } from '@clothmarket/shared';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { OrdersRepository } from '../orders/orders.repository';
-import type { SalesReportRow } from './sales-export';
+import { formatPktYmdHm } from './sales-export';
+import type { SalesReportRow, StatementRow } from './sales-export';
 
 @Injectable()
 export class ReportsService {
@@ -76,6 +77,57 @@ export class ReportsService {
     to?: string
   ): Promise<{ rows: SalesReportRow[]; fromDate: Date; toDate: Date }> {
     return this.salesData(tenantId, from, to);
+  }
+
+  // FR-RPT-003 / E9: per-order payment statements for shop reconciliation.
+  async statements(tenantId: string, from?: string, to?: string): Promise<StatementRow[]> {
+    const { rows } = await this.statementsData(tenantId, from, to);
+    return rows;
+  }
+
+  // E9: rows + resolved window for the statements CSV/PDF exporters.
+  async statementsExport(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{ rows: StatementRow[]; fromDate: Date; toDate: Date }> {
+    return this.statementsData(tenantId, from, to);
+  }
+
+  private async statementsData(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{ rows: StatementRow[]; fromDate: Date; toDate: Date }> {
+    const { fromDate, toDate } = this.window(from, to);
+    const { orders, creditNotes } = await this.orders.report(tenantId, fromDate, toDate);
+    const refundsByOrder = new Map<string, number>();
+    for (const cn of creditNotes) {
+      if (!cn.orderId) continue;
+      refundsByOrder.set(cn.orderId, (refundsByOrder.get(cn.orderId) ?? 0) + cn.amountPaisa);
+    }
+    const rows: StatementRow[] = orders
+      .filter((o) => o.status !== 'cancelled')
+      .map((o) => {
+        const gross = o.totalPaisa;
+        const refunds = refundsByOrder.get(o.id) ?? 0;
+        const commission = o.commissionPaisa ?? 0;
+        return {
+          order_number: o.number,
+          date: formatPktYmdHm(o.createdAt),
+          source: o.source,
+          // COD orders carry no payment rows until cash is collected on
+          // delivery (codDelivered records that as method 'cash'); report
+          // 'cod' as the method while the order is still unpaid.
+          payment_method: o.payments[0]?.method ?? (o.codFlag ? 'cod' : ''),
+          gross_paisa: gross,
+          refunds_paisa: refunds,
+          commission_paisa: commission,
+          net_paisa: Math.max(0, gross - refunds - commission)
+        };
+      })
+      .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
+    return { rows, fromDate, toDate };
   }
 
   private async salesData(

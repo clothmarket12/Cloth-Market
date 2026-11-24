@@ -16,7 +16,18 @@ import {
 } from '../src/modules/catalog/code128';
 import { generateLabelSvg, generatePdf, LabelData, stackLabelsSvg } from '../src/modules/catalog/label.service';
 import { buildInvoicePdf, InvoicePdfData } from '../src/modules/orders/invoice-pdf';
-import { buildSalesCsv, buildSalesPdf, formatPktYmdHm, SalesReportRow } from '../src/modules/reports/sales-export';
+import {
+  buildSalesCsv,
+  buildSalesPdf,
+  formatPktYmdHm,
+  SalesReportRow,
+  buildStatementsCsv,
+  buildStatementsPdf,
+  StatementRow
+} from '../src/modules/reports/sales-export';
+import { ReportsService } from '../src/modules/reports/reports.service';
+import { OrdersRepository } from '../src/modules/orders/orders.repository';
+import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -443,6 +454,117 @@ async function runUnitTests(): Promise<void> {
     assert.ok(pdf.includes('/Size 8'));
     assert.ok(pdf.endsWith('%%EOF\n'));
     assert.ok(pdf.includes('Rs 600.00')); // 60 x 1000 paisa
+  });
+
+  // 11. Payment statements (E9: FR-RPT-003)
+  const stmtRows: StatementRow[] = [
+    {
+      order_number: 'ORD-2026-000101',
+      date: '2026-11-24 14:30',
+      source: 'pos',
+      payment_method: 'cash',
+      gross_paisa: 540000,
+      refunds_paisa: 40000,
+      commission_paisa: 0,
+      net_paisa: 500000
+    },
+    {
+      order_number: 'ORD-2026-000102',
+      date: '2026-11-24 15:05',
+      source: 'storefront',
+      payment_method: 'cod',
+      gross_paisa: 123456,
+      refunds_paisa: 0,
+      commission_paisa: 12345,
+      net_paisa: 111111
+    }
+  ];
+
+  await check('statements service: gross/refund/commission/net per order, COD method, non-cancelled only, created_at asc', async () => {
+    const repo = {
+      report: async () => ({
+        orders: [
+          {
+            id: 'o-cancelled', tenantId: 't', number: 'ORD-1', source: 'pos', status: 'cancelled',
+            customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+            totalPaisa: 999, paidPaisa: 999, codFlag: false, payments: [{ method: 'cash', amountPaisa: 999 }],
+            items: [], timeline: [], createdAt: '2026-11-24T06:00:00.000Z'
+          },
+          {
+            id: 'o-cod', tenantId: 't', number: 'ORD-2', source: 'storefront', status: 'delivered',
+            customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+            totalPaisa: 200000, paidPaisa: 200000, codFlag: true, payments: [],
+            items: [], timeline: [], createdAt: '2026-11-24T07:00:00.000Z'
+          },
+          {
+            id: 'o-late', tenantId: 't', number: 'ORD-3', source: 'pos', status: 'confirmed',
+            customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+            totalPaisa: 300000, paidPaisa: 300000, codFlag: false, commissionPaisa: 25000,
+            payments: [{ method: 'card', amountPaisa: 300000 }], items: [], timeline: [],
+            createdAt: '2026-11-24T05:00:00.000Z'
+          }
+        ],
+        creditNotes: [
+          { id: 'cn1', tenantId: 't', orderId: 'o-late', number: 'CN-1', invoiceNumber: 'INV-1',
+            amountPaisa: 80000, refundMethod: 'cash', createdAt: '2026-11-24T08:00:00.000Z' },
+          { id: 'cn2', tenantId: 't', orderId: 'o-late', number: 'CN-2', invoiceNumber: 'INV-1',
+            amountPaisa: 40000, refundMethod: 'cash', createdAt: '2026-11-24T09:00:00.000Z' }
+        ]
+      })
+    } as unknown as OrdersRepository;
+    const service = new ReportsService(repo, {} as CatalogRepository);
+    const rows = await service.statements('t');
+    assert.equal(rows.length, 2, 'cancelled order excluded');
+    assert.deepEqual(rows.map((r) => r.order_number), ['ORD-3', 'ORD-2'], 'sorted by created_at ascending');
+    const late = rows[0];
+    assert.equal(late.gross_paisa, 300000);
+    assert.equal(late.refunds_paisa, 120000);
+    assert.equal(late.commission_paisa, 25000);
+    assert.equal(late.net_paisa, 155000); // max(0, 300000 - 120000 - 25000)
+    assert.equal(late.date, '2026-11-24 10:00'); // 05:00Z + 5h PKT
+    assert.equal(late.payment_method, 'card');
+    assert.equal(rows[1].payment_method, 'cod', 'COD order without payment rows reports cod');
+    assert.equal(rows[1].date, '2026-11-24 12:00');
+    assert.equal(rows[1].net_paisa, 200000);
+  });
+
+  await check('buildStatementsCsv: exact eight-column header, RFC 4180 escaping, PKT date passthrough', () => {
+    const csv = buildStatementsCsv([
+      { ...stmtRows[0], source: 'marketplace, "prime"', payment_method: 'card' }
+    ]);
+    const lines = csv.trimEnd().split('\r\n');
+    assert.equal(
+      lines[0],
+      'order_number,date,source,payment_method,gross_paisa,refunds_paisa,commission_paisa,net_paisa'
+    );
+    assert.ok(lines[1].includes('"marketplace, ""prime"""'), 'comma+quote field must be double-quoted with quotes doubled');
+    assert.ok(lines[1].startsWith('ORD-2026-000101,2026-11-24 14:30,'));
+    assert.ok(csv.endsWith('\r\n'));
+  });
+
+  await check('buildStatementsPdf: %PDF- header, %%EOF footer, title, headers, formatPaisa totals row', () => {
+    const pdf = buildStatementsPdf(stmtRows, '2026-11-24', '2026-11-24').toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(pdf.includes('/Type /Catalog'));
+    assert.ok(pdf.includes('/MediaBox [0 0 595 842]'));
+    assert.ok(pdf.includes('Payment statement 2026-11-24 to 2026-11-24'));
+    assert.ok(pdf.includes('ORDER_NUMBER'));
+    assert.ok(pdf.includes('NET_PAISA'));
+    assert.ok(pdf.includes('ORD-2026-000101'));
+    assert.ok(pdf.includes('TOTAL'));
+    assert.ok(pdf.includes('Rs 6,634.56')); // gross 540000 + 123456
+    assert.ok(pdf.includes('Rs 400.00')); // refunds 40000 + 0
+    assert.ok(pdf.includes('Rs 123.45')); // commission 0 + 12345
+    assert.ok(pdf.includes('Rs 6,111.11')); // net 500000 + 111111
+  });
+
+  await check('buildStatementsPdf: empty rows still yields a valid PDF with the empty-state line', () => {
+    const pdf = buildStatementsPdf([], '2026-11-24', '2026-11-24').toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    assert.ok(pdf.endsWith('%%EOF\n'));
+    assert.ok(pdf.includes('No payments in this period'));
+    assert.ok(pdf.includes('Rs 0.00'));
   });
 
   console.log(`=== All ${passed} unit test suites passed ===`);
