@@ -1,18 +1,14 @@
-// Applies migrations in filename order against DATABASE_URL.
-// Default mode skips 002 (psql \gexec dev setup; unnecessary when the
-// role/database already exist) and 013+ (they require the postgres
-// superuser — least-privilege grants, marketplace city SQL, admin status
-// function, staff grants, returns, security hardening).
+// Applies migrations in filename order against DATABASE_URL with a
+// schema_migrations ledger (F-13, F-057).
 //
-//   pnpm --filter @clothmarket/api migrate            # 001, 003..012
-//   pnpm --filter @clothmarket/api migrate:super      # everything incl. 013..018 (fresh DB)
-//   pnpm --filter @clothmarket/api migrate:super-only # only 013..018 (existing DB)
-//
-// Super mode connects with PG_SUPER_URL (falls back to DATABASE_URL, which
-// in CI is already a superuser) — see .env.example and README.md.
+//   pnpm --filter @clothmarket/api migrate                                # pending non-super migrations
+//   pnpm --filter @clothmarket/api migrate:super                          # all pending migrations (013+ superuser)
+//   pnpm --filter @clothmarket/api migrate:super-only                     # super migrations (013+)
+//   pnpm --filter @clothmarket/api migrate:super -- --reconcile-checksums # update drifted checksums then apply
 
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -21,52 +17,165 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 const SUPER = process.argv.includes('--super') || process.argv.includes('--super-only');
 const SUPER_ONLY = process.argv.includes('--super-only');
-const SUPER_FILES = new Set([
-  '013_least_privilege_grants.sql',
-  '014_marketplace_city.sql',
-  '015_admin_set_shop_status.sql',
-  '016_staff_grants.sql',
-  '017_return_requests.sql',
-  '018_security_hardening.sql',
-  '019_outbox.sql',
-  '020_outbox_retry.sql',
-  '021_outbox_stats.sql',
-  '022_admin_ops.sql'
-]);
-const SKIP = SUPER_ONLY
-  ? new Set<string>()
-  : SUPER
-    ? new Set(['002_dev_setup.sql'])
-    : new Set([
-        '002_dev_setup.sql',
-        '013_least_privilege_grants.sql',
-        '014_marketplace_city.sql',
-        '015_admin_set_shop_status.sql',
-        '016_staff_grants.sql',
-        '017_return_requests.sql',
-        '018_security_hardening.sql',
-        '019_outbox.sql',
-        '020_outbox_retry.sql',
-        '021_outbox_stats.sql',
-        '022_admin_ops.sql'
-      ]);
+const RECONCILE_CHECKSUMS = process.argv.includes('--reconcile-checksums');
+
+function isSuperMigration(file: string): boolean {
+  const prefix = parseInt(file.slice(0, 3), 10);
+  return Number.isFinite(prefix) && prefix >= 13;
+}
+
+function sha256(content: string): string {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+async function ensureLedger(
+  client: Client,
+  dir: string,
+  allFiles: string[],
+): Promise<Map<string, string>> {
+  const reg = await client.query<{ reg: string | null }>(
+    `SELECT to_regclass('public.schema_migrations')::text AS reg`,
+  );
+  if (!reg.rows[0]?.reg) {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version text PRIMARY KEY,
+        checksum text NOT NULL,
+        applied_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+    try {
+      await client.query(`GRANT SELECT ON schema_migrations TO clothmarket`);
+    } catch {
+      /* app role may not need self-grant */
+    }
+  }
+
+  const existing = await client.query<{ version: string; checksum: string }>(
+    'SELECT version, checksum FROM schema_migrations',
+  );
+  const applied = new Map<string, string>(existing.rows.map((r) => [r.version, r.checksum]));
+
+  // If the DB was provisioned before schema_migrations existed, seed only
+  // ranges whose sentinel objects are actually present (F-057).
+  if (applied.size === 0) {
+    const sentinels = await client.query<{
+      has_001_012: boolean;
+      has_013_016: boolean;
+      has_017_018: boolean;
+      has_019_021: boolean;
+      has_022: boolean;
+    }>(`
+      SELECT
+        (to_regclass('public.tenants') IS NOT NULL
+         AND to_regclass('public.checkout_idempotency') IS NOT NULL) AS has_001_012,
+        (to_regprocedure('public.admin_set_shop_status(uuid,shop_status)') IS NOT NULL
+         OR to_regprocedure('public.admin_set_shop_status(uuid,shop_status,text)') IS NOT NULL) AS has_013_016,
+        (to_regclass('public.return_requests') IS NOT NULL
+         AND (to_regprocedure('public.public_create_return_request(text,text,uuid,integer,text)') IS NOT NULL
+              OR to_regprocedure('public.public_create_return_request(text,text,uuid,integer,text,text)') IS NOT NULL)) AS has_017_018,
+        (to_regprocedure('public.outbox_stats()') IS NOT NULL) AS has_019_021,
+        (to_regprocedure('public.outbox_stuck(integer)') IS NOT NULL) AS has_022
+    `);
+    const s = sentinels.rows[0];
+    if (s?.has_001_012) {
+      const seedFiles = allFiles.filter((file) => {
+        const n = parseInt(file.slice(0, 3), 10);
+        if (!Number.isFinite(n) || file === '002_dev_setup.sql') return false;
+        if (n >= 1 && n <= 12) return s.has_001_012;
+        if (n >= 13 && n <= 16) return s.has_013_016;
+        if (n >= 17 && n <= 18) return s.has_017_018;
+        if (n >= 19 && n <= 21) return s.has_019_021;
+        if (n === 22) return s.has_022;
+        return false;
+      });
+      for (const file of seedFiles) {
+        const checksum = sha256(readFileSync(join(dir, file), 'utf8'));
+        await client.query(
+          `INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2) ON CONFLICT (version) DO NOTHING`,
+          [file, checksum],
+        );
+        applied.set(file, checksum);
+      }
+    }
+  }
+
+  // Verify SHA-256 checksums for all already-applied migrations (F-057)
+  const fileSet = new Set(allFiles);
+  const mismatches: string[] = [];
+  for (const [version, storedChecksum] of applied.entries()) {
+    if (!fileSet.has(version)) continue;
+    const diskChecksum = sha256(readFileSync(join(dir, version), 'utf8'));
+    if (storedChecksum !== diskChecksum) {
+      if (RECONCILE_CHECKSUMS) {
+        await client.query(
+          `UPDATE schema_migrations SET checksum = $1 WHERE version = $2`,
+          [diskChecksum, version],
+        );
+        applied.set(version, diskChecksum);
+        console.log('reconciled checksum for ' + version);
+      } else {
+        mismatches.push(`${version} (db=${storedChecksum.slice(0, 12)} disk=${diskChecksum.slice(0, 12)})`);
+      }
+    }
+  }
+
+  if (mismatches.length > 0) {
+    throw new Error(
+      `Migration checksum drift detected for: ${mismatches.join(', ')}. ` +
+        `Never edit applied migrations; run with "migrate:super -- --reconcile-checksums" to reconcile intentional drift.`,
+    );
+  }
+
+  return applied;
+}
 
 async function main(): Promise<void> {
+  if (RECONCILE_CHECKSUMS && !SUPER) {
+    throw new Error('--reconcile-checksums requires --super');
+  }
+
   const dir = join(__dirname, '..', 'migrations');
-  const files = readdirSync(dir)
+  const allFiles = readdirSync(dir)
     .sort()
-    .filter((f) => f.endsWith('.sql') && (SUPER_ONLY ? SUPER_FILES.has(f) : !SKIP.has(f)));
+    .filter((f) => f.endsWith('.sql'));
+  const files = allFiles.filter((f) => {
+    if (f === '002_dev_setup.sql') return false;
+    if (SUPER_ONLY) return isSuperMigration(f);
+    if (SUPER) return true;
+    return !isSuperMigration(f);
+  });
+
   const connectionString =
-    process.env.PG_SUPER_URL ??
+    (SUPER ? process.env.PG_SUPER_URL : undefined) ??
     process.env.DATABASE_URL ??
     'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket';
   const client = new Client({ connectionString });
   await client.connect();
   try {
+    const applied = await ensureLedger(client, dir, allFiles);
     for (const file of files) {
+      if (applied.has(file)) {
+        console.log('skipped ' + file + ' (already in schema_migrations)');
+        continue;
+      }
       const sql = readFileSync(join(dir, file), 'utf8');
-      await client.query(sql);
-      console.log('applied ' + file);
+      const checksum = sha256(sql);
+      await client.query('BEGIN');
+      try {
+        await client.query(sql);
+        await client.query(
+          `INSERT INTO schema_migrations (version, checksum, applied_at)
+           VALUES ($1, $2, now())
+           ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = now()`,
+          [file, checksum],
+        );
+        await client.query('COMMIT');
+        console.log('applied ' + file);
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
     }
   } finally {
     await client.end();

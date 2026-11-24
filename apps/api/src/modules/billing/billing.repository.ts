@@ -7,6 +7,7 @@ export interface PlanRecord {
   yearlyPricePaisa: number;
   limits: Record<string, number>;
   commissionBps: number;
+  commissionCapPaisa?: number | null;
   active: boolean;
 }
 
@@ -18,6 +19,9 @@ export interface SubscriptionRecord {
   cycle: 'monthly' | 'yearly';
   status: 'trial' | 'active' | 'dunning' | 'suspended' | 'cancelled';
   currentPeriodEnd: string;
+  paymentRef?: string | null;
+  cancelReason?: string | null;
+  cancelledAt?: string | null;
   createdAt: string;
 }
 
@@ -31,7 +35,12 @@ export const PLAN_IDS = {
 
 export abstract class BillingRepository {
   abstract listPlans(): Promise<PlanRecord[]>;
-  abstract subscribe(tenantId: string, planId: string, cycle: 'monthly' | 'yearly'): Promise<SubscriptionRecord>;
+  abstract subscribe(
+    tenantId: string,
+    planId: string,
+    cycle: 'monthly' | 'yearly',
+    paymentRef?: string | null
+  ): Promise<SubscriptionRecord>;
   abstract getSubscription(tenantId: string): Promise<SubscriptionRecord | undefined>;
   abstract listSubscriptions(): Promise<SubscriptionRecord[]>;
   abstract cancel(tenantId: string, reason: string): Promise<SubscriptionRecord>;

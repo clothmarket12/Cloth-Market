@@ -33,10 +33,13 @@ export interface ZoneInput {
 }
 
 export abstract class ShippingRepository {
-  abstract listZones(tenantId: string): Promise<ZoneRecord[]>;
+  abstract listZones(tenantId: string, onlyActive?: boolean): Promise<ZoneRecord[]>;
   abstract upsertZone(tenantId: string, input: ZoneInput): Promise<ZoneRecord>;
+  abstract updateZone(tenantId: string, zoneId: string, input: Partial<ZoneInput>): Promise<ZoneRecord | undefined>;
+  abstract deleteZone(tenantId: string, zoneId: string): Promise<boolean>;
   abstract findZone(tenantId: string, zoneId: string): Promise<ZoneRecord | undefined>;
   abstract createShipment(tenantId: string, orderId: string, courier: string, trackingNo?: string): Promise<ShipmentRecord>;
   abstract markDelivered(tenantId: string, orderId: string, codAmountPaisa: number): Promise<ShipmentRecord>;
   abstract issuePickupCode(tenantId: string, orderId: string): Promise<string>;
+  abstract verifyPickupCode(tenantId: string, orderId: string, code: string): Promise<ShipmentRecord>;
 }

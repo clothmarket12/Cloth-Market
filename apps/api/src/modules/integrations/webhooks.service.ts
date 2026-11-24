@@ -1,4 +1,4 @@
-import { Injectable, HttpException } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { DataSource } from 'typeorm';
@@ -12,42 +12,85 @@ export interface WebhookEndpointRecord {
   createdAt: string;
 }
 
-// SSRF guard: deny cloud-metadata and RFC1918/loopback targets. Loopback
-// hosts are allowed only so local e2e receivers can run during development.
+// F-07 / F-022 SSRF guard: deny cloud-metadata, RFC1918, loopback (outside dev),
+// IPv4-mapped IPv6 (::ffff:...), NAT64 (64:ff9b::/96), Teredo (2001:0000::/32),
+// 6to4 (2002::/16), CGNAT (100.64.0.0/10), link-local, site-local, multicast,
+// and reserved addresses.
 const BLOCKED_IPV4_RE =
-  /^(0\.|10\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.0\.|192\.168\.|198\.1[89]\.)/;
+  /^(0\.|10\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.0\.|192\.0\.2\.|192\.168\.|198\.1[89]\.|198\.51\.100\.|203\.0\.113\.|22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/;
 
-function isPrivateAddr(addr: string): boolean {
-  const a = addr.toLowerCase();
-  if (a.includes(':')) {
-    return a === '::1' || a.startsWith('fc') || a.startsWith('fd') || a.startsWith('fe80');
+export function isPrivateOrReservedAddr(addr: string): boolean {
+  const clean = addr.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (clean.startsWith('::ffff:')) {
+    const mapped = clean.slice('::ffff:'.length);
+    if (mapped.includes('.')) {
+      return BLOCKED_IPV4_RE.test(mapped);
+    }
+    // Hex-encoded IPv4-mapped IPv6 (e.g. ::ffff:7f00:1 or ::ffff:a9fe:a9fe)
+    return true;
   }
-  return BLOCKED_IPV4_RE.test(a);
+  if (clean.includes(':')) {
+    return (
+      clean === '::' ||
+      clean === '::1' ||
+      clean === '0:0:0:0:0:0:0:1' ||
+      clean === '0:0:0:0:0:0:0:0' ||
+      clean.startsWith('64:ff9b:') ||
+      clean.startsWith('2001:db8:') ||
+      clean.startsWith('2001:0:') ||
+      clean.startsWith('2001:0000:') ||
+      clean.startsWith('2001::') ||
+      clean.startsWith('2002:') ||
+      clean.startsWith('fc') ||
+      clean.startsWith('fd') ||
+      clean.startsWith('fe8') ||
+      clean.startsWith('fe9') ||
+      clean.startsWith('fea') ||
+      clean.startsWith('feb') ||
+      clean.startsWith('fec') ||
+      clean.startsWith('fed') ||
+      clean.startsWith('fee') ||
+      clean.startsWith('fef') ||
+      clean.startsWith('ff') ||
+      clean.startsWith('100::')
+    );
+  }
+  return BLOCKED_IPV4_RE.test(clean);
 }
 
-// Signed webhook delivery (FR-API-002, BR-18): HMAC-SHA256 over the raw body.
-// Delivery goes through the Postgres outbox (migration 019): the worker
-// claims the event, tries every active endpoint once, and re-queues failed
-// attempts with exponential backoff (up to 8 attempts). Endpoints are
-// disabled after 20 consecutive failures.
 @Injectable()
 export class WebhooksService {
-  constructor(private readonly dataSource: DataSource, private readonly outbox: OutboxService) {
-    this.outbox.registerHandler('webhook', (event) => this.processOutboxEvent(event));
+  private readonly memoryEndpoints = new Map<string, (WebhookEndpointRecord & { secret: string })[]>();
+
+  constructor(
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
+    @Optional() private readonly outbox?: OutboxService
+  ) {
+    this.outbox?.registerHandler('webhook', (event) => this.processOutboxEvent(event));
   }
 
   async register(tenantId: string, url: string): Promise<WebhookEndpointRecord & { secret: string }> {
-    await this.assertSafeUrl(url);
+    await this.assertSafeUrl(url, false);
     const secret = randomBytes(24).toString('hex');
     const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    if (!this.dataSource?.isInitialized) {
+      const list = this.memoryEndpoints.get(tenantId) ?? [];
+      list.unshift({ id, url, active: true, createdAt, secret });
+      this.memoryEndpoints.set(tenantId, list);
+      return { id, url, active: true, createdAt, secret };
+    }
     await withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
       await em.query('INSERT INTO webhook_endpoints (id, tenant_id, url, secret) VALUES ($1, $2, $3, $4)', [id, tenantId, url, secret]);
     });
-    return { id, url, active: true, createdAt: new Date().toISOString(), secret };
+    return { id, url, active: true, createdAt, secret };
   }
 
   async list(tenantId: string): Promise<WebhookEndpointRecord[]> {
+    if (!this.dataSource?.isInitialized) {
+      return (this.memoryEndpoints.get(tenantId) ?? []).map(({ secret: _s, ...ep }) => ep);
+    }
     return withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
       const rows: { id: string; url: string; active: boolean; created_at: Date }[] =
@@ -57,95 +100,120 @@ export class WebhooksService {
   }
 
   async deactivate(tenantId: string, id: string): Promise<void> {
+    if (!this.dataSource?.isInitialized) {
+      const list = this.memoryEndpoints.get(tenantId) ?? [];
+      const found = list.find((ep) => ep.id === id);
+      if (found) found.active = false;
+      return;
+    }
     await withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
       await em.query('UPDATE webhook_endpoints SET active = false WHERE id = $1 AND tenant_id = $2', [id, tenantId]);
     });
   }
 
-  // SSRF protection: only https targets (loopback http allowed for local
-  // dev receivers); private/loopback/link-local/metadata addresses are
-  // rejected by hostname pattern and by DNS resolution.
-  private async assertSafeUrl(raw: string): Promise<void> {
+  // F-07 SSRF protection:
+  // - Loopback is allowed ONLY when NODE_ENV === 'development'
+  // - Blocks IPv4-mapped IPv6, metadata, RFC1918, CGNAT, and bogon ranges
+  // - Re-runs DNS resolution at delivery time (requireDnsResolution = true) to prevent DNS rebinding
+  async assertSafeUrl(raw: string, requireDnsResolution = false): Promise<void> {
     let u: URL;
     try {
       u = new URL(raw);
     } catch {
       throw new HttpException({ code: 'WEBHOOK_URL_INVALID', message: 'Invalid webhook URL' }, 400);
     }
-    const host = u.hostname.toLowerCase();
-    const loopbackHost =
-      host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-    if (u.protocol !== 'https:' && !loopbackHost) {
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const isDev = process.env.NODE_ENV === 'development';
+    const isLoopbackHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    const allowLoopback = isDev && isLoopbackHost;
+
+    if (u.protocol !== 'https:' && !allowLoopback) {
       throw new HttpException(
-        { code: 'WEBHOOK_URL_HTTPS_REQUIRED', message: 'Webhook URLs must use https (http allowed for loopback only)' },
+        { code: 'WEBHOOK_URL_HTTPS_REQUIRED', message: 'Webhook URLs must use https (http allowed for loopback in development only)' },
         400
       );
     }
-    if (host === '169.254.169.254' || (!loopbackHost && isPrivateAddr(host))) {
+    if (host === '169.254.169.254' || (!allowLoopback && isPrivateOrReservedAddr(host))) {
       throw new HttpException(
         { code: 'WEBHOOK_URL_BLOCKED', message: 'Webhook URL targets a private or reserved address' },
         400
       );
     }
-    if (!loopbackHost) {
+    if (!allowLoopback) {
       try {
         const addrs = await lookup(host, { all: true });
-        if (addrs.some((a) => isPrivateAddr(a.address))) {
+        if (addrs.length === 0 && requireDnsResolution) {
+          throw new HttpException({ code: 'WEBHOOK_URL_BLOCKED', message: 'Webhook hostname could not be resolved' }, 400);
+        }
+        if (addrs.some((a) => isPrivateOrReservedAddr(a.address))) {
           throw new HttpException(
-            { code: 'WEBHOOK_URL_BLOCKED', message: 'Webhook URL resolves to a private address' },
+            { code: 'WEBHOOK_URL_BLOCKED', message: 'Webhook URL resolves to a private or reserved address' },
             400
           );
         }
       } catch (err) {
         if (err instanceof HttpException) throw err;
-        // DNS failure: allow registration; delivery will surface the error.
+        if (requireDnsResolution) {
+          throw new Error('Webhook DNS resolution failed');
+        }
       }
     }
   }
 
-  // Enqueue a delivery event through the Postgres outbox (migration 019); the
-  // worker claims it and delivers to every active endpoint with HMAC + retries.
-  // The event commits atomically with the business transaction that enqueued it.
+  // Enqueue a delivery event through the Postgres outbox (migration 019);
+  // joins the ambient transaction when one is active (F-35 / F-022).
+  // Enqueues one outbox event per active endpoint so retries never duplicate
+  // deliveries to endpoints that already succeeded.
   async dispatch(tenantId: string, event: string, data: Record<string, unknown>): Promise<void> {
+    if (!this.dataSource?.isInitialized || !this.outbox) return;
     try {
       await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-        await this.outbox.enqueue(em, 'webhook', tenantId, { tenantId, event, data });
+        const endpoints: { id: string }[] = await em.query(
+          'SELECT id::text AS id FROM webhook_endpoints WHERE tenant_id = $1 AND active',
+          [tenantId]
+        );
+        for (const ep of endpoints) {
+          await this.outbox!.enqueue(em, 'webhook', tenantId, {
+            tenantId,
+            endpointId: ep.id,
+            event,
+            data
+          });
+        }
       });
       this.outbox.kick();
     } catch (err) {
-      let guc = 'unknown';
-      try {
-        const rows: { guc: string | null }[] = await withTx(this.dataSource, (em) =>
-          em.query("SELECT current_setting('app.tenant_id', true) AS guc")
-        );
-        guc = String(rows?.[0]?.guc ?? 'null');
-      } catch {
-        /* ignore */
-      }
       console.error(
         '[webhook] enqueue failed:',
         err instanceof Error ? err.message : String(err),
-        '| tenantId=' + tenantId,
-        '| guc=' + guc
+        '| tenantId=' + tenantId
       );
     }
   }
 
-  /** Outbox handler: deliver the event to every active endpoint of the tenant. */
+  /** Outbox handler: deliver the event to the target endpoint (or all active endpoints for legacy events). */
   async processOutboxEvent(eventRecord: OutboxEvent): Promise<void> {
-    const { tenantId, event, data } = eventRecord.payload as {
+    if (!this.dataSource?.isInitialized) return;
+    const { tenantId, endpointId, event, data } = eventRecord.payload as {
       tenantId: string;
+      endpointId?: string;
       event: string;
       data: Record<string, unknown>;
     };
-    let endpoints: { id: string; url: string; secret: string }[] = [];
-    endpoints = await withTx(this.dataSource, async (em) => {
+    const endpoints: { id: string; url: string; secret: string }[] = await withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-      const rows: { id: string; url: string; secret: string }[] = await em.query(
-        'SELECT id, url, secret FROM webhook_endpoints WHERE tenant_id = $1 AND active', [tenantId]);
-      return rows;
+      if (endpointId) {
+        return em.query(
+          'SELECT id, url, secret FROM webhook_endpoints WHERE tenant_id = $1 AND id = $2 AND active',
+          [tenantId, endpointId]
+        );
+      }
+      return em.query(
+        'SELECT id, url, secret FROM webhook_endpoints WHERE tenant_id = $1 AND active',
+        [tenantId]
+      );
     });
     if (endpoints.length === 0) return;
     const results = await Promise.allSettled(endpoints.map((ep) => this.deliver(tenantId, ep, event, data)));
@@ -169,13 +237,12 @@ export class WebhooksService {
     const signature = createHmac('sha256', ep.secret).update(body).digest('hex');
     const deliveryId = randomUUID();
 
-    // ONE attempt per claim. On failure the outbox worker re-queues the event
-    // with exponential backoff (outbox_mark_retry) up to 8 attempts — the
-    // poll loop never blocks on retry sleeps. BR-18 failure accounting still
-    // applies: endpoints are disabled after 20 consecutive failures.
     try {
+      // F-07: Re-validate URL & DNS resolution at delivery time and block redirects.
+      await this.assertSafeUrl(ep.url, true);
       const res = await fetch(ep.url, {
         method: 'POST',
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           'X-CM-Event': event,
@@ -197,13 +264,13 @@ export class WebhooksService {
   }
 
   private async recordResult(tenantId: string, endpointId: string, success: boolean): Promise<void> {
+    if (!this.dataSource?.isInitialized) return;
     try {
       await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
         if (success) {
           await em.query('UPDATE webhook_endpoints SET consecutive_failures = 0 WHERE id = $1', [endpointId]);
         } else {
-          // BR-18: disable the endpoint after 20 consecutive failures.
           await em.query(
             'UPDATE webhook_endpoints SET consecutive_failures = consecutive_failures + 1, ' +
               'active = CASE WHEN consecutive_failures + 1 >= 20 THEN false ELSE active END, ' +

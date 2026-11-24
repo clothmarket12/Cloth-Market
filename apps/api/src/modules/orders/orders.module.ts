@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { CatalogModule } from '../catalog/catalog.module';
+import { CustomersModule } from '../customers/customers.module';
+import { LoyaltyModule } from '../loyalty/loyalty.module';
 import { InvoiceEntity } from './entities/invoice.entity';
 import { OrderItemEntity } from './entities/order-item.entity';
 import { OrderEntity } from './entities/order.entity';
@@ -20,8 +22,16 @@ const dbEnabled = !!process.env.DATABASE_URL;
 // Owns orders, status transitions (BR-11), invoices (BR-09), credit notes.
 @Module({
   imports: dbEnabled
-    ? [TypeOrmModule.forFeature([OrderEntity, OrderItemEntity, InvoiceEntity, PaymentEntity]), NotificationsModule, IntegrationsModule, CatalogModule, AuthModule]
-    : [NotificationsModule, IntegrationsModule, CatalogModule, AuthModule],
+    ? [
+        TypeOrmModule.forFeature([OrderEntity, OrderItemEntity, InvoiceEntity, PaymentEntity]),
+        NotificationsModule,
+        IntegrationsModule,
+        CatalogModule,
+        CustomersModule,
+        LoyaltyModule,
+        AuthModule
+      ]
+    : [NotificationsModule, IntegrationsModule, CatalogModule, CustomersModule, LoyaltyModule, AuthModule],
   controllers: [OrdersController, InvoiceController],
   providers: [
     OrdersService,

@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import 'home_shell.dart';
 
-/// Dev-mode gate: API base URL + tenant/user identity (JWT/OTP in production).
+/// Authentication & connection screen supporting both OTP/JWT login (F-01, F-02)
+/// and local dev identity headers when running against a development server.
 class DevLoginScreen extends StatefulWidget {
   const DevLoginScreen({super.key});
 
@@ -17,8 +18,13 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
   late final TextEditingController _base = TextEditingController(text: api.baseUrl);
   late final TextEditingController _tenant = TextEditingController(text: api.tenantId);
   late final TextEditingController _user = TextEditingController(text: api.userId);
+  final TextEditingController _phone = TextEditingController(text: '+923001234567');
+  final TextEditingController _otp = TextEditingController();
+  final TextEditingController _totp = TextEditingController();
 
   String? _lanIp;
+  String? _statusMessage;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -26,7 +32,6 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
     _detectLanIp();
   }
 
-  /// Find the first private IPv4 address so the LAN preset targets this PC.
   Future<void> _detectLanIp() async {
     try {
       final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
@@ -42,7 +47,7 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
         }
       }
     } catch (_) {
-      // LAN detection is best-effort; the field stays editable.
+      // LAN detection is best-effort.
     }
   }
 
@@ -53,13 +58,79 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
     _base.dispose();
     _tenant.dispose();
     _user.dispose();
+    _phone.dispose();
+    _otp.dispose();
+    _totp.dispose();
     super.dispose();
+  }
+
+  Future<void> _requestOtp() async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    try {
+      api.baseUrl = _base.text.trim();
+      final res = await api.post('/auth/otp/request', {
+        'phone': _phone.text.trim(),
+        'purpose': 'login',
+      });
+      final devCode = res['devCode'] as String?;
+      if (devCode != null) {
+        _otp.text = devCode;
+      }
+      setState(() => _statusMessage = 'OTP sent${devCode != null ? ' (dev code: $devCode)' : ''}');
+    } catch (e) {
+      setState(() => _statusMessage = e.toString());
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _verifyOtpAndContinue() async {
+    setState(() {
+      _busy = true;
+      _statusMessage = null;
+    });
+    try {
+      api.baseUrl = _base.text.trim();
+      final res = await api.post('/auth/otp/verify', {
+        'phone': _phone.text.trim(),
+        'purpose': 'login',
+        'code': _otp.text.trim(),
+        if (_totp.text.trim().isNotEmpty) 'totp': _totp.text.trim(),
+      });
+      api.accessToken = res['access_token'] as String?;
+      api.refreshToken = res['refresh_token'] as String?;
+      final user = res['user'] as Map<String, dynamic>?;
+      api.userPhone = _phone.text.trim();
+      if (user != null) {
+        api.userId = (user['id'] as String?) ?? api.userId;
+        api.userPhone = (user['phone'] as String?) ?? api.userPhone;
+        api.role = (user['role'] as String?) ?? 'owner';
+        if (user['tenant_id'] != null) {
+          api.tenantId = user['tenant_id'].toString();
+        }
+      }
+      await saveConnection();
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(builder: (_) => const HomeShell()),
+      );
+    } catch (e) {
+      setState(() => _statusMessage = e.toString());
+    } finally {
+      setState(() => _busy = false);
+    }
   }
 
   Future<void> _continue() async {
     api.baseUrl = _base.text.trim();
     api.tenantId = _tenant.text.trim();
     api.userId = _user.text.trim();
+    api.userPhone = _phone.text.trim();
+    api.accessToken = null;
+    api.refreshToken = null;
     await saveConnection();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
@@ -85,7 +156,7 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 4),
-                Text('Dev connection',
+                Text('Staff OTP Sign-In & Dev Connection',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall),
                 const SizedBox(height: 24),
@@ -118,7 +189,64 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                       ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _phone,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Phone number',
+                          hintText: '+923001234567',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: _busy ? null : _requestOtp,
+                      child: const Text('Send OTP'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _otp,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: '6-digit OTP',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _totp,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: '2FA code (if enabled)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_statusMessage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(_statusMessage!, style: const TextStyle(fontSize: 12)),
+                  ),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: _busy ? null : _verifyOtpAndContinue,
+                  child: const Text('Verify OTP & Sign In'),
+                ),
+                const Divider(height: 24),
                 TextField(
                   controller: _tenant,
                   decoration: const InputDecoration(
@@ -132,7 +260,7 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                   controller: _user,
                   decoration: const InputDecoration(
                     labelText: 'User ID (dev)',
-                    hintText: 'e2e-owner',
+                    hintText: '00000000-0000-4000-8000-000000000002',
                     border: OutlineInputBorder(),
                   ),
                 ),

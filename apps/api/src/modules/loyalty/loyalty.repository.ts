@@ -18,5 +18,6 @@ export abstract class LoyaltyRepository {
   abstract balance(tenantId: string, phone: string): Promise<number>;
   abstract earn(tenantId: string, phone: string, points: number, reason: string, refId?: string): Promise<number>;
   abstract redeem(tenantId: string, phone: string, points: number, reason: string, refId?: string): Promise<number>;
+  abstract clawback(tenantId: string, phone: string, points: number, reason: string, refId?: string): Promise<number>;
   abstract history(tenantId: string, phone: string): Promise<LoyaltyEntry[]>;
 }

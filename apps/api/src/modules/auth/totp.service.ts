@@ -56,13 +56,19 @@ export class TotpService {
   }
 
   verify(secret: string, code: string, window = 1): boolean {
-    if (!/^\d{6}$/.test(code)) return false;
+    return this.verifyWithStep(secret, code, window).valid;
+  }
+
+  verifyWithStep(secret: string, code: string, window = 1): { valid: boolean; step?: number } {
+    if (!/^\d{6}$/.test(code)) return { valid: false };
     const key = base32Decode(secret);
     const counter = Math.floor(Date.now() / 1000 / 30);
     for (let i = -window; i <= window; i += 1) {
-      if (this.codeAt(key, counter + i) === code) return true;
+      if (this.codeAt(key, counter + i) === code) {
+        return { valid: true, step: counter + i };
+      }
     }
-    return false;
+    return { valid: false };
   }
 
   private codeAt(key: Buffer, counter: number): string {

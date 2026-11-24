@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
 import { API_BASE } from '@/lib/api';
 
 interface Shop {
@@ -12,24 +13,55 @@ interface Shop {
 }
 
 export default function ShopDirectory() {
+  const searchParams = useSearchParams();
+  const cityFilter = (searchParams.get('city') ?? '').trim().toLowerCase();
   const [shops, setShops] = useState<Shop[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  useEffect(() => {
-    fetch(API_BASE + '/marketplace/shops')
-      .then((r) => r.json())
-      .then(setShops)
-      .catch(() => {});
+  const loadShops = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetch(API_BASE + '/marketplace/shops');
+      if (!res.ok) throw new Error('Could not load shops');
+      const data: unknown = await res.json();
+      setShops(Array.isArray(data) ? (data as Shop[]) : []);
+    } catch {
+      setError('Could not load the shop directory right now.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (shops.length === 0) return null;
+  useEffect(() => {
+    void loadShops();
+  }, [loadShops]);
+
+  const visibleShops = cityFilter
+    ? shops.filter((s) => (s.city ?? '').toLowerCase() === cityFilter)
+    : shops;
 
   return (
     <section>
       <div className="section-head">
-        <h2>Shops on ClothMarket</h2>
+        <h2>{cityFilter ? `Shops in ${searchParams.get('city')}` : 'Shops on ClothMarket'}</h2>
+        {cityFilter && <Link href="/#shops">Show all cities</Link>}
       </div>
+      {loading && <p className="muted">Loading shops…</p>}
+      {error && (
+        <div className="notice warn" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>{error}</span>
+          <button type="button" className="btn small ghost" onClick={() => void loadShops()}>
+            Retry
+          </button>
+        </div>
+      )}
+      {!loading && !error && visibleShops.length === 0 && (
+        <p className="muted">No shops found{cityFilter ? ` in ${searchParams.get('city')}` : ''}.</p>
+      )}
       <div className="grid">
-        {shops.map((s) => (
+        {visibleShops.map((s) => (
           <div className="card" key={s.slug}>
             <span
               style={{
@@ -51,7 +83,7 @@ export default function ShopDirectory() {
             <span className="muted">
               {s.city ? s.city + ' · ' : ''}{s.product_count} items
             </span>
-            <Link className="btn" href={'/s/' + s.slug}>
+            <Link className="btn" href={'/s/' + encodeURIComponent(s.slug)}>
               Browse shop
             </Link>
           </div>

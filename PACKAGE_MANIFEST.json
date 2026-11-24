@@ -1,0 +1,52 @@
+{
+  "name": "copilot-ai-software-company-core",
+  "version": "1.4.0",
+  "target": "GitHub Copilot custom agents and Agent Skills in VS Code",
+  "description": "Core AI software company for web apps, mobile applications, APIs, ecommerce and CMS projects. Game development is distributed as a separate package.",
+  "skill": ".github/skills/ai-software-company/SKILL.md",
+  "coordinator": ".github/agents/ai-cto.agent.md",
+  "agent_count": 24,
+  "specialist_agents": [
+    ".github/agents/ai-cto.agent.md",
+    ".github/agents/application-security-auditor.agent.md",
+    ".github/agents/architecture-auditor.agent.md",
+    ".github/agents/backend-engineer.agent.md",
+    ".github/agents/business-analyst.agent.md",
+    ".github/agents/cms-content-seo-auditor.agent.md",
+    ".github/agents/cms-engineer.agent.md",
+    ".github/agents/code-reviewer.agent.md",
+    ".github/agents/database-api-auditor.agent.md",
+    ".github/agents/database-engineer.agent.md",
+    ".github/agents/devops-engineer.agent.md",
+    ".github/agents/devops-supply-chain-auditor.agent.md",
+    ".github/agents/frontend-engineer.agent.md",
+    ".github/agents/mobile-engineer.agent.md",
+    ".github/agents/performance-reliability-auditor.agent.md",
+    ".github/agents/product-manager.agent.md",
+    ".github/agents/qa-engineer.agent.md",
+    ".github/agents/qa-testability-auditor.agent.md",
+    ".github/agents/security-engineer.agent.md",
+    ".github/agents/solution-architect.agent.md",
+    ".github/agents/technical-audit-lead.agent.md",
+    ".github/agents/technical-writer.agent.md",
+    ".github/agents/ux-ui-designer.agent.md",
+    ".github/agents/web-mobile-accessibility-auditor.agent.md"
+  ],
+  "skills": [
+    ".github/skills/ai-software-company/SKILL.md",
+    ".github/skills/technical-comprehensive-audit/SKILL.md"
+  ],
+  "audit_skill": ".github/skills/technical-comprehensive-audit/SKILL.md",
+  "standalone": true,
+  "game_development_included": false,
+  "game_development_note": "Use the separate Copilot Mobile Game Studio package for game projects.",
+  "capabilities": [
+    "Product discovery, business analysis and requirements",
+    "Architecture and solution design",
+    "Frontend, backend, database and mobile application engineering",
+    "CMS, ecommerce and API integrations",
+    "Authentication, authorization and application security",
+    "QA, code review and release engineering",
+    "Comprehensive read-only technical audits and remediation planning"
+  ]
+}

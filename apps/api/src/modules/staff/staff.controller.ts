@@ -5,14 +5,14 @@ import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { StaffService } from './staff.service';
 
-const PHONE_PATTERN = /^\+?[0-9]{10,15}$/;
+const PHONE_PATTERN = /^\+?[0-9\s-]{10,18}$/;
 
 class InviteStaffDto {
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   phone!: string;
 
-  @IsIn(['staff', 'owner'])
-  role!: 'staff' | 'owner';
+  @IsIn(['staff', 'manager', 'owner'])
+  role!: 'staff' | 'manager' | 'owner';
 
   @IsOptional()
   @IsString()
@@ -21,11 +21,11 @@ class InviteStaffDto {
 }
 
 class UpdateRoleDto {
-  @IsIn(['staff', 'owner'])
-  role!: 'staff' | 'owner';
+  @IsIn(['staff', 'manager', 'owner'])
+  role!: 'staff' | 'manager' | 'owner';
 }
 
-// FR-AUTH-003: owner manages staff. Listing is open to owner and staff;
+// FR-AUTH-003 / F-054: owner manages staff. Listing is open to owner, manager, and staff;
 // mutations are owner-only.
 @Controller('staff')
 export class StaffController {
@@ -34,8 +34,8 @@ export class StaffController {
   @Get()
   async list() {
     const ctx = requireTenant();
-    if (ctx.role !== 'owner' && ctx.role !== 'staff') {
-      throw new HttpException({ code: 'OWNER_REQUIRED', message: 'Owner or staff role required' }, 403);
+    if (ctx.role !== 'owner' && ctx.role !== 'manager' && ctx.role !== 'staff') {
+      throw new HttpException({ code: 'OWNER_REQUIRED', message: 'Owner, manager, or staff role required' }, 403);
     }
     return this.staff.list(ctx.tenantId);
   }
@@ -59,7 +59,7 @@ export class StaffController {
   @UseGuards(OwnerGuard)
   async updateRole(@Param('userId') userId: string, @Body() dto: UpdateRoleDto) {
     const ctx = requireTenant();
-    const updated = await this.staff.updateRole(ctx.tenantId, userId, dto.role);
+    const updated = await this.staff.updateRole(ctx.tenantId, userId, dto.role, ctx.userId);
     this.audit.record({
       actor: ctx.userId,
       tenantId: ctx.tenantId,

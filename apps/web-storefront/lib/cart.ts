@@ -6,6 +6,8 @@ export interface CartLine {
   color?: string;
   qty: number;
   unitPricePaisa: number;
+  taxClass?: string;
+  maxStock?: number;
 }
 
 const KEY = 'clothmarket-cart';
@@ -30,9 +32,29 @@ export function saveCart(lines: CartLine[], slug = ''): void {
 export function addToCart(line: CartLine, slug = ''): void {
   const cart = loadCart(slug);
   const found = cart.find((l) => l.variantId === line.variantId);
-  if (found) found.qty += line.qty;
-  else cart.push(line);
+  if (found) {
+    const cap = line.maxStock ?? found.maxStock;
+    if (cap !== undefined) found.maxStock = cap;
+    found.qty = cap !== undefined ? Math.min(cap, found.qty + line.qty) : found.qty + line.qty;
+  } else {
+    cart.push(
+      line.maxStock !== undefined ? { ...line, qty: Math.min(line.maxStock, line.qty) } : line
+    );
+  }
   saveCart(cart, slug);
+}
+
+export function updateCartQty(variantId: string, qty: number, slug = ''): CartLine[] {
+  const cart = loadCart(slug);
+  const next = qty <= 0
+    ? cart.filter((l) => l.variantId !== variantId)
+    : cart.map((l) => {
+        if (l.variantId !== variantId) return l;
+        const capped = l.maxStock !== undefined ? Math.min(l.maxStock, qty) : qty;
+        return { ...l, qty: capped };
+      });
+  saveCart(next, slug);
+  return next;
 }
 
 export function clearCart(slug = ''): void {

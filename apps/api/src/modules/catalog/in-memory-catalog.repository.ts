@@ -2,14 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   CatalogRepository,
+  CategoryRecord,
   CreateProductRecord,
   LowStockRecord,
   ProductFilters,
   ProductRecord,
+  UpdateProductRecord,
+  UpdateVariantRecord,
   VariantRecord
 } from './catalog.repository';
 
-// Dev-only bootstrap so a freshly authenticated tenant sees catalog data.
 function seedProducts(tenantId: string): ProductRecord[] {
   return [
     {
@@ -49,6 +51,7 @@ function seedProducts(tenantId: string): ProductRecord[] {
 @Injectable()
 export class InMemoryCatalogRepository extends CatalogRepository {
   private readonly productsByTenant = new Map<string, ProductRecord[]>();
+  private readonly categoriesByTenant = new Map<string, CategoryRecord[]>();
 
   private products(tenantId: string): ProductRecord[] {
     let list = this.productsByTenant.get(tenantId);
@@ -71,7 +74,13 @@ export class InMemoryCatalogRepository extends CatalogRepository {
           p.variants.some((v) => v.sku.toLowerCase().includes(q) || (v.barcode ?? '').toLowerCase().includes(q))
       );
     }
-    return { data, total: data.length };
+    const total = data.length;
+    if (filters.page && filters.pageSize) {
+      const size = Math.min(filters.pageSize, 100);
+      const page = Math.max(filters.page, 1);
+      data = data.slice((page - 1) * size, page * size);
+    }
+    return { data, total };
   }
 
   async findProduct(tenantId: string, productId: string): Promise<ProductRecord | undefined> {
@@ -88,7 +97,7 @@ export class InMemoryCatalogRepository extends CatalogRepository {
 
   async findVariantByCode(tenantId: string, code: string) {
     for (const product of this.products(tenantId)) {
-      const variant = product.variants.find((v) => v.barcode === code);
+      const variant = product.variants.find((v) => v.barcode === code || v.sku === code);
       if (variant) return { product, variant };
     }
     return undefined;
@@ -133,6 +142,103 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     return product;
   }
 
+  async updateProduct(tenantId: string, productId: string, input: UpdateProductRecord): Promise<ProductRecord | undefined> {
+    const p = await this.findProduct(tenantId, productId);
+    if (!p) return undefined;
+    if (input.name !== undefined) p.name = input.name;
+    if (input.description !== undefined) p.description = input.description;
+    if (input.brand !== undefined) p.brand = input.brand;
+    if (input.categoryId !== undefined) p.categoryId = input.categoryId;
+    if (input.taxClass !== undefined) p.taxClass = input.taxClass;
+    if (input.status !== undefined) p.status = input.status;
+    if (input.images !== undefined) p.images = input.images;
+    p.updatedAt = new Date().toISOString();
+    return p;
+  }
+
+  async deleteProduct(tenantId: string, productId: string): Promise<boolean> {
+    const updated = await this.updateProduct(tenantId, productId, { status: 'archived' });
+    return !!updated;
+  }
+
+  async updateVariant(
+    tenantId: string,
+    productId: string,
+    variantId: string,
+    input: UpdateVariantRecord
+  ): Promise<VariantRecord | undefined> {
+    const p = await this.findProduct(tenantId, productId);
+    const v = p?.variants.find((item) => item.id === variantId);
+    if (!v) return undefined;
+    if (input.sku !== undefined) v.sku = input.sku;
+    if (input.size !== undefined) v.size = input.size;
+    if (input.color !== undefined) v.color = input.color;
+    if (input.pricePaisa !== undefined) v.pricePaisa = input.pricePaisa;
+    if (input.compareAtPaisa !== undefined) v.compareAtPaisa = input.compareAtPaisa;
+    if (input.lowStockThreshold !== undefined) v.lowStockThreshold = input.lowStockThreshold;
+    if (input.barcode !== undefined) v.barcode = input.barcode;
+    return v;
+  }
+
+  async listCategories(tenantId: string): Promise<CategoryRecord[]> {
+    return this.categoriesByTenant.get(tenantId) ?? [];
+  }
+
+  async createCategory(
+    tenantId: string,
+    input: { name: string; parentId?: string; sortOrder?: number }
+  ): Promise<CategoryRecord> {
+    const list = this.categoriesByTenant.get(tenantId) ?? [];
+    const trimmed = input.name.trim();
+    if (list.some((c) => c.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+      const err = new Error('DUPLICATE_RESOURCE') as Error & { code?: string };
+      err.code = '23505';
+      throw err;
+    }
+    const cat: CategoryRecord = {
+      id: randomUUID(),
+      tenantId,
+      name: trimmed,
+      slug: trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+      parentId: input.parentId,
+      sortOrder: input.sortOrder ?? 0
+    };
+    list.push(cat);
+    this.categoriesByTenant.set(tenantId, list);
+    return cat;
+  }
+
+  async updateCategory(
+    tenantId: string,
+    categoryId: string,
+    input: { name?: string; parentId?: string; sortOrder?: number }
+  ): Promise<CategoryRecord | undefined> {
+    const list = this.categoriesByTenant.get(tenantId) ?? [];
+    const cat = list.find((c) => c.id === categoryId);
+    if (!cat) return undefined;
+    if (input.name !== undefined) {
+      const trimmed = input.name.trim();
+      if (list.some((c) => c.id !== categoryId && c.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+        const err = new Error('DUPLICATE_RESOURCE') as Error & { code?: string };
+        err.code = '23505';
+        throw err;
+      }
+      cat.name = trimmed;
+      cat.slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    }
+    if (input.parentId !== undefined) cat.parentId = input.parentId;
+    if (input.sortOrder !== undefined) cat.sortOrder = input.sortOrder;
+    return cat;
+  }
+
+  async deleteCategory(tenantId: string, categoryId: string): Promise<boolean> {
+    const list = this.categoriesByTenant.get(tenantId) ?? [];
+    const idx = list.findIndex((c) => c.id === categoryId);
+    if (idx === -1) return false;
+    list.splice(idx, 1);
+    return true;
+  }
+
   async countLowStock(tenantId: string): Promise<number> {
     let count = 0;
     for (const p of this.products(tenantId)) {
@@ -159,9 +265,9 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     tenantId: string,
     variantId: string,
     delta: number,
-    reason: string,
-    note: string | undefined,
-    staffId: string,
+    _reason: string,
+    _note: string | undefined,
+    _staffId: string,
     allowNegative = false
   ): Promise<VariantRecord> {
     const found = await this.findVariant(tenantId, variantId);
@@ -169,15 +275,10 @@ export class InMemoryCatalogRepository extends CatalogRepository {
       throw new Error('VARIANT_NOT_FOUND');
     }
     const variant = found.variant;
-    // BR-05: negative stock only with the PIN-gated override.
     if (delta < 0 && !allowNegative && variant.stock + delta < 0) {
       throw new Error('STOCK_INSUFFICIENT');
     }
     variant.stock += delta;
-    console.log(
-      '[DEV STOCK] tenant=' + tenantId + ' variant=' + variant.sku + ' delta=' + delta +
-      ' reason=' + reason + ' note=' + (note ?? '') + ' staff=' + staffId
-    );
     return variant;
   }
 }

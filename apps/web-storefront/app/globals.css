@@ -117,6 +117,7 @@ a { color: var(--primary); text-decoration: none; }
 .btn.ghost:hover { background: var(--surface-2); box-shadow: none; }
 .btn.dark { background: var(--ink); color: #fff; }
 .btn.dark:hover { background: #2a3646; }
+.btn.small { padding: 7px 13px; font-size: 13px; }
 
 /* ---------- Search (pill) ---------- */
 .search-row {
@@ -128,7 +129,7 @@ a { color: var(--primary); text-decoration: none; }
   flex: 1; min-width: 150px; padding: 10px 6px; border: none; background: transparent;
   font-family: var(--font-ui); font-size: 15px; outline: none; color: var(--ink);
 }
-.search-row input::placeholder { color: #9aa2ad; }
+.search-row input::placeholder { color: #5c6470; }
 .search-row .btn { border-radius: 999px; }
 
 /* ---------- Chips ---------- */
@@ -178,7 +179,7 @@ a { color: var(--primary); text-decoration: none; }
     radial-gradient(circle at 72% 66%, rgba(255,255,255,.22) 0 14px, transparent 15px),
     radial-gradient(circle at 82% 18%, rgba(255,255,255,.16) 0 7px, transparent 8px),
     linear-gradient(135deg, #cfe7e2, #8ccfc4);
-  color: #fff;
+  color: #0a3d38;
   font-family: var(--font-display); font-weight: 700; font-size: 15px; letter-spacing: .04em;
 }
 

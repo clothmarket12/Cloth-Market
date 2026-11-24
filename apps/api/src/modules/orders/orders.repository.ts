@@ -60,6 +60,7 @@ export interface InvoiceRecord {
 export interface CreditNoteRecord {
   id: string;
   tenantId: string;
+  orderId?: string;
   number: string;
   invoiceNumber: string;
   amountPaisa: number;
@@ -81,6 +82,7 @@ export abstract class OrdersRepository {
     filters: { status?: string; q?: string; page?: number; pageSize?: number }
   ): Promise<{ data: OrderRecord[]; total: number }>;
   abstract findOrder(tenantId: string, orderId: string): Promise<OrderRecord | undefined>;
+  abstract findOrderForUpdate(tenantId: string, orderId: string): Promise<OrderRecord | undefined>;
   abstract findInvoice(tenantId: string, invoiceId: string): Promise<InvoiceRecord | undefined>;
   abstract findInvoiceByOrder(tenantId: string, orderId: string): Promise<InvoiceRecord | undefined>;
   abstract transition(
@@ -102,20 +104,33 @@ export abstract class OrdersRepository {
   abstract markItemsRestored(tenantId: string, orderId: string): Promise<void>;
   // Link the order's payments to its invoice after invoice creation.
   abstract attachInvoiceToPayments(tenantId: string, orderId: string, invoiceId: string): Promise<void>;
-  // NFR-013: persistent checkout idempotency shared by POS and storefront.
+  // NFR-013 / F-051: persistent checkout idempotency shared by POS and storefront.
   // tryClaimCheckout returns true when this request owns the key; otherwise
   // the caller must replay the stored response via getCheckoutReplay.
-  abstract tryClaimCheckout(tenantId: string, key: string): Promise<boolean>;
-  abstract getCheckoutReplay(tenantId: string, key: string): Promise<unknown | undefined>;
+  abstract tryClaimCheckout(tenantId: string, key: string, requestHash?: string): Promise<boolean>;
+  abstract getCheckoutReplay(tenantId: string, key: string, requestHash?: string): Promise<unknown | undefined>;
   abstract completeCheckout(
     tenantId: string,
     key: string,
     orderNumber: string,
-    response: unknown
+    response: unknown,
+    requestHash?: string
   ): Promise<void>;
   abstract report(tenantId: string, from: Date, to: Date): Promise<{ orders: OrderRecord[]; creditNotes: CreditNoteRecord[] }>;
   abstract setCommission(tenantId: string, orderId: string, commissionPaisa: number): Promise<OrderRecord | undefined>;
   // M-20: record the COD amount actually collected on delivery.
   abstract setPaidPaisa(tenantId: string, orderId: string, paidPaisa: number): Promise<OrderRecord | undefined>;
-  abstract findOrderPublic(number: string, phone: string): Promise<OrderRecord | undefined>;
+  abstract findOrderPublic(
+    number: string,
+    phone: string,
+    slug?: string
+  ): Promise<(OrderRecord & { deliveredAt?: string | null }) | undefined>;
+
+  async getCheckoutStatus?(
+    tenantId: string,
+    key: string
+  ): Promise<{ status: 'completed' | 'in_progress' | 'not_found'; response?: unknown }>;
+  async releaseCheckout?(tenantId: string, key: string): Promise<void>;
+  async markPaymentsRefunded?(tenantId: string, orderId: string, reason?: string): Promise<void>;
+  async recordPayment?(tenantId: string, orderId: string, payment: PaymentLineRecord): Promise<void>;
 }

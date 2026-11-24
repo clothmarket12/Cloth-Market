@@ -6,9 +6,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 export interface TenantContext {
   tenantId: string;
   userId: string;
-  role: 'owner' | 'staff' | 'admin' | 'customer' | 'api';
+  role: 'owner' | 'manager' | 'staff' | 'admin' | 'customer' | 'api';
   scoped: boolean; // true when an admin holds a short-lived support-session token (BR-03)
   reason?: string;
+  scopes?: string[];
 }
 
 const storage = new AsyncLocalStorage<TenantContext>();

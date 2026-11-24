@@ -29,12 +29,10 @@ export class TenantMiddleware implements NestMiddleware {
       path.startsWith('/api/v1/health') ||
       path.startsWith('/api/v1/s/') ||
       path.startsWith('/api/v1/track/') ||
-      // FR-STF-006: customer accounts are OTP-authenticated per request;
-      // the customer token carries the tenant scope itself.
       path.startsWith('/api/v1/storefront/') ||
-      // FR-ORD-008: return CREATION is public (from the tracking page);
-      // list/approve/reject stay tenant-scoped.
       (path === '/api/v1/returns' && req.method === 'POST') ||
+      (path === '/api/v1/shops/register' && req.method === 'POST') ||
+      (path === '/api/v1/plans' && req.method === 'GET') ||
       path.startsWith('/api/v1/marketplace')
     ) {
       next();
@@ -50,7 +48,18 @@ export class TenantMiddleware implements NestMiddleware {
       } catch {
         throw new UnauthorizedException('Invalid or expired token');
       }
-      if (payload.tenant_id && payload.sub) {
+      if (
+        (payload.role === 'admin' ||
+          (payload.is_platform_admin === true && path.startsWith('/api/v1/admin'))) &&
+        payload.sub
+      ) {
+        ctx = {
+          tenantId: '',
+          userId: String(payload.sub),
+          role: 'admin',
+          scoped: false
+        };
+      } else if (payload.tenant_id && payload.sub) {
         ctx = {
           tenantId: String(payload.tenant_id),
           userId: String(payload.sub),
@@ -58,24 +67,44 @@ export class TenantMiddleware implements NestMiddleware {
           scoped: payload.scoped === true,
           reason: typeof payload.reason === 'string' ? payload.reason : undefined
         };
-        // SEC-01: role surfaces. Customer tokens (storefront OTP login)
-        // must only reach /storefront/*; API keys only /pub/v1. Without
-        // this, requireTenant() (role-blind) let customer JWTs drive
-        // internal tenant endpoints (C-1).
-        if (payload.customer === true && !path.startsWith('/api/v1/storefront/')) {
+        if (
+          (payload.customer === true || ctx.role === 'customer') &&
+          !path.startsWith('/api/v1/storefront/')
+        ) {
           throw new ForbiddenException('Customer tokens are only valid on storefront endpoints');
         }
         if (ctx.role === 'api' && !path.startsWith('/api/v1/pub')) {
           throw new ForbiddenException('API keys are only valid on /api/v1/pub endpoints');
         }
+        if (
+          ctx.scoped &&
+          req.method &&
+          req.method !== 'GET' &&
+          req.method !== 'HEAD' &&
+          req.method !== 'OPTIONS'
+        ) {
+          throw new ForbiddenException({
+            code: 'SUPPORT_SESSION_READ_ONLY',
+            message: 'Support sessions cannot perform mutations'
+          });
+        }
+      } else if (payload.sub && (payload.customer === true || payload.role === 'customer')) {
+        if (!path.startsWith('/api/v1/storefront/')) {
+          throw new ForbiddenException('Customer tokens are only valid on storefront endpoints');
+        }
       }
-    } else if (process.env.DEV_AUTH_ENABLED === 'true' && process.env.NODE_ENV !== 'production') {
+    } else if (
+      process.env.NODE_ENV === 'development' &&
+      process.env.DEV_AUTH_ENABLED === 'true'
+    ) {
       const devTenant = req.headers?.['x-dev-tenant-id'] as string | undefined;
       const devUser = req.headers?.['x-dev-user-id'] as string | undefined;
-      // Dev-only role override so RBAC paths are testable without JWT setup.
-      const devRole = (req.headers?.['x-dev-role'] as string | undefined) === 'staff' ? 'staff' : 'owner';
+      const rawDevRole = req.headers?.['x-dev-role'] as string | undefined;
+      const devRole: TenantContext['role'] =
+        rawDevRole === 'staff' || rawDevRole === 'manager' || rawDevRole === 'customer' || rawDevRole === 'admin'
+          ? rawDevRole
+          : 'owner';
       if (devUser && devUser.startsWith('admin')) {
-        // Dev admin identity: no tenant context; admin routes verify the role.
         ctx = { tenantId: '', userId: devUser, role: 'admin', scoped: false };
       } else if (devTenant && devUser) {
         ctx = { tenantId: devTenant, userId: devUser, role: devRole, scoped: false };
@@ -88,47 +117,97 @@ export class TenantMiddleware implements NestMiddleware {
       runWithTenant(resolved, next);
       return;
     }
-    void this.enforceTenantStatus(resolved, res, next);
+    void this.enforceTenantStatus(resolved, req, res, next);
   }
 
-  // Suspension enforcement: suspended, pending, or deleted tenants are
-  // rejected before any handler runs (BR-01/BR-13).
-  private async enforceTenantStatus(ctx: TenantContext, res: any, next: () => void): Promise<void> {
+  private sendProblem(res: any, status: number, code: string, message: string, path?: string): void {
+    const title = status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : status === 503 ? 'Service Unavailable' : 'Error';
+    res
+      .status(status)
+      .setHeader('Content-Type', 'application/problem+json')
+      .json({
+        type: `urn:clothmarket:error:${code.toLowerCase()}`,
+        title,
+        status,
+        detail: message,
+        instance: path ?? '',
+        code,
+        message
+      });
+  }
+
+  // Suspension & membership enforcement: suspended, pending, or deleted tenants are
+  // rejected before any handler runs (BR-01/BR-13, F-51, F-013, F-024, F-064 fail-closed).
+  private async enforceTenantStatus(ctx: TenantContext, req: any, res: any, next: () => void): Promise<void> {
+    const path: string = (req?.originalUrl ?? req?.url ?? '').split('?')[0];
     try {
       const rows: { status: string }[] = await this.dataSource!.query(
         'SELECT status::text AS status FROM tenants WHERE id = $1 AND deleted_at IS NULL',
         [ctx.tenantId]
       );
       if (!rows || rows.length === 0 || rows[0].status !== 'approved') {
-        res
-          .status(403)
-          .json({ code: 'TENANT_UNAVAILABLE', message: 'Tenant is suspended, pending approval, or deleted' });
+        this.sendProblem(res, 403, 'TENANT_UNAVAILABLE', 'Tenant is suspended, pending approval, or deleted', path);
         return;
       }
+
+      // F-024: For Bearer JWT users (UUID userId, non-support, non-api, non-customer), verify active role_assignments
+      // so removed or demoted staff cannot continue operating with a 12h JWT.
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ctx.userId);
+      if (isUuid && !ctx.scoped && ctx.role !== 'api' && ctx.role !== 'customer') {
+        const mrows: { user_exists: boolean; is_blocked: boolean; is_admin: boolean; active_role: string | null }[] =
+          await this.dataSource!.query(
+            `SELECT
+               EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid) AS user_exists,
+               EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid AND COALESCE(u.status::text, 'active') = 'blocked') AS is_blocked,
+               EXISTS (SELECT 1 FROM users u WHERE u.id = $1::uuid AND COALESCE(u.is_platform_admin, false) = true) AS is_admin,
+               (SELECT ra.role::text
+                  FROM role_assignments ra
+                 WHERE ra.user_id = $1::uuid
+                   AND ra.tenant_id = $2::uuid
+                   AND COALESCE(ra.invite_status, 'active') = 'active'
+                 LIMIT 1) AS active_role`,
+            [ctx.userId, ctx.tenantId]
+          );
+        const m = mrows[0];
+        if (m?.is_blocked) {
+          this.sendProblem(res, 403, 'USER_BLOCKED', 'User account is blocked', path);
+          return;
+        }
+        if (m?.user_exists && !m.is_admin) {
+          if (!m.active_role) {
+            this.sendProblem(res, 403, 'MEMBERSHIP_REVOKED', 'Staff membership is no longer active for this shop', path);
+            return;
+          }
+          // Synchronize context role with live DB role in case staff was demoted from owner/manager
+          ctx.role = m.active_role as TenantContext['role'];
+        }
+      }
     } catch (err) {
-      // Fail open only on infrastructure errors so a DB hiccup cannot
-      // brick the API; tenant state mismatches still fail closed above.
       console.error('[tenant] status check failed:', err instanceof Error ? err.message : String(err));
+      // F-013: Fail closed across ALL HTTP methods when tenant status cannot be verified.
+      this.sendProblem(res, 503, 'TENANT_CHECK_UNAVAILABLE', 'Unable to verify tenant status', path);
+      return;
     }
     runWithTenant(ctx, next);
   }
 
   // Public API authentication: X-Api-Key resolves the tenant via the
-  // SECURITY DEFINER lookup (migration 010) before any request handling.
+  // SECURITY DEFINER lookup (migration 010/027) before any request handling.
   private async handlePublicApi(req: any, res: any, next: () => void): Promise<void> {
+    const path: string = (req?.originalUrl ?? req?.url ?? '').split('?')[0];
     const key: string | undefined = req.headers?.['x-api-key'];
     if (!key || !this.dataSource) {
-      res.status(401).json({ code: 'API_KEY_REQUIRED', message: 'X-Api-Key header required' });
+      this.sendProblem(res, 401, 'API_KEY_REQUIRED', 'X-Api-Key header required', path);
       return;
     }
     const hash = createHash('sha256').update(key).digest('hex');
     try {
-      const rows: { tenant_id: string; active: boolean }[] = await this.dataSource.query(
+      const rows: { tenant_id: string; active: boolean; scopes?: string[] }[] = await this.dataSource.query(
         'SELECT * FROM api_key_lookup($1)',
         [hash]
       );
       if (!rows || rows.length === 0 || !rows[0].active) {
-        res.status(401).json({ code: 'API_KEY_INVALID', message: 'Unknown or inactive API key' });
+        this.sendProblem(res, 401, 'API_KEY_INVALID', 'Unknown or inactive API key', path);
         return;
       }
       try {
@@ -137,22 +216,26 @@ export class TenantMiddleware implements NestMiddleware {
           [rows[0].tenant_id]
         );
         if (!trows || trows.length === 0 || trows[0].status !== 'approved') {
-          res.status(403).json({ code: 'TENANT_UNAVAILABLE', message: 'Tenant is not active' });
+          this.sendProblem(res, 403, 'TENANT_UNAVAILABLE', 'Tenant is not active', path);
           return;
         }
       } catch (err) {
         console.error('[pub-api] tenant status check failed:', err instanceof Error ? err.message : String(err));
+        // F-013: Fail closed when tenant status check fails on Public API.
+        this.sendProblem(res, 503, 'TENANT_CHECK_UNAVAILABLE', 'Unable to verify tenant status', path);
+        return;
       }
       const ctx: TenantContext = {
         tenantId: rows[0].tenant_id,
         userId: 'api-key',
         role: 'api',
-        scoped: false
+        scoped: false,
+        scopes: Array.isArray(rows[0].scopes) ? rows[0].scopes : ['products:read', 'orders:read']
       };
       runWithTenant(ctx, next);
     } catch (err) {
       console.error('[pub-api] key lookup failed:', err instanceof Error ? err.message : String(err));
-      res.status(500).json({ code: 'AUTH_LOOKUP_FAILED', message: 'Key lookup failed' });
+      this.sendProblem(res, 500, 'AUTH_LOOKUP_FAILED', 'Key lookup failed', path);
     }
   }
 }

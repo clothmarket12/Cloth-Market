@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { Suspense } from 'react';
 import MarketplaceSearch from './components/MarketplaceSearch';
 import ShopDirectory from './components/ShopDirectory';
 
@@ -10,7 +11,7 @@ export default function Home() {
           <span className="mark">C</span> ClothMarket
         </span>
         <nav className="links">
-          <Link href="/s/demo-shop">Shops</Link>
+          <Link href="#shops">Shops</Link>
           <Link href="/track">Track order</Link>
           <Link href="/account">Account</Link>
         </nav>
@@ -25,38 +26,44 @@ export default function Home() {
           Shop your local boutiques under one roof — cash on delivery, live order
           tracking, and returns handled by the shop.
         </p>
-        <MarketplaceSearch />
+        <Suspense fallback={<div className="sk sk-line" style={{ height: 48, maxWidth: 620, borderRadius: 999 }} />}>
+          <MarketplaceSearch />
+        </Suspense>
         <div className="chips">
-          <Link className="chip" href="/s/demo-shop">Lawn 3-piece</Link>
-          <Link className="chip" href="/s/demo-shop">Kameez</Link>
-          <Link className="chip" href="/s/demo-shop">Shalwar</Link>
-          <Link className="chip" href="/s/demo-shop">Dupatta</Link>
-          <Link className="chip" href="/s/demo-shop">Eid collection</Link>
-          <Link className="chip" href="/s/demo-shop">Under Rs 2,000</Link>
+          <Link className="chip" href="/?q=Lawn">Lawn 3-piece</Link>
+          <Link className="chip" href="/?q=Kameez">Kameez</Link>
+          <Link className="chip" href="/?q=Shalwar">Shalwar</Link>
+          <Link className="chip" href="/?q=Dupatta">Dupatta</Link>
+          <Link className="chip" href="/?q=Eid">Eid collection</Link>
+          <Link className="chip" href="/?max_price=200000">Under Rs 2,000</Link>
         </div>
       </section>
 
       <section className="bento">
-        <Link href="/s/demo-shop" style={{ background: 'linear-gradient(135deg, #e2556e, #ee8295)' }}>
+        <Link href="/?q=Eid" style={{ background: 'linear-gradient(135deg, #c73e57, #d65a71)' }}>
           <span className="tag">This week</span>
-          <strong>Eid unstitched — up to 30% off</strong>
-          <span className="cta">Shop the sale →</span>
+          <strong>Eid unstitched collection</strong>
+          <span className="cta">Shop the collection →</span>
         </Link>
-        <Link href="/s/demo-shop" style={{ background: 'linear-gradient(135deg, #e8a33d, #f0b95f)' }}>
+        <Link href="/?q=Khadi&city=Karachi" style={{ background: 'linear-gradient(135deg, #b87414, #d48d25)' }}>
           <span className="tag">New in</span>
           <strong>Karachi khadi</strong>
           <span className="cta">Explore →</span>
         </Link>
-        <Link href="/s/demo-shop" style={{ background: 'linear-gradient(135deg, #0e6f66, #1d8f84)' }}>
+        <Link href="/?city=Lahore#shops" style={{ background: 'linear-gradient(135deg, #0e6f66, #1d8f84)' }}>
           <span className="tag">Near you</span>
           <strong>Lahore boutiques</strong>
           <span className="cta">Browse →</span>
         </Link>
       </section>
 
-      <ShopDirectory />
+      <div id="shops">
+        <Suspense fallback={<p className="muted">Loading shops…</p>}>
+          <ShopDirectory />
+        </Suspense>
+      </div>
 
-      <section className="trust">
+      <section className="trust" id="about">
         <div className="item">
           <span className="ic">💵</span>
           <span><b>Cash on delivery</b><span className="small">Pay when it arrives</span></span>
@@ -80,18 +87,20 @@ export default function Home() {
         </div>
         <div className="col">
           <b>Shoppers</b>
+          <Link href="#shops">Browse shops</Link>
           <Link href="/track">Track order</Link>
-          <Link href="/account">Account</Link>
+          <Link href="/account">My account</Link>
         </div>
         <div className="col">
-          <b>Shop owners</b>
-          <Link href="/s/demo-shop">Open a shop</Link>
-          <Link href="/s/demo-shop">Pricing</Link>
+          <b>Categories</b>
+          <Link href="/?q=Kameez">Kameez</Link>
+          <Link href="/?q=Shalwar">Shalwar</Link>
+          <Link href="/?q=Lawn">Lawn</Link>
         </div>
         <div className="col">
           <b>Platform</b>
-          <Link href="/s/demo-shop">About</Link>
-          <Link href="/s/demo-shop">Contact</Link>
+          <Link href="#about">How it works</Link>
+          <Link href="/track">Returns &amp; tracking</Link>
         </div>
       </footer>
     </main>

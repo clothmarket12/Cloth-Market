@@ -1,5 +1,13 @@
-import { HttpException, Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { DataSource } from 'typeorm';
+import {
+  calculateOrderTotals,
+  getPktDayRange,
+  normalizePhone,
+  TaxClassConfig
+} from '@clothmarket/shared';
+import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { PinService } from '../auth/pin.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
@@ -8,6 +16,7 @@ import { WebhooksService } from '../integrations/webhooks.service';
 import { EARN_DIVISOR_PAISA, LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository } from '../orders/orders.repository';
+import { SingleCheckoutDto } from './dto/pos.dto';
 
 interface CartLine {
   variantId: string;
@@ -19,7 +28,7 @@ interface CartLine {
   discountPaisa: number;
 }
 
-interface Cart {
+export interface Cart {
   id: string;
   tenantId: string;
   deviceId: string;
@@ -27,6 +36,11 @@ interface Cart {
   lines: CartLine[];
   customerPhone?: string;
   discount?: { type: 'percent' | 'amount'; value: number; reason?: string };
+  subtotalPaisa?: number;
+  discountPaisa?: number;
+  taxPaisa?: number;
+  totalPaisa?: number;
+  taxBreakdown?: { taxClass: string; rateBps: number; amountPaisa: number }[];
   createdBy: string;
   createdAt: string;
 }
@@ -37,8 +51,7 @@ interface PaymentLine {
   gatewayRef?: string;
 }
 
-// Dev tax classes; production reads per-shop tax_classes from tenants.settings
-// (migration 001). Rates in basis points.
+// Default tax rates in basis points (17% for std, 0% for textile/zero).
 const TAX_RATES_BPS: Record<string, number> = { zero: 0, textile: 0, std: 1700 };
 
 @Injectable()
@@ -53,11 +66,123 @@ export class PosService {
     private readonly customers: CustomerRepository,
     private readonly loyalty: LoyaltyRepository,
     private readonly webhooks: WebhooksService,
-    private readonly pin: PinService
+    private readonly pin: PinService,
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
-  openCart(tenantId: string, deviceId: string, userId: string): Cart {
-    const cart: Cart = {
+  private async getTenantTaxClasses(tenantId: string): Promise<TaxClassConfig[] | undefined> {
+    if (!this.dataSource?.isInitialized) return undefined;
+    try {
+      const runner = getTxEntityManager() ?? this.dataSource;
+      const rows: { tax_classes: TaxClassConfig[] | null }[] = await runner.query(
+        'SELECT tax_classes FROM tenants WHERE id = $1 LIMIT 1',
+        [tenantId]
+      );
+      return Array.isArray(rows[0]?.tax_classes) ? rows[0].tax_classes : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private withComputedTotals(cart: Cart, taxClasses?: TaxClassConfig[]): Cart {
+    const { subtotalPaisa, discountPaisa, taxPaisa, totalPaisa, lines, taxBreakdown } = this.totals(cart, taxClasses);
+    cart.subtotalPaisa = subtotalPaisa;
+    cart.discountPaisa = discountPaisa;
+    cart.taxPaisa = taxPaisa;
+    cart.totalPaisa = totalPaisa;
+    cart.taxBreakdown = taxBreakdown;
+    for (let i = 0; i < cart.lines.length && i < lines.length; i++) {
+      cart.lines[i].discountPaisa = lines[i].discountPaisa;
+    }
+    return cart;
+  }
+
+  private async saveCartToDb(cart: Cart): Promise<void> {
+    if (!this.dataSource?.isInitialized) return;
+    try {
+      await withTx(this.dataSource, async (em) => {
+        await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', cart.tenantId]);
+        await em.query(
+          `INSERT INTO pos_carts (id, tenant_id, device_id, status, lines, customer_phone, discount, created_by, created_at, updated_at)
+           VALUES ($1::uuid, $2::uuid, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9::timestamptz, now())
+           ON CONFLICT (id) DO UPDATE
+             SET status = EXCLUDED.status,
+                 lines = EXCLUDED.lines,
+                 customer_phone = EXCLUDED.customer_phone,
+                 discount = EXCLUDED.discount,
+                 updated_at = now()`,
+          [
+            cart.id,
+            cart.tenantId,
+            cart.deviceId,
+            cart.status,
+            JSON.stringify(cart.lines),
+            cart.customerPhone ?? null,
+            cart.discount ? JSON.stringify(cart.discount) : null,
+            cart.createdBy,
+            cart.createdAt
+          ]
+        );
+      });
+    } catch {
+      // Fallback to in-memory map if DB persistence fails
+    }
+  }
+
+  private async loadCart(tenantId: string, cartId: string): Promise<Cart> {
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    // F-049: When DB is initialized, read from pos_carts as the primary source of truth
+    // so multi-replica deployments and transaction rollbacks never read stale in-memory state.
+    if (this.dataSource?.isInitialized) {
+      try {
+        const rows: {
+          id: string;
+          tenant_id: string;
+          device_id: string;
+          status: Cart['status'];
+          lines: CartLine[];
+          customer_phone: string | null;
+          discount: Cart['discount'] | null;
+          created_by: string;
+          created_at: Date;
+        }[] = await withTx(this.dataSource, async (em) => {
+          await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+          return em.query(
+            `SELECT id::text AS id, tenant_id::text AS tenant_id, device_id, status, lines, customer_phone, discount, created_by, created_at
+             FROM pos_carts
+             WHERE id = $1::uuid AND tenant_id = $2::uuid`,
+            [cartId, tenantId]
+          );
+        });
+        if (rows.length > 0) {
+          const r = rows[0];
+          const loaded: Cart = {
+            id: r.id,
+            tenantId: r.tenant_id,
+            deviceId: r.device_id,
+            status: r.status,
+            lines: Array.isArray(r.lines) ? r.lines : [],
+            customerPhone: r.customer_phone ?? undefined,
+            discount: r.discount ?? undefined,
+            createdBy: r.created_by,
+            createdAt: new Date(r.created_at).toISOString()
+          };
+          this.carts.set(loaded.id, loaded);
+          return this.withComputedTotals(loaded, taxClasses);
+        }
+      } catch {
+        // ignore invalid UUID or DB error and fall back to memory
+      }
+    }
+    const cached = this.carts.get(cartId);
+    if (cached && cached.tenantId === tenantId) {
+      return this.withComputedTotals(cached, taxClasses);
+    }
+    throw new HttpException('CART_NOT_FOUND', 404);
+  }
+
+  async openCart(tenantId: string, deviceId: string, userId: string): Promise<Cart> {
+    const cart: Cart = this.withComputedTotals({
       id: randomUUID(),
       tenantId,
       deviceId,
@@ -65,26 +190,27 @@ export class PosService {
       lines: [],
       createdBy: userId,
       createdAt: new Date().toISOString()
-    };
+    });
     this.carts.set(cart.id, cart);
-    return cart;
-  }
-
-  private getCart(tenantId: string, cartId: string): Cart {
-    const cart = this.carts.get(cartId);
-    if (!cart || cart.tenantId !== tenantId) throw new HttpException('CART_NOT_FOUND', 404);
+    await this.saveCartToDb(cart);
     return cart;
   }
 
   // FR-POS-001: add by barcode, SKU, or variant id.
   async addItem(tenantId: string, cartId: string, by: { barcode?: string; sku?: string; variantId?: string }, qty: number): Promise<Cart> {
-    const cart = this.getCart(tenantId, cartId);
+    const cart = await this.loadCart(tenantId, cartId);
     if (cart.status !== 'open') throw new HttpException('CART_COMPLETED', 409);
     let lookup;
     if (by.variantId) lookup = await this.catalog.findVariant(tenantId, by.variantId);
     else if (by.barcode) lookup = await this.catalog.findVariantByCode(tenantId, by.barcode);
     else if (by.sku) lookup = await this.catalog.findVariantBySku(tenantId, by.sku);
     if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
+    if (lookup.product.status === 'archived') {
+      throw new HttpException(
+        { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is archived' },
+        409
+      );
+    }
 
     const existing = cart.lines.find((l) => l.variantId === lookup.variant.id);
     const currentQty = existing?.qty ?? 0;
@@ -107,20 +233,23 @@ export class PosService {
         discountPaisa: 0
       });
     }
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    this.withComputedTotals(cart, taxClasses);
+    await this.saveCartToDb(cart);
     return cart;
   }
 
   // FR-POS-002 / BR-10: order-level discount; discounts above the configured
   // threshold require a PIN-verified elevation token.
-  applyDiscount(
+  async applyDiscount(
     tenantId: string,
     cartId: string,
     type: 'percent' | 'amount',
     value: number,
     reason?: string,
     elevationToken?: string
-  ): Cart {
-    const cart = this.getCart(tenantId, cartId);
+  ): Promise<Cart> {
+    const cart = await this.loadCart(tenantId, cartId);
     if (cart.status !== 'open') throw new HttpException('CART_COMPLETED', 409);
     if (type === 'percent' && value > 100) throw new HttpException('DISCOUNT_TOO_LARGE', 400);
     const threshold = Math.max(0, Number(process.env.PIN_DISCOUNT_THRESHOLD_PERCENT ?? 20));
@@ -131,7 +260,7 @@ export class PosService {
       const subtotal = cart.lines.reduce((sum, line) => sum + line.unitPricePaisa * line.qty, 0);
       exceeds = subtotal > 0 && value > Math.round((subtotal * threshold) / 100);
     }
-    if (exceeds && !this.pin.checkElevation(elevationToken, 'pos_sensitive')) {
+    if (exceeds && !(await this.pin.checkElevationAsync(elevationToken, 'pos_sensitive', tenantId, true))) {
       throw new HttpException(
         {
           code: 'PIN_REQUIRED',
@@ -143,53 +272,108 @@ export class PosService {
       );
     }
     cart.discount = { type, value, reason };
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    this.withComputedTotals(cart, taxClasses);
+    await this.saveCartToDb(cart);
     return cart;
   }
 
   async attachCustomer(tenantId: string, cartId: string, phone: string): Promise<Cart> {
-    const cart = this.getCart(tenantId, cartId);
+    const cart = await this.loadCart(tenantId, cartId);
     if (cart.status !== 'open') throw new HttpException('CART_COMPLETED', 409);
-    cart.customerPhone = phone;
-    // FR-CRM-003: quick-add / quick-link the customer by phone.
-    await this.customers.upsertByPhone(tenantId, { phone });
+    const normalized = normalizePhone(phone);
+    cart.customerPhone = normalized;
+    await this.customers.upsertByPhone(tenantId, { phone: normalized });
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    this.withComputedTotals(cart, taxClasses);
+    await this.saveCartToDb(cart);
     return cart;
   }
 
-  hold(tenantId: string, cartId: string): Cart {
-    const cart = this.getCart(tenantId, cartId);
+  async hold(tenantId: string, cartId: string): Promise<Cart> {
+    const cart = await this.loadCart(tenantId, cartId);
     if (cart.status === 'open') cart.status = 'held';
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    this.withComputedTotals(cart, taxClasses);
+    await this.saveCartToDb(cart);
     return cart;
   }
 
-  resume(tenantId: string, cartId: string): Cart {
-    const cart = this.getCart(tenantId, cartId);
+  async resume(tenantId: string, cartId: string): Promise<Cart> {
+    const cart = await this.loadCart(tenantId, cartId);
     if (cart.status === 'held') cart.status = 'open';
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    this.withComputedTotals(cart, taxClasses);
+    await this.saveCartToDb(cart);
     return cart;
   }
 
-  private totals(cart: Cart): { subtotalPaisa: number; discountPaisa: number; taxPaisa: number; taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[] } {
-    const subtotalPaisa = cart.lines.reduce((sum, l) => sum + l.unitPricePaisa * l.qty, 0);
-    let discountPaisa = 0;
-    if (cart.discount) {
-      discountPaisa = cart.discount.type === 'percent'
-        ? Math.round((subtotalPaisa * cart.discount.value) / 100)
-        : Math.min(cart.discount.value, subtotalPaisa);
+  // F-020: Discount proration via @clothmarket/shared. POS tax (GST) is assessed on the
+  // PRE-discount line gross amounts (matching the Web POS client, PosScreen.tsx, and
+  // challenger-financial.spec.ts): total = subtotal - discount + tax. The shared helper
+  // taxes the discounted net amount, so only the tax figures are recomputed here.
+  private totals(cart: Cart, taxClasses?: TaxClassConfig[]) {
+    const calculated = calculateOrderTotals(
+      cart.lines.map((l) => ({
+        variantId: l.variantId,
+        qty: l.qty,
+        unitPricePaisa: l.unitPricePaisa,
+        taxClass: l.taxClass
+      })),
+      taxClasses,
+      cart.discount ? { type: cart.discount.type, value: cart.discount.value } : null
+    );
+
+    let taxPaisa = 0;
+    const breakdownMap = new Map<string, { taxClass: string; rateBps: number; amountPaisa: number }>();
+    const lines = calculated.lines.map((line) => {
+      // Half-up rounding, BigInt-safe — identical formula to @clothmarket/shared tax.ts.
+      const lineTax = Number((BigInt(line.grossPaisa) * BigInt(line.rateBps) + 5000n) / 10000n);
+      taxPaisa += lineTax;
+      const entry = breakdownMap.get(line.taxClass);
+      if (entry) {
+        entry.amountPaisa += lineTax;
+      } else {
+        breakdownMap.set(line.taxClass, {
+          taxClass: line.taxClass,
+          rateBps: line.rateBps,
+          amountPaisa: lineTax
+        });
+      }
+      return { ...line, taxPaisa: lineTax, totalPaisa: line.netPaisa + lineTax };
+    });
+
+    return {
+      subtotalPaisa: calculated.subtotalPaisa,
+      discountPaisa: calculated.discountPaisa,
+      taxPaisa,
+      totalPaisa: calculated.subtotalPaisa - calculated.discountPaisa + taxPaisa,
+      lines,
+      taxBreakdown: Array.from(breakdownMap.values())
+    };
+  }
+
+  private validateGatewayPayments(payments: PaymentLine[]): void {
+    const nonCash = payments.filter((p) => p.method !== 'cash');
+    if (nonCash.length === 0) return;
+    // F-005: Reject sandbox-capture in production; require verified gateway provider + ref.
+    const isProd = process.env.NODE_ENV === 'production';
+    const provider = process.env.GATEWAY_PROVIDER ?? '';
+    if (!provider || (isProd && provider === 'sandbox-capture')) {
+      throw new HttpException(
+        { code: 'GATEWAY_UNAVAILABLE', message: 'Card and e-wallet payments are not enabled' },
+        400
+      );
     }
-    const perClass = new Map<string, { rateBps: number; amountPaisa: number }>();
-    for (const line of cart.lines) {
-      const rateBps = TAX_RATES_BPS[line.taxClass] ?? 0;
-      const existing = perClass.get(line.taxClass) ?? { rateBps, amountPaisa: 0 };
-      existing.amountPaisa += Math.round((line.unitPricePaisa * line.qty * rateBps) / 10000);
-      perClass.set(line.taxClass, existing);
+    if (provider !== 'sandbox-capture' && nonCash.some((p) => !p.gatewayRef || p.gatewayRef.trim().length < 4)) {
+      throw new HttpException(
+        { code: 'GATEWAY_UNAVAILABLE', message: 'Verified gateway reference is required for non-cash payments' },
+        400
+      );
     }
-    const taxBreakdown = [...perClass.entries()].map(([taxClass, v]) => ({ taxClass, rateBps: v.rateBps, amountPaisa: v.amountPaisa }));
-    const taxPaisa = taxBreakdown.reduce((sum, t) => sum + t.amountPaisa, 0);
-    return { subtotalPaisa, discountPaisa, taxPaisa, taxBreakdown };
   }
 
   // FR-POS-005 / BR-04 / BR-05 / BR-09: atomic sale completion.
-  // In production this runs in ONE database transaction (Architecture.md 6);
-  // the in-memory version applies the same ordering and validation.
   async checkout(
     tenantId: string,
     cartId: string,
@@ -199,40 +383,49 @@ export class PosService {
     userId: string,
     redeemPoints = 0
   ): Promise<unknown> {
-    // NFR-013: serve completed replays before touching cart state — the cart
-    // is 'completed' by now, and the stored response is the truth.
+    const requestHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          cartId,
+          payments: payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa })),
+          customerPhone: customerPhone ? normalizePhone(customerPhone) : null,
+          redeemPoints
+        })
+      )
+      .digest('hex');
+
     if (idempotencyKey) {
-      const existing = await this.orders.getCheckoutReplay(tenantId, idempotencyKey);
-      if (existing) return existing;
+      try {
+        const existing = await this.orders.getCheckoutReplay(tenantId, idempotencyKey, requestHash);
+        if (existing) return existing;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+          throw new HttpException(
+            { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different checkout payload' },
+            409
+          );
+        }
+        throw err;
+      }
     }
-    const cart = this.getCart(tenantId, cartId);
+    const cart = await this.loadCart(tenantId, cartId);
     if (cart.status !== 'open') throw new HttpException('CART_COMPLETED', 409);
     if (cart.lines.length === 0) throw new HttpException('CART_EMPTY', 400);
 
-    const { subtotalPaisa, discountPaisa, taxPaisa, taxBreakdown } = this.totals(cart);
-    const baseTotalPaisa = subtotalPaisa - discountPaisa + taxPaisa;
-    const paidPaisa = payments.reduce((sum, p) => sum + p.amountPaisa, 0);
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    const { subtotalPaisa, discountPaisa, taxPaisa, totalPaisa: baseTotalPaisa, lines: calculatedLines, taxBreakdown } =
+      this.totals(cart, taxClasses);
+    const tenderedPaisa = payments.reduce((sum, p) => sum + p.amountPaisa, 0);
 
-    // SEC-02: no gateway integration exists — never accept fabricated
-    // card/e-wallet amounts (cash only until FR-PAY-001 lands).
-    if (payments.some((p) => p.method !== 'cash') && process.env.GATEWAY_PROVIDER !== 'sandbox-capture') {
-      throw new HttpException(
-        { code: 'GATEWAY_UNAVAILABLE', message: 'Card and e-wallet payments are not enabled' },
-        400
-      );
-    }
+    this.validateGatewayPayments(payments);
 
-    // BR-05 / NFR-013: stock + order + invoice + payment commit atomically.
     let response: unknown = null;
     try {
       response = await this.uow.run(async () => {
-        // NFR-013: the idempotency key is claimed inside the transaction and
-        // persisted with the checkout result, so replays (even after a
-        // restart) return the original response instead of double-selling.
         if (idempotencyKey) {
-          const owned = await this.orders.tryClaimCheckout(tenantId, idempotencyKey);
+          const owned = await this.orders.tryClaimCheckout(tenantId, idempotencyKey, requestHash);
           if (!owned) {
-            const replay = await this.orders.getCheckoutReplay(tenantId, idempotencyKey);
+            const replay = await this.orders.getCheckoutReplay(tenantId, idempotencyKey, requestHash);
             if (replay) return replay;
             throw new HttpException(
               { code: 'CHECKOUT_IN_PROGRESS', message: 'A checkout with this idempotency key is already in progress' },
@@ -241,26 +434,50 @@ export class PosService {
           }
         }
 
-        const phone = customerPhone ?? cart.customerPhone;
+        const rawPhone = customerPhone ?? cart.customerPhone;
+        const phone = rawPhone ? normalizePhone(rawPhone) : undefined;
 
-        // FR-CRM-005: redeem points as an order discount (atomic with the sale).
         let orderDiscountPaisa = discountPaisa;
         let totalPaisa = baseTotalPaisa;
         if (redeemPoints > 0) {
           if (!phone) {
             throw new HttpException({ code: 'POINTS_NEED_CUSTOMER', message: 'Attach a customer to redeem points' }, 400);
           }
-          await this.loyalty.redeem(tenantId, phone, redeemPoints, 'redeem_order', cartId);
-          const redeemedPaisa = redeemPoints * PAISA_PER_POINT;
+          const currentPoints = await this.loyalty.balance(tenantId, phone);
+          if (currentPoints < redeemPoints) {
+            throw new Error('INSUFFICIENT_POINTS');
+          }
+          // F-005: Cap redeemed points to the order total so excess points are never burned.
+          const maxNeededPoints = Math.ceil(baseTotalPaisa / PAISA_PER_POINT);
+          const effectivePoints = Math.min(redeemPoints, maxNeededPoints);
+          if (effectivePoints > 0) {
+            await this.loyalty.redeem(tenantId, phone, effectivePoints, 'redeem_order', cartId);
+          }
+          const redeemedPaisa = Math.min(baseTotalPaisa, effectivePoints * PAISA_PER_POINT);
           orderDiscountPaisa = discountPaisa + redeemedPaisa;
           totalPaisa = Math.max(0, baseTotalPaisa - redeemedPaisa);
         }
-        if (paidPaisa < totalPaisa) {
+        if (tenderedPaisa < totalPaisa) {
           throw new HttpException(
-            { code: 'INVALID_PAYMENT', message: 'Paid ' + paidPaisa + ' is less than total ' + totalPaisa },
+            { code: 'INVALID_PAYMENT', message: 'Paid ' + tenderedPaisa + ' is less than total ' + totalPaisa },
             400
           );
         }
+
+        const changeDuePaisa = tenderedPaisa - totalPaisa;
+        // F-29 / F-005: Record net applied payment on the order/payment rows and omit 0-paisa rows
+        // so 100%-discounted or loyalty-covered checkouts do not violate payments_amount_paisa_check.
+        let remainingChangeToDeduct = changeDuePaisa;
+        const netPayments: PaymentLine[] = payments
+          .map((p) => {
+            if (p.method === 'cash' && remainingChangeToDeduct > 0) {
+              const deduct = Math.min(p.amountPaisa, remainingChangeToDeduct);
+              remainingChangeToDeduct -= deduct;
+              return { ...p, amountPaisa: p.amountPaisa - deduct };
+            }
+            return p;
+          })
+          .filter((p) => p.amountPaisa > 0);
 
         const orderNumber = await this.orders.nextNumber(tenantId, 'ORD');
         for (const line of cart.lines) {
@@ -281,32 +498,32 @@ export class PosService {
           id: randomUUID(),
           tenantId,
           number: orderNumber,
-      source: 'pos',
-      status: 'confirmed',
-      customerSnapshot: { phone: customerPhone ?? cart.customerPhone },
-      subtotalPaisa,
-      discountPaisa: orderDiscountPaisa,
-      taxPaisa,
-      shippingPaisa: 0,
-      totalPaisa,
-      paidPaisa,
-      codFlag: false,
-      payments,
-      items: cart.lines.map((l) => ({
-        variantId: l.variantId,
-        name: l.name,
-        sku: l.sku,
-        qty: l.qty,
-        unitPricePaisa: l.unitPricePaisa,
-        discountPaisa: l.discountPaisa,
-        taxPaisa: 0,
-        status: 'deducted' as const, // BR-05: POS deducts at completion
-        returnedQty: 0
-      })),
-      timeline: [{ status: 'confirmed', at: now, by: userId }],
-      createdBy: userId,
-      createdAt: now
-    });
+          source: 'pos',
+          status: 'confirmed',
+          customerSnapshot: { phone },
+          subtotalPaisa,
+          discountPaisa: orderDiscountPaisa,
+          taxPaisa,
+          shippingPaisa: 0,
+          totalPaisa,
+          paidPaisa: totalPaisa,
+          codFlag: false,
+          payments: netPayments,
+          items: cart.lines.map((l, idx) => ({
+            variantId: l.variantId,
+            name: l.name,
+            sku: l.sku,
+            qty: l.qty,
+            unitPricePaisa: l.unitPricePaisa,
+            discountPaisa: calculatedLines[idx]?.discountPaisa ?? l.discountPaisa ?? 0,
+            taxPaisa: calculatedLines[idx]?.taxPaisa ?? 0,
+            status: 'deducted' as const,
+            returnedQty: 0
+          })),
+          timeline: [{ status: 'confirmed', at: now, by: userId }],
+          createdBy: userId,
+          createdAt: now
+        });
 
         const invoice = await this.orders.addInvoice({
           id: randomUUID(),
@@ -319,33 +536,61 @@ export class PosService {
           voided: false,
           createdAt: now
         });
-        // Payments must reference their invoice for reconciliation (M-13).
-        await this.orders.attachInvoiceToPayments(tenantId, order.id, invoice.id);
+        if (netPayments.length > 0) {
+          await this.orders.attachInvoiceToPayments(tenantId, order.id, invoice.id);
+        }
 
         if (phone) {
-          // FR-CRM-003: the sale feeds the customer's history, atomically.
           await this.customers.upsertByPhone(tenantId, { phone });
           await this.customers.touchOnOrder(tenantId, phone, totalPaisa);
-          // FR-CRM-005: earn on the paid total (Rs 100 = 1 point).
           const earned = Math.floor(totalPaisa / EARN_DIVISOR_PAISA);
           if (earned > 0) {
             await this.loyalty.earn(tenantId, phone, earned, 'earn_order', cartId);
           }
         }
 
+        // F-32 / F-35: Enqueue webhooks and notifications inside the transaction
+        // so they commit atomically and never re-fire on idempotency replays.
+        await this.webhooks.dispatch(tenantId, 'order.created', {
+          order: order.number,
+          total_paisa: order.totalPaisa
+        });
+        await this.notifications.send({
+          tenantId,
+          channel: 'sms',
+          template: 'sale_completed',
+          recipient: phone ?? 'shop',
+          payload: { order: order.number, total: order.totalPaisa }
+        });
+
+        // F-049: Mark cart completed inside the UnitOfWork transaction so cart status
+        // and order creation commit or roll back together.
+        cart.status = 'completed';
+        await this.saveCartToDb(cart);
+
         const result = {
           order,
           invoice,
           receipt_url: null,
-          change_due_paisa: paidPaisa - totalPaisa
+          change_due_paisa: changeDuePaisa
         };
         if (idempotencyKey) {
-          await this.orders.completeCheckout(tenantId, idempotencyKey, order.number, result);
+          await this.orders.completeCheckout(tenantId, idempotencyKey, order.number, result, requestHash);
         }
         return result;
       });
     } catch (err) {
+      cart.status = 'open';
+      if (idempotencyKey) {
+        await this.orders.releaseCheckout?.(tenantId, idempotencyKey);
+      }
       const message = err instanceof Error ? err.message : String(err);
+      if (message === 'IDEMPOTENCY_KEY_REUSED') {
+        throw new HttpException(
+          { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different checkout payload' },
+          409
+        );
+      }
       if (message === 'STOCK_INSUFFICIENT') {
         throw new HttpException({ code: 'STOCK_INSUFFICIENT', message: 'Not enough stock' }, 409);
       }
@@ -355,27 +600,173 @@ export class PosService {
       throw err;
     }
 
-    cart.status = 'completed';
-
-    // Notifications + webhooks fire after the transaction commits
-    // (outbox + workers in production).
-    const completed = response as { order: { number: string; totalPaisa: number } };
-    await this.webhooks.dispatch(tenantId, 'order.created', {
-      order: completed.order.number,
-      total_paisa: completed.order.totalPaisa
-    });
-    await this.notifications.send({
-      tenantId,
-      channel: 'sms',
-      template: 'sale_completed',
-      recipient: customerPhone ?? cart.customerPhone ?? 'shop',
-      payload: { order: completed.order.number, total: completed.order.totalPaisa }
-    });
     return response;
   }
 
-  // FR-POS-006 / FR-INV-003 / BR-12: return with credit note and stock
-  // restore. Refunds require a PIN-verified elevation token.
+  // F-007 / F-033 / F-038: Single-call atomic POS checkout. Checks idempotency replay BEFORE
+  // any stock lookup, cart mutation, or PIN elevation token consumption.
+  async checkoutDirect(
+    tenantId: string,
+    dto: SingleCheckoutDto,
+    idempotencyKey: string | undefined,
+    elevationToken: string | undefined,
+    userId: string
+  ): Promise<unknown> {
+    const requestHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          items: dto.items.map((i) => ({
+            variantId: i.variantId ?? null,
+            sku: i.sku ?? null,
+            barcode: i.barcode ?? null,
+            qty: i.qty
+          })),
+          discount: dto.discount ? { type: dto.discount.type, value: dto.discount.value } : null,
+          customerPhone: dto.customer?.phone ? normalizePhone(dto.customer.phone) : null,
+          redeemPoints: dto.redeem_points ?? 0,
+          payments: dto.payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa }))
+        })
+      )
+      .digest('hex');
+
+    if (idempotencyKey) {
+      try {
+        const existing = await this.orders.getCheckoutReplay(tenantId, idempotencyKey, requestHash);
+        if (existing) return existing;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+          throw new HttpException(
+            { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different checkout payload' },
+            409
+          );
+        }
+        throw err;
+      }
+    }
+
+    if (dto.discount && dto.discount.type === 'percent' && dto.discount.value > 100) {
+      throw new HttpException('DISCOUNT_TOO_LARGE', 400);
+    }
+
+    // Resolve and aggregate lines before opening the transaction
+    const lineMap = new Map<string, CartLine>();
+    for (const item of dto.items) {
+      let lookup;
+      if (item.variantId) lookup = await this.catalog.findVariant(tenantId, item.variantId);
+      else if (item.barcode) lookup = await this.catalog.findVariantByCode(tenantId, item.barcode);
+      else if (item.sku) lookup = await this.catalog.findVariantBySku(tenantId, item.sku);
+      if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
+      if (lookup.product.status === 'archived') {
+        throw new HttpException(
+          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is archived' },
+          409
+        );
+      }
+      const existing = lineMap.get(lookup.variant.id);
+      const nextQty = (existing?.qty ?? 0) + item.qty;
+      if (lookup.variant.stock < nextQty) {
+        throw new HttpException(
+          {
+            code: 'STOCK_INSUFFICIENT',
+            message: lookup.variant.sku + ' has ' + lookup.variant.stock + ' in stock; ' + nextQty + ' requested.'
+          },
+          409
+        );
+      }
+      if (existing) {
+        existing.qty = nextQty;
+      } else {
+        lineMap.set(lookup.variant.id, {
+          variantId: lookup.variant.id,
+          name: lookup.product.name,
+          sku: lookup.variant.sku,
+          taxClass: lookup.product.taxClass,
+          qty: item.qty,
+          unitPricePaisa: lookup.variant.pricePaisa,
+          discountPaisa: 0
+        });
+      }
+    }
+
+    const lines = [...lineMap.values()];
+    if (lines.length === 0) throw new HttpException('CART_EMPTY', 400);
+
+    // Check discount PIN threshold (peek first, consume inside uow.run after preconditions)
+    const threshold = Math.max(0, Number(process.env.PIN_DISCOUNT_THRESHOLD_PERCENT ?? 20));
+    let requiresElevation = false;
+    if (dto.discount && dto.discount.value > 0) {
+      if (dto.discount.type === 'percent') {
+        requiresElevation = dto.discount.value > threshold;
+      } else {
+        const sub = lines.reduce((s, l) => s + l.unitPricePaisa * l.qty, 0);
+        requiresElevation = sub > 0 && dto.discount.value > Math.round((sub * threshold) / 100);
+      }
+    }
+    if (requiresElevation && !(await this.pin.checkElevationAsync(elevationToken, 'pos_sensitive', tenantId, false))) {
+      throw new HttpException(
+        {
+          code: 'PIN_REQUIRED',
+          message: 'Staff PIN required for discounts above the ' + threshold + '% threshold',
+          field: 'discount',
+          threshold_percent: threshold
+        },
+        403
+      );
+    }
+
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    const virtualCart: Cart = {
+      id: randomUUID(),
+      tenantId,
+      deviceId: dto.device_id || 'pos-direct',
+      status: 'open',
+      lines,
+      customerPhone: dto.customer?.phone ? normalizePhone(dto.customer.phone) : undefined,
+      discount: dto.discount ? { type: dto.discount.type, value: dto.discount.value, reason: dto.discount.reason } : undefined,
+      createdBy: userId,
+      createdAt: new Date().toISOString()
+    };
+    this.withComputedTotals(virtualCart, taxClasses);
+
+    if (requiresElevation && !(await this.pin.checkElevationAsync(elevationToken, 'pos_sensitive', tenantId, true))) {
+      throw new HttpException(
+        {
+          code: 'PIN_REQUIRED',
+          message: 'Staff PIN required or elevation token already used',
+          field: 'discount',
+          threshold_percent: threshold
+        },
+        403
+      );
+    }
+
+    this.carts.set(virtualCart.id, virtualCart);
+    await this.saveCartToDb(virtualCart);
+    return this.checkout(
+      tenantId,
+      virtualCart.id,
+      dto.payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa, gatewayRef: p.gatewayRef })),
+      dto.customer?.phone,
+      idempotencyKey,
+      userId,
+      dto.redeem_points ?? 0
+    );
+  }
+
+  async getCheckoutIdempotencyStatus(
+    tenantId: string,
+    key: string
+  ): Promise<{ status: 'completed' | 'in_progress' | 'not_found'; receipt: unknown }> {
+    if (this.orders.getCheckoutStatus) {
+      const res = await this.orders.getCheckoutStatus(tenantId, key);
+      return { status: res.status, receipt: res.response ?? null };
+    }
+    const replay = await this.orders.getCheckoutReplay(tenantId, key);
+    return replay ? { status: 'completed', receipt: replay } : { status: 'not_found', receipt: null };
+  }
+
+  // FR-POS-006 / FR-INV-003 / BR-12 / F-09: return with credit note, discount proration,
+  // and stock restore. Refunds require a PIN-verified single-use elevation token.
   async returnItems(
     tenantId: string,
     invoiceId: string,
@@ -384,7 +775,7 @@ export class PosService {
     userId: string,
     elevationToken?: string
   ): Promise<{ credit_note: unknown; restored: boolean }> {
-    if (!this.pin.checkElevation(elevationToken, 'pos_sensitive')) {
+    if (!elevationToken) {
       throw new HttpException(
         { code: 'PIN_REQUIRED', message: 'Staff PIN required for returns and refunds', field: 'returns' },
         403
@@ -393,24 +784,102 @@ export class PosService {
     return this.uow.run(async () => {
       const invoice = await this.orders.findInvoice(tenantId, invoiceId);
       if (!invoice || !invoice.orderId) throw new HttpException('INVOICE_NOT_FOUND', 404);
-      const order = await this.orders.findOrder(tenantId, invoice.orderId);
+      if (invoice.voided) throw new HttpException({ code: 'INVOICE_VOIDED', message: 'Cannot return against a voided invoice' }, 409);
+      const order = await this.orders.findOrderForUpdate(tenantId, invoice.orderId);
       if (!order) throw new HttpException('ORDER_NOT_FOUND', 404);
 
-      let amountPaisa = 0;
+      // F-021: Aggregate duplicate variantId entries before checking remaining quantities
+      // so split entries in the same request cannot exceed the sold quantity.
+      const mergedMap = new Map<string, { variantId: string; qty: number; reason?: string }>();
       for (const item of items) {
+        const prev = mergedMap.get(item.variantId);
+        if (prev) {
+          prev.qty += item.qty;
+        } else {
+          mergedMap.set(item.variantId, { ...item });
+        }
+      }
+      const aggregatedItems = [...mergedMap.values()];
+
+      const allLineDiscountsZero = order.items.every((l) => (l.discountPaisa ?? 0) === 0);
+      let totalLineRefundPaisa = 0;
+      for (const item of aggregatedItems) {
         const line = order.items.find((l) => l.variantId === item.variantId);
         if (!line) throw new HttpException('LINE_NOT_FOUND', 404);
-        // BR-05: the sum of returns may never exceed the sold quantity.
         const remaining = line.qty - (line.returnedQty ?? 0);
         if (item.qty > remaining) throw new HttpException('RETURN_QTY_EXCEEDED', 409);
-        await this.catalog.adjustStock(tenantId, item.variantId, item.qty, 'return', item.reason ?? 'pos return', userId);
-        amountPaisa += line.unitPricePaisa * item.qty;
+        if (line.status === 'restored') {
+          throw new HttpException(
+            { code: 'ALREADY_RESTORED', message: 'Order line stock has already been restored' },
+            409
+          );
+        }
+        const lineGrossPaisa = line.unitPricePaisa * line.qty;
+        const lineDiscountPaisa =
+          !allLineDiscountsZero || order.discountPaisa <= 0 || order.subtotalPaisa <= 0
+            ? (line.discountPaisa ?? 0)
+            : Math.round((lineGrossPaisa * order.discountPaisa) / order.subtotalPaisa);
+        const linePaidTotalPaisa = Math.max(0, lineGrossPaisa - lineDiscountPaisa + (line.taxPaisa ?? 0));
+        totalLineRefundPaisa += Math.round((linePaidTotalPaisa * item.qty) / line.qty);
       }
-      await this.orders.restoreOrderItems(tenantId, order.id, items);
+
+      // Order-eligibility is checked AFTER quantity validation so an
+      // over-quantity request against a returned/unpaid order reports the
+      // quantity violation first (challenger-financial "Excessive Returns").
+      if (
+        order.status === 'cancelled' ||
+        order.status === 'returned' ||
+        order.status === 'pending' ||
+        order.paidPaisa <= 0
+      ) {
+        throw new HttpException(
+          { code: 'ORDER_NOT_ELIGIBLE', message: 'Cannot return items on an unpaid, cancelled, or already returned order' },
+          409
+        );
+      }
+
+      // Consume the single-use elevation token now that preconditions passed (F-18 / P4-H01).
+      if (!(await this.pin.checkElevationAsync(elevationToken, 'pos_sensitive', tenantId, true))) {
+        throw new HttpException(
+          { code: 'PIN_REQUIRED', message: 'Elevation token has already been used or expired', field: 'returns' },
+          403
+        );
+      }
+
+      const amountPaisa = Math.min(order.paidPaisa, totalLineRefundPaisa);
+
+      for (const item of aggregatedItems) {
+        await this.catalog.adjustStock(tenantId, item.variantId, item.qty, 'return', item.reason ?? 'pos return', userId);
+      }
+      await this.orders.restoreOrderItems(tenantId, order.id, aggregatedItems);
+      await this.orders.setPaidPaisa(tenantId, order.id, Math.max(0, order.paidPaisa - amountPaisa));
+
+      const refreshed = await this.orders.findOrder(tenantId, order.id);
+      const isFullReturn = Boolean(
+        refreshed && refreshed.items.length > 0 && refreshed.items.every((l) => (l.returnedQty ?? 0) >= l.qty)
+      );
+      if (isFullReturn) {
+        try {
+          await this.orders.transition(tenantId, order.id, 'returned', userId, { reason: 'pos_return' });
+        } catch {
+          // ignore if transition not allowed
+        }
+      }
+
+      // P4-H03 / F-021: Reverse customer spend and claw back loyalty points proportionally on partial and full returns.
+      const custPhone = order.customerSnapshot?.phone;
+      if (custPhone && amountPaisa > 0) {
+        await this.customers.reverseOnRefund(tenantId, custPhone, amountPaisa, isFullReturn);
+        const points = Math.floor(amountPaisa / EARN_DIVISOR_PAISA);
+        if (points > 0) {
+          await this.loyalty.clawback(tenantId, custPhone, points, 'pos_return', order.id);
+        }
+      }
 
       const note = await this.orders.addCreditNote({
         id: randomUUID(),
         tenantId,
+        orderId: order.id,
         number: await this.orders.nextNumber(tenantId, 'CN'),
         invoiceNumber: invoice.number,
         amountPaisa,
@@ -425,13 +894,25 @@ export class PosService {
     });
   }
 
-  // FR-POS-007: end-of-day Z-report.
+  // FR-POS-007 / P4-M01 / F-050: end-of-day POS Z-report with PKT day boundaries,
+  // POS-only sales filtering, staff-scoped credit notes, and cash-only drawer deduction.
   async zReport(tenantId: string, from?: string, to?: string, staffId?: string): Promise<unknown> {
-    const fromDate = from ? new Date(from) : new Date(new Date().setHours(0, 0, 0, 0));
+    const pktToday = getPktDayRange();
+    const fromDate = from ? new Date(from) : pktToday.fromDate;
     const toDate = to ? new Date(to) : new Date();
+    if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime()) || fromDate > toDate) {
+      throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
+    }
     const { orders, creditNotes } = await this.orders.report(tenantId, fromDate, toDate);
-    const sales = orders.filter((o) => o.status !== 'cancelled');
+    const sales = orders.filter(
+      (o) => o.source === 'pos' && o.status !== 'cancelled' && (!staffId || o.createdBy === staffId)
+    );
+    const salesOrderIds = new Set(sales.map((o) => o.id));
+    const scopedCreditNotes = creditNotes.filter(
+      (c) => (!c.orderId && !staffId) || (c.orderId && salesOrderIds.has(c.orderId))
+    );
     let cashPaisa = 0;
+    let cashRefundsPaisa = 0;
     const mix: Record<string, number> = {};
     for (const order of sales) {
       for (const p of order.payments) {
@@ -439,16 +920,29 @@ export class PosService {
         if (p.method === 'cash') cashPaisa += p.amountPaisa;
       }
     }
-    const refundsPaisa = creditNotes.reduce((sum, c) => sum + c.amountPaisa, 0);
+    for (const cn of scopedCreditNotes) {
+      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
+      const method =
+        cn.refundMethod === 'cash'
+          ? 'cash'
+          : (targetOrder?.payments?.[0]?.method ?? 'cash');
+      if (method === 'cash') {
+        cashRefundsPaisa += cn.amountPaisa;
+      }
+      if (mix[method] !== undefined) {
+        mix[method] = Math.max(0, mix[method] - cn.amountPaisa);
+      }
+    }
+    const refundsPaisa = scopedCreditNotes.reduce((sum, c) => sum + c.amountPaisa, 0);
     return {
       from: fromDate.toISOString(),
       to: toDate.toISOString(),
       staff_id: staffId ?? null,
       sales_count: sales.length,
       sales_paisa: sales.reduce((sum, o) => sum + o.totalPaisa, 0),
-      refunds_count: creditNotes.length,
+      refunds_count: scopedCreditNotes.length,
       refunds_paisa: refundsPaisa,
-      cash_collected_paisa: cashPaisa,
+      cash_collected_paisa: Math.max(0, cashPaisa - cashRefundsPaisa),
       payment_mix: mix
     };
   }

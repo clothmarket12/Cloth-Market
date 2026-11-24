@@ -1,15 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { runInTx } from './tx-context';
+import { withTx } from './tx-context';
 
-// Opens ONE database transaction around a composed operation. All repositories
-// that participate pick up the ambient EntityManager via tx-context.
+// Opens ONE database transaction around a composed operation (or reuses the
+// ambient transaction when nested). All repositories that participate pick up
+// the ambient EntityManager via tx-context (F-087).
 @Injectable()
 export class UnitOfWork {
   constructor(private readonly dataSource: DataSource) {}
 
   run<T>(fn: () => Promise<T>): Promise<T> {
-    return this.dataSource.transaction((em) => runInTx(em, fn));
+    return withTx(this.dataSource, () => fn());
   }
 }
 

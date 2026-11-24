@@ -7,7 +7,8 @@ import {
   CustomerDto,
   DiscountDto,
   OpenCartDto,
-  ReturnDto
+  ReturnDto,
+  SingleCheckoutDto
 } from './dto/pos.dto';
 import { PosService } from './pos.service';
 
@@ -79,6 +80,37 @@ export class PosController {
       resource: 'cart/' + cartId
     });
     return response;
+  }
+
+  // F-007 / F-033 / F-038: Atomic single-call POS checkout with pre-mutation idempotency check.
+  @Post('checkout')
+  async checkoutDirect(
+    @Body() dto: SingleCheckoutDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+    @Headers('x-elevation-token') elevationToken?: string
+  ) {
+    const ctx = requireTenant();
+    const response = await this.pos.checkoutDirect(
+      ctx.tenantId,
+      dto,
+      idempotencyKey,
+      elevationToken,
+      ctx.userId
+    );
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'sale.completed',
+      resource: 'pos/checkout'
+    });
+    return response;
+  }
+
+  // F-007 / F-033 / F-038: Read-only idempotency probe for timed-out POS sales.
+  @Get('checkout/idempotency/:key')
+  async checkoutIdempotencyStatus(@Param('key') key: string) {
+    const ctx = requireTenant();
+    return this.pos.getCheckoutIdempotencyStatus(ctx.tenantId, key);
   }
 
   @Post('returns')

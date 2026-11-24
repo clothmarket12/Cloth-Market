@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Min,
   ValidateNested
 } from 'class-validator';
@@ -52,6 +53,7 @@ export class DiscountDto {
 export class CustomerDto {
   @IsString()
   @IsNotEmpty()
+  @Matches(/^\+?[0-9\s-]{10,18}$/, { message: 'phone must be 10-15 digits' })
   phone!: string;
 }
 
@@ -73,6 +75,37 @@ export class CheckoutDto {
   customer?: { phone?: string };
 
   // P2 loyalty: points redeemed as an order discount (FR-CRM-005).
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  redeem_points?: number;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => PaymentLineDto)
+  payments!: PaymentLineDto[];
+}
+
+export class SingleCheckoutDto {
+  @IsOptional()
+  @IsString()
+  device_id?: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => AddItemDto)
+  items!: AddItemDto[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DiscountDto)
+  discount?: DiscountDto;
+
+  @IsOptional()
+  customer?: { phone?: string; name?: string };
+
   @IsOptional()
   @IsInt()
   @Min(0)

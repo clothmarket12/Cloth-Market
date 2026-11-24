@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
 import { API_BASE, formatPaisa } from '@/lib/api';
 
 interface Result {
@@ -15,74 +16,130 @@ interface Result {
   image: string | null;
 }
 
-export default function MarketplaceSearch() {
-  const [q, setQ] = useState('');
+export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?: string }) {
+  const searchParams = useSearchParams();
+  const [q, setQ] = useState(initialQuery);
   const [city, setCity] = useState('');
+  const [maxPricePaisa, setMaxPricePaisa] = useState<number | null>(null);
   const [results, setResults] = useState<Result[]>([]);
   const [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
-  const search = async () => {
-    setBusy(true);
-    try {
-      // FR-MKT-003: city filter runs in SQL on the API (migration 014).
-      const res = await fetch(
-        API_BASE +
-          '/marketplace/search?q=' +
-          encodeURIComponent(q) +
-          '&city=' +
-          encodeURIComponent(city.trim())
-      );
-      setResults((await res.json()) as Result[]);
-      setSearched(true);
-    } finally {
-      setBusy(false);
+  const search = useCallback(
+    async (overrideQuery?: string, overrideCity?: string, overrideMaxPrice?: number | null) => {
+      const queryText = overrideQuery !== undefined ? overrideQuery : q;
+      const cityText = overrideCity !== undefined ? overrideCity : city;
+      const priceCap = overrideMaxPrice !== undefined ? overrideMaxPrice : maxPricePaisa;
+      setBusy(true);
+      setError('');
+      try {
+        // FR-MKT-003 / F-027: city filter runs in SQL on the API; validate response status and Array shape.
+        const res = await fetch(
+          API_BASE +
+            '/marketplace/search?q=' +
+            encodeURIComponent(queryText) +
+            '&city=' +
+            encodeURIComponent(cityText.trim())
+        );
+        if (!res.ok) {
+          throw new Error('Marketplace search is temporarily unavailable.');
+        }
+        const data: unknown = await res.json();
+        const rows = Array.isArray(data) ? (data as Result[]) : [];
+        const filtered =
+          priceCap && priceCap > 0 ? rows.filter((r) => Number(r.price_paisa) <= priceCap) : rows;
+        setResults(filtered);
+        setSearched(true);
+      } catch (err) {
+        setResults([]);
+        setError(err instanceof Error ? err.message : 'Could not complete search. Please try again.');
+        setSearched(true);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [q, city, maxPricePaisa]
+  );
+
+  // F-027: React to URL searchParams changes when clicking homepage chips or bento links.
+  useEffect(() => {
+    const urlQ = searchParams.get('q') ?? '';
+    const urlCity = searchParams.get('city') ?? '';
+    const urlMaxPrice = Number(searchParams.get('max_price') ?? 0) || null;
+    if (urlQ || urlCity || urlMaxPrice) {
+      setQ(urlQ);
+      setCity(urlCity);
+      setMaxPricePaisa(urlMaxPrice);
+      void search(urlQ, urlCity, urlMaxPrice);
     }
-  };
+  }, [searchParams, search]);
 
   return (
     <div>
-      <div className="search-row">
+      <form
+        className="search-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setMaxPricePaisa(null);
+          void search(q, city, null);
+        }}
+      >
         <input
+          aria-label="Search products across all shops"
           placeholder="Search all shops — e.g. kameez, SHL-M-WHT"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void search()}
         />
         <input
+          aria-label="Filter by city"
           placeholder="City (optional)"
           value={city}
           onChange={(e) => setCity(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && void search()}
         />
-        <button className="btn" disabled={busy} onClick={() => void search()}>
-          Search
+        <button type="submit" className="btn" disabled={busy}>
+          {busy ? 'Searching…' : 'Search'}
         </button>
-      </div>
-      {searched && (
+      </form>
+      {error && (
+        <div className="notice warn" style={{ marginTop: 14, alignItems: 'center', justifyContent: 'space-between' }}>
+          <span>{error}</span>
+          <button type="button" className="btn small ghost" onClick={() => void search()}>
+            Retry
+          </button>
+        </div>
+      )}
+      {searched && !error && (
         <div className="grid" style={{ marginTop: 16 }}>
           {results.length === 0 && <p className="muted">No items found across shops.</p>}
-          {results.map((r) => (
-            // Results are per variant (one row per SKU), so the key must be
-            // unique across variants of the same product.
-            <div className="card" key={r.product_id + '-' + r.sku}>
-              {r.image ? (
-                <img className="card-img" src={r.image} alt={r.product_name} />
-              ) : (
-                <div className="ph">{r.sku}</div>
-              )}
-              <h3>{r.product_name}</h3>
-              <span className="price">{formatPaisa(r.price_paisa)}</span>
-              <span className="muted">
-                {r.sku} · {r.shop_name}
-                {r.city ? ' · ' + r.city : ''}
-              </span>
-              {/* FR-MKT-003: deep link to the product on the source shop. */}
-              <Link className="btn" href={'/s/' + r.shop_slug + '?product=' + r.product_id}>
-                View on {r.shop_name}
-              </Link>
-            </div>
-          ))}
+          {results.map((r) => {
+            const imgKey = r.product_id + '-' + r.sku;
+            return (
+              <div className="card" key={imgKey}>
+                {r.image && !brokenImages[imgKey] ? (
+                  <img
+                    className="card-img"
+                    src={r.image}
+                    alt={r.product_name}
+                    onError={() => setBrokenImages((prev) => ({ ...prev, [imgKey]: true }))}
+                  />
+                ) : (
+                  <div className="ph">{r.sku}</div>
+                )}
+                <h3>{r.product_name}</h3>
+                <span className="price">{formatPaisa(r.price_paisa)}</span>
+                <span className="muted">
+                  {r.sku} · {r.shop_name}
+                  {r.city ? ' · ' + r.city : ''}
+                </span>
+                {/* FR-MKT-003: deep link to the product on the source shop. */}
+                <Link className="btn" href={'/s/' + encodeURIComponent(r.shop_slug) + '?product=' + encodeURIComponent(r.product_id)}>
+                  View on {r.shop_name}
+                </Link>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

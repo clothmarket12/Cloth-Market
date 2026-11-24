@@ -31,5 +31,12 @@ export abstract class CustomerRepository {
   abstract upsertByPhone(tenantId: string, input: CustomerUpsert): Promise<CustomerRecord>;
   abstract updateAddresses(tenantId: string, phone: string, addresses: string[]): Promise<CustomerRecord | undefined>;
   abstract touchOnOrder(tenantId: string, phone: string, totalPaisa: number): Promise<void>;
+  async addSpendOnCollection?(tenantId: string, phone: string, amountPaisa: number): Promise<void>;
+  abstract reverseOnRefund(
+    tenantId: string,
+    phone: string,
+    refundPaisa: number,
+    decrementOrderCount?: boolean
+  ): Promise<void>;
   abstract merge(tenantId: string, keepId: string, mergeId: string): Promise<CustomerRecord>;
 }

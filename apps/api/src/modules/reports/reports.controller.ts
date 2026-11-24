@@ -17,6 +17,12 @@ export class ReportsController {
 export class SalesReportController {
   constructor(private readonly reports: ReportsService) {}
 
+  @Get('kpis')
+  async kpis(@Query('from') from?: string, @Query('to') to?: string) {
+    const ctx = requireTenant();
+    return this.reports.kpis(ctx.tenantId, from, to);
+  }
+
   @Get('sales')
   async sales(@Query('from') from?: string, @Query('to') to?: string) {
     const ctx = requireTenant();

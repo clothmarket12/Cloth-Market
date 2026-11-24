@@ -41,6 +41,9 @@ export class OrderItemEntity {
   @Column({ type: 'varchar', default: 'reserved' })
   status!: string;
 
+  @Column({ type: 'int', default: 0 })
+  returnedQty!: number;
+
   @Column({ type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
 

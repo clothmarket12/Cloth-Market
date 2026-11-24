@@ -18,7 +18,7 @@ export class StorefrontCustomerDto {
   @IsNotEmpty()
   name!: string;
 
-  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  @Matches(/^\+?[0-9\s-]{10,18}$/, { message: 'phone must be 10-15 digits' })
   phone!: string;
 
   @IsOptional()
@@ -47,6 +47,10 @@ export class StorefrontCheckoutDto {
   @IsIn(['cod', 'prepaid'])
   payment!: 'cod' | 'prepaid';
 
+  @IsOptional()
+  @IsString()
+  gateway_ref?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
@@ -60,7 +64,7 @@ export class ReturnCreateDto {
   @IsNotEmpty()
   order_number!: string;
 
-  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  @Matches(/^\+?[0-9\s-]{10,18}$/, { message: 'phone must be 10-15 digits' })
   phone!: string;
 
   @IsUUID()
@@ -73,6 +77,10 @@ export class ReturnCreateDto {
   @IsString()
   @IsNotEmpty()
   reason!: string;
+
+  @IsOptional()
+  @IsString()
+  slug?: string;
 }
 
 // FR-STF-006: storefront customer account — OTP session scoped to a shop slug.
@@ -81,7 +89,7 @@ export class StorefrontOtpRequestDto {
   @IsNotEmpty()
   slug!: string;
 
-  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  @Matches(/^\+?[0-9\s-]{10,18}$/, { message: 'phone must be 10-15 digits' })
   phone!: string;
 }
 
@@ -90,7 +98,7 @@ export class StorefrontOtpVerifyDto {
   @IsNotEmpty()
   slug!: string;
 
-  @Matches(/^\+?[0-9]{10,15}$/, { message: 'phone must be 10-15 digits' })
+  @Matches(/^\+?[0-9\s-]{10,18}$/, { message: 'phone must be 10-15 digits' })
   phone!: string;
 
   @IsString()

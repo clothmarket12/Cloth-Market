@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
+import { getPktDayRange, toPktDateKey } from '@clothmarket/shared';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { OrdersRepository } from '../orders/orders.repository';
 
@@ -7,10 +8,14 @@ export class ReportsService {
   constructor(private readonly orders: OrdersRepository, private readonly catalog: CatalogRepository) {}
 
   private window(from?: string, to?: string): { fromDate: Date; toDate: Date } {
-    return {
-      fromDate: from ? new Date(from) : new Date(new Date().setHours(0, 0, 0, 0)),
-      toDate: to ? new Date(to) : new Date()
-    };
+    // F-050: Default 'Today' window aligns to PKT (UTC+05:00) day boundaries instead of server-local TZ.
+    const pktToday = getPktDayRange();
+    const fromDate = from ? new Date(from) : pktToday.fromDate;
+    const toDate = to ? new Date(to) : new Date();
+    if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime()) || fromDate > toDate) {
+      throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
+    }
+    return { fromDate, toDate };
   }
 
   // FR-RPT-001: dashboard KPIs.
@@ -23,15 +28,28 @@ export class ReportsService {
     for (const o of sales) {
       for (const p of o.payments) mix[p.method] = (mix[p.method] ?? 0) + p.amountPaisa;
     }
+    // P4-M01: Net out refunded credit notes from payment_mix so method breakdown matches net collections.
+    for (const cn of creditNotes) {
+      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
+      const method =
+        cn.refundMethod === 'cash'
+          ? 'cash'
+          : (targetOrder?.payments?.[0]?.method ?? 'cash');
+      if (mix[method] !== undefined) {
+        mix[method] = Math.max(0, mix[method] - cn.amountPaisa);
+      }
+    }
     const lowStockCount = await this.catalog.countLowStock(tenantId);
     const lowStockItems = await this.catalog.listLowStock(tenantId, 20);
+    const refundsPaisa = creditNotes.reduce((sum, c) => sum + c.amountPaisa, 0);
     return {
       from: fromDate.toISOString(),
       to: toDate.toISOString(),
       sales_paisa: salesPaisa,
+      net_sales_paisa: Math.max(0, salesPaisa - refundsPaisa),
       orders: sales.length,
       avg_order_paisa: sales.length ? Math.round(salesPaisa / sales.length) : 0,
-      refunds_paisa: creditNotes.reduce((sum, c) => sum + c.amountPaisa, 0),
+      refunds_paisa: refundsPaisa,
       low_stock_count: lowStockCount,
       low_stock_items: lowStockItems.map((i) => ({
         sku: i.sku,
@@ -59,23 +77,31 @@ export class ReportsService {
       }));
   }
 
-  // Daily sales trend for the dashboard bar chart (zero-filled buckets).
+  // Daily sales trend for the dashboard bar chart (zero-filled buckets, PKT UTC+5 aligned).
   async trend(tenantId: string, days = 14): Promise<unknown[]> {
+    const safeDays = Math.min(Math.max(Number(days) || 14, 1), 90);
     const to = new Date();
-    const from = new Date(to.getFullYear(), to.getMonth(), to.getDate() - (days - 1));
-    const { orders } = await this.orders.report(tenantId, from, to);
+    const from = new Date(to.getTime() - (safeDays - 1) * 24 * 3600 * 1000);
+    const { orders, creditNotes } = await this.orders.report(tenantId, new Date(from.getTime() - 24 * 3600 * 1000), to);
     const buckets = new Map<string, { sales_paisa: number; orders: number }>();
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(to.getFullYear(), to.getMonth(), to.getDate() - i);
-      buckets.set(d.toISOString().slice(0, 10), { sales_paisa: 0, orders: 0 });
+    for (let i = safeDays - 1; i >= 0; i--) {
+      const d = new Date(to.getTime() - i * 24 * 3600 * 1000);
+      buckets.set(toPktDateKey(d), { sales_paisa: 0, orders: 0 });
     }
     for (const o of orders) {
       if (o.status === 'cancelled') continue;
-      const key = new Date(o.createdAt).toISOString().slice(0, 10);
+      const key = toPktDateKey(new Date(o.createdAt));
       const bucket = buckets.get(key);
       if (bucket) {
         bucket.sales_paisa += o.totalPaisa;
         bucket.orders += 1;
+      }
+    }
+    for (const cn of creditNotes) {
+      const key = toPktDateKey(new Date(cn.createdAt));
+      const bucket = buckets.get(key);
+      if (bucket) {
+        bucket.sales_paisa = Math.max(0, bucket.sales_paisa - cn.amountPaisa);
       }
     }
     return Array.from(buckets.entries()).map(([date, v]) => ({ date, ...v }));

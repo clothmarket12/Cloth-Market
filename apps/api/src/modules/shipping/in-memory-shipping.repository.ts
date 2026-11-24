@@ -16,10 +16,10 @@ export class InMemoryShippingRepository extends ShippingRepository {
       active: true
     }
   ];
-  private readonly shipments: ShipmentRecord[] = [];
+  private readonly shipments: (ShipmentRecord & { pickupAttempts?: number })[] = [];
 
-  async listZones(tenantId: string): Promise<ZoneRecord[]> {
-    return this.zones.filter((z) => z.tenantId === tenantId && z.active);
+  async listZones(tenantId: string, onlyActive = true): Promise<ZoneRecord[]> {
+    return this.zones.filter((z) => z.tenantId === tenantId && (!onlyActive || z.active));
   }
 
   async upsertZone(tenantId: string, input: ZoneInput): Promise<ZoneRecord> {
@@ -46,6 +46,25 @@ export class InMemoryShippingRepository extends ShippingRepository {
     return this.zones.find((z) => z.tenantId === tenantId && z.id === zoneId);
   }
 
+  async updateZone(tenantId: string, zoneId: string, input: Partial<ZoneInput>): Promise<ZoneRecord | undefined> {
+    const zone = this.zones.find((z) => z.tenantId === tenantId && z.id === zoneId);
+    if (!zone) return undefined;
+    if (input.city !== undefined) zone.city = input.city;
+    if (input.areas !== undefined) zone.areas = input.areas;
+    if (input.chargePaisa !== undefined) zone.chargePaisa = input.chargePaisa;
+    if (input.freeAbovePaisa !== undefined) zone.freeAbovePaisa = input.freeAbovePaisa;
+    if (input.deliveryDays !== undefined) zone.deliveryDays = input.deliveryDays;
+    if (input.active !== undefined) zone.active = input.active;
+    return zone;
+  }
+
+  async deleteZone(tenantId: string, zoneId: string): Promise<boolean> {
+    const idx = this.zones.findIndex((z) => z.tenantId === tenantId && z.id === zoneId);
+    if (idx === -1) return false;
+    this.zones.splice(idx, 1);
+    return true;
+  }
+
   async createShipment(tenantId: string, orderId: string, courier: string, trackingNo?: string): Promise<ShipmentRecord> {
     const shipment: ShipmentRecord = {
       id: randomUUID(),
@@ -62,8 +81,10 @@ export class InMemoryShippingRepository extends ShippingRepository {
   }
 
   async markDelivered(tenantId: string, orderId: string, codAmountPaisa: number): Promise<ShipmentRecord> {
-    const shipment = this.shipments.find((s) => s.tenantId === tenantId && s.orderId === orderId);
-    if (!shipment) throw new HttpException('SHIPMENT_NOT_FOUND', 404);
+    let shipment = this.shipments.find((s) => s.tenantId === tenantId && s.orderId === orderId);
+    if (!shipment) {
+      shipment = await this.createShipment(tenantId, orderId, 'self');
+    }
     shipment.status = 'delivered';
     shipment.codAmountPaisa = codAmountPaisa;
     shipment.deliveredAt = new Date().toISOString();
@@ -71,10 +92,11 @@ export class InMemoryShippingRepository extends ShippingRepository {
   }
 
   async issuePickupCode(tenantId: string, orderId: string): Promise<string> {
-    const code = String(randomInt(1000, 9999));
+    const code = String(randomInt(1000, 10000));
     const existing = this.shipments.find((s) => s.tenantId === tenantId && s.orderId === orderId);
     if (existing) {
       existing.pickupCode = code;
+      existing.pickupAttempts = 0;
     } else {
       this.shipments.push({
         id: randomUUID(),
@@ -84,9 +106,34 @@ export class InMemoryShippingRepository extends ShippingRepository {
         status: 'booked',
         codAmountPaisa: 0,
         pickupCode: code,
+        pickupAttempts: 0,
         createdAt: new Date().toISOString()
       });
     }
     return code;
+  }
+
+  async verifyPickupCode(tenantId: string, orderId: string, code: string): Promise<ShipmentRecord> {
+    const existing = this.shipments.find((s) => s.tenantId === tenantId && s.orderId === orderId);
+    if (!existing || !existing.pickupCode) {
+      throw new Error('INVALID_PICKUP_CODE');
+    }
+    if ((existing.pickupAttempts ?? 0) >= 5) {
+      existing.pickupCode = undefined;
+      throw new Error('PICKUP_CODE_LOCKED');
+    }
+    if (existing.pickupCode !== code.trim()) {
+      existing.pickupAttempts = (existing.pickupAttempts ?? 0) + 1;
+      if (existing.pickupAttempts >= 5) {
+        existing.pickupCode = undefined;
+        throw new Error('PICKUP_CODE_LOCKED');
+      }
+      throw new Error('INVALID_PICKUP_CODE');
+    }
+    existing.status = 'picked_up';
+    existing.pickupCode = undefined;
+    existing.pickupAttempts = 0;
+    existing.deliveredAt = new Date().toISOString();
+    return existing;
   }
 }

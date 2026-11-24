@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 
-const API = 'http://localhost:3000/api/v1';
-// Dev admin identity (see tenant.middleware.ts). Production uses JWT + 2FA.
-const HEADERS = { 'Content-Type': 'application/json', 'X-Dev-User-Id': 'admin-1' };
+const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+const API = metaEnv.VITE_API_URL ?? 'http://localhost:3000/api/v1';
+const DASHBOARD_URL = (metaEnv.VITE_DASHBOARD_URL ?? 'http://localhost:3003').replace(/\/$/, '');
+
+function buildAdminHeaders(): Record<string, string> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('cm-admin-token') : null;
+  if (token) {
+    return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+  }
+  return { 'Content-Type': 'application/json', 'X-Dev-User-Id': 'admin-1' };
+}
 
 interface Shop {
   id: string;
@@ -11,6 +19,8 @@ interface Shop {
   city: string;
   status: 'pending' | 'approved' | 'suspended' | 'deleted';
   planName: string;
+  subscriptionCycle?: string;
+  subscriptionStatus?: string;
   suspendedReason: string | null;
   createdAt: string;
 }
@@ -53,7 +63,7 @@ interface OutboxData {
 async function api(path: string, method = 'GET', body?: unknown): Promise<unknown> {
   const res = await fetch(API + path, {
     method,
-    headers: HEADERS,
+    headers: buildAdminHeaders(),
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const json = await res.json();
@@ -70,6 +80,12 @@ export default function App() {
   const [session, setSession] = useState<{ scoped_token: string; expires_in: number } | null>(null);
   const [error, setError] = useState('');
   const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
+  const [hasToken, setHasToken] = useState(() => Boolean(localStorage.getItem('cm-admin-token')));
+  const [showLogin, setShowLogin] = useState(false);
+  const [loginPhone, setLoginPhone] = useState('03009999999');
+  const [loginOtp, setLoginOtp] = useState('');
+  const [loginTotp, setLoginTotp] = useState('');
+  const [devOtpHint, setDevOtpHint] = useState('');
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -103,8 +119,10 @@ export default function App() {
     try {
       let body: unknown;
       if (action === 'suspend') {
-        const reason = window.prompt('Suspension reason (recorded in the audit log):')?.trim();
-        body = { reason };
+        const rawReason = window.prompt('Suspension reason (recorded in the audit log):');
+        // F-41: cancelling the prompt returns null — abort instead of suspending the shop!
+        if (rawReason === null) return;
+        body = { reason: rawReason.trim() || undefined };
       }
       await api('/admin/shops/' + id + '/' + action, 'POST', body);
       await refresh();
@@ -146,12 +164,66 @@ export default function App() {
     }
   };
 
+  const retryOutbox = async (id: string) => {
+    try {
+      await api('/admin/outbox/' + id + '/retry', 'POST');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const requestAdminOtp = async () => {
+    setError('');
+    try {
+      const r = (await api('/auth/otp/request', 'POST', { phone: loginPhone, purpose: 'login' })) as { devCode?: string };
+      if (r.devCode) {
+        setDevOtpHint(r.devCode);
+        setLoginOtp(r.devCode);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const verifyAdminOtp = async () => {
+    setError('');
+    try {
+      const r = (await api('/auth/otp/verify', 'POST', {
+        phone: loginPhone,
+        purpose: 'login',
+        code: loginOtp,
+        totp: loginTotp.trim() || undefined
+      })) as { accessToken?: string; access_token?: string };
+      const tok = r.accessToken ?? r.access_token;
+      if (tok) {
+        localStorage.setItem('cm-admin-token', tok);
+        setHasToken(true);
+        setShowLogin(false);
+        setDevOtpHint('');
+        await refresh();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const logoutAdmin = () => {
+    localStorage.removeItem('cm-admin-token');
+    setHasToken(false);
+    void refresh();
+  };
+
   const pendingCount = shops.filter((s) => s.status === 'pending').length;
   const suspendedCount = shops.filter((s) => s.status === 'suspended').length;
-  const mrr = shops.reduce(
-    (sum, s) => sum + (plans.find((p) => p.name === s.planName)?.monthlyPricePaisa ?? 0),
-    0
-  );
+  // F-52 / M-12: Only count approved shops with active/trial/dunning subscriptions, amortized by cycle
+  const mrr = shops
+    .filter((s) => s.status === 'approved' && (!s.subscriptionStatus || ['active', 'trial', 'dunning'].includes(s.subscriptionStatus)))
+    .reduce((sum, s) => {
+      const plan = plans.find((p) => p.name === s.planName);
+      if (!plan) return sum;
+      return sum + (s.subscriptionCycle === 'yearly' ? Math.round(plan.yearlyPricePaisa / 12) : plan.monthlyPricePaisa);
+    }, 0);
 
   return (
     <div className="shell">
@@ -164,9 +236,12 @@ export default function App() {
           <button className="side-link" onClick={() => setDark(!dark)}>
             {dark ? '☀️ Light mode' : '🌙 Dark mode'}
           </button>
+          <button className="side-link" onClick={() => (hasToken ? logoutAdmin() : setShowLogin(!showLogin))}>
+            {hasToken ? '🚪 Sign out (JWT)' : '🔑 Sign in (JWT + 2FA)'}
+          </button>
           <div className="notice info">
             <span>🔒</span>
-            <span className="small"><b>Platform owner</b><br/>JWT + 2FA enforced</span>
+            <span className="small"><b>Platform owner</b><br/>{hasToken ? 'Authenticated via JWT' : 'JWT + 2FA enforced'}</span>
           </div>
           <div className="row2 side-user">
             <span className="avatar">O</span>
@@ -180,9 +255,30 @@ export default function App() {
           <button className="btn ghost" onClick={() => void refresh()}>Refresh</button>
         </div>
         {error && <p className="error">API error: {error} — is the API running on port 3000?</p>}
+        {showLogin && (
+          <div className="card" style={{ marginBottom: 16 }}>
+            <h3>Admin OTP + 2FA Sign In</h3>
+            <div className="search-row" style={{ marginTop: 8 }}>
+              <input placeholder="Admin phone" value={loginPhone} onChange={(e) => setLoginPhone(e.target.value)} />
+              <button className="btn small" onClick={() => void requestAdminOtp()}>Request OTP</button>
+              <input placeholder="6-digit OTP" value={loginOtp} onChange={(e) => setLoginOtp(e.target.value)} />
+              <input placeholder="TOTP 2FA code (if enrolled)" value={loginTotp} onChange={(e) => setLoginTotp(e.target.value)} />
+              <button className="btn small" disabled={!loginOtp} onClick={() => void verifyAdminOtp()}>Verify & Sign In</button>
+            </div>
+            {devOtpHint && <p className="small muted">Dev OTP code: <code>{devOtpHint}</code></p>}
+          </div>
+        )}
         {session && (
           <p className="session">
-            Support session issued (15 min): <code>{session.scoped_token}</code>
+            Support session issued (15 min): <code>{session.scoped_token}</code>{' '}
+            <a
+              className="btn small"
+              href={DASHBOARD_URL + '/?support_token=' + encodeURIComponent(session.scoped_token)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Shop Dashboard (Read-only)
+            </a>
           </p>
         )}
         {tab === 'billing' && (
@@ -251,7 +347,7 @@ export default function App() {
           {outbox && (
           <table>
             <thead>
-              <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Created</th></tr>
+              <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Created</th><th>Action</th></tr>
             </thead>
             <tbody>
               {outbox.recent.map((e) => (
@@ -266,6 +362,11 @@ export default function App() {
                   <td>{e.attempts}</td>
                   <td className="small">{e.lastError ?? '—'}</td>
                   <td className="small">{new Date(e.createdAt).toLocaleString()}</td>
+                  <td>
+                    {(e.status === 'failed' || e.status === 'dead' || e.status === 'processing') && (
+                      <button className="btn small" onClick={() => void retryOutbox(e.id)}>Retry</button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

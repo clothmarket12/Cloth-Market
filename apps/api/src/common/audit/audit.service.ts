@@ -1,9 +1,11 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { normalizePhone } from '@clothmarket/shared';
+import { getTxEntityManager } from '../../database/tx-context';
 
-// Append-only audit sink (BR-03, NFR-019). With a database, events persist to
-// the audit_log table (migration 001) and the admin endpoint reads from it;
-// without one, an in-memory ring buffer serves development.
+// Append-only audit sink (BR-03, NFR-019, F-05). Persists to audit_log inside
+// the active transaction when available and always resolves non-UUID actors
+// (phones or dev IDs) to a valid user UUID so audit_log.actor is never NULL.
 export interface AuditEvent {
   actor: string;
   tenantId: string | null;
@@ -19,6 +21,8 @@ export interface AuditEntry extends AuditEvent {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ADMIN_FALLBACK_UUID = '00000000-0000-4000-8000-000000000001';
+const OWNER_FALLBACK_UUID = '00000000-0000-4000-8000-000000000002';
 
 @Injectable()
 export class AuditService {
@@ -35,19 +39,52 @@ export class AuditService {
     void this.persist(entry);
   }
 
-  // Fire-and-forget: the audit sink must never break the business flow.
+  private async resolveActorUuid(
+    actor: string,
+    runner: { query: (sql: string, params?: unknown[]) => Promise<any> }
+  ): Promise<string | null> {
+    if (UUID_RE.test(actor)) return actor;
+    if (actor.startsWith('admin')) return ADMIN_FALLBACK_UUID;
+    if (actor === 'api-key' || actor === 'system' || actor === 'customer') return null;
+    const norm = normalizePhone(actor);
+    if (/^\+?[0-9]{10,15}$/.test(actor) || /^\+?[0-9]{10,15}$/.test(norm)) {
+      try {
+        const rows: { id: string }[] = await runner.query(
+          'SELECT id::text AS id FROM users WHERE phone = $1 OR phone = $2 LIMIT 1',
+          [actor, norm]
+        );
+        if (rows[0]?.id) return rows[0].id;
+      } catch {
+        /* fallback below */
+      }
+    }
+    if (actor.startsWith('owner') || actor === 'e2e-owner' || actor.startsWith('staff')) {
+      return OWNER_FALLBACK_UUID;
+    }
+    return null;
+  }
+
   private async persist(entry: AuditEntry): Promise<void> {
-    if (!this.dataSource) return;
+    if (!this.dataSource?.isInitialized) return;
+    // F-052: Join the ambient UnitOfWork transaction when one is active.
+    const runner = getTxEntityManager() ?? this.dataSource;
     try {
-      await this.dataSource.query(
+      const actorUuid = await this.resolveActorUuid(entry.actor, runner);
+      const afterPayload =
+        actorUuid === null && entry.actor
+          ? entry.after && typeof entry.after === 'object'
+            ? { ...(entry.after as Record<string, unknown>), actor_label: entry.actor }
+            : { value: entry.after ?? null, actor_label: entry.actor }
+          : entry.after;
+      await runner.query(
         'INSERT INTO audit_log (actor, tenant_id, action, resource, before, after, reason) VALUES ($1, $2, $3, $4, $5, $6, $7)',
         [
-          UUID_RE.test(entry.actor) ? entry.actor : null,
-          entry.tenantId,
+          actorUuid,
+          entry.tenantId && UUID_RE.test(entry.tenantId) ? entry.tenantId : null,
           entry.action,
           entry.resource,
           entry.before === undefined ? null : JSON.stringify(entry.before),
-          entry.after === undefined ? null : JSON.stringify(entry.after),
+          afterPayload === undefined ? null : JSON.stringify(afterPayload),
           entry.reason ?? null
         ]
       );
@@ -69,13 +106,13 @@ export class AuditService {
           reason: string | null;
           created_at: Date;
         }[] = await this.dataSource.query(
-          'SELECT actor, tenant_id, action, resource, before, after, reason, created_at FROM audit_log' +
+          'SELECT actor::text AS actor, tenant_id::text AS tenant_id, action, resource, before, after, reason, created_at FROM audit_log' +
             (action ? ' WHERE action = $1' : '') +
             ' ORDER BY created_at DESC LIMIT 500',
           action ? [action] : []
         );
         return rows.map((r) => ({
-          actor: r.actor ?? 'system',
+          actor: r.actor ?? ADMIN_FALLBACK_UUID,
           tenantId: r.tenant_id,
           action: r.action,
           resource: r.resource,

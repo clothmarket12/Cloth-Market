@@ -20,10 +20,7 @@ export class StorefrontController {
   // zones without tenant auth — resolved from the slug like the rest of /s/*.
   @Get('s/:slug/zones')
   async zones(@Param('slug') slug: string) {
-    const shop = await this.storefront.shopInfo(slug);
-    if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
-    const tenantId = (shop as { tenantId?: string }).tenantId;
-    if (!tenantId) throw new HttpException('SHOP_NOT_FOUND', 404);
+    const tenantId = await this.storefront.resolveShopTenantId(slug);
     return this.shipping.listZones(tenantId);
   }
 
@@ -31,11 +28,17 @@ export class StorefrontController {
   products(
     @Param('slug') slug: string,
     @Query('search') search?: string,
+    @Query('q') q?: string,
     @Query('category') category?: string,
     @Query('page') page?: string,
     @Query('page_size') pageSize?: string
   ) {
-    return this.storefront.products(slug, { search, category, page, page_size: pageSize });
+    return this.storefront.products(slug, { search: search ?? q, category, page, page_size: pageSize });
+  }
+
+  @Get('s/:slug/products/:productId')
+  product(@Param('slug') slug: string, @Param('productId') productId: string) {
+    return this.storefront.product(slug, productId);
   }
 
   @Post('s/:slug/checkout')
@@ -45,6 +48,7 @@ export class StorefrontController {
       {
         customer: dto.customer,
         payment: dto.payment,
+        gatewayRef: dto.gateway_ref,
         items: dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
         zoneId: dto.zone_id
       },
@@ -53,8 +57,12 @@ export class StorefrontController {
   }
 
   @Get('track/:orderNumber')
-  track(@Param('orderNumber') orderNumber: string, @Query('phone') phone?: string) {
-    return this.storefront.track(orderNumber, phone);
+  track(
+    @Param('orderNumber') orderNumber: string,
+    @Query('phone') phone?: string,
+    @Query('slug') slug?: string
+  ) {
+    return this.storefront.track(orderNumber, phone, slug);
   }
 
   // FR-STF-006: customer account session (OTP) + authenticated profile view.
@@ -87,7 +95,8 @@ export class StorefrontController {
       phone: dto.phone,
       orderItemId: dto.order_item_id,
       qty: dto.qty,
-      reason: dto.reason
+      reason: dto.reason,
+      slug: dto.slug
     });
   }
 }

@@ -1,0 +1,215 @@
+{
+  "calculateOrderTotals": [
+    {
+      "name": "single_std_no_discount",
+      "lines": [
+        { "variantId": "v1", "qty": 2, "unitPricePaisa": 250000, "taxClass": "std" }
+      ],
+      "taxClasses": null,
+      "discount": null,
+      "expected": {
+        "subtotalPaisa": 500000,
+        "discountPaisa": 0,
+        "netSubtotalPaisa": 500000,
+        "taxPaisa": 85000,
+        "totalPaisa": 585000
+      }
+    },
+    {
+      "name": "textile_and_zero_no_discount",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100000, "taxClass": "textile" },
+        { "variantId": "v2", "qty": 2, "unitPricePaisa": 25000, "taxClass": "zero" }
+      ],
+      "taxClasses": null,
+      "discount": null,
+      "expected": {
+        "subtotalPaisa": 150000,
+        "discountPaisa": 0,
+        "netSubtotalPaisa": 150000,
+        "taxPaisa": 0,
+        "totalPaisa": 150000
+      }
+    },
+    {
+      "name": "std_with_20_percent_discount_post_discount_tax",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100000, "taxClass": "std" }
+      ],
+      "taxClasses": null,
+      "discount": { "type": "percent", "value": 20 },
+      "expected": {
+        "subtotalPaisa": 100000,
+        "discountPaisa": 20000,
+        "netSubtotalPaisa": 80000,
+        "taxPaisa": 13600,
+        "totalPaisa": 93600
+      }
+    },
+    {
+      "name": "mixed_std_and_textile_20_percent_discount",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100000, "taxClass": "std" },
+        { "variantId": "v2", "qty": 1, "unitPricePaisa": 100000, "taxClass": "textile" }
+      ],
+      "taxClasses": null,
+      "discount": { "type": "percent", "value": 20 },
+      "expected": {
+        "subtotalPaisa": 200000,
+        "discountPaisa": 40000,
+        "netSubtotalPaisa": 160000,
+        "taxPaisa": 13600,
+        "totalPaisa": 173600
+      }
+    },
+    {
+      "name": "uneven_amount_proration_hamilton_3_lines",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100, "taxClass": "std" },
+        { "variantId": "v2", "qty": 1, "unitPricePaisa": 100, "taxClass": "std" },
+        { "variantId": "v3", "qty": 1, "unitPricePaisa": 100, "taxClass": "std" }
+      ],
+      "taxClasses": null,
+      "discount": { "type": "amount", "value": 100 },
+      "expected": {
+        "subtotalPaisa": 300,
+        "discountPaisa": 100,
+        "netSubtotalPaisa": 200,
+        "taxPaisa": 33,
+        "totalPaisa": 233,
+        "lineDiscounts": [34, 33, 33],
+        "lineNets": [66, 67, 67],
+        "lineTaxes": [11, 11, 11]
+      }
+    },
+    {
+      "name": "one_paisa_tie_break_2_lines",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100, "taxClass": "std" },
+        { "variantId": "v2", "qty": 1, "unitPricePaisa": 100, "taxClass": "std" }
+      ],
+      "taxClasses": null,
+      "discount": { "type": "amount", "value": 1 },
+      "expected": {
+        "subtotalPaisa": 200,
+        "discountPaisa": 1,
+        "netSubtotalPaisa": 199,
+        "taxPaisa": 34,
+        "totalPaisa": 233,
+        "lineDiscounts": [1, 0],
+        "lineNets": [99, 100],
+        "lineTaxes": [17, 17]
+      }
+    },
+    {
+      "name": "half_up_rounding_boundary",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 50, "taxClass": "std" }
+      ],
+      "taxClasses": null,
+      "discount": null,
+      "expected": {
+        "subtotalPaisa": 50,
+        "discountPaisa": 0,
+        "netSubtotalPaisa": 50,
+        "taxPaisa": 9,
+        "totalPaisa": 59
+      }
+    },
+    {
+      "name": "custom_tenant_tax_classes_with_10_percent_discount",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100000, "taxClass": "std" },
+        { "variantId": "v2", "qty": 1, "unitPricePaisa": 100000, "taxClass": "textile" }
+      ],
+      "taxClasses": [
+        { "code": "std", "rate_bps": 1800 },
+        { "code": "textile", "rate_bps": 500 }
+      ],
+      "discount": { "type": "percent", "value": 10 },
+      "expected": {
+        "subtotalPaisa": 200000,
+        "discountPaisa": 20000,
+        "netSubtotalPaisa": 180000,
+        "taxPaisa": 20700,
+        "totalPaisa": 200700
+      }
+    },
+    {
+      "name": "empty_tax_classes_fallback_to_defaults",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100000, "taxClass": "std" }
+      ],
+      "taxClasses": [],
+      "discount": null,
+      "expected": {
+        "subtotalPaisa": 100000,
+        "discountPaisa": 0,
+        "netSubtotalPaisa": 100000,
+        "taxPaisa": 17000,
+        "totalPaisa": 117000
+      }
+    },
+    {
+      "name": "hundred_percent_discount_rs0_checkout",
+      "lines": [
+        { "variantId": "v1", "qty": 1, "unitPricePaisa": 100000, "taxClass": "std" }
+      ],
+      "taxClasses": null,
+      "discount": { "type": "percent", "value": 100 },
+      "expected": {
+        "subtotalPaisa": 100000,
+        "discountPaisa": 100000,
+        "netSubtotalPaisa": 0,
+        "taxPaisa": 0,
+        "totalPaisa": 0
+      }
+    }
+  ],
+  "formatPaisa": [
+    { "input": 0, "expected": "Rs 0.00" },
+    { "input": 5, "expected": "Rs 0.05" },
+    { "input": 99, "expected": "Rs 0.99" },
+    { "input": 100, "expected": "Rs 1.00" },
+    { "input": 150000, "expected": "Rs 1,500.00" },
+    { "input": 2000000, "expected": "Rs 20,000.00" },
+    { "input": 123456789, "expected": "Rs 1,234,567.89" },
+    { "input": -150050, "expected": "-Rs 1,500.50" }
+  ],
+  "normalizePhone": [
+    { "input": "+92 300-1234567", "expected": "03001234567" },
+    { "input": "00923001234567", "expected": "03001234567" },
+    { "input": "923001234567", "expected": "03001234567" },
+    { "input": "3001234567", "expected": "03001234567" },
+    { "input": "0300-1234567", "expected": "03001234567" },
+    { "input": "+447700900077", "expected": "+447700900077" },
+    { "input": "", "expected": "" }
+  ],
+  "pkt": [
+    {
+      "iso": "2026-11-21T18:59:59.999Z",
+      "expectedDateKey": "2026-11-21",
+      "expectedFormatted": "21 Nov 2026, 11:59 pm PKT"
+    },
+    {
+      "iso": "2026-11-21T19:00:00.000Z",
+      "expectedDateKey": "2026-11-22",
+      "expectedFormatted": "22 Nov 2026, 12:00 am PKT"
+    },
+    {
+      "iso": "2026-11-21T21:30:00.000Z",
+      "expectedDateKey": "2026-11-22",
+      "expectedFormatted": "22 Nov 2026, 02:30 am PKT"
+    },
+    {
+      "iso": "2026-11-21T23:59:59.999Z",
+      "expectedDateKey": "2026-11-22",
+      "expectedFormatted": "22 Nov 2026, 04:59 am PKT"
+    },
+    {
+      "iso": "2026-11-22T00:00:00.000Z",
+      "expectedDateKey": "2026-11-22",
+      "expectedFormatted": "22 Nov 2026, 05:00 am PKT"
+    }
+  ]
+}

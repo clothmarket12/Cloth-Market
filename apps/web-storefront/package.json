@@ -5,18 +5,19 @@
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "next": "16.3.7",
+    "@clothmarket/shared": "workspace:*",
+    "next": "16.4.6",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@types/node": "^24.13.3",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "typescript": "^5"
-  },
-  "packageManager": "pnpm@11.7.0"
+    "typescript": "^5.9.3"
+  }
 }

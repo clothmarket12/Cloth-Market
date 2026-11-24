@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, Matches } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 
 const PHONE_PATTERN = /^\+?[0-9]{10,15}$/;
 
@@ -25,8 +25,26 @@ export class OtpVerifyDto {
   @Matches(/^\d{6}$/, { message: 'totp must be 6 digits' })
   totp?: string;
 
-  // SEC-01: tenantId was removed. Tenant identity is resolved server-side
-  // from role_assignments — never from the request body.
+  // Optional tenant switcher hint when a user belongs to multiple approved tenants.
+  @IsOptional()
+  @IsString()
+  tenant_id?: string;
+}
+
+export class RefreshTokenDto {
+  @IsString()
+  @IsNotEmpty()
+  refresh_token!: string;
+
+  @IsOptional()
+  @IsString()
+  tenant_id?: string;
+}
+
+export class LogoutDto {
+  @IsOptional()
+  @IsString()
+  refresh_token?: string;
 }
 
 // FR-AUTH-007: TOTP enrollment. Production derives the phone from the
@@ -57,16 +75,28 @@ export class TwoFaVerifyDto {
   code!: string;
 }
 
-// BR-10: staff PIN re-verification (docs/API-Spec.md POST /auth/pin/verify).
+// BR-10 / F-17: staff/manager PIN re-verification (4-6 digit static Manager PIN
+// or 6-digit pos_sensitive OTP fallback).
 export class PinVerifyDto {
-  @Matches(/^\d{6}$/, { message: 'pin must be 6 digits' })
+  @Matches(/^\d{4,6}$/, { message: 'pin must be 4 to 6 digits' })
   pin!: string;
 
   @IsIn(['pos_sensitive'])
   purpose!: string;
 
-  // Dev-only convenience (the header-based dev identity has no phone);
-  // production derives the phone from the caller's Bearer token instead.
+  @IsOptional()
+  @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  tenant_id?: string;
+}
+
+export class PinSetDto {
+  @Matches(/^\d{4,6}$/, { message: 'pin must be 4 to 6 digits' })
+  pin!: string;
+
   @IsOptional()
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   phone?: string;

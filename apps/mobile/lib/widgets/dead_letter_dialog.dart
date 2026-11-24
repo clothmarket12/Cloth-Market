@@ -1,0 +1,640 @@
+import 'package:flutter/material.dart';
+
+import '../api.dart';
+import '../offline_queue.dart';
+import 'manager_pin_dialog.dart';
+
+/// Comprehensive Dead-Letter Conflict Resolution dialog (PR4-04).
+/// Allows cashiers and managers to resolve 409 STOCK_INSUFFICIENT,
+/// 403 PIN_REQUIRED, and unavailable items with 3 distinct workflows:
+/// 1. Physical Inventory Reconciliation (Manager-elevated restock & sync)
+/// 2. Item Modification (Adjust quantities/remove item & record cash refund)
+/// 3. Audited Discard (Explicit reason & collected cash safety warning)
+class DeadLetterResolutionDialog extends StatefulWidget {
+  const DeadLetterResolutionDialog({super.key, this.selectedSaleId});
+
+  final String? selectedSaleId;
+
+  @override
+  State<DeadLetterResolutionDialog> createState() => _DeadLetterResolutionDialogState();
+}
+
+class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog> {
+  String? _activeSaleId;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeSaleId = widget.selectedSaleId;
+  }
+
+  PendingSale? _currentSale(List<PendingSale> failedSales) {
+    if (failedSales.isEmpty) return null;
+    if (_activeSaleId != null) {
+      final found = failedSales.where((s) => s.id == _activeSaleId);
+      if (found.isNotEmpty) return found.first;
+    }
+    return failedSales.first;
+  }
+
+  Future<void> _reconcileStockAndSync(PendingSale sale) async {
+    setState(() => _busy = true);
+    try {
+      final token = await promptManagerPinElevation(
+        context,
+        title: 'Physical Inventory Reconciliation',
+        reason: 'Customer took items while offline. Enter Manager PIN to adjust inventory and sync sale ${sale.id}.',
+      );
+      if (token == null) {
+        setState(() => _busy = false);
+        return;
+      }
+
+      // If conflicting SKU or items exist, attempt stock adjustment for each item
+      for (final item in sale.items) {
+        final variantId = item['variantId'] as String?;
+        final qty = ((item['qty'] ?? 1) as num).toInt();
+        if (variantId != null) {
+          try {
+            await api.adjustStock(
+              productId: variantId, // Backend accepts variant lookup
+              variantId: variantId,
+              delta: qty,
+              reason: 'count_adjustment',
+              note: 'Reconciliation for offline sale ${sale.id}',
+              allowNegative: true,
+              elevationToken: token,
+            );
+          } catch (_) {
+            // Best effort per variant; syncNow with elevationToken will override
+          }
+        }
+      }
+
+      // Re-queue sale with elevation token
+      await pendingSales.retrySale(sale.id, elevationToken: token);
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Inventory reconciled. Syncing sale with Manager elevation...'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Reconciliation failed: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showModifyItemsDialog(PendingSale sale) async {
+    final editableItems = sale.items
+        .map((i) => Map<String, dynamic>.from(i))
+        .toList();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setSubState) {
+          int computedTotalPaisa = 0;
+          for (final item in editableItems) {
+            final qty = ((item['qty'] ?? 0) as num).toInt();
+            final price = ((item['unitPricePaisa'] ?? 0) as num).toInt();
+            computedTotalPaisa += qty * price;
+          }
+          final refundDuePaisa = sale.paidAmountPaisa - computedTotalPaisa;
+
+          return AlertDialog(
+            title: const Text('Modify Items for Sale'),
+            content: SizedBox(
+              width: 360,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Remove or reduce quantity of conflicting items to resolve sync error.',
+                      style: TextStyle(fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 12),
+                    ...editableItems.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final item = entry.value;
+                      final isConflict = sale.conflictingSku != null &&
+                          item['sku'] == sale.conflictingSku;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: isConflict ? const Color(0xFFFFEBEE) : Colors.grey.shade100,
+                          borderRadius: BorderRadius.circular(6),
+                          border: isConflict ? Border.all(color: Colors.red.shade300) : null,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item['name']?.toString() ?? 'Item',
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                  ),
+                                  Text(
+                                    '${item['sku'] ?? ''} · ${formatPaisa((item['unitPricePaisa'] as num).toInt())}',
+                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.remove_circle_outline, size: 20),
+                              onPressed: () {
+                                final current = ((item['qty'] ?? 1) as num).toInt();
+                                if (current > 1) {
+                                  setSubState(() => item['qty'] = current - 1);
+                                } else {
+                                  setSubState(() => editableItems.removeAt(idx));
+                                }
+                              },
+                            ),
+                            Text(
+                              '${item['qty']}',
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.add_circle_outline, size: 20),
+                              onPressed: () {
+                                final current = ((item['qty'] ?? 1) as num).toInt();
+                                setSubState(() => item['qty'] = current + 1);
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
+                              onPressed: () {
+                                setSubState(() => editableItems.removeAt(idx));
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                    const Divider(height: 16),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Original Paid:', style: TextStyle(fontSize: 12.5)),
+                        Text(formatPaisa(sale.paidAmountPaisa), style: const TextStyle(fontSize: 12.5)),
+                      ],
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('New Total:', style: TextStyle(fontWeight: FontWeight.bold)),
+                        Text(formatPaisa(computedTotalPaisa), style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                    if (refundDuePaisa > 0) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE8F5E9),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.currency_exchange, size: 16, color: Colors.green),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Refund ${formatPaisa(refundDuePaisa)} cash to customer.',
+                                style: const TextStyle(
+                                  color: Colors.green,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: editableItems.isEmpty
+                    ? null
+                    : () async {
+                        final messenger = ScaffoldMessenger.of(context);
+                        // Create adjusted payments reflecting any refund
+                        final newPayments = <Map<String, dynamic>>[
+                          {
+                            'method': 'cash',
+                            'amountPaisa': computedTotalPaisa,
+                          }
+                        ];
+                        await pendingSales.updateSaleItems(
+                          sale.id,
+                          items: editableItems,
+                          payments: newPayments,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        await pendingSales.syncNow();
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('Sale items modified and re-queued for sync.'),
+                            backgroundColor: Colors.teal,
+                          ),
+                        );
+                      },
+                child: const Text('Save & Resync'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showAuditedDiscardDialog(PendingSale sale) async {
+    String selectedReason = 'Customer abandoned / goods returned to shelf';
+    final customReasonCtrl = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setSubState) {
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.warning, color: Colors.red.shade700),
+                const SizedBox(width: 8),
+                const Text('Audited Discard'),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFEBEE),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: Colors.red.shade300),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '⚠️ Cash Recorded: ${formatPaisa(sale.paidAmountPaisa)}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: Colors.red.shade900,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Discarding will remove this offline sale from the register queue without recording an invoice in sales reports.',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedReason,
+                    decoration: const InputDecoration(
+                      labelText: 'Audit Reason',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'Customer abandoned / goods returned to shelf',
+                        child: Text('Customer cancelled / returned goods'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Duplicate offline entry',
+                        child: Text('Duplicate offline entry'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Training or test transaction',
+                        child: Text('Training / test transaction'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Manager authorized write-off',
+                        child: Text('Manager authorized write-off'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setSubState(() => selectedReason = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: customReasonCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Additional Notes',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red.shade800),
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Confirm Discard'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (confirmed == true) {
+      final reason = customReasonCtrl.text.trim().isNotEmpty
+          ? '$selectedReason: ${customReasonCtrl.text.trim()}'
+          : selectedReason;
+      await pendingSales.discardSaleWithAudit(sale.id, reason: reason);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Offline sale discarded. Reason: $reason'),
+          backgroundColor: Colors.grey.shade800,
+        ),
+      );
+    }
+    customReasonCtrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: pendingSales,
+      builder: (context, _) {
+        final failedSales = pendingSales.items.where((s) => s.status == 'failed').toList();
+        final pendingOnlySales = pendingSales.items.where((s) => s.status == 'pending').toList();
+
+        if (failedSales.isEmpty && pendingOnlySales.isEmpty) {
+          return AlertDialog(
+            title: const Text('Offline Sales Queue'),
+            content: const Text('All offline transactions have synced successfully.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        }
+
+        final sale = _currentSale(failedSales);
+
+        return AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                failedSales.isNotEmpty ? Icons.warning_amber : Icons.cloud_queue,
+                color: failedSales.isNotEmpty ? Colors.red.shade700 : const Color(0xFFC47F17),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  failedSales.isNotEmpty
+                      ? 'Dead-Letter Conflict (${failedSales.length})'
+                      : 'Queued Offline Sales (${pendingOnlySales.length})',
+                  style: const TextStyle(fontSize: 16),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (failedSales.isNotEmpty && sale != null) ...[
+                    // Multiple failed sale selector chips
+                    if (failedSales.length > 1) ...[
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: failedSales.map((s) {
+                            final isSel = s.id == sale.id;
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 6, bottom: 8),
+                              child: ChoiceChip(
+                                label: Text(s.id.substring(0, 8)),
+                                selected: isSel,
+                                onSelected: (sel) {
+                                  if (sel) setState(() => _activeSaleId = s.id);
+                                },
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+
+                    // Conflict diagnostics banner
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFEBEE),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: Colors.red.shade300),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.error_outline, size: 16, color: Colors.red),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Conflict: ${sale.conflictType.name.toUpperCase()}',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.red.shade900,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            sale.lastError ?? 'Checkout rejected by backend during offline replay.',
+                            style: const TextStyle(fontSize: 12, color: Colors.black87),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Sale metadata summary
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Sale ID: ${sale.id.length > 8 ? sale.id.substring(0, 8) : sale.id}',
+                            style: const TextStyle(fontSize: 12),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Cash: ${formatPaisa(sale.paidAmountPaisa)}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Itemized breakdown
+                    const Text('Sale Items:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 4),
+                    ...sale.items.map((i) {
+                      final sku = i['sku']?.toString() ?? '';
+                      final isConflict = sale.conflictingSku != null && sku == sale.conflictingSku;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isConflict ? const Color(0xFFFFF3E0) : Colors.grey.shade50,
+                          borderRadius: BorderRadius.circular(4),
+                          border: isConflict ? Border.all(color: const Color(0xFFC47F17)) : null,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${i['qty']}x ${i['name'] ?? 'Item'} ($sku)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isConflict ? FontWeight.bold : FontWeight.normal,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              formatPaisa(((i['qty'] ?? 1) as num).toInt() * ((i['unitPricePaisa'] ?? 0) as num).toInt()),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 12),
+
+                    // Resolution Actions
+                    const Text('Resolution Actions:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 6),
+                    // Action 1: Reconcile Stock & Sync
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF2E7D32),
+                        minimumSize: const Size.fromHeight(38),
+                      ),
+                      icon: const Icon(Icons.sync_alt, size: 16),
+                      label: const Text('Reconcile Stock & Sync (Recommended)', style: TextStyle(fontSize: 12.5)),
+                      onPressed: _busy ? null : () => _reconcileStockAndSync(sale),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                            icon: const Icon(Icons.edit, size: 14),
+                            label: const Text('Modify Items', style: TextStyle(fontSize: 12)),
+                            onPressed: _busy ? null : () => _showModifyItemsDialog(sale),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: Colors.red.shade700,
+                              side: BorderSide(color: Colors.red.shade300),
+                            ),
+                            icon: const Icon(Icons.delete_forever, size: 14),
+                            label: const Text('Discard Sale', style: TextStyle(fontSize: 12)),
+                            onPressed: _busy ? null : () => _showAuditedDiscardDialog(sale),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else ...[
+                    // Only pending sales queued
+                    ListView.separated(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: pendingOnlySales.length,
+                      separatorBuilder: (_, _) => const Divider(height: 8),
+                      itemBuilder: (ctx, i) {
+                        final s = pendingOnlySales[i];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text('${s.items.length} item(s) · Total: ${formatPaisa(s.totalAmountPaisa)}'),
+                          subtitle: Text('Queued ${s.createdAt}'),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.refresh),
+                            onPressed: () => pendingSales.syncNow(),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => pendingSales.syncNow(),
+              child: const Text('Sync All'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

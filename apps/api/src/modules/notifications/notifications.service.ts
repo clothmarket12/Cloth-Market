@@ -35,7 +35,8 @@ const TEMPLATES: Record<string, string> = {
   return_rejected: 'Your return for order {order} was declined. {reason}',
   subscription_activated: 'Your {plan} plan is active until {until}.',
   subscription_cancelled: 'Your {plan} subscription was cancelled.',
-  low_stock: 'Low stock: {sku} has {stock} left.'
+  low_stock: 'Low stock: {sku} has {stock} left.',
+  pickup_code_issued: 'Your pickup code for order {order} at {shop} is {code}.'
 };
 
 @Injectable()
@@ -54,15 +55,96 @@ export class NotificationService {
     return source.replace(/\{(\w+)\}/g, (_m, key: string) => String(payload[key] ?? ''));
   }
 
-  // Dev dispatch: console adapters stand in for the SMS/email/WhatsApp
-  // providers (FR-NTF-001). Production: outbox_events → BullMQ workers.
+  // Dev dispatch / PR4-02 / P5-B06: Gateway adapter boundary with AbortSignal.timeout(5000),
+  // structured error logging, and resilient fallback handling.
   private async dispatch(input: NotificationInput, body: string): Promise<{ status: 'sent' | 'failed'; error?: string }> {
+    const startedAt = Date.now();
+    const gatewayUrl =
+      input.channel === 'sms'
+        ? (process.env.SMS_GATEWAY_URL || process.env.SMS_API_URL || process.env.SMS_WEBHOOK_URL)
+        : (process.env.NOTIFY_GATEWAY_URL || process.env.GATEWAY_URL);
+
+    // If an external gateway endpoint is configured, invoke it with 5000ms timeout
+    if (gatewayUrl && typeof fetch === 'function') {
+      try {
+        const res = await fetch(gatewayUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.SMS_API_KEY ? { Authorization: `Bearer ${process.env.SMS_API_KEY}` } : {})
+          },
+          body: JSON.stringify({
+            channel: input.channel,
+            recipient: input.recipient,
+            message: body,
+            payload: input.payload
+          }),
+          signal: AbortSignal.timeout(5000)
+        });
+
+        if (!res.ok) {
+          const isTransient = res.status >= 500 || res.status === 429;
+          this.logGatewayError({
+            gateway: 'external_notification_gateway',
+            channel: input.channel,
+            recipient: input.recipient,
+            status: res.status,
+            durationMs: Date.now() - startedAt,
+            transient: isTransient,
+            error: `Gateway HTTP ${res.status}: ${res.statusText}`
+          });
+          return { status: 'failed', error: `HTTP ${res.status}` };
+        }
+        return { status: 'sent' };
+      } catch (err: any) {
+        const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+        this.logGatewayError({
+          gateway: 'external_notification_gateway',
+          channel: input.channel,
+          recipient: input.recipient,
+          durationMs: Date.now() - startedAt,
+          transient: true,
+          error: isTimeout ? 'Gateway request timed out after 5000ms' : (err?.message || String(err))
+        });
+        // Resilient fallback: log to console in dev/test so message is preserved
+        console.warn(`[NOTIFY GATEWAY FALLBACK] ${input.channel.toUpperCase()} to ${input.recipient}: ${body}`);
+        return { status: 'failed', error: isTimeout ? 'GATEWAY_TIMEOUT' : (err?.message || 'GATEWAY_ERROR') };
+      }
+    }
+
     try {
       console.log('[DEV NOTIFY] ' + input.channel.toUpperCase() + ' → ' + input.recipient + ': ' + body);
       return { status: 'sent' };
     } catch (err) {
+      this.logGatewayError({
+        gateway: 'console_provider',
+        channel: input.channel,
+        recipient: input.recipient,
+        durationMs: Date.now() - startedAt,
+        transient: false,
+        error: err instanceof Error ? err.message : String(err)
+      });
       return { status: 'failed', error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  private logGatewayError(details: {
+    gateway: string;
+    channel: string;
+    recipient: string;
+    status?: number;
+    durationMs: number;
+    transient: boolean;
+    error: string;
+  }): void {
+    console.error(
+      JSON.stringify({
+        level: 'warn',
+        type: 'GATEWAY_BOUNDARY_ERROR',
+        timestamp: new Date().toISOString(),
+        ...details
+      })
+    );
   }
 
   async send(input: NotificationInput): Promise<void> {
@@ -85,12 +167,22 @@ export class NotificationService {
     // dispatch it and flip the status to sent/failed.
     await withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', input.tenantId ?? '']);
-      const raw = await em.query(
-        'INSERT INTO notifications (tenant_id, channel, template, payload, status, error, sent_at) VALUES ($1, $2, $3, $4, \'queued\', NULL, NULL) RETURNING id',
-        [input.tenantId, input.channel, input.template, JSON.stringify(input.payload)]
-      );
-      const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
-      const id = (rows?.[0]?.id as string | undefined) ?? null;
+      let id: string | null = null;
+      if (input.tenantId === null) {
+        // F-023: Platform-wide notifications (tenant_id IS NULL) use SECURITY DEFINER helper after RLS tightening.
+        const raw: { id: string }[] = await em.query(
+          'SELECT platform_create_notification($1::notification_channel, $2, $3, $4::jsonb)::text AS id',
+          [input.channel, input.template, input.recipient, JSON.stringify(input.payload)]
+        );
+        id = raw?.[0]?.id ?? null;
+      } else {
+        const raw = await em.query(
+          "INSERT INTO notifications (tenant_id, channel, template, recipient, payload, status, error, sent_at) VALUES ($1, $2, $3, $4, $5, 'queued', NULL, NULL) RETURNING id",
+          [input.tenantId, input.channel, input.template, input.recipient, JSON.stringify(input.payload)]
+        );
+        const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
+        id = (rows?.[0]?.id as string | undefined) ?? null;
+      }
       await this.outbox!.enqueue(em, 'notification', input.tenantId, {
         notificationId: id,
         tenantId: input.tenantId,
@@ -122,12 +214,19 @@ export class NotificationService {
     if (this.dataSource && p.notificationId) {
       await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', p.tenantId ?? '']);
-        // $3 carries the boolean so Postgres doesn't have to reconcile $1
-        // against both the enum column and the 'sent' literal.
-        await em.query(
-          'UPDATE notifications SET status = $1, error = $2, sent_at = CASE WHEN $3 THEN now() ELSE sent_at END WHERE id = $4',
-          [result.status, result.error ?? null, result.status === 'sent', p.notificationId]
-        );
+        if (p.tenantId === null) {
+          await em.query(
+            'SELECT platform_update_notification_status($1::uuid, $2::notification_status, $3)',
+            [p.notificationId, result.status, result.error ?? null]
+          );
+        } else {
+          // $3 carries the boolean so Postgres doesn't have to reconcile $1
+          // against both the enum column and the 'sent' literal.
+          await em.query(
+            'UPDATE notifications SET status = $1, error = $2, sent_at = CASE WHEN $3 THEN now() ELSE sent_at END WHERE id = $4',
+            [result.status, result.error ?? null, result.status === 'sent', p.notificationId]
+          );
+        }
       });
     }
     if (result.status === 'failed') throw new Error(result.error ?? 'dispatch failed');
@@ -142,12 +241,12 @@ export class NotificationService {
     if (this.dataSource) {
       try {
         const rows: {
-          id: string; tenant_id: string | null; channel: string; template: string;
-          payload: Record<string, unknown>; status: string; error: string | null; sent_at: Date | null;
+          id: string; tenant_id: string | null; channel: string; template: string; recipient: string | null;
+          payload: Record<string, unknown>; status: string; error: string | null; sent_at: Date | null; created_at: Date | null;
         }[] = await withTx(this.dataSource, async (em) => {
           await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
           return em.query(
-            'SELECT id, tenant_id, channel, template, payload, status, error, sent_at FROM notifications WHERE tenant_id = $1 OR tenant_id IS NULL ORDER BY sent_at DESC LIMIT 100',
+            'SELECT id, tenant_id, channel, template, recipient, payload, status, error, sent_at, created_at FROM notifications WHERE tenant_id = $1 ORDER BY COALESCE(sent_at, created_at) DESC LIMIT 100',
             [tenantId]
           );
         });
@@ -156,11 +255,11 @@ export class NotificationService {
           tenantId: r.tenant_id,
           channel: r.channel,
           template: r.template,
-          recipient: '',
+          recipient: r.recipient ?? '',
           status: r.status as NotificationRecord['status'],
           payload: r.payload ?? {},
           error: r.error ?? undefined,
-          at: new Date(r.sent_at ?? Date.now()).toISOString()
+          at: new Date(r.sent_at ?? r.created_at ?? Date.now()).toISOString()
         }));
       } catch (err) {
         console.error('[notify] list failed:', err instanceof Error ? err.message : String(err));

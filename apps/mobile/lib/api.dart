@@ -3,45 +3,327 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Dev-mode API client: the mobile app authenticates with the same dev
-/// identity headers as the web apps (tenant middleware, development only).
-/// Production swaps these for the OTP/JWT flow (FR-AUTH-001).
+import 'models.dart';
+
+/// API client supporting Bearer JWT authentication (with refresh token)
+/// and optional dev identity headers when running against a local dev server.
 class ApiClient {
+  ApiClient({http.Client? client}) {
+    _client = client;
+  }
+
+  static const Duration requestTimeout = Duration(seconds: 15);
+
+  http.Client? _client;
+  http.Client get client => _client ??= http.Client();
+  set client(http.Client? c) => _client = c;
+
   String baseUrl = 'http://10.0.2.2:3000/api/v1'; // Android emulator → host
   String tenantId = '11111111-1111-4111-8111-111111111111';
-  String userId = 'owner-1';
+  String userId = '00000000-0000-4000-8000-000000000002';
+  String role = 'owner';
+  String? userPhone;
+  String? accessToken;
+  String? refreshToken;
 
-  Map<String, String> get _headers => {
-        'Content-Type': 'application/json',
-        'X-Dev-Tenant-Id': tenantId,
-        'X-Dev-User-Id': userId,
-      };
+  String get _catalogCacheKey => 'cachedCatalogProducts_$tenantId';
 
-  Future<dynamic> get(String path) async {
-    final res = await http.get(Uri.parse(baseUrl + path), headers: _headers);
-    final body = jsonDecode(res.body);
+  Map<String, String> headersFor({String? overrideTenantId, String? overrideUserId}) {
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+    };
+    if (accessToken != null && accessToken!.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $accessToken';
+    } else {
+      headers['X-Dev-Tenant-Id'] = overrideTenantId ?? tenantId;
+      headers['X-Dev-User-Id'] = overrideUserId ?? userId;
+      headers['X-Dev-Role'] = role;
+    }
+    return headers;
+  }
+
+  Future<bool> tryRefreshToken() async {
+    if (refreshToken == null || refreshToken!.isEmpty) return false;
+    try {
+      final res = await client
+          .post(
+            Uri.parse('$baseUrl/auth/refresh'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'refresh_token': refreshToken,
+              if (tenantId.isNotEmpty) 'tenant_id': tenantId,
+            }),
+          )
+          .timeout(requestTimeout);
+      if (res.statusCode >= 200 && res.statusCode < 300 && res.body.isNotEmpty) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        accessToken = body['access_token'] as String?;
+        refreshToken = (body['refresh_token'] as String?) ?? refreshToken;
+        final user = body['user'] as Map<String, dynamic>?;
+        if (user != null) {
+          userId = (user['id'] as String?) ?? userId;
+          userPhone = (user['phone'] as String?) ?? userPhone;
+          role = (user['role'] as String?) ?? role;
+          if (user['tenant_id'] != null) {
+            tenantId = user['tenant_id'].toString();
+          }
+        }
+        await saveConnection();
+        return accessToken != null && accessToken!.isNotEmpty;
+      }
+    } catch (_) {
+      // Fall through to clear expired session
+    }
+    accessToken = null;
+    refreshToken = null;
+    await saveConnection();
+    return false;
+  }
+
+  Future<void> logout() async {
+    try {
+      if (refreshToken != null || accessToken != null) {
+        await client
+            .post(
+              Uri.parse('$baseUrl/auth/logout'),
+              headers: headersFor(),
+              body: jsonEncode({
+                if (refreshToken != null) 'refresh_token': refreshToken,
+              }),
+            )
+            .timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {
+      // Best-effort server revoke
+    }
+    accessToken = null;
+    refreshToken = null;
+    await saveConnection();
+  }
+
+  Future<dynamic> get(String path, {Map<String, String> extra = const {}}) async {
+    var res = await client
+        .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
+        .timeout(requestTimeout);
+    if (res.statusCode == 401 &&
+        !path.startsWith('/auth/') &&
+        await tryRefreshToken()) {
+      res = await client
+          .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
+          .timeout(requestTimeout);
+    }
+    final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
     if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body));
     return body;
   }
 
-  Future<dynamic> post(String path, Map<String, dynamic> payload,
-      {Map<String, String> extra = const {}}) async {
-    final res = await http.post(
-      Uri.parse(baseUrl + path),
-      headers: {..._headers, ...extra},
-      body: jsonEncode(payload),
-    );
-    final body = jsonDecode(res.body);
+  Future<dynamic> post(
+    String path,
+    Map<String, dynamic> payload, {
+    Map<String, String> extra = const {},
+  }) async {
+    var res = await client
+        .post(
+          Uri.parse(baseUrl + path),
+          headers: {...headersFor(), ...extra},
+          body: jsonEncode(payload),
+        )
+        .timeout(requestTimeout);
+    if (res.statusCode == 401 &&
+        !path.startsWith('/auth/') &&
+        await tryRefreshToken()) {
+      res = await client
+          .post(
+            Uri.parse(baseUrl + path),
+            headers: {...headersFor(), ...extra},
+            body: jsonEncode(payload),
+          )
+          .timeout(requestTimeout);
+    }
+    final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
     if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body));
     return body;
+  }
+
+  Future<String> verifyManagerPin({
+    required String phone,
+    required String pin,
+    String purpose = 'pos_sensitive',
+  }) async {
+    final res = await post('/auth/pin/verify', {
+      'phone': phone,
+      'pin': pin,
+      'purpose': purpose,
+      'tenant_id': tenantId,
+    });
+    return (res is Map && res['elevation_token'] != null)
+        ? res['elevation_token'].toString()
+        : '';
+  }
+
+  Future<List<ReturnRequest>> getReturns({String? status}) async {
+    final qs = status != null && status.isNotEmpty && status.toLowerCase() != 'all'
+        ? '?status=${status.toLowerCase()}'
+        : '';
+    final res = await get('/returns$qs');
+    if (res is Map && res['data'] is List) {
+      return (res['data'] as List<dynamic>)
+          .map((e) => ReturnRequest.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    if (res is List) {
+      return res
+          .map((e) => ReturnRequest.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+    }
+    return [];
+  }
+
+  Future<dynamic> approveReturn(
+    String id, {
+    bool restock = false,
+    String resolution = 'refund',
+    String? elevationToken,
+  }) async {
+    return await post(
+      '/returns/$id/approve',
+      {
+        'restock': restock,
+        'resolution': resolution,
+      },
+      extra: elevationToken != null && elevationToken.isNotEmpty
+          ? {'X-Elevation-Token': elevationToken}
+          : const {},
+    );
+  }
+
+  Future<dynamic> rejectReturn(
+    String id, {
+    String? note,
+    String? elevationToken,
+  }) async {
+    return await post(
+      '/returns/$id/reject',
+      {
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      },
+      extra: elevationToken != null && elevationToken.isNotEmpty
+          ? {'X-Elevation-Token': elevationToken}
+          : const {},
+    );
+  }
+
+  Future<dynamic> adjustStock({
+    required String productId,
+    required String variantId,
+    required int delta,
+    required String reason,
+    String? note,
+    bool allowNegative = false,
+    String? elevationToken,
+  }) async {
+    return await post(
+      '/products/$productId/variants/$variantId/stock/adjust',
+      {
+        'delta': delta,
+        'reason': reason,
+        if (note != null && note.isNotEmpty) 'note': note,
+        if (allowNegative) 'allow_negative': true,
+      },
+      extra: elevationToken != null && elevationToken.isNotEmpty
+          ? {'X-Elevation-Token': elevationToken}
+          : const {},
+    );
+  }
+
+  Future<dynamic> posReturn({
+    required String invoiceId,
+    required List<Map<String, dynamic>> items,
+    String refundMethod = 'cash',
+    String? elevationToken,
+  }) async {
+    return await post(
+      '/pos/returns',
+      {
+        'invoiceId': invoiceId,
+        'items': items,
+        'refundMethod': refundMethod,
+      },
+      extra: elevationToken != null && elevationToken.isNotEmpty
+          ? {'X-Elevation-Token': elevationToken}
+          : const {},
+    );
+  }
+
+  Future<List<Product>> getProducts({String? search, String? status}) async {
+    final params = <String>[];
+    if (search != null && search.trim().isNotEmpty) {
+      params.add('search=${Uri.encodeComponent(search.trim())}');
+    }
+    if (status != null && status.trim().isNotEmpty && status.toLowerCase() != 'all') {
+      params.add('status=${Uri.encodeComponent(status.trim())}');
+    }
+    final qs = params.isNotEmpty ? '?${params.join('&')}' : '';
+    final res = await get('/products$qs');
+    if (res is Map && res['data'] is List) {
+      final list = (res['data'] as List<dynamic>)
+          .map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      await cacheCatalog(list);
+      return list;
+    }
+    if (res is List) {
+      final list = res
+          .map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      await cacheCatalog(list);
+      return list;
+    }
+    return [];
+  }
+
+  Future<void> cacheCatalog(List<Product> products) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _catalogCacheKey,
+        jsonEncode(products.map((p) => p.toJson()).toList()),
+      );
+    } catch (_) {
+      // Ignore cache persistence errors
+    }
+  }
+
+  Future<List<Product>> loadCachedCatalog({String query = ''}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_catalogCacheKey);
+      if (raw == null || raw.isEmpty) return [];
+      final all = (jsonDecode(raw) as List<dynamic>)
+          .map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      final q = query.trim().toLowerCase();
+      if (q.isEmpty) return all;
+      return all.where((p) {
+        if (p.name.toLowerCase().contains(q)) return true;
+        return p.variants.any(
+          (v) =>
+              v.sku.toLowerCase().contains(q) ||
+              (v.barcode != null && v.barcode!.toLowerCase().contains(q)),
+        );
+      }).toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   String _message(dynamic body) {
     if (body is Map && body['message'] != null) return body['message'].toString();
+    if (body is Map && body['detail'] != null) return body['detail'].toString();
     if (body is Map && body['code'] != null) {
       final code = body['code'].toString();
       final msg = (body['message'] ?? '').toString();
-      return code + ': ' + msg;
+      return '$code: $msg';
     }
     return body.toString();
   }
@@ -61,24 +343,41 @@ class ApiException implements Exception {
 }
 
 /// Money is integer paisa everywhere; format for display only.
-String formatPaisa(num paisa) => 'Rs ' + (paisa / 100).toStringAsFixed(2);
+String formatPaisa(num paisa) => 'Rs ${(paisa / 100).toStringAsFixed(2)}';
 
-/// Global client instance (dev identity configured on the login screen).
+/// Global client instance.
 final ApiClient api = ApiClient();
 
-/// Persist the dev connection settings so a relaunch keeps the same API URL
-/// and identity (physical devices default to the emulator URL otherwise).
 Future<void> saveConnection() async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.setString('apiBaseUrl', api.baseUrl);
   await prefs.setString('apiTenantId', api.tenantId);
   await prefs.setString('apiUserId', api.userId);
+  await prefs.setString('apiRole', api.role);
+  if (api.userPhone != null) {
+    await prefs.setString('apiUserPhone', api.userPhone!);
+  } else {
+    await prefs.remove('apiUserPhone');
+  }
+  if (api.accessToken != null) {
+    await prefs.setString('apiAccessToken', api.accessToken!);
+  } else {
+    await prefs.remove('apiAccessToken');
+  }
+  if (api.refreshToken != null) {
+    await prefs.setString('apiRefreshToken', api.refreshToken!);
+  } else {
+    await prefs.remove('apiRefreshToken');
+  }
 }
 
-/// Restore saved dev connection settings (called once at app startup).
 Future<void> loadSavedConnection() async {
   final prefs = await SharedPreferences.getInstance();
   api.baseUrl = prefs.getString('apiBaseUrl') ?? api.baseUrl;
   api.tenantId = prefs.getString('apiTenantId') ?? api.tenantId;
   api.userId = prefs.getString('apiUserId') ?? api.userId;
+  api.role = prefs.getString('apiRole') ?? api.role;
+  api.userPhone = prefs.getString('apiUserPhone');
+  api.accessToken = prefs.getString('apiAccessToken');
+  api.refreshToken = prefs.getString('apiRefreshToken');
 }

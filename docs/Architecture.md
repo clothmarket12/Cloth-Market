@@ -17,9 +17,9 @@ Design principles, in priority order:
 | Layer | Choice | Rationale (vs alternatives) |
 | --- | --- | --- |
 | Backend | Node.js 20 + TypeScript, NestJS modular monolith | One deployable; strong typing; module boundaries keep a later split into services possible. Avoids distributed-systems cost at MVP scale. |
-| Database | PostgreSQL 16 | Transactional integrity for money/stock, row-level security, full-text + trigram search (sufficient for P1). |
-| Cache / sessions | Redis | Sessions, rate limits, idempotency cache, hot catalog reads. |
-| Job queue | BullMQ (on Redis) | Notifications, CSV exports, label batches, dunning schedule, webhooks (BR-18). |
+| Database | PostgreSQL 16+ (18 in local dev) | Transactional integrity for money/stock, row-level security (`FORCE ROW LEVEL SECURITY` across all 20 tenant tables), full-text + trigram search (sufficient for P1). |
+| Cache / sessions / rate limits | PostgreSQL-persisted tables (`refresh_sessions`, `otp_challenges`, `otp_rate_windows`, `elevation_tokens`, `checkout_idempotency`) with optional Redis acceleration | Sessions, rate limits, single-use elevation tokens, idempotency cache. |
+| Job queue | PostgreSQL Transactional Outbox (`outbox_events` + `OutboxWorkerService` with `FOR UPDATE SKIP LOCKED`) | Notifications, CSV exports, dunning schedule, webhooks (BR-18). |
 | Web — shop dashboard & admin | React 18 + TypeScript + Vite, TanStack Query, shared component library with RTL support | Fast SPAs from one design system; Urdu RTL built in from day one. |
 | Web — customer storefront | Next.js 14 (SSR/ISR) | SEO and sub-2.5 s LCP on 4G (NFR-002); per-shop pages pre-rendered. |
 | Mobile | Flutter (Dart) | One codebase for Android/iOS; mature barcode scanning (mobile_scanner with MLKit/ZXing), Bluetooth thermal printing (esc_pos_utils), offline SQLite via drift for the P2 POS queue. |

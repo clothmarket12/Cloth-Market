@@ -5,9 +5,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 
-/// One offline POS sale waiting to be synced. `id` doubles as the checkout
-/// idempotency key, so retries that actually reached the server return the
-/// SAME order instead of double-selling (NFR-013).
+enum ConflictType {
+  stockInsufficient,
+  pinRequired,
+  productUnavailable,
+  serverError,
+  unknown;
+
+  static ConflictType fromError(String? error) {
+    if (error == null) return ConflictType.unknown;
+    if (error.contains('STOCK_INSUFFICIENT') ||
+        error.contains('Not enough stock') ||
+        error.toLowerCase().contains('stock')) {
+      return ConflictType.stockInsufficient;
+    }
+    if (error.contains('PIN_REQUIRED') ||
+        error.contains('Staff PIN required') ||
+        error.contains('PIN')) {
+      return ConflictType.pinRequired;
+    }
+    if (error.contains('PRODUCT_UNAVAILABLE') ||
+        error.contains('not found') ||
+        error.contains('ARCHIVED')) {
+      return ConflictType.productUnavailable;
+    }
+    return ConflictType.serverError;
+  }
+}
+
+/// One offline POS sale waiting to be synced or reviewed after a conflict.
+/// `id` doubles as the checkout idempotency key (NFR-013), and `status`
+/// transitions to `'failed'` with `lastError` instead of silently deleting
+/// the sale when the server returns a 4xx/5xx error (F-04).
 class PendingSale {
   PendingSale({
     required this.id,
@@ -15,17 +44,29 @@ class PendingSale {
     required this.payments,
     required this.deviceId,
     required this.createdAt,
+    this.tenantId,
+    this.userId,
     this.discount,
     this.customerPhone,
+    this.elevationToken,
+    this.status = 'pending',
+    this.lastError,
+    this.attempts = 0,
   });
 
   final String id;
-  final List<Map<String, dynamic>> items; // {variantId, qty}
+  final List<Map<String, dynamic>> items; // {variantId, qty, unitPricePaisa, name, sku}
   final List<Map<String, dynamic>> payments;
   final String deviceId;
   final String createdAt;
+  final String? tenantId;
+  final String? userId;
   final Map<String, dynamic>? discount; // {type, value}
-  final String? customerPhone;
+  String? customerPhone;
+  String? elevationToken;
+  String status; // 'pending' | 'failed'
+  String? lastError;
+  int attempts;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -33,31 +74,75 @@ class PendingSale {
         'payments': payments,
         'deviceId': deviceId,
         'createdAt': createdAt,
+        'tenantId': tenantId,
+        'userId': userId,
         'discount': discount,
         'customerPhone': customerPhone,
+        'elevationToken': elevationToken,
+        'status': status,
+        'lastError': lastError,
+        'attempts': attempts,
       };
 
   factory PendingSale.fromJson(Map<String, dynamic> j) => PendingSale(
         id: j['id'] as String,
-        items: (j['items'] as List<dynamic>).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
-        payments: (j['payments'] as List<dynamic>).map((e) => Map<String, dynamic>.from(e as Map)).toList(),
+        items: (j['items'] as List<dynamic>)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList(),
+        payments: (j['payments'] as List<dynamic>)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList(),
         deviceId: j['deviceId'] as String,
         createdAt: j['createdAt'] as String,
-        discount: j['discount'] == null ? null : Map<String, dynamic>.from(j['discount'] as Map),
+        tenantId: j['tenantId'] as String?,
+        userId: j['userId'] as String?,
+        discount: j['discount'] == null
+            ? null
+            : Map<String, dynamic>.from(j['discount'] as Map),
         customerPhone: j['customerPhone'] as String?,
+        elevationToken: j['elevationToken'] as String?,
+        status: (j['status'] as String?) ?? 'pending',
+        lastError: j['lastError'] as String?,
+        attempts: (j['attempts'] as num?)?.toInt() ?? 0,
       );
 }
 
-/// Local queue for sales made while the API is unreachable. Sales replay with
-/// their original idempotency key once the API is back (auto-retried every
-/// 15 s and on app start). Backed by shared_preferences, so queued sales
-/// survive force-stops and relaunches.
+extension PendingSaleConflict on PendingSale {
+  ConflictType get conflictType => ConflictType.fromError(lastError);
+
+  String? get conflictingSku {
+    if (lastError == null) return null;
+    final match = RegExp(r'for ([A-Za-z0-9_-]+)').firstMatch(lastError!);
+    if (match != null) return match.group(1);
+    final match2 = RegExp(r'([A-Za-z0-9_-]+) has \d+ in stock').firstMatch(lastError!);
+    return match2?.group(1);
+  }
+
+  int get totalAmountPaisa {
+    return items.fold<int>(
+      0,
+      (sum, i) => sum + (((i['qty'] ?? 1) as num).toInt() * ((i['unitPricePaisa'] ?? 0) as num).toInt()),
+    );
+  }
+
+  int get paidAmountPaisa {
+    return payments.fold<int>(
+      0,
+      (sum, p) => sum + (((p['amountPaisa'] ?? 0) as num).toInt()),
+    );
+  }
+}
+
 class PendingSalesStore extends ChangeNotifier {
   static const _prefsKey = 'pendingSales';
   List<PendingSale> _items = [];
   bool _syncing = false;
 
-  List<PendingSale> get items => List.unmodifiable(_items);
+  List<PendingSale> get items => List.unmodifiable(
+        _items.where((s) => s.tenantId == null || s.tenantId == api.tenantId),
+      );
+  int get pendingCount => items.where((s) => s.status == 'pending').length;
+  int get failedCount => items.where((s) => s.status == 'failed').length;
   bool get syncing => _syncing;
 
   Future<void> load() async {
@@ -68,11 +153,20 @@ class PendingSalesStore extends ChangeNotifier {
         _items = (jsonDecode(raw) as List<dynamic>)
             .map((e) => PendingSale.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
-        notifyListeners();
+      } else {
+        _items = [];
       }
+      notifyListeners();
     } catch (_) {
-      // Corrupt queue is better dropped than crash-looping.
+      // Ignore corrupt preferences during boot.
     }
+  }
+
+  Future<void> clear() async {
+    _items = [];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefsKey);
+    notifyListeners();
   }
 
   Future<void> enqueue({
@@ -81,54 +175,170 @@ class PendingSalesStore extends ChangeNotifier {
     required List<Map<String, dynamic>> payments,
     Map<String, dynamic>? discount,
     String? customerPhone,
+    String? elevationToken,
   }) async {
+    _items.removeWhere((s) => s.id == id);
     _items.add(PendingSale(
       id: id,
       items: items,
       payments: payments,
       deviceId: 'flutter-pos',
       createdAt: DateTime.now().toIso8601String(),
+      tenantId: api.tenantId,
+      userId: api.userId,
       discount: discount,
       customerPhone: customerPhone,
+      elevationToken: elevationToken,
+      status: 'pending',
     ));
     await _persist();
     notifyListeners();
   }
 
-  /// Replay queued sales; returns how many remain. Stops at the first
-  /// network-level failure (API still down). Sales the API rejects as bad
-  /// requests are dropped so they can't wedge the queue.
+  Future<void> discardSale(String id) async {
+    _items.removeWhere((s) => s.id == id);
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<void> discardSaleWithAudit(String id, {required String reason}) async {
+    final idx = _items.indexWhere((s) => s.id == id);
+    if (idx != -1) {
+      final sale = _items[idx];
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString('offlineSaleAuditLog') ?? '[]';
+        final list = (jsonDecode(raw) as List<dynamic>).cast<Map<String, dynamic>>();
+        list.add({
+          'saleId': sale.id,
+          'reason': reason,
+          'totalPaisa': sale.totalAmountPaisa,
+          'paidPaisa': sale.paidAmountPaisa,
+          'discardedAt': DateTime.now().toIso8601String(),
+        });
+        await prefs.setString('offlineSaleAuditLog', jsonEncode(list));
+      } catch (_) {
+        // Best-effort audit logging
+      }
+      _items.removeAt(idx);
+      await _persist();
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateSaleItems(
+    String id, {
+    required List<Map<String, dynamic>> items,
+    required List<Map<String, dynamic>> payments,
+  }) async {
+    final idx = _items.indexWhere((s) => s.id == id);
+    if (idx != -1) {
+      final old = _items[idx];
+      _items[idx] = PendingSale(
+        id: old.id,
+        items: items,
+        payments: payments,
+        deviceId: old.deviceId,
+        createdAt: old.createdAt,
+        tenantId: old.tenantId,
+        userId: old.userId,
+        discount: old.discount,
+        customerPhone: old.customerPhone,
+        elevationToken: old.elevationToken,
+        status: 'pending',
+        lastError: null,
+        attempts: 0,
+      );
+      await _persist();
+      notifyListeners();
+    }
+  }
+
+  Future<void> retrySale(String id, {String? elevationToken}) async {
+    for (final s in _items) {
+      if (s.id == id) {
+        s.status = 'pending';
+        s.lastError = null;
+        if (elevationToken != null && elevationToken.isNotEmpty) {
+          s.elevationToken = elevationToken;
+        }
+      }
+    }
+    await _persist();
+    notifyListeners();
+    await syncNow();
+  }
+
+  /// Replay queued sales that are in `pending` state for the active tenant.
+  /// F-04: On `ApiException`, mark the sale as `failed` and record `lastError`
+  /// instead of deleting the sale from storage!
   Future<int> syncNow() async {
-    if (_syncing || _items.isEmpty) return _items.length;
+    if (_syncing || _items.isEmpty) return items.length;
     _syncing = true;
     notifyListeners();
     try {
-      final pending = List<PendingSale>.from(_items);
-      for (final sale in pending) {
+      final candidates = _items
+          .where((s) =>
+              s.status == 'pending' &&
+              (s.tenantId == null || s.tenantId == api.tenantId))
+          .toList();
+      for (final sale in candidates) {
+        final extraAuth = <String, String>{};
+        if (api.accessToken == null || api.accessToken!.isEmpty) {
+          if (sale.tenantId != null) extraAuth['X-Dev-Tenant-Id'] = sale.tenantId!;
+          if (sale.userId != null) extraAuth['X-Dev-User-Id'] = sale.userId!;
+        }
         try {
-          final cartRes = await api.post('/pos/carts', {'device_id': sale.deviceId});
+          final cartRes = await api.post(
+            '/pos/carts',
+            {'device_id': sale.deviceId},
+            extra: extraAuth,
+          );
           final cartId = cartRes['id'] as String;
           for (final item in sale.items) {
-            await api.post('/pos/carts/$cartId/items', item);
+            await api.post(
+              '/pos/carts/$cartId/items',
+              {
+                'variantId': item['variantId'],
+                'qty': item['qty'],
+              },
+              extra: extraAuth,
+            );
           }
           if (sale.discount != null) {
-            await api.post('/pos/carts/$cartId/discount', sale.discount!);
+            await api.post(
+              '/pos/carts/$cartId/discount',
+              sale.discount!,
+              extra: {
+                ...extraAuth,
+                if (sale.elevationToken != null && sale.elevationToken!.isNotEmpty)
+                  'X-Elevation-Token': sale.elevationToken!,
+              },
+            );
           }
           if (sale.customerPhone != null && sale.customerPhone!.isNotEmpty) {
-            await api.post('/pos/carts/$cartId/customer', {'phone': sale.customerPhone});
+            await api.post(
+              '/pos/carts/$cartId/customer',
+              {'phone': sale.customerPhone},
+              extra: extraAuth,
+            );
           }
           await api.post(
             '/pos/carts/$cartId/checkout',
             {'payments': sale.payments},
-            extra: {'Idempotency-Key': sale.id},
+            extra: {
+              ...extraAuth,
+              'Idempotency-Key': sale.id,
+            },
           );
           _items.removeWhere((s) => s.id == sale.id);
-        } on ApiException {
-          // Server understands the request but rejects it (e.g. out of
-          // stock, PIN required) — drop it rather than wedge the queue.
-          _items.removeWhere((s) => s.id == sale.id);
+        } on ApiException catch (e) {
+          // F-04: Preserve failed sale for staff review & resolution instead of dropping it!
+          sale.status = 'failed';
+          sale.lastError = e.code != null ? '${e.code}: ${e.message}' : e.message;
+          sale.attempts += 1;
         } catch (_) {
-          // Network-level failure: the API is still unreachable.
+          // Network-level failure: API still unreachable; keep as pending.
           break;
         }
       }
@@ -143,9 +353,12 @@ class PendingSalesStore extends ChangeNotifier {
   Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKey, jsonEncode(_items.map((s) => s.toJson()).toList()));
+      await prefs.setString(
+        _prefsKey,
+        jsonEncode(_items.map((s) => s.toJson()).toList()),
+      );
     } catch (_) {
-      // Best effort — queue still lives in memory for this session.
+      // Best effort
     }
   }
 }

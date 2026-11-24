@@ -44,11 +44,11 @@ export class TypeOrmShippingRepository extends ShippingRepository {
     };
   }
 
-  async listZones(tenantId: string): Promise<ZoneRecord[]> {
+  async listZones(tenantId: string, onlyActive = true): Promise<ZoneRecord[]> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       const rows = await em.getRepository(ShippingZoneEntity).find({
-        where: { tenantId, active: true },
+        where: onlyActive ? { tenantId, active: true } : { tenantId },
         order: { city: 'ASC' }
       });
       return rows.map((z) => this.zoneToRecord(z));
@@ -101,6 +101,38 @@ export class TypeOrmShippingRepository extends ShippingRepository {
     });
   }
 
+  async updateZone(tenantId: string, zoneId: string, input: Partial<ZoneInput>): Promise<ZoneRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const repo = em.getRepository(ShippingZoneEntity);
+      const zone = await repo.findOne({ where: { id: zoneId, tenantId } });
+      if (!zone) return undefined;
+      await repo.update(
+        { id: zone.id, tenantId },
+        {
+          city: input.city ?? zone.city,
+          areas: input.areas ?? zone.areas,
+          chargePaisa: input.chargePaisa ?? zone.chargePaisa,
+          freeAbovePaisa: input.freeAbovePaisa !== undefined ? input.freeAbovePaisa : zone.freeAbovePaisa,
+          deliveryDays: input.deliveryDays ?? zone.deliveryDays,
+          active: input.active !== undefined ? input.active : zone.active,
+          updatedAt: new Date()
+        }
+      );
+      const saved = await repo.findOne({ where: { id: zone.id, tenantId } });
+      return saved ? this.zoneToRecord(saved) : undefined;
+    });
+  }
+
+  async deleteZone(tenantId: string, zoneId: string): Promise<boolean> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const repo = em.getRepository(ShippingZoneEntity);
+      const res = await repo.delete({ id: zoneId, tenantId });
+      return Boolean(res.affected && res.affected > 0);
+    });
+  }
+
   async createShipment(tenantId: string, orderId: string, courier: string, trackingNo?: string): Promise<ShipmentRecord> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -128,11 +160,31 @@ export class TypeOrmShippingRepository extends ShippingRepository {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       const repo = em.getRepository(ShipmentEntity);
-      const shipment = await repo.findOne({
+      let shipment = await repo.findOne({
         where: { tenantId, orderId },
         order: { createdAt: 'DESC' }
       });
-      if (!shipment) throw new Error('SHIPMENT_NOT_FOUND');
+      // F-12: If the order was moved to 'shipped' via /orders/:id/status without a
+      // separate /fulfill call, auto-create the shipment record so cod-delivered succeeds.
+      if (!shipment) {
+        shipment = await repo.save(
+          repo.create({
+            id: randomUUID(),
+            tenantId,
+            orderId,
+            courier: 'self',
+            trackingNo: null,
+            labelUrl: null,
+            status: 'delivered',
+            codAmountPaisa,
+            pickupCode: null,
+            deliveredAt: new Date(),
+            createdAt: new Date(),
+            updatedAt: new Date()
+          })
+        );
+        return this.shipmentToRecord(shipment);
+      }
       await repo.update(
         { id: shipment.id },
         { status: 'delivered', codAmountPaisa, deliveredAt: new Date(), updatedAt: new Date() }
@@ -143,13 +195,16 @@ export class TypeOrmShippingRepository extends ShippingRepository {
   }
 
   async issuePickupCode(tenantId: string, orderId: string): Promise<string> {
-    const code = String(randomInt(1000, 9999));
+    const code = String(randomInt(1000, 10000));
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       const repo = em.getRepository(ShipmentEntity);
       const existing = await repo.findOne({ where: { tenantId, orderId }, order: { createdAt: 'DESC' } });
       if (existing) {
-        await repo.update({ id: existing.id }, { pickupCode: code, status: 'booked', updatedAt: new Date() });
+        await em.query(
+          "UPDATE shipments SET pickup_code = $1, pickup_attempts = 0, status = 'booked', updated_at = now() WHERE id = $2 AND tenant_id = $3",
+          [code, existing.id, tenantId]
+        );
       } else {
         await repo.save(
           repo.create({
@@ -170,5 +225,41 @@ export class TypeOrmShippingRepository extends ShippingRepository {
       }
     });
     return code;
+  }
+
+  async verifyPickupCode(tenantId: string, orderId: string, code: string): Promise<ShipmentRecord> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { id: string; pickup_code: string | null; pickup_attempts: number }[] = await em.query(
+        'SELECT id::text AS id, pickup_code, COALESCE(pickup_attempts, 0) AS pickup_attempts FROM shipments WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at DESC LIMIT 1 FOR UPDATE',
+        [tenantId, orderId]
+      );
+      const row = rows[0];
+      if (!row || !row.pickup_code) {
+        throw new Error('INVALID_PICKUP_CODE');
+      }
+      if (Number(row.pickup_attempts) >= 5) {
+        await em.query(
+          'UPDATE shipments SET pickup_code = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2',
+          [row.id, tenantId]
+        );
+        throw new Error('PICKUP_CODE_LOCKED');
+      }
+      if (row.pickup_code !== code.trim()) {
+        const nextAttempts = Number(row.pickup_attempts) + 1;
+        await em.query(
+          'UPDATE shipments SET pickup_attempts = $1, pickup_code = CASE WHEN $1 >= 5 THEN NULL ELSE pickup_code END, updated_at = now() WHERE id = $2 AND tenant_id = $3',
+          [nextAttempts, row.id, tenantId]
+        );
+        throw new Error(nextAttempts >= 5 ? 'PICKUP_CODE_LOCKED' : 'INVALID_PICKUP_CODE');
+      }
+      const repo = em.getRepository(ShipmentEntity);
+      await em.query(
+        "UPDATE shipments SET status = 'picked_up', pickup_code = NULL, pickup_attempts = 0, delivered_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2",
+        [row.id, tenantId]
+      );
+      const saved = await repo.findOne({ where: { id: row.id } });
+      return this.shipmentToRecord(saved!);
+    });
   }
 }

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Technical Audit Report</title>
+<style>
+:root{--bg:#f4f6fa;--panel:#fff;--ink:#172033;--muted:#667085;--line:#dbe1ea;--accent:#2457a7;--critical:#a51d2d;--high:#c45116;--medium:#9a6a00;--low:#18734b;--info:#526579;--shadow:0 8px 24px rgba(20,35,60,.07)}
+@media(prefers-color-scheme:dark){:root{--bg:#111722;--panel:#1b2533;--ink:#eef3fa;--muted:#a9b5c5;--line:#354255;--accent:#8bb8ff;--critical:#ff7886;--high:#ffad75;--medium:#f6d16d;--low:#71d9a6;--info:#a8bfd7;--shadow:none}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif}.wrap{max-width:1180px;margin:auto;padding:28px 18px 64px}.top{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap}.eyebrow{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);font-weight:700}.title{font-size:clamp(28px,4vw,42px);line-height:1.1;margin:8px 0}.sub{color:var(--muted);margin:0}.actions{display:flex;gap:8px;flex-wrap:wrap}button,input,select{font:inherit}button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:9px;padding:9px 13px;cursor:pointer}button:hover{border-color:var(--accent)}.notice{margin:22px 0;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;color:var(--muted)}.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:18px 0}.meta>div,.panel,.metric{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:15px;box-shadow:var(--shadow)}.k{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.04em}.v{font-weight:650;overflow-wrap:anywhere}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin:18px 0}.metric strong{font-size:28px;display:block}.metric span{font-size:13px;color:var(--muted)}.critical strong{color:var(--critical)}.high strong{color:var(--high)}.medium strong{color:var(--medium)}.low strong{color:var(--low)}.info strong{color:var(--info)}h2{font-size:21px;margin:30px 0 12px}h3{font-size:17px;margin:0 0 8px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}.panel p{margin:6px 0;color:var(--muted)}.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.toolbar input{min-width:220px;flex:1}.toolbar input,.toolbar select{padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink)}.finding{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:10px 0;box-shadow:var(--shadow)}.finding[hidden]{display:none}.finding-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.pill{display:inline-block;border-radius:99px;padding:3px 9px;font-size:12px;font-weight:750;background:var(--bg);border:1px solid var(--line)}.sev-critical{color:var(--critical)}.sev-high{color:var(--high)}.sev-medium{color:var(--medium)}.sev-low{color:var(--low)}.sev-informational{color:var(--info)}.finding dl{display:grid;grid-template-columns:130px 1fr;gap:5px 12px;margin:12px 0 0}.finding dt{font-size:13px;color:var(--muted);font-weight:650}.finding dd{margin:0;overflow-wrap:anywhere}.empty{padding:18px;border:1px dashed var(--line);border-radius:10px;color:var(--muted);text-align:center}.table-wrap{overflow:auto}.coverage{width:100%;border-collapse:collapse;min-width:600px}.coverage th,.coverage td{text-align:left;padding:10px;border-bottom:1px solid var(--line)}.coverage th{color:var(--muted);font-size:12px;text-transform:uppercase}.footer{margin-top:34px;border-top:1px solid var(--line);padding-top:18px;color:var(--muted);font-size:13px}.small{font-size:13px;color:var(--muted)}
+@media print{body{background:white;color:#111}.wrap{max-width:none;padding:0}.actions,.toolbar{display:none}.panel,.metric,.finding{box-shadow:none;break-inside:avoid}.notice{border:1px solid #bbb;color:#333} .finding[hidden]{display:block}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+ <div><div class="eyebrow">Independent engineering assessment</div><h1 class="title">Technical Audit Report</h1><p class="sub" id="reportSubtitle">[Product / Repository] · [Audit date] · [Version / commit]</p></div>
+ <div class="actions"><button onclick="window.print()">Print / Save PDF</button><button onclick="downloadJSON()">Export report data</button></div>
+</header>
+<div class="notice"><strong>Assessment limitation.</strong> This report reflects only the stated scope, evidence and environments. It is not a certification, legal opinion, penetration-test attestation or guarantee that the product is secure or production-ready.</div>
+<section class="meta" id="meta"></section>
+<h2>Finding summary</h2>
+<section class="metrics" id="metrics"></section>
+<h2>Executive summary</h2><section class="panel"><p id="executiveSummary">[Replace with the evidence-based executive summary.]</p></section>
+<h2>Domain coverage</h2><section class="panel table-wrap"><table class="coverage"><thead><tr><th>Domain</th><th>Coverage</th><th>Summary</th><th>Limitations</th></tr></thead><tbody id="coverage"></tbody></table></section>
+<h2>Findings</h2>
+<div class="toolbar"><input id="search" type="search" placeholder="Search findings, IDs, components…" aria-label="Search findings"><select id="severity" aria-label="Filter by severity"><option value="all">All severities</option><option>Critical</option><option>High</option><option>Medium</option><option>Low</option><option>Informational</option></select><select id="status" aria-label="Filter by status"><option value="all">All statuses</option><option>Confirmed</option><option>Probable</option><option>Needs validation</option><option>Recommendation</option></select></div>
+<section id="findings"></section>
+<h2>Checks executed</h2><section class="panel table-wrap"><table class="coverage"><thead><tr><th>Check</th><th>Command / method</th><th>Environment</th><th>Outcome</th><th>Evidence / limitation</th></tr></thead><tbody id="checks"></tbody></table></section>
+<h2>Prioritized remediation roadmap</h2><section class="panel table-wrap"><table class="coverage"><thead><tr><th>Priority</th><th>Finding IDs</th><th>Work item</th><th>Owner</th><th>Verification</th></tr></thead><tbody id="roadmap"></tbody></table></section>
+<h2>Limitations and unassessed areas</h2><section class="panel"><p id="limitations">[Document unavailable environments, access restrictions, unrun tests and evidence gaps.]</p></section>
+<h2>Owner decisions required</h2><section class="panel"><p id="decisions">[List decisions requiring product-owner or risk-owner approval.]</p></section>
+<footer class="footer">Generated from the Technical & Comprehensive Audit Skill. Replace all bracketed placeholders and validate every finding before distribution. No external scripts, fonts, images or network requests are required.</footer>
+</div>
+<script>
+// Replace AUDIT_DATA with verified findings and report metadata. Keep secret values and personal data redacted.
+const AUDIT_DATA = {
+ meta:{product:'[Product / Repository]',version:'[Branch / commit / release]',date:'[YYYY-MM-DD]',mode:'[Comprehensive Product Audit]',environment:'[Repository-only / Local / Staging / Production]',lead:'[Audit lead]'},
+ executiveSummary:'[Evidence-based summary: strongest risks, strengths and key decisions.]',
+ coverage:[
+  {domain:'Architecture & code',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'},
+  {domain:'Application security',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'},
+  {domain:'Database & API',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'},
+  {domain:'Performance & reliability',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'},
+  {domain:'Web/mobile/accessibility',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'},
+  {domain:'CMS/content/SEO',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'},
+  {domain:'QA/testability',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'},
+  {domain:'DevOps/supply chain',coverage:'Not assessed',summary:'[Summary]',limitations:'[Limitations]'}
+ ],
+ findings:[], checks:[], roadmap:[], limitations:'[Limitations]', decisions:'[Decisions required]'
+};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sevClass=s=>'sev-'+String(s||'informational').toLowerCase().replace(/[^a-z]+/g,'-');
+function render(){
+ const m=AUDIT_DATA.meta||{};document.title='Technical Audit — '+(m.product||'Report');document.getElementById('reportSubtitle').textContent=[m.product,m.date,m.version].filter(Boolean).join(' · ');
+ document.getElementById('meta').innerHTML=[['Product',m.product],['Version / commit',m.version],['Audit date',m.date],['Mode',m.mode],['Environment',m.environment],['Audit lead',m.lead]].map(([k,v])=>`<div><span class="k">${esc(k)}</span><span class="v">${esc(v||'Not supplied')}</span></div>`).join('');
+ const counts=['Critical','High','Medium','Low','Informational'].map(s=>[s,AUDIT_DATA.findings.filter(f=>f.severity===s).length]);document.getElementById('metrics').innerHTML=counts.map(([s,n])=>`<div class="metric ${s.toLowerCase()}"><strong>${n}</strong><span>${esc(s)}</span></div>`).join('');
+ document.getElementById('executiveSummary').textContent=AUDIT_DATA.executiveSummary||'Not supplied';
+ document.getElementById('coverage').innerHTML=AUDIT_DATA.coverage.map(x=>`<tr><td>${esc(x.domain)}</td><td>${esc(x.coverage)}</td><td>${esc(x.summary)}</td><td>${esc(x.limitations)}</td></tr>`).join('');
+ document.getElementById('findings').innerHTML=AUDIT_DATA.findings.length?AUDIT_DATA.findings.map(f=>`<article class="finding" data-severity="${esc(f.severity)}" data-status="${esc(f.status)}"><div class="finding-head"><div><span class="pill">${esc(f.id)}</span> <strong>${esc(f.title)}</strong></div><div><span class="pill ${sevClass(f.severity)}">${esc(f.severity)}</span> <span class="pill">${esc(f.status)}</span></div></div><dl>${[['Domain',f.domain],['Confidence',f.confidence],['Affected component',f.component],['Location',f.location],['Evidence',f.evidence],['Impact',f.impact],['Trigger / preconditions',f.trigger],['Remediation',f.remediation],['Verification',f.verification],['Owner',f.owner]].map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v||'Not supplied')}</dd>`).join('')}</dl></article>`).join(''):'<div class="empty">No findings added. Populate AUDIT_DATA.findings after validating the audit results.</div>';
+ document.getElementById('checks').innerHTML=AUDIT_DATA.checks.length?AUDIT_DATA.checks.map(x=>`<tr>${[x.id,x.method,x.environment,x.outcome,x.evidence].map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join(''):'<tr><td colspan="5">No checks recorded.</td></tr>';
+ document.getElementById('roadmap').innerHTML=AUDIT_DATA.roadmap.length?AUDIT_DATA.roadmap.map(x=>`<tr>${[x.priority,x.findings,x.work,x.owner,x.verification].map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join(''):'<tr><td colspan="5">No remediation roadmap added.</td></tr>';
+ document.getElementById('limitations').textContent=AUDIT_DATA.limitations||'Not supplied';document.getElementById('decisions').textContent=AUDIT_DATA.decisions||'None recorded';filterFindings();
+}
+function filterFindings(){const q=document.getElementById('search').value.toLowerCase(),s=document.getElementById('severity').value,t=document.getElementById('status').value;document.querySelectorAll('.finding').forEach(el=>{const matchText=el.textContent.toLowerCase().includes(q),matchSev=s==='all'||el.dataset.severity===s,matchStatus=t==='all'||el.dataset.status===t;el.hidden=!(matchText&&matchSev&&matchStatus)});}
+function downloadJSON(){const blob=new Blob([JSON.stringify(AUDIT_DATA,null,2)],{type:'application/json'}),a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download='technical-audit-data.json';a.click();URL.revokeObjectURL(u)}
+document.getElementById('search').addEventListener('input',filterFindings);document.getElementById('severity').addEventListener('change',filterFindings);document.getElementById('status').addEventListener('change',filterFindings);render();
+</script>
+</body>
+</html>

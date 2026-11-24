@@ -1,17 +1,54 @@
-import { Body, Controller, Get, Headers, HttpException, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  HttpException,
+  NotFoundException,
+  Optional,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards
+} from '@nestjs/common';
 import { AuditService } from '../../common/audit/audit.service';
+import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { PinService } from '../auth/pin.service';
+import { BillingRepository } from '../billing/billing.repository';
 import { CatalogRepository } from './catalog.repository';
-import { AdjustStockDto, CreateProductDto } from './dto/catalog.dto';
+import { CatalogService } from './catalog.service';
+import {
+  AdjustStockDto,
+  CategoryDto,
+  CreateProductDto,
+  PresignedMediaUrlDto,
+  UpdateCategoryDto,
+  UpdateProductDto,
+  UpdateVariantDto
+} from './dto/catalog.dto';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Controller('products')
 export class CatalogController {
   constructor(
     private readonly repo: CatalogRepository,
     private readonly audit: AuditService,
-    private readonly pin: PinService
+    private readonly pin: PinService,
+    private readonly catalogService: CatalogService,
+    @Optional() private readonly billing?: BillingRepository
   ) {}
+
+  // PR4-03 / P5-B05: Media upload presigned URL endpoint (products route alias)
+  @Post('media/presigned-url')
+  @UseGuards(OwnerGuard)
+  async presignedUrl(@Body() dto: PresignedMediaUrlDto) {
+    const ctx = requireTenant();
+    return this.catalogService.generatePresignedMediaUrl(ctx.tenantId, dto);
+  }
 
   @Get()
   async list(
@@ -22,12 +59,19 @@ export class CatalogController {
     @Query('page_size') pageSize?: string
   ) {
     const ctx = requireTenant();
-    const result = await this.repo.listProducts(ctx.tenantId, { search, category, status });
-    const size = Math.min(Number(pageSize) || 20, 100);
-    const p = Math.max(Number(page) || 1, 1);
-    const start = (p - 1) * size;
+    const rawSize = Number(pageSize);
+    const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
+    const rawPage = Number(page);
+    const p = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
+    const result = await this.repo.listProducts(ctx.tenantId, {
+      search,
+      category,
+      status,
+      page: p,
+      pageSize: size
+    });
     return {
-      data: result.data.slice(start, start + size),
+      data: result.data,
       meta: { page: p, page_size: size, total: result.total }
     };
   }
@@ -41,8 +85,30 @@ export class CatalogController {
   }
 
   @Post()
+  @UseGuards(OwnerGuard)
   async create(@Body() dto: CreateProductDto) {
     const ctx = requireTenant();
+    // F-024: Enforce subscription plan product limit when an active subscription is present.
+    if (this.billing) {
+      const sub = await this.billing.getSubscription(ctx.tenantId);
+      if (sub) {
+        const plans = await this.billing.listPlans();
+        const plan = plans.find((p) => p.id === sub.planId);
+        const maxProducts = plan?.limits?.products;
+        if (typeof maxProducts === 'number' && maxProducts > 0) {
+          const current = await this.repo.listProducts(ctx.tenantId, { page: 1, pageSize: 1 });
+          if (current.total >= maxProducts) {
+            throw new HttpException(
+              {
+                code: 'PLAN_LIMIT_EXCEEDED',
+                message: `Product limit (${maxProducts}) reached for your ${plan?.name ?? 'current'} plan`
+              },
+              403
+            );
+          }
+        }
+      }
+    }
     const product = await this.repo.createProduct(ctx.tenantId, { ...dto });
     this.audit.record({
       actor: ctx.userId,
@@ -54,8 +120,60 @@ export class CatalogController {
     return product;
   }
 
+  @Patch(':productId')
+  @UseGuards(OwnerGuard)
+  async update(@Param('productId') productId: string, @Body() dto: UpdateProductDto) {
+    const ctx = requireTenant();
+    const updated = await this.repo.updateProduct(ctx.tenantId, productId, dto);
+    if (!updated) throw new NotFoundException('Product not found');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'product.update',
+      resource: 'product/' + productId,
+      after: { ...dto }
+    });
+    return updated;
+  }
+
+  @Delete(':productId')
+  @UseGuards(OwnerGuard)
+  async archive(@Param('productId') productId: string) {
+    const ctx = requireTenant();
+    const ok = await this.repo.deleteProduct(ctx.tenantId, productId);
+    if (!ok) throw new NotFoundException('Product not found');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'product.archive',
+      resource: 'product/' + productId
+    });
+    return { archived: true };
+  }
+
+  @Patch(':productId/variants/:variantId')
+  @UseGuards(OwnerGuard)
+  async updateVariant(
+    @Param('productId') productId: string,
+    @Param('variantId') variantId: string,
+    @Body() dto: UpdateVariantDto
+  ) {
+    const ctx = requireTenant();
+    const updated = await this.repo.updateVariant(ctx.tenantId, productId, variantId, dto);
+    if (!updated) throw new NotFoundException('Variant not found');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'variant.update',
+      resource: 'variant/' + variantId,
+      after: { ...dto }
+    });
+    return updated;
+  }
+
   @Post(':productId/variants/:variantId/stock/adjust')
   async adjust(
+    @Param('productId') productId: string,
     @Param('variantId') variantId: string,
     @Body() dto: AdjustStockDto,
     @Headers('x-elevation-token') elevationToken?: string
@@ -63,18 +181,28 @@ export class CatalogController {
     const ctx = requireTenant();
     const found = await this.repo.findVariant(ctx.tenantId, variantId);
     if (!found) throw new NotFoundException('Variant not found');
-    // BR-05/BR-10: negative stock requires an explicit override + staff PIN.
+    // F-083: Verify productId matches the variant's parent product when a product UUID is supplied.
+    if (productId && UUID_RE.test(productId) && found.product.id !== productId) {
+      throw new NotFoundException('Variant does not belong to specified product');
+    }
+    // BR-05/BR-10 / F-18: negative stock requires an explicit override + single-use staff PIN elevation.
     const wouldGoNegative = dto.delta < 0 && found.variant.stock + dto.delta < 0;
     if (wouldGoNegative) {
+      if (!elevationToken) {
+        throw new HttpException(
+          { code: 'PIN_REQUIRED', message: 'Staff PIN required to drive stock negative', field: 'stock' },
+          403
+        );
+      }
       if (!dto.allow_negative) {
         throw new HttpException(
           { code: 'STOCK_INSUFFICIENT', message: 'Not enough stock (negative stock requires a PIN-gated override)' },
           409
         );
       }
-      if (!this.pin.checkElevation(elevationToken, 'pos_sensitive')) {
+      if (!(await this.pin.checkElevationAsync(elevationToken, 'pos_sensitive', ctx.tenantId, true))) {
         throw new HttpException(
-          { code: 'PIN_REQUIRED', message: 'Staff PIN required to drive stock negative', field: 'stock' },
+          { code: 'PIN_REQUIRED', message: 'Elevation token has already been used', field: 'stock' },
           403
         );
       }
@@ -96,8 +224,84 @@ export class CatalogController {
       reason: dto.reason,
       after: { stock: updated.stock }
     });
-    // BR-08: the low-stock alert lives in adjustStock itself (repository),
-    // so POS sales, storefront checkouts, and restocks all trigger it.
     return { variant_id: variantId, stock: updated.stock };
   }
 }
+
+@Controller('categories')
+export class CategoriesController {
+  constructor(private readonly repo: CatalogRepository, private readonly audit: AuditService) {}
+
+  @Get()
+  list() {
+    const ctx = requireTenant();
+    return this.repo.listCategories(ctx.tenantId);
+  }
+
+  @Post()
+  @UseGuards(OwnerGuard)
+  async create(@Body() dto: CategoryDto) {
+    const ctx = requireTenant();
+    const cat = await this.repo.createCategory(ctx.tenantId, {
+      name: dto.name,
+      parentId: dto.parent_id,
+      sortOrder: dto.sort_order
+    });
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'category.create',
+      resource: 'category/' + cat.id,
+      after: { name: cat.name }
+    });
+    return cat;
+  }
+
+  @Patch(':categoryId')
+  @UseGuards(OwnerGuard)
+  async update(@Param('categoryId') categoryId: string, @Body() dto: UpdateCategoryDto) {
+    const ctx = requireTenant();
+    const cat = await this.repo.updateCategory(ctx.tenantId, categoryId, {
+      name: dto.name,
+      parentId: dto.parent_id,
+      sortOrder: dto.sort_order
+    });
+    if (!cat) throw new NotFoundException('Category not found');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'category.update',
+      resource: 'category/' + categoryId
+    });
+    return cat;
+  }
+
+  @Delete(':categoryId')
+  @UseGuards(OwnerGuard)
+  async remove(@Param('categoryId') categoryId: string) {
+    const ctx = requireTenant();
+    const ok = await this.repo.deleteCategory(ctx.tenantId, categoryId);
+    if (!ok) throw new NotFoundException('Category not found');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'category.delete',
+      resource: 'category/' + categoryId
+    });
+    return { deleted: true };
+  }
+}
+
+// PR4-03 / P5-B05: Direct /catalog route prefix controller for media endpoints
+@Controller('catalog')
+export class CatalogMediaController {
+  constructor(private readonly catalogService: CatalogService) {}
+
+  @Post('media/presigned-url')
+  @UseGuards(OwnerGuard)
+  async presignedUrl(@Body() dto: PresignedMediaUrlDto) {
+    const ctx = requireTenant();
+    return this.catalogService.generatePresignedMediaUrl(ctx.tenantId, dto);
+  }
+}
+

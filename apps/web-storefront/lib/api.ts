@@ -1,3 +1,13 @@
+import {
+  calculateOrderTotals,
+  formatPaisa as sharedFormatPaisa,
+  normalizePhone,
+  TaxClassConfig
+} from '@clothmarket/shared';
+
+export { calculateOrderTotals, normalizePhone };
+export type { TaxClassConfig };
+
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:3000/api/v1';
 
@@ -7,6 +17,7 @@ export interface Variant {
   size?: string;
   color?: string;
   pricePaisa: number;
+  compareAtPaisa?: number;
   stock: number;
   barcode?: string;
 }
@@ -16,8 +27,16 @@ export interface Product {
   name: string;
   description: string;
   brand?: string;
+  categoryId?: string;
+  taxClass?: string;
   images: string[];
   variants: Variant[];
+}
+
+export interface ShopCategoryItem {
+  id: string;
+  name: string;
+  slug: string;
 }
 
 export interface ShopInfo {
@@ -26,6 +45,8 @@ export interface ShopInfo {
   city: string;
   description: string;
   categories: string[];
+  category_items?: ShopCategoryItem[];
+  tax_classes?: TaxClassConfig[];
   deliveryNote?: string;
   featured: Product[];
 }
@@ -40,6 +61,7 @@ export interface ReturnItem {
   pending_qty: number;
   request_id: string | null;
   request_status: string | null;
+  rejection_note?: string | null;
 }
 
 export interface TrackResult {
@@ -47,11 +69,13 @@ export interface TrackResult {
   status: string;
   timeline: { status: string; at: string }[];
   tracking_no: string | null;
+  delivered_at?: string | null;
+  return_eligible?: boolean;
   items: ReturnItem[];
 }
 
 export function formatPaisa(paisa: number): string {
-  return 'Rs ' + (paisa / 100).toLocaleString('en-PK', { minimumFractionDigits: 2 });
+  return sharedFormatPaisa(paisa);
 }
 
 export async function requestReturn(input: {
@@ -60,11 +84,15 @@ export async function requestReturn(input: {
   order_item_id: string;
   qty: number;
   reason: string;
+  slug?: string;
 }): Promise<{ ok: boolean; id: string }> {
   const res = await fetch(API_BASE + '/returns', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input)
+    body: JSON.stringify({
+      ...input,
+      phone: normalizePhone(input.phone)
+    })
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -77,10 +105,42 @@ export async function requestReturn(input: {
   return res.json() as Promise<{ ok: boolean; id: string }>;
 }
 
-export async function getShop(slug: string): Promise<ShopInfo> {
-  const res = await fetch(API_BASE + '/s/' + slug, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Shop not found');
+export async function getShop(slug: string, signal?: AbortSignal): Promise<ShopInfo> {
+  const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), {
+    cache: 'no-store',
+    signal
+  });
+  if (res.status === 404) throw new Error('SHOP_NOT_FOUND');
+  if (!res.ok) throw new Error('SHOP_LOAD_FAILED');
   return res.json() as Promise<ShopInfo>;
+}
+
+export async function getShopProducts(
+  slug: string,
+  page = 1,
+  pageSize = 60,
+  search = '',
+  category = '',
+  signal?: AbortSignal
+): Promise<{ data: Product[]; meta?: { total: number; page: number; page_size?: number; pageSize?: number } }> {
+  const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (search.trim()) qs.set('q', search.trim());
+  if (category.trim()) qs.set('category', category.trim());
+  const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/products?' + qs.toString(), {
+    cache: 'no-store',
+    signal
+  });
+  if (!res.ok) return { data: [] };
+  return res.json() as Promise<{ data: Product[]; meta?: { total: number; page: number; page_size?: number; pageSize?: number } }>;
+}
+
+export async function getShopProduct(slug: string, productId: string): Promise<Product | null> {
+  const res = await fetch(
+    API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId),
+    { cache: 'no-store' }
+  );
+  if (!res.ok) return null;
+  return res.json() as Promise<Product>;
 }
 
 // FR-STF-006: customer account — OTP session + authenticated profile.
@@ -100,6 +160,7 @@ export interface AccountReturn {
   reason: string;
   requested_qty: number;
   resolution: string | null;
+  rejection_note?: string | null;
   created_at: string;
   order_number: string;
   item_name: string;
@@ -107,7 +168,7 @@ export interface AccountReturn {
 }
 
 export interface CustomerMe {
-  profile: { phone: string; name: string; addresses: string[] };
+  profile: { phone: string; name: string; addresses: string[]; loyalty_balance?: number };
   orders: AccountOrder[];
   returns: AccountReturn[];
 }
@@ -119,7 +180,7 @@ export async function requestCustomerOtp(
   const res = await fetch(API_BASE + '/storefront/otp/request', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug, phone })
+    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone) })
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -140,7 +201,7 @@ export async function verifyCustomerOtp(
   const res = await fetch(API_BASE + '/storefront/otp/verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug, phone, code })
+    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone), code: code.trim() })
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -153,13 +214,24 @@ export async function verifyCustomerOtp(
   return res.json() as Promise<{ access_token: string }>;
 }
 
+export class CustomerAuthError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number
+  ) {
+    super(message);
+  }
+}
+
 export async function getCustomerMe(token: string): Promise<CustomerMe> {
   const res = await fetch(API_BASE + '/storefront/me', {
     headers: { Authorization: 'Bearer ' + token },
     cache: 'no-store'
   });
   if (!res.ok) {
-    if (res.status === 401) throw new Error('Session expired — please sign in again');
+    if (res.status === 401 || res.status === 403) {
+      throw new CustomerAuthError('Session expired — please sign in again', res.status);
+    }
     throw new Error('Could not load your account');
   }
   return res.json() as Promise<CustomerMe>;
@@ -175,6 +247,9 @@ export async function updateCustomerAddresses(
     body: JSON.stringify({ addresses })
   });
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new CustomerAuthError('Session expired — please sign in again', res.status);
+    }
     const json = await res.json().catch(() => ({}));
     const message =
       typeof json === 'object' && json !== null && 'message' in json

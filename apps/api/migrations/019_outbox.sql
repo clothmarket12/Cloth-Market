@@ -6,10 +6,36 @@
 -- migration 018. Redis/BullMQ can replace this later without changing the
 -- enqueue contract.
 
-DROP TABLE IF EXISTS outbox_events;
-DROP TYPE IF EXISTS outbox_status;
+-- Non-destructive migration from 001 legacy outbox_events schema (if present)
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'outbox_events' AND column_name = 'aggregate_type'
+  ) THEN
+    DROP INDEX IF EXISTS outbox_pending_idx;
+    ALTER TABLE outbox_events
+      DROP COLUMN aggregate_type,
+      DROP COLUMN aggregate_id,
+      DROP COLUMN event_type,
+      ALTER COLUMN id DROP DEFAULT,
+      ALTER COLUMN id TYPE uuid USING gen_random_uuid(),
+      ALTER COLUMN id SET DEFAULT gen_random_uuid(),
+      ALTER COLUMN status DROP DEFAULT,
+      ALTER COLUMN status TYPE text USING status::text,
+      ALTER COLUMN status SET DEFAULT 'pending',
+      ADD COLUMN IF NOT EXISTS tenant_id uuid NULL,
+      ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'notification' CHECK (kind IN ('notification', 'webhook')),
+      ADD COLUMN IF NOT EXISTS next_attempt_at timestamptz NOT NULL DEFAULT now(),
+      ADD COLUMN IF NOT EXISTS last_error text NULL,
+      ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+    ALTER TABLE outbox_events ALTER COLUMN kind DROP DEFAULT;
+    ALTER TABLE outbox_events DROP CONSTRAINT IF EXISTS outbox_events_status_check;
+    ALTER TABLE outbox_events ADD CONSTRAINT outbox_events_status_check CHECK (status IN ('pending', 'processing', 'done', 'failed'));
+  END IF;
+END $$;
 
-CREATE TABLE outbox_events (
+CREATE TABLE IF NOT EXISTS outbox_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NULL,
   kind text NOT NULL CHECK (kind IN ('notification', 'webhook')),

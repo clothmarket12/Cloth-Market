@@ -2,26 +2,98 @@
 
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { addToCart, loadCart } from '@/lib/cart';
-import { formatPaisa, getShop, Product, ShopInfo } from '@/lib/api';
+import { formatPaisa, getShop, getShopProduct, getShopProducts, Product, ShopInfo } from '@/lib/api';
+
+const PAGE_SIZE = 24;
 
 export default function ShopPage() {
   const params = useParams<{ slug: string }>();
   const searchParams = useSearchParams();
   const slug = String(params.slug ?? '');
   const focusProduct = searchParams.get('product');
+  const initialQuery = searchParams.get('q') ?? '';
+  const [query, setQuery] = useState(initialQuery);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
+  const [categoryId, setCategoryId] = useState('');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [shop, setShop] = useState<ShopInfo | null>(null);
+  const [catalog, setCatalog] = useState<Product[]>([]);
   const [error, setError] = useState('');
+  const [notFound, setNotFound] = useState(false);
+  const [loadingProducts, setLoadingProducts] = useState(false);
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [cartCount, setCartCount] = useState(0);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    setCartCount(loadCart(slug).length);
-    getShop(slug)
-      .then(setShop)
-      .catch(() => setError('Shop not found. Is the API running on port 3000?'));
+    setQuery(initialQuery);
+    setDebouncedQuery(initialQuery);
+  }, [initialQuery]);
+
+  // F-066: Debounce search input by 250ms so typing does not fire duplicate API calls per keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPage(1);
+      setDebouncedQuery(query);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  const loadShopDetails = useCallback(async (signal?: AbortSignal) => {
+    if (!slug) return;
+    setError('');
+    setNotFound(false);
+    try {
+      const s = await getShop(slug, signal);
+      setShop(s);
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'SHOP_NOT_FOUND') {
+        setNotFound(true);
+        setError('This shop could not be found.');
+      } else {
+        setError('Unable to load this shop right now. Please try again.');
+      }
+    }
   }, [slug]);
+
+  // Fetch shop metadata once per slug change (not on every search keystroke).
+  useEffect(() => {
+    setCartCount(loadCart(slug).length);
+    const ctrl = new AbortController();
+    void loadShopDetails(ctrl.signal);
+    return () => ctrl.abort();
+  }, [slug, loadShopDetails]);
+
+  // Fetch paginated products when slug, debouncedQuery, categoryId, or page changes.
+  useEffect(() => {
+    if (!slug || notFound) return;
+    const ctrl = new AbortController();
+    setLoadingProducts(true);
+    getShopProducts(slug, page, PAGE_SIZE, debouncedQuery, categoryId, ctrl.signal)
+      .then(async (p) => {
+        if (ctrl.signal.aborted) return;
+        let list = p.data ?? [];
+        setTotal(p.meta?.total ?? list.length);
+        // P4-M04: Ensure deep-linked product (?product=<id>) is fetched and prepended if beyond page 1.
+        if (page === 1 && focusProduct && !list.some((item) => item.id === focusProduct)) {
+          const single = await getShopProduct(slug, focusProduct);
+          if (single) list = [single, ...list];
+        }
+        setCatalog((prev) => (page === 1 ? list : [...prev, ...list.filter((item) => !prev.some((x) => x.id === item.id))]));
+      })
+      .catch(() => {
+        /* ignore aborted product fetch */
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoadingProducts(false);
+      });
+    return () => ctrl.abort();
+  }, [slug, debouncedQuery, categoryId, page, focusProduct, notFound]);
 
   // FR-MKT-003: deep links from marketplace search scroll to the product.
   useEffect(() => {
@@ -31,7 +103,7 @@ export default function ShopPage() {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.classList.add('highlight');
     }
-  }, [focusProduct, shop]);
+  }, [focusProduct, shop, catalog]);
 
   const add = (p: Product) => {
     const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
@@ -44,14 +116,34 @@ export default function ShopPage() {
         size: variant.size,
         color: variant.color,
         qty: 1,
-        unitPricePaisa: variant.pricePaisa
+        unitPricePaisa: variant.pricePaisa,
+        taxClass: p.taxClass ?? 'std',
+        maxStock: variant.stock
       },
       slug
     );
     setCartCount(loadCart(slug).length);
   };
 
-  if (error) return <main className="container"><p className="error">{error}</p></main>;
+  if (error) {
+    return (
+      <main className="container">
+        <div className="notice warn" style={{ marginTop: 24, justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>{error}</span>
+          <div className="row">
+            {!notFound && (
+              <button type="button" className="btn small" onClick={() => void loadShopDetails()}>
+                Retry
+              </button>
+            )}
+            <Link className="btn small ghost" href="/">
+              Browse shops
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
   if (!shop)
     return (
       <main className="container">
@@ -69,13 +161,21 @@ export default function ShopPage() {
       </main>
     );
 
+  const visibleProducts =
+    debouncedQuery.trim() || categoryId
+      ? catalog
+      : catalog.length > 0
+        ? catalog
+        : shop.featured;
+
   return (
     <main className="container">
       <header className="header">
         <span className="brand"><span className="mark">C</span> {shop.name}</span>
         <nav className="links">
           <Link href="/">Shops</Link>
-          <Link href={'/s/' + slug + '/checkout'}>Cart ({cartCount})</Link>
+          <Link href="/track">Track order</Link>
+          <Link href={'/s/' + encodeURIComponent(slug) + '/checkout'}>Cart ({cartCount})</Link>
         </nav>
       </header>
       <section className="hero">
@@ -87,27 +187,103 @@ export default function ShopPage() {
             : 'Handpicked ' + (shop.city ?? 'local') + ' fashion — browse, order and pay on delivery.'}
           {shop.deliveryNote ? ' · ' + shop.deliveryNote : ''}
         </p>
+        <form
+          className="search-row"
+          style={{ marginTop: 14, maxWidth: 420 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(1);
+            setDebouncedQuery(query);
+          }}
+        >
+          <input
+            aria-label="Filter products in this shop"
+            placeholder="Filter products in this shop…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                setQuery('');
+                setDebouncedQuery('');
+                setPage(1);
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </form>
+        {Array.isArray(shop.category_items) && shop.category_items.length > 0 && (
+          <div className="chips" style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="chip"
+              style={categoryId === '' ? { borderColor: 'var(--primary)', color: 'var(--primary-strong)' } : undefined}
+              onClick={() => {
+                setCategoryId('');
+                setPage(1);
+              }}
+            >
+              All
+            </button>
+            {shop.category_items.map((cat) => (
+              <button
+                type="button"
+                key={cat.id}
+                className="chip"
+                style={categoryId === cat.id ? { borderColor: 'var(--primary)', color: 'var(--primary-strong)' } : undefined}
+                onClick={() => {
+                  setCategoryId(cat.id);
+                  setPage(1);
+                }}
+              >
+                {cat.name}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
+      {visibleProducts.length === 0 && !loadingProducts && (
+        <p className="muted" style={{ marginBottom: 24 }}>No matching products found in this shop.</p>
+      )}
       <div className="grid">
-        {shop.featured.map((p) => {
+        {visibleProducts.map((p) => {
           const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
           return (
             <div className="card" key={p.id} id={'product-' + p.id}>
-              {p.images?.[0] ? (
-                <img className="card-img" src={p.images[0]} alt={p.name} />
+              {p.images?.[0] && !brokenImages[p.id] ? (
+                <img
+                  className="card-img"
+                  src={p.images[0]}
+                  alt={p.name}
+                  onError={() => setBrokenImages((prev) => ({ ...prev, [p.id]: true }))}
+                />
               ) : (
                 <div className="ph">{variant?.sku ?? p.name}</div>
               )}
+              {p.brand && <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>{p.brand}</span>}
               <h3>{p.name}</h3>
-              <span className="price">{variant ? formatPaisa(variant.pricePaisa) : ''}</span>
+              {p.description && <p className="muted" style={{ margin: 0 }}>{p.description}</p>}
+              <div className="row" style={{ gap: 8 }}>
+                <span className="price">{variant ? formatPaisa(variant.pricePaisa) : ''}</span>
+                {variant?.compareAtPaisa && variant.compareAtPaisa > variant.pricePaisa && (
+                  <span className="muted" style={{ textDecoration: 'line-through' }}>
+                    {formatPaisa(variant.compareAtPaisa)}
+                  </span>
+                )}
+              </div>
               {variant && (
                 <select
+                  aria-label={`Select variant for ${p.name}`}
                   value={variant.id}
                   onChange={(e) => setSelected({ ...selected, [p.id]: e.target.value })}
                 >
                   {p.variants.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {[v.size, v.color].filter(Boolean).join(' · ')} — {formatPaisa(v.pricePaisa)}
+                      {[v.size, v.color].filter(Boolean).join(' · ') || v.sku} — {formatPaisa(v.pricePaisa)}
                     </option>
                   ))}
                 </select>
@@ -116,8 +292,9 @@ export default function ShopPage() {
                 {variant && variant.stock > 0 ? variant.stock + ' in stock' : 'Out of stock'}
               </span>
               <button
+                type="button"
                 className="btn"
-                disabled={!variant || variant.stock === 0}
+                disabled={!variant || variant.stock <= 0}
                 onClick={() => add(p)}
               >
                 Add to cart
@@ -126,6 +303,18 @@ export default function ShopPage() {
           );
         })}
       </div>
+      {total > catalog.length && (
+        <div style={{ textAlign: 'center', marginTop: 24 }}>
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={loadingProducts}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            {loadingProducts ? 'Loading…' : `Load more (${catalog.length} of ${total})`}
+          </button>
+        </div>
+      )}
     </main>
   );
 }

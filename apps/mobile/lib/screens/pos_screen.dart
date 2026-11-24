@@ -6,8 +6,11 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../api.dart';
 import '../models.dart';
 import '../offline_queue.dart';
+import '../widgets/dead_letter_dialog.dart';
+import 'dev_login.dart';
 
-/// W1/W2 from docs/Wireframes.md: scan-first POS with cart and cash payment.
+/// W1/W2 from docs/Wireframes.md: scan-first POS with cart, tax, PIN elevation,
+/// offline catalog fallback, and queued sales conflict resolution.
 class PosScreen extends StatefulWidget {
   const PosScreen({super.key});
 
@@ -25,64 +28,101 @@ class _PosScreenState extends State<PosScreen> {
   final TextEditingController _search = TextEditingController();
   final TextEditingController _customer = TextEditingController();
   final TextEditingController _received = TextEditingController();
+  final TextEditingController _discount = TextEditingController();
 
   List<Product> _results = [];
   final List<CartLine> _cart = [];
   final Map<String, String> _selected = {};
   String _discountType = 'percent';
-  int _discountValue = 0;
+  double _discountValue = 0;
   bool _busy = false;
   String? _error;
+  String? _cartIdempotencyKey;
 
   int get _subtotal => _cart.fold(0, (sum, l) => sum + l.totalPaisa);
   int get _discountPaisa => _discountType == 'percent'
       ? (_subtotal * _discountValue / 100).round()
-      : (_discountValue * 100).clamp(0, _subtotal);
-  int get _total => _subtotal - _discountPaisa;
-  int get _receivedPaisa => (int.tryParse(_received.text) ?? 0) * 100;
+      : (_discountValue * 100).round().clamp(0, _subtotal);
+  int get _taxPaisa => _cart.fold(0, (sum, l) => sum + l.taxPaisa);
+  int get _total => max(0, _subtotal - _discountPaisa + _taxPaisa);
+  // F-31: Parse decimal rupee amounts properly instead of rejecting fractional input.
+  int get _receivedPaisa => ((double.tryParse(_received.text.trim()) ?? 0) * 100).round();
 
   @override
   void dispose() {
     _search.dispose();
     _customer.dispose();
     _received.dispose();
+    _discount.dispose();
     super.dispose();
+  }
+
+  void _invalidateIdempotencyKey() {
+    _cartIdempotencyKey = null;
   }
 
   Future<void> _searchProducts() async {
     setState(() => _busy = true);
     try {
       final data = await api
-          .get('/products?search=' + Uri.encodeComponent(_search.text) + '&status=active');
+          .get('/products?search=${Uri.encodeComponent(_search.text)}&status=active');
+      final products = (data['data'] as List<dynamic>)
+          .map((p) => Product.fromJson(p as Map<String, dynamic>))
+          .toList();
+      await api.cacheCatalog(products);
       setState(() {
-        _results = (data['data'] as List<dynamic>)
-            .map((p) => Product.fromJson(p as Map<String, dynamic>))
-            .toList();
+        _results = products;
         _error = null;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
+      // F-60: Fall back to locally cached catalog when offline.
+      final cached = await api.loadCachedCatalog(query: _search.text);
+      if (cached.isNotEmpty) {
+        setState(() {
+          _results = cached;
+          _error = 'Offline mode — showing cached catalog (${cached.length} item(s))';
+        });
+      } else {
+        setState(() => _error = e.toString());
+      }
     } finally {
       setState(() => _busy = false);
     }
   }
 
   void _add(Product product, Variant variant) {
+    _invalidateIdempotencyKey();
     final existing = _cart.where((l) => l.variantId == variant.id).toList();
     if (existing.isNotEmpty) {
+      if (existing.first.qty >= variant.stock) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Only ${variant.stock} unit(s) of ${variant.sku} in stock.')),
+        );
+        return;
+      }
       setState(() => existing.first.qty += 1);
     } else {
+      if (variant.stock <= 0) return;
       setState(() => _cart.add(CartLine(
             variantId: variant.id,
             name: product.name,
             sku: variant.sku,
             qty: 1,
             unitPricePaisa: variant.pricePaisa,
+            taxClass: product.taxClass,
+            maxStock: variant.stock,
           )));
     }
   }
 
   void _setQty(CartLine line, int qty) {
+    _invalidateIdempotencyKey();
+    if (line.maxStock != null && qty > line.maxStock!) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Only ${line.maxStock} unit(s) of ${line.sku} in stock.')),
+      );
+      return;
+    }
     setState(() {
       if (qty <= 0) {
         _cart.remove(line);
@@ -98,15 +138,24 @@ class _PosScreenState extends State<PosScreen> {
     );
     if (code == null) return;
     try {
-      final data =
-          await api.get('/barcodes/lookup?code=' + Uri.encodeComponent(code));
+      final data = await api.get('/barcodes/lookup?code=${Uri.encodeComponent(code)}');
       final variant = Variant.fromJson(data['variant'] as Map<String, dynamic>);
       final product = Product.fromJson(data['product'] as Map<String, dynamic>);
       _add(product, variant);
-    } catch (e) {
+    } catch (_) {
+      final cached = await api.loadCachedCatalog(query: code);
+      if (cached.isNotEmpty) {
+        final product = cached.first;
+        final variant = product.variants.firstWhere(
+          (v) => v.barcode == code || v.sku == code,
+          orElse: () => product.variants.first,
+        );
+        _add(product, variant);
+        return;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Unknown barcode ' + code + ' — create a product first.')),
+          SnackBar(content: Text('Unknown barcode $code — create a product first.')),
         );
       }
     }
@@ -114,114 +163,129 @@ class _PosScreenState extends State<PosScreen> {
 
   Future<void> _charge() async {
     setState(() => _busy = true);
-    // Stable idempotency key: if the checkout actually reaches the server
-    // but the response is lost, the offline retry replays with THIS key and
-    // the server returns the same order instead of double-selling.
-    final idem = _uuid();
+    // F-32: Reuse the same idempotency key across retries of the same cart.
+    final idem = _cartIdempotencyKey ??= _uuid();
     final payments = [
       {
         'method': 'cash',
         'amountPaisa': _receivedPaisa >= _total ? _receivedPaisa : _total,
       }
     ];
+    String? verifiedElevationToken;
     try {
-      // Mirror the mobile POS flow: server cart → items → discount →
-      // customer → atomic checkout (BR-05, NFR-013).
       final cartRes = await api.post('/pos/carts', {'device_id': 'flutter-pos'});
       final cartId = cartRes['id'] as String;
       for (final line in _cart) {
         await api.post(
-            '/pos/carts/' + cartId + '/items', {'variantId': line.variantId, 'qty': line.qty});
+          '/pos/carts/$cartId/items',
+          {'variantId': line.variantId, 'qty': line.qty},
+        );
       }
       if (_discountValue > 0) {
-        // Server contract: discount `value` is paisa for amount discounts;
-        // the UI enters rupees, so convert on submission (H-01). Above the
-        // PIN threshold the server rejects with PIN_REQUIRED (BR-10) and we
-        // re-verify via OTP → elevation token.
+        final discountPayloadValue = _discountType == 'percent'
+            ? _discountValue.round()
+            : (_discountValue * 100).round();
         var elevationToken = '';
         for (var attempt = 0; ; attempt += 1) {
           try {
             await api.post(
-              '/pos/carts/' + cartId + '/discount',
+              '/pos/carts/$cartId/discount',
               {
                 'type': _discountType,
-                'value': _discountType == 'percent' ? _discountValue : _discountValue * 100,
+                'value': discountPayloadValue,
               },
               extra: elevationToken.isEmpty ? const {} : {'X-Elevation-Token': elevationToken},
             );
+            verifiedElevationToken = elevationToken.isEmpty ? null : elevationToken;
             break;
           } on ApiException catch (e) {
             if (e.code != 'PIN_REQUIRED' || attempt >= 2) rethrow;
             final pin = await _promptPin();
             if (pin == null) rethrow;
-            final v = await api.post('/auth/pin/verify',
-                {'phone': pin.phone, 'pin': pin.code, 'purpose': 'pos_sensitive'});
+            final v = await api.post('/auth/pin/verify', {
+              'phone': pin.phone,
+              'pin': pin.code,
+              'purpose': 'pos_sensitive',
+              'tenant_id': api.tenantId,
+            });
             elevationToken = v['elevation_token'] as String;
           }
         }
       }
       if (_customer.text.isNotEmpty) {
-        await api.post('/pos/carts/' + cartId + '/customer', {'phone': _customer.text});
+        await api.post('/pos/carts/$cartId/customer', {'phone': _customer.text.trim()});
       }
       final co = await api.post(
-        '/pos/carts/' + cartId + '/checkout',
+        '/pos/carts/$cartId/checkout',
         {'payments': payments},
         extra: {'Idempotency-Key': idem},
       );
       final order = co['order'] as Map<String, dynamic>;
       final invoice = co['invoice'] as Map<String, dynamic>;
-      final change = co['change_due_paisa'] as int;
-      final totalPaid = _total;
+      final change = (co['change_due_paisa'] as num).toInt();
+      final totalPaid = (order['totalPaisa'] as num?)?.toInt() ?? _total;
       if (!mounted) return;
       setState(() {
         _cart.clear();
         _received.clear();
         _customer.clear();
+        _discount.clear();
         _discountValue = 0;
+        _cartIdempotencyKey = null;
         _error = null;
       });
       showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Sale complete 🎉'),
+          title: const Text('Sale complete'),
           content: Text(
-              'Order ' + order['number'].toString() + '\n'
-              'Invoice ' + invoice['number'].toString() + '\n'
-              'Total ' + formatPaisa(totalPaid) + '\n'
-              'Change ' + formatPaisa(change)),
+            'Order ${order['number']}\n'
+            'Invoice ${invoice['number']}\n'
+            'Total ${formatPaisa(totalPaid)}\n'
+            'Change ${formatPaisa(change)}',
+          ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.of(ctx).pop(), child: const Text('New sale')),
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('New sale'),
+            ),
           ],
         ),
       );
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException) {
-        // Server answered with an error (bad payment, out of stock, PIN
-        // required…) — show it, do NOT queue.
         setState(() => _error = e.toString());
       } else {
-        // Network-level failure: the API is unreachable. Save the sale
-        // locally; it replays with the same idempotency key when the API
-        // is back (offline_queue.dart).
         await pendingSales.enqueue(
           id: idem,
-          items: _cart.map((l) => {'variantId': l.variantId, 'qty': l.qty}).toList(),
+          items: _cart
+              .map((l) => {
+                    'variantId': l.variantId,
+                    'qty': l.qty,
+                    'unitPricePaisa': l.unitPricePaisa,
+                    'name': l.name,
+                    'sku': l.sku,
+                  })
+              .toList(),
           payments: payments,
           discount: _discountValue > 0
               ? {
                   'type': _discountType,
-                  'value': _discountType == 'percent' ? _discountValue : _discountValue * 100,
+                  'value': _discountType == 'percent'
+                      ? _discountValue.round()
+                      : (_discountValue * 100).round(),
                 }
               : null,
-          customerPhone: _customer.text.isEmpty ? null : _customer.text,
+          customerPhone: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
+          elevationToken: verifiedElevationToken,
         );
         setState(() {
           _cart.clear();
           _received.clear();
           _customer.clear();
           _discountValue = 0;
+          _cartIdempotencyKey = null;
           _error = null;
         });
         if (!mounted) return;
@@ -234,37 +298,46 @@ class _PosScreenState extends State<PosScreen> {
     }
   }
 
-  /// BR-10: ask the cashier for the staff phone + OTP code, which
-  /// /auth/pin/verify exchanges for a short-lived elevation token.
+  /// F-17: Prompt for a 4-6 digit Manager PIN (or optional staff phone + OTP).
   Future<_PinEntry?> _promptPin() async {
-    final phone = TextEditingController();
+    final phone = TextEditingController(text: api.userPhone ?? '+923001234567');
     final code = TextEditingController();
     final result = await showDialog<_PinEntry>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Staff PIN required'),
+        title: const Text('Manager PIN required'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text('This discount exceeds the threshold. Enter the staff phone and the 6-digit OTP code.'),
+            const Text(
+              'Discounts above 20% require a 4–6 digit Manager PIN (default dev PIN: 1234).',
+            ),
             const SizedBox(height: 12),
+            TextField(
+              controller: code,
+              keyboardType: TextInputType.number,
+              obscureText: true,
+              maxLength: 6,
+              decoration: const InputDecoration(
+                labelText: 'Manager PIN (4-6 digits)',
+                hintText: '1234',
+              ),
+            ),
             TextField(
               controller: phone,
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(
-                  labelText: 'Staff phone', hintText: '03001234567'),
-            ),
-            TextField(
-              controller: code,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              decoration: const InputDecoration(
-                  labelText: 'OTP code', hintText: '6-digit code'),
+                labelText: 'Manager phone',
+                hintText: '+923001234567',
+              ),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
           TextButton(
             onPressed: () =>
                 Navigator.of(ctx).pop(_PinEntry(phone.text.trim(), code.text.trim())),
@@ -279,21 +352,20 @@ class _PosScreenState extends State<PosScreen> {
     return result;
   }
 
+  void _showOfflineQueueDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => const DeadLetterResolutionDialog(),
+    );
+  }
+
   String _uuid() {
     final r = Random();
     final bytes = List<int>.generate(16, (_) => r.nextInt(256));
     bytes[6] = (bytes[6] & 0x0F) | 0x40;
     bytes[8] = (bytes[8] & 0x3F) | 0x80;
     final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    return hex.substring(0, 8) +
-        '-' +
-        hex.substring(8, 12) +
-        '-' +
-        hex.substring(12, 16) +
-        '-' +
-        hex.substring(16, 20) +
-        '-' +
-        hex.substring(20);
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
   @override
@@ -307,6 +379,17 @@ class _PosScreenState extends State<PosScreen> {
             tooltip: 'Scan barcode',
             onPressed: _scan,
           ),
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Sign out / Switch shop',
+            onPressed: () async {
+              await api.logout();
+              if (!context.mounted) return;
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute<void>(builder: (_) => const DevLoginScreen()),
+              );
+            },
+          ),
         ],
       ),
       body: ListView(
@@ -316,21 +399,35 @@ class _PosScreenState extends State<PosScreen> {
             listenable: pendingSales,
             builder: (context, _) {
               if (pendingSales.items.isEmpty) return const SizedBox.shrink();
+              final hasFailed = pendingSales.failedCount > 0;
               return Card(
-                color: const Color(0xFFFFF3E0),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.cloud_off, size: 18, color: Color(0xFFC47F17)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${pendingSales.items.length} offline sale(s) queued — will sync when the API is back',
-                          style: const TextStyle(fontSize: 12.5),
+                color: hasFailed ? const Color(0xFFFFEBEE) : const Color(0xFFFFF3E0),
+                child: InkWell(
+                  onTap: _showOfflineQueueDialog,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Icon(
+                          hasFailed ? Icons.error_outline : Icons.cloud_off,
+                          size: 18,
+                          color: hasFailed ? Colors.red.shade800 : const Color(0xFFC47F17),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            hasFailed
+                                ? '${pendingSales.failedCount} offline sale(s) need attention (${pendingSales.pendingCount} pending) — Tap to review'
+                                : '${pendingSales.items.length} offline sale(s) queued — Tap to review or sync',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _showOfflineQueueDialog,
+                          child: const Text('Review'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -369,12 +466,8 @@ class _PosScreenState extends State<PosScreen> {
                         .map((v) => DropdownMenuItem(
                               value: v.id,
                               child: Text(
-                                  (v.label.isEmpty ? v.sku : v.label) +
-                                      ' — ' +
-                                      formatPaisa(v.pricePaisa) +
-                                      ' (' +
-                                      v.stock.toString() +
-                                      ')'),
+                                '${v.label.isEmpty ? v.sku : v.label} — ${formatPaisa(v.pricePaisa)} (${v.stock})',
+                              ),
                             ))
                         .toList(),
                     onChanged: (v) => setState(() => _selected[p.id] = v!),
@@ -390,20 +483,26 @@ class _PosScreenState extends State<PosScreen> {
           Text('Cart', style: Theme.of(context).textTheme.titleMedium),
           ..._cart.map((l) => ListTile(
                 dense: true,
-                title: Text(l.name + ' · ' + l.sku),
+                title: Text('${l.name} · ${l.sku}'),
                 subtitle: Row(children: [
                   IconButton(
-                      icon: const Icon(Icons.remove_circle_outline),
-                      onPressed: () => _setQty(l, l.qty - 1)),
+                    icon: const Icon(Icons.remove_circle_outline),
+                    onPressed: () => _setQty(l, l.qty - 1),
+                  ),
                   Text(l.qty.toString()),
                   IconButton(
-                      icon: const Icon(Icons.add_circle_outline),
-                      onPressed: () => _setQty(l, l.qty + 1)),
+                    icon: const Icon(Icons.add_circle_outline),
+                    onPressed: () => _setQty(l, l.qty + 1),
+                  ),
                 ]),
                 trailing: Text(formatPaisa(l.totalPaisa)),
               )),
-          Text('Subtotal: ' + formatPaisa(_subtotal),
+          Text('Subtotal: ${formatPaisa(_subtotal)}',
               style: Theme.of(context).textTheme.titleMedium),
+          if (_taxPaisa > 0)
+            Text('Tax (17% GST): ${formatPaisa(_taxPaisa)}',
+                style: Theme.of(context).textTheme.bodyMedium),
+          const SizedBox(height: 8),
           Row(children: [
             Expanded(
               child: DropdownButtonFormField<String>(
@@ -414,21 +513,28 @@ class _PosScreenState extends State<PosScreen> {
                   DropdownMenuItem(value: 'percent', child: Text('Percent')),
                   DropdownMenuItem(value: 'amount', child: Text('Rupees')),
                 ],
-                onChanged: (v) => setState(() => _discountType = v ?? 'percent'),
+                onChanged: (v) {
+                  _invalidateIdempotencyKey();
+                  setState(() => _discountType = v ?? 'percent');
+                },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: TextField(
-                keyboardType: TextInputType.number,
+                controller: _discount,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
                     labelText: 'Value', hintText: '0', border: OutlineInputBorder()),
-                onChanged: (v) =>
-                    setState(() => _discountValue = int.tryParse(v) ?? 0),
+                onChanged: (v) {
+                  _invalidateIdempotencyKey();
+                  setState(() => _discountValue = double.tryParse(v) ?? 0);
+                },
               ),
             ),
           ]),
-          if (_discountPaisa > 0) Text('Discount: −' + formatPaisa(_discountPaisa)),
+          if (_discountPaisa > 0) Text('Discount: −${formatPaisa(_discountPaisa)}'),
+          const SizedBox(height: 8),
           TextField(
             controller: _customer,
             decoration: const InputDecoration(
@@ -443,23 +549,25 @@ class _PosScreenState extends State<PosScreen> {
               ActionChip(
                 label: Text(formatPaisa(paisa)),
                 onPressed: () =>
-                    setState(() => _received.text = (paisa ~/ 100).toString()),
+                    setState(() => _received.text = (paisa / 100).toStringAsFixed(0)),
               ),
             ActionChip(
               label: const Text('Exact'),
               onPressed: () =>
-                  setState(() => _received.text = (_total ~/ 100).toString()),
+                  setState(() => _received.text = (_total / 100).toStringAsFixed(2)),
             ),
           ]),
+          const SizedBox(height: 8),
           TextField(
             controller: _received,
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
               labelText: 'Received (Rs)',
-              hintText: '0',
+              hintText: '0.00',
               border: const OutlineInputBorder(),
               suffixText: _receivedPaisa >= _total
-                  ? 'Change ' + formatPaisa(_receivedPaisa - _total)
+                  ? 'Change ${formatPaisa(_receivedPaisa - _total)}'
                   : null,
             ),
           ),
@@ -473,7 +581,7 @@ class _PosScreenState extends State<PosScreen> {
           FilledButton(
             onPressed:
                 (_cart.isEmpty || _receivedPaisa < _total || _busy) ? null : _charge,
-            child: Text('Charge ' + formatPaisa(_total)),
+            child: Text('Charge ${formatPaisa(_total)}'),
           ),
         ],
       ),
@@ -481,8 +589,15 @@ class _PosScreenState extends State<PosScreen> {
   }
 }
 
-class ScannerScreen extends StatelessWidget {
+class ScannerScreen extends StatefulWidget {
   const ScannerScreen({super.key});
+
+  @override
+  State<ScannerScreen> createState() => _ScannerScreenState();
+}
+
+class _ScannerScreenState extends State<ScannerScreen> {
+  bool _popped = false;
 
   @override
   Widget build(BuildContext context) {
@@ -490,9 +605,13 @@ class ScannerScreen extends StatelessWidget {
       appBar: AppBar(title: const Text('Scan barcode')),
       body: MobileScanner(
         onDetect: (capture) {
+          if (_popped) return;
           final code =
               capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
-          if (code != null) Navigator.of(context).pop(code);
+          if (code != null) {
+            _popped = true;
+            Navigator.of(context).pop(code);
+          }
         },
       ),
     );

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, formatPaisa } from '../lib/api';
+import { api, formatPaisa, getActiveTenantId } from '../lib/api';
 
 interface Variant {
   id: string;
@@ -15,9 +15,17 @@ interface Product {
   id: string;
   name: string;
   brand?: string;
+  categoryId?: string;
   taxClass: string;
   status: string;
   variants: Variant[];
+}
+
+interface Category {
+  id: string;
+  name: string;
+  slug: string;
+  sortOrder: number;
 }
 
 interface VariantDraft {
@@ -33,6 +41,9 @@ const emptyVariant = (): VariantDraft => ({ sku: '', size: '', color: '', price:
 
 export default function CatalogScreen() {
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatSlug, setNewCatSlug] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,6 +52,7 @@ export default function CatalogScreen() {
 
   const [name, setName] = useState('');
   const [brand, setBrand] = useState('');
+  const [categoryId, setCategoryId] = useState('');
   const [images, setImages] = useState('');
   const [taxClass, setTaxClass] = useState('std');
   const [status, setStatus] = useState('draft');
@@ -54,8 +66,12 @@ export default function CatalogScreen() {
       if (search) qs.set('search', search);
       if (statusFilter) qs.set('status', statusFilter);
       qs.set('page_size', '100');
-      const res = await api<{ data: Product[] }>('/products?' + qs.toString());
+      const [res, cats] = await Promise.all([
+        api<{ data: Product[] }>('/products?' + qs.toString()),
+        api<Category[]>('/categories').catch(() => [] as Category[])
+      ]);
       setProducts(res.data);
+      setCategories(cats);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -69,12 +85,39 @@ export default function CatalogScreen() {
   }, [load]);
 
   const adjust = async (productId: string, variantId: string, sku: string, delta: number) => {
+    setError('');
     try {
-      await api('/products/' + productId + '/variants/' + variantId + '/stock/adjust', 'POST', {
-        delta,
-        reason: 'count_adjustment',
-        note: 'dashboard quick adjust'
-      });
+      let elevationToken = '';
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await api(
+            '/products/' + productId + '/variants/' + variantId + '/stock/adjust',
+            'POST',
+            {
+              delta,
+              reason: 'count_adjustment',
+              note: 'dashboard quick adjust',
+              allow_negative: Boolean(elevationToken)
+            },
+            elevationToken ? { 'X-Elevation-Token': elevationToken } : {}
+          );
+          break;
+        } catch (e) {
+          const err = e as { code?: string };
+          if ((err.code !== 'PIN_REQUIRED' && err.code !== 'STOCK_INSUFFICIENT') || attempt >= 2) throw e;
+          const phone = window.prompt('Manager phone for negative-stock override:', '03007778888');
+          if (!phone) throw e;
+          const pin = window.prompt('Enter 4–6 digit Manager PIN:', '');
+          if (!pin) throw e;
+          const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
+            phone,
+            pin,
+            purpose: 'pos_sensitive',
+            tenant_id: getActiveTenantId()
+          });
+          elevationToken = v.elevation_token;
+        }
+      }
       setNotice(sku + ': stock adjusted by ' + delta);
       void load();
     } catch (e) {
@@ -99,6 +142,7 @@ export default function CatalogScreen() {
       await api('/products', 'POST', {
         name: name.trim(),
         brand: brand.trim() || undefined,
+        categoryId: categoryId || undefined,
         images: images
           .split(',')
           .map((s) => s.trim())
@@ -109,6 +153,7 @@ export default function CatalogScreen() {
       });
       setName('');
       setBrand('');
+      setCategoryId('');
       setImages('');
       setVariants([emptyVariant()]);
       setNotice('Product created');
@@ -117,6 +162,43 @@ export default function CatalogScreen() {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const createCategory = async () => {
+    if (!newCatName.trim()) return;
+    setError('');
+    try {
+      const slug = (newCatSlug.trim() || newCatName.trim()).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+      await api('/categories', 'POST', { name: newCatName.trim(), slug });
+      setNewCatName('');
+      setNewCatSlug('');
+      setNotice('Category created');
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const deleteCategory = async (id: string) => {
+    setError('');
+    try {
+      await api('/categories/' + id, 'DELETE');
+      setNotice('Category removed');
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const updateProductStatus = async (id: string, nextStatus: string) => {
+    setError('');
+    try {
+      await api('/products/' + id, 'PATCH', { status: nextStatus });
+      setNotice('Product status updated to ' + nextStatus);
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -139,6 +221,23 @@ export default function CatalogScreen() {
       {error && <p className="error">{error}</p>}
       {notice && <p className="ok">{notice}</p>}
 
+      <h3>Categories ({categories.length})</h3>
+      <div className="search-row" style={{ marginBottom: 10 }}>
+        <input placeholder="Category name (e.g. Unstitched Lawn)" value={newCatName} onChange={(e) => setNewCatName(e.target.value)} />
+        <input placeholder="Slug (optional)" value={newCatSlug} onChange={(e) => setNewCatSlug(e.target.value)} />
+        <button className="btn small" disabled={!newCatName.trim()} onClick={() => void createCategory()}>Add category</button>
+      </div>
+      {categories.length > 0 && (
+        <div className="chips" style={{ marginBottom: 16 }}>
+          {categories.map((c) => (
+            <span key={c.id} className="badge info" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {c.name}
+              <button className="btn small" style={{ padding: '0 4px' }} onClick={() => void deleteCategory(c.id)}>✕</button>
+            </span>
+          ))}
+        </div>
+      )}
+
       <h3>Create product</h3>
       <div className="form">
         <label>
@@ -148,6 +247,15 @@ export default function CatalogScreen() {
         <label>
           Brand
           <input value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="Kashmir" />
+        </label>
+        <label>
+          Category
+          <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+            <option value="">No category</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </select>
         </label>
         <label>
           Image URLs (comma-separated)
@@ -208,7 +316,13 @@ export default function CatalogScreen() {
             <tr key={p.id}>
               <td>{p.name}</td>
               <td>{p.brand ?? '—'}</td>
-              <td><span className="badge info">{p.status}</span></td>
+              <td>
+                <select value={p.status} onChange={(e) => void updateProductStatus(p.id, e.target.value)}>
+                  <option value="draft">draft</option>
+                  <option value="active">active</option>
+                  <option value="archived">archived</option>
+                </select>
+              </td>
               <td>{totalStock(p)}</td>
               <td>{lowStock(p) > 0 ? <span className="badge warn">{lowStock(p)}</span> : '—'}</td>
               <td>

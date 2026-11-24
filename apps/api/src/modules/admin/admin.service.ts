@@ -2,6 +2,7 @@ import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
+import { normalizePhone } from '@clothmarket/shared';
 import { BillingRepository } from '../billing/billing.repository';
 
 export interface AdminShopRecord {
@@ -39,8 +40,10 @@ export class AdminService {
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
-  private async loadShops(): Promise<AdminShopRecord[]> {
-    if (!this.dataSource) return this.fallbackShops;
+  private async loadShops(includeDeleted = false): Promise<AdminShopRecord[]> {
+    if (!this.dataSource) {
+      return includeDeleted ? this.fallbackShops : this.fallbackShops.filter((s) => s.status !== 'deleted');
+    }
     const rows: {
       id: string;
       slug: string;
@@ -54,7 +57,7 @@ export class AdminService {
               NULLIF(settings->>'suspended_reason','') AS suspended_reason,
               status::text AS status, created_at::text AS created_at
        FROM tenants
-       WHERE deleted_at IS NULL
+       ${includeDeleted ? '' : 'WHERE deleted_at IS NULL'}
        ORDER BY created_at ASC`
     );
     return rows.map((r) => ({
@@ -69,13 +72,199 @@ export class AdminService {
     }));
   }
 
-  async listShops(): Promise<(AdminShopRecord & { planName: string })[]> {
-    const shops = await this.loadShops();
-    const subs = await this.billing.listSubscriptions();
-    return shops.map((s) => ({
-      ...s,
-      planName: subs.find((sub) => sub.tenantId === s.tenantId)?.planName ?? 'None'
+  async findShopById(shopId: string): Promise<AdminShopRecord | undefined> {
+    if (!this.dataSource) {
+      return this.fallbackShops.find((s) => s.id === shopId);
+    }
+    const rows: {
+      id: string;
+      slug: string;
+      name: string;
+      city: string | null;
+      status: string;
+      suspended_reason: string | null;
+      created_at: string;
+    }[] = await this.dataSource.query(
+      `SELECT id::text AS id, slug, name, NULLIF(settings->>'city','') AS city,
+              NULLIF(settings->>'suspended_reason','') AS suspended_reason,
+              status::text AS status, created_at::text AS created_at
+       FROM tenants
+       WHERE id = $1
+       LIMIT 1`,
+      [shopId]
+    );
+    if (!rows[0]) return undefined;
+    const r = rows[0];
+    return {
+      id: r.id,
+      tenantId: r.id,
+      slug: r.slug,
+      name: r.name,
+      city: r.city ?? '',
+      status: r.status as AdminShopRecord['status'],
+      suspendedReason: r.suspended_reason ?? null,
+      createdAt: new Date(r.created_at).toISOString()
+    };
+  }
+
+  async listShops(includeDeleted = false): Promise<
+    (AdminShopRecord & {
+      planId: string | null;
+      planName: string;
+      subscriptionCycle: 'monthly' | 'yearly' | null;
+      subscriptionStatus: string | null;
+      mrrPaisa: number;
+    })[]
+  > {
+    const [shops, subs, plans] = await Promise.all([
+      this.loadShops(includeDeleted),
+      this.billing.listSubscriptions(),
+      this.billing.listPlans()
+    ]);
+    const planMap = new Map(plans.map((p) => [p.id, p]));
+    return shops.map((s) => {
+      const sub = subs.find((item) => item.tenantId === s.tenantId);
+      const plan = sub ? planMap.get(sub.planId) : undefined;
+      // F-070: Only active subscriptions on approved shops contribute to MRR (exclude trial/dunning/suspended).
+      const mrrPaisa =
+        s.status === 'approved' && sub?.status === 'active' && plan
+          ? sub.cycle === 'yearly'
+            ? Math.round(plan.yearlyPricePaisa / 12)
+            : plan.monthlyPricePaisa
+          : 0;
+      return {
+        ...s,
+        planId: sub?.planId ?? null,
+        planName: sub?.planName ?? 'None',
+        subscriptionCycle: sub?.cycle ?? null,
+        subscriptionStatus: sub?.status ?? null,
+        mrrPaisa
+      };
+    });
+  }
+
+  async getPlatformKpis(): Promise<{
+    total_shops: number;
+    approved_shops: number;
+    pending_shops: number;
+    suspended_shops: number;
+    deleted_shops: number;
+    active_subscriptions: number;
+    mrr_paisa: number;
+  }> {
+    const shops = await this.listShops(true);
+    let approved = 0;
+    let pending = 0;
+    let suspended = 0;
+    let deleted = 0;
+    let activeSubs = 0;
+    let mrrPaisa = 0;
+    for (const s of shops) {
+      if (s.status === 'approved') approved++;
+      else if (s.status === 'pending') pending++;
+      else if (s.status === 'suspended') suspended++;
+      else if (s.status === 'deleted') deleted++;
+      if (s.subscriptionStatus === 'active') activeSubs++;
+      mrrPaisa += s.mrrPaisa;
+    }
+    return {
+      total_shops: shops.length,
+      approved_shops: approved,
+      pending_shops: pending,
+      suspended_shops: suspended,
+      deleted_shops: deleted,
+      active_subscriptions: activeSubs,
+      mrr_paisa: mrrPaisa
+    };
+  }
+
+  async listAllPlans(): Promise<unknown[]> {
+    if (!this.dataSource) return this.billing.listPlans();
+    const rows = await this.dataSource.query(
+      `SELECT id::text AS id, name, monthly_price_paisa AS "monthlyPricePaisa",
+              yearly_price_paisa AS "yearlyPricePaisa", limits, commission_bps AS "commissionBps",
+              commission_cap_paisa AS "commissionCapPaisa", active
+       FROM plans
+       ORDER BY monthly_price_paisa ASC`
+    );
+    return rows.map((r: Record<string, unknown>) => ({
+      ...r,
+      monthlyPricePaisa: Number(r.monthlyPricePaisa ?? 0),
+      yearlyPricePaisa: Number(r.yearlyPricePaisa ?? 0),
+      commissionBps: Number(r.commissionBps ?? 0),
+      commissionCapPaisa: r.commissionCapPaisa != null ? Number(r.commissionCapPaisa) : null
     }));
+  }
+
+  async createPlan(input: {
+    name: string;
+    monthly_price_paisa: number;
+    yearly_price_paisa: number;
+    limits?: Record<string, number>;
+    commission_bps?: number;
+    commission_cap_paisa?: number | null;
+    active?: boolean;
+  }): Promise<{ id: string; name: string }> {
+    const id = randomUUID();
+    if (!this.dataSource) {
+      return { id, name: input.name };
+    }
+    await this.dataSource.query(
+      `INSERT INTO plans (id, name, monthly_price_paisa, yearly_price_paisa, limits, commission_bps, commission_cap_paisa, active)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
+      [
+        id,
+        input.name.trim(),
+        input.monthly_price_paisa,
+        input.yearly_price_paisa,
+        JSON.stringify(input.limits ?? { products: 500, staff: 5 }),
+        input.commission_bps ?? 0,
+        input.commission_cap_paisa ?? null,
+        input.active ?? true
+      ]
+    );
+    return { id, name: input.name.trim() };
+  }
+
+  async updatePlan(
+    planId: string,
+    input: {
+      name?: string;
+      monthly_price_paisa?: number;
+      yearly_price_paisa?: number;
+      limits?: Record<string, number>;
+      commission_bps?: number;
+      commission_cap_paisa?: number | null;
+      active?: boolean;
+    }
+  ): Promise<unknown> {
+    if (!this.dataSource) return { id: planId, ...input };
+    const existing: { id: string }[] = await this.dataSource.query('SELECT id::text AS id FROM plans WHERE id = $1', [planId]);
+    if (existing.length === 0) throw new HttpException('PLAN_NOT_FOUND', 404);
+    await this.dataSource.query(
+      `UPDATE plans
+          SET name = COALESCE($2, name),
+              monthly_price_paisa = COALESCE($3, monthly_price_paisa),
+              yearly_price_paisa = COALESCE($4, yearly_price_paisa),
+              limits = COALESCE($5::jsonb, limits),
+              commission_bps = COALESCE($6, commission_bps),
+              commission_cap_paisa = CASE WHEN $7::boolean THEN $8 ELSE commission_cap_paisa END,
+              active = COALESCE($9, active)
+        WHERE id = $1`,
+      [
+        planId,
+        input.name?.trim() ?? null,
+        input.monthly_price_paisa ?? null,
+        input.yearly_price_paisa ?? null,
+        input.limits ? JSON.stringify(input.limits) : null,
+        input.commission_bps ?? null,
+        input.commission_cap_paisa !== undefined,
+        input.commission_cap_paisa ?? null,
+        input.active ?? null
+      ]
+    );
+    const all = (await this.listAllPlans()) as { id: string }[];
+    return all.find((p) => p.id === planId);
   }
 
   async setStatus(
@@ -120,6 +309,9 @@ export class AdminService {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (message.includes('SHOP_NOT_FOUND')) throw new HttpException('SHOP_NOT_FOUND', 404);
+        if (message.includes('INVALID_SHOP_TRANSITION')) {
+          throw new HttpException({ code: 'INVALID_SHOP_TRANSITION', message }, 409);
+        }
         throw err;
       }
     }
@@ -136,14 +328,27 @@ export class AdminService {
     planId: string,
     cycle: 'monthly' | 'yearly'
   ): Promise<unknown> {
-    const shop = (await this.listShops()).find((s) => s.id === shopId);
+    const shop = await this.findShopById(shopId);
     if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
     try {
-      return await this.billing.subscribe(shopId, planId, cycle);
+      return await this.billing.subscribe(shopId, planId, cycle, 'admin-assigned');
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message === 'PLAN_NOT_FOUND') throw new HttpException('PLAN_NOT_FOUND', 404);
       throw err;
+    }
+  }
+
+  async cancelShopSubscription(shopId: string, reason: string): Promise<unknown> {
+    const shop = await this.findShopById(shopId);
+    if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+    try {
+      return await this.billing.cancel(shopId, reason);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      const status = message === 'NO_SUBSCRIPTION' ? 404 : message === 'ALREADY_CANCELLED' ? 409 : 500;
+      throw new HttpException(message, status);
     }
   }
 
@@ -152,11 +357,12 @@ export class AdminService {
   // end-to-end (previous implementation returned an unusable token).
   openSupportSession(
     shop: AdminShopRecord,
-    reason: string
+    reason: string,
+    actorId = 'admin-support'
   ): { scoped_token: string; expires_in: number } {
     const scopedToken = this.jwt.sign(
       {
-        sub: 'admin-support',
+        sub: actorId,
         tenant_id: shop.tenantId,
         role: 'owner',
         scoped: true,
@@ -165,6 +371,205 @@ export class AdminService {
       { expiresIn: '15m' }
     );
     return { scoped_token: scopedToken, expires_in: 900 };
+  }
+
+  async registerShop(input: {
+    slug: string;
+    name: string;
+    city?: string;
+    ownerPhone: string;
+    ownerName?: string;
+  }): Promise<{ id: string; tenant_id: string; slug: string; name: string; status: string; owner_user_id: string }> {
+    const slug = input.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    if (!slug || slug.length < 3 || slug.length > 30 || !/^[a-z0-9-]{3,30}$/.test(slug)) {
+      throw new HttpException({ code: 'INVALID_SLUG', message: 'Valid shop slug (3-30 chars) required' }, 400);
+    }
+    const normalizedOwnerPhone = normalizePhone(input.ownerPhone);
+    if (!normalizedOwnerPhone) {
+      throw new HttpException({ code: 'INVALID_PHONE', message: 'Valid owner phone required' }, 400);
+    }
+    if (!this.dataSource) {
+      if (this.fallbackShops.some((s) => s.slug === slug)) {
+        throw new HttpException({ code: 'SLUG_TAKEN', message: 'Shop slug is already taken' }, 409);
+      }
+      const id = randomUUID();
+      const rec: AdminShopRecord = {
+        id,
+        tenantId: id,
+        slug,
+        name: input.name.trim(),
+        city: input.city?.trim() ?? '',
+        status: 'pending',
+        suspendedReason: null,
+        createdAt: new Date().toISOString()
+      };
+      this.fallbackShops.push(rec);
+      return {
+        id,
+        tenant_id: id,
+        slug: rec.slug,
+        name: rec.name,
+        status: rec.status,
+        owner_user_id: randomUUID()
+      };
+    }
+    try {
+      const rows: {
+        shop: { id?: string; tenant_id?: string; slug: string; name: string; status: string; owner_user_id: string };
+      }[] = await this.dataSource.query(
+        'SELECT register_shop($1, $2, $3, $4, $5) AS shop',
+        [
+          slug,
+          input.name.trim(),
+          normalizedOwnerPhone,
+          input.ownerName?.trim() ?? input.name.trim(),
+          input.city?.trim() ?? ''
+        ]
+      );
+      const shop = rows[0].shop;
+      const tenantId = shop.tenant_id ?? shop.id ?? '';
+      return {
+        id: tenantId,
+        tenant_id: tenantId,
+        slug: shop.slug,
+        name: shop.name,
+        status: shop.status,
+        owner_user_id: shop.owner_user_id
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('SLUG_TAKEN') || msg.includes('23505')) {
+        throw new HttpException({ code: 'SLUG_TAKEN', message: 'Shop slug is already taken' }, 409);
+      }
+      if (msg.includes('INVALID_SLUG') || msg.includes('23514')) {
+        throw new HttpException({ code: 'INVALID_SLUG', message: 'Valid shop slug (3-30 chars) required' }, 400);
+      }
+      throw err;
+    }
+  }
+
+  async getShopSettings(tenantId: string): Promise<Record<string, unknown>> {
+    if (!this.dataSource) {
+      const shop = this.fallbackShops.find((s) => s.tenantId === tenantId);
+      if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+      return {
+        id: shop.id,
+        slug: shop.slug,
+        name: shop.name,
+        status: shop.status,
+        settings: { city: shop.city },
+        tax_classes: [],
+        invoice_prefix: 'INV'
+      };
+    }
+    const rows: {
+      id: string;
+      slug: string;
+      name: string;
+      status: string;
+      settings: Record<string, unknown>;
+      tax_classes: unknown;
+      invoice_prefix: string;
+    }[] = await this.dataSource.query(
+      'SELECT id::text AS id, slug, name, status::text AS status, settings, tax_classes, invoice_prefix FROM tenants WHERE id = $1 AND deleted_at IS NULL',
+      [tenantId]
+    );
+    if (!rows[0]) throw new HttpException('SHOP_NOT_FOUND', 404);
+    return rows[0];
+  }
+
+  async updateShopSettings(tenantId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { name, tax_classes, invoice_prefix, ...rawSettingsPatch } = patch;
+    // F-025: Strip privileged internal fields and validate URLs, invoice_prefix, and tax_classes.
+    const FORBIDDEN_KEYS = new Set(['suspended_reason', 'status', 'deleted_at', 'plan_id', '__proto__', 'constructor']);
+    const settingsPatch: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rawSettingsPatch)) {
+      if (!FORBIDDEN_KEYS.has(k)) {
+        settingsPatch[k] = v;
+      }
+    }
+    for (const urlKey of ['logo_url', 'banner_url'] as const) {
+      const val = settingsPatch[urlKey];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        if (!/^https?:\/\/[^\s"'<>]+$/i.test(val.trim())) {
+          throw new HttpException(
+            { code: 'INVALID_MEDIA_URL', message: `${urlKey} must be a valid HTTP or HTTPS URL` },
+            400
+          );
+        }
+        settingsPatch[urlKey] = val.trim();
+      }
+    }
+    let cleanInvoicePrefix: string | null = null;
+    if (invoice_prefix !== undefined && invoice_prefix !== null) {
+      if (typeof invoice_prefix !== 'string' || !/^[A-Za-z0-9-]{1,10}$/.test(invoice_prefix.trim())) {
+        throw new HttpException(
+          { code: 'INVALID_INVOICE_PREFIX', message: 'invoice_prefix must be 1-10 alphanumeric characters or hyphens' },
+          400
+        );
+      }
+      cleanInvoicePrefix = invoice_prefix.trim().toUpperCase();
+    }
+    if (tax_classes !== undefined && tax_classes !== null) {
+      if (
+        !Array.isArray(tax_classes) ||
+        tax_classes.some(
+          (tc) =>
+            !tc ||
+            typeof tc !== 'object' ||
+            typeof (tc as { code?: unknown }).code !== 'string' ||
+            !(tc as { code: string }).code.trim() ||
+            typeof (tc as { rate_bps?: unknown }).rate_bps !== 'number' ||
+            !Number.isFinite((tc as { rate_bps: number }).rate_bps) ||
+            (tc as { rate_bps: number }).rate_bps < 0 ||
+            (tc as { rate_bps: number }).rate_bps > 10000
+        )
+      ) {
+        throw new HttpException(
+          { code: 'INVALID_TAX_CLASSES', message: 'tax_classes must be an array of { code, rate_bps (0..10000) }' },
+          400
+        );
+      }
+    }
+    if (!this.dataSource) {
+      const shop = this.fallbackShops.find((s) => s.tenantId === tenantId);
+      if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+      if (typeof name === 'string' && name.trim()) shop.name = name.trim();
+      if (typeof settingsPatch.city === 'string') shop.city = settingsPatch.city;
+      return {
+        id: shop.id,
+        slug: shop.slug,
+        name: shop.name,
+        status: shop.status,
+        settings: { city: shop.city, ...settingsPatch },
+        tax_classes: tax_classes ?? [],
+        invoice_prefix: cleanInvoicePrefix ?? 'INV'
+      };
+    }
+    const rows: { shop: Record<string, unknown> }[] = await this.dataSource.query(
+      'SELECT update_shop_settings($1::uuid, $2, $3::jsonb, $4::jsonb, $5) AS shop',
+      [
+        tenantId,
+        typeof name === 'string' ? name.trim() : null,
+        JSON.stringify(settingsPatch),
+        tax_classes !== undefined ? JSON.stringify(tax_classes) : null,
+        cleanInvoicePrefix
+      ]
+    );
+    if (!rows[0]?.shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+    return rows[0].shop;
+  }
+
+  async retryOutbox(id: string): Promise<{ retried: boolean }> {
+    if (!this.dataSource) return { retried: true };
+    const rows: { ok: boolean }[] = await this.dataSource.query(
+      'SELECT outbox_retry($1::uuid) AS ok',
+      [id]
+    );
+    if (!rows[0]?.ok) {
+      throw new HttpException({ code: 'OUTBOX_NOT_FOUND', message: 'Outbox event not found' }, 404);
+    }
+    return { retried: true };
   }
 
   // Outbox observability (migration 021): cross-tenant reads through SECURITY

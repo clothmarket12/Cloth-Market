@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, formatPaisa } from '../lib/api';
+import { api, formatPaisa, getActiveTenantId } from '../lib/api';
 import type { CartLine, Product } from '../lib/api';
 
 interface CheckoutResult {
@@ -19,6 +19,13 @@ export default function PosScreen() {
   const [done, setDone] = useState<CheckoutResult | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [voidInvoiceNo, setVoidInvoiceNo] = useState('');
+  const [voidReason, setVoidReason] = useState('');
+  const [returnInvoiceNo, setReturnInvoiceNo] = useState('');
+  const [returnVariantId, setReturnVariantId] = useState('');
+  const [returnQty, setReturnQty] = useState('1');
+  const [returnReason, setReturnReason] = useState('');
+  const [opsNotice, setOpsNotice] = useState('');
 
   const search = async () => {
     try {
@@ -33,24 +40,113 @@ export default function PosScreen() {
 
   const add = (p: Product) => {
     const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
-    if (!variant) return;
+    if (!variant || variant.stock <= 0) return;
     setCart((c) => {
       const found = c.find((l) => l.variantId === variant.id);
-      if (found) return c.map((l) => (l.variantId === variant.id ? { ...l, qty: l.qty + 1 } : l));
-      return [...c, { variantId: variant.id, name: p.name, sku: variant.sku, qty: 1, unitPricePaisa: variant.pricePaisa }];
+      if (found) {
+        const cap = found.maxStock ?? variant.stock;
+        if (found.qty >= cap) return c;
+        return c.map((l) => (l.variantId === variant.id ? { ...l, qty: l.qty + 1 } : l));
+      }
+      return [
+        ...c,
+        {
+          variantId: variant.id,
+          name: p.name,
+          sku: variant.sku,
+          qty: 1,
+          unitPricePaisa: variant.pricePaisa,
+          taxClass: p.taxClass ?? 'std',
+          maxStock: variant.stock
+        }
+      ];
     });
   };
 
   const setQty = (variantId: string, qty: number) => {
-    setCart((c) => (qty <= 0 ? c.filter((l) => l.variantId !== variantId) : c.map((l) => (l.variantId === variantId ? { ...l, qty } : l))));
+    setCart((c) =>
+      qty <= 0
+        ? c.filter((l) => l.variantId !== variantId)
+        : c.map((l) => {
+            if (l.variantId !== variantId) return l;
+            const capped = l.maxStock !== undefined ? Math.min(qty, l.maxStock) : qty;
+            return { ...l, qty: capped };
+          })
+    );
+  };
+
+  const obtainElevationToken = async (): Promise<string> => {
+    const phone = window.prompt('Manager phone for PIN verification:', '03007778888');
+    if (!phone) throw new Error('Manager PIN required');
+    const pin = window.prompt('Enter 4–6 digit Manager PIN:', '');
+    if (!pin) throw new Error('Manager PIN required');
+    const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
+      phone,
+      pin,
+      purpose: 'pos_sensitive',
+      tenant_id: getActiveTenantId()
+    });
+    return v.elevation_token;
+  };
+
+  const voidInvoice = async () => {
+    setError('');
+    setOpsNotice('');
+    try {
+      const token = await obtainElevationToken();
+      await api(
+        '/invoices/' + encodeURIComponent(voidInvoiceNo.trim()) + '/void',
+        'POST',
+        { reason: voidReason.trim() || 'Counter void' },
+        { 'X-Elevation-Token': token }
+      );
+      setOpsNotice('Invoice ' + voidInvoiceNo.trim() + ' voided.');
+      setVoidInvoiceNo('');
+      setVoidReason('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const posReturn = async () => {
+    setError('');
+    setOpsNotice('');
+    try {
+      const token = await obtainElevationToken();
+      await api(
+        '/pos/returns',
+        'POST',
+        {
+          invoiceId: returnInvoiceNo.trim(),
+          items: [{ variantId: returnVariantId.trim(), qty: Math.max(1, Number(returnQty) || 1), reason: returnReason.trim() || 'Counter return' }],
+          refundMethod: 'cash'
+        },
+        { 'X-Elevation-Token': token }
+      );
+      setOpsNotice('Counter return processed for ' + returnInvoiceNo.trim());
+      setReturnInvoiceNo('');
+      setReturnVariantId('');
+      setReturnReason('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const subtotal = cart.reduce((s, l) => s + l.unitPricePaisa * l.qty, 0);
   // Amount discounts are entered in rupees and converted to paisa (server
   // contract: value is always paisa).
-  const discountPaisa = discount.type === 'percent' ? Math.round((subtotal * discount.value) / 100) : Math.min(discount.value * 100, subtotal);
-  const total = subtotal - discountPaisa;
-  const receivedPaisa = Number(received) * 100 || 0;
+  const discountPaisa =
+    discount.type === 'percent'
+      ? Math.round((subtotal * discount.value) / 100)
+      : Math.min(Math.round(discount.value * 100), subtotal);
+  // F-03: match server tax calculation (17% on 'std' taxClass)
+  const taxPaisa = cart.reduce((sum, l) => {
+    if ((l.taxClass ?? 'std') !== 'std') return sum;
+    return sum + Math.round((l.unitPricePaisa * l.qty * 1700) / 10000);
+  }, 0);
+  const total = subtotal - discountPaisa + taxPaisa;
+  // F-31: round rupee float input to integer paisa
+  const receivedPaisa = Math.round((Number(received) || 0) * 100);
 
   const checkout = async () => {
     setBusy(true);
@@ -63,7 +159,7 @@ export default function PosScreen() {
         await api('/pos/carts/' + cartRes.id + '/items', 'POST', { variantId: line.variantId, qty: line.qty });
       }
       if (discount.value > 0) {
-        // BR-10: above-threshold discounts need a PIN-verified elevation token.
+        // BR-10 / F-17: above-threshold discounts need a Manager PIN (4-6 digits) or OTP elevation token.
         let elevationToken = '';
         for (let attempt = 0; ; attempt += 1) {
           try {
@@ -72,7 +168,7 @@ export default function PosScreen() {
               'POST',
               {
                 type: discount.type,
-                value: discount.type === 'percent' ? discount.value : discount.value * 100
+                value: discount.type === 'percent' ? discount.value : Math.round(discount.value * 100)
               },
               elevationToken ? { 'X-Elevation-Token': elevationToken } : {}
             );
@@ -80,11 +176,16 @@ export default function PosScreen() {
           } catch (e) {
             const err = e as { code?: string };
             if (err.code !== 'PIN_REQUIRED' || attempt >= 2) throw e;
-            const phone = window.prompt('Staff PIN: phone for OTP (dev flow)', '');
+            const phone = window.prompt('Manager phone for PIN verification:', '03007778888');
             if (!phone) throw e;
-            const pin = window.prompt('Staff PIN: 6-digit code', '');
+            const pin = window.prompt('Enter 4–6 digit Manager PIN (or 6-digit OTP):', '');
             if (!pin) throw e;
-            const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', { phone, pin, purpose: 'pos_sensitive' });
+            const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
+              phone,
+              pin,
+              purpose: 'pos_sensitive',
+              tenant_id: getActiveTenantId()
+            });
             elevationToken = v.elevation_token;
           }
         }
@@ -190,6 +291,7 @@ export default function PosScreen() {
           />
         </div>
         {discountPaisa > 0 && <p>Discount: −{formatPaisa(discountPaisa)}</p>}
+        {taxPaisa > 0 && <p>Tax (17% GST): +{formatPaisa(taxPaisa)}</p>}
         <input placeholder="Customer phone (optional)" value={customer} onChange={(e) => setCustomer(e.target.value)} />
         <h2>Payment (cash)</h2>
         <div className="chips">
@@ -204,6 +306,23 @@ export default function PosScreen() {
         <button className="btn big" disabled={busy || cart.length === 0 || receivedPaisa < total} onClick={() => void checkout()}>
           Charge {formatPaisa(total)}
         </button>
+        {opsNotice && <p className="ok" style={{ marginTop: 12 }}>{opsNotice}</p>}
+        <hr style={{ margin: '20px 0', border: 'none', borderTop: '1px solid var(--line)' }} />
+        <h3>Counter Return / Void Invoice (PIN required)</h3>
+        <div className="form" style={{ marginTop: 8 }}>
+          <div className="search-row">
+            <input placeholder="Invoice # to void (e.g. INV-2026-000001)" value={voidInvoiceNo} onChange={(e) => setVoidInvoiceNo(e.target.value)} />
+            <input placeholder="Void reason" value={voidReason} onChange={(e) => setVoidReason(e.target.value)} />
+            <button className="btn small warn" disabled={!voidInvoiceNo.trim()} onClick={() => void voidInvoice()}>Void Invoice</button>
+          </div>
+          <div className="search-row" style={{ marginTop: 8 }}>
+            <input placeholder="Invoice # for return" value={returnInvoiceNo} onChange={(e) => setReturnInvoiceNo(e.target.value)} />
+            <input placeholder="Variant ID" value={returnVariantId} onChange={(e) => setReturnVariantId(e.target.value)} />
+            <input type="number" min={1} style={{ width: 70 }} value={returnQty} onChange={(e) => setReturnQty(e.target.value)} />
+            <input placeholder="Return reason" value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
+            <button className="btn small" disabled={!returnInvoiceNo.trim() || !returnVariantId.trim()} onClick={() => void posReturn()}>POS Return</button>
+          </div>
+        </div>
       </div>
     </div>
   );

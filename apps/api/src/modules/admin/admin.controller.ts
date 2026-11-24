@@ -1,7 +1,8 @@
-import { Body, Controller, Get, HttpException, Param, Post, Query } from '@nestjs/common';
-import { IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { AuditService } from '../../common/audit/audit.service';
-import { getTenantContext } from '../../common/tenant/tenant-context';
+import { OwnerGuard } from '../../common/tenant/owner.guard';
+import { getTenantContext, requireTenant } from '../../common/tenant/tenant-context';
 import { AdminService } from './admin.service';
 
 class SupportSessionDto {
@@ -25,6 +26,75 @@ class SubscribeShopDto {
   cycle!: 'monthly' | 'yearly';
 }
 
+class AdminPlanDto {
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsInt()
+  @Min(0)
+  monthly_price_paisa!: number;
+
+  @IsInt()
+  @Min(0)
+  yearly_price_paisa!: number;
+
+  @IsOptional()
+  @IsObject()
+  limits?: Record<string, number>;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  commission_bps?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  commission_cap_paisa?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
+class UpdateAdminPlanDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  name?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  monthly_price_paisa?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  yearly_price_paisa?: number;
+
+  @IsOptional()
+  @IsObject()
+  limits?: Record<string, number>;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  commission_bps?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  commission_cap_paisa?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
 @Controller('admin')
 export class AdminController {
   constructor(private readonly admin: AdminService, private readonly audit: AuditService) {}
@@ -38,21 +108,63 @@ export class AdminController {
   }
 
   @Get('shops')
-  async shops() {
+  async shops(@Query('include_deleted') includeDeleted?: string) {
     this.requireAdmin();
-    return this.admin.listShops();
+    return this.admin.listShops(includeDeleted === 'true');
+  }
+
+  @Get('kpis')
+  async kpis() {
+    this.requireAdmin();
+    return this.admin.getPlatformKpis();
+  }
+
+  @Get('plans')
+  async listPlans() {
+    this.requireAdmin();
+    return this.admin.listAllPlans();
+  }
+
+  @Post('plans')
+  async createPlan(@Body() dto: AdminPlanDto) {
+    const ctx = this.requireAdmin();
+    const plan = await this.admin.createPlan(dto);
+    this.audit.record({ actor: ctx.userId, tenantId: null, action: 'admin.plan_create', resource: 'plan/' + plan.id, after: plan });
+    return plan;
+  }
+
+  @Patch('plans/:planId')
+  async updatePlan(@Param('planId', new ParseUUIDPipe()) planId: string, @Body() dto: UpdateAdminPlanDto) {
+    const ctx = this.requireAdmin();
+    const plan = await this.admin.updatePlan(planId, dto);
+    this.audit.record({ actor: ctx.userId, tenantId: null, action: 'admin.plan_update', resource: 'plan/' + planId, after: dto });
+    return plan;
   }
 
   @Post('shops/:shopId/approve')
-  async approve(@Param('shopId') shopId: string) {
+  async approve(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
     const ctx = this.requireAdmin();
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.approve', resource: 'shop/' + shopId });
     return shop;
   }
 
+  @Post('shops/:shopId/reject')
+  async reject(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
+    const ctx = this.requireAdmin();
+    const shop = await this.admin.setStatus(shopId, 'suspended', dto.reason ?? 'Rejected during onboarding review');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: shop.tenantId,
+      action: 'shop.reject',
+      resource: 'shop/' + shopId,
+      reason: dto.reason ?? 'Rejected during onboarding review'
+    });
+    return shop;
+  }
+
   @Post('shops/:shopId/suspend')
-  async suspend(@Param('shopId') shopId: string, @Body() dto: SuspendShopDto) {
+  async suspend(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
     const ctx = this.requireAdmin();
     const shop = await this.admin.setStatus(shopId, 'suspended', dto.reason);
     this.audit.record({
@@ -66,19 +178,41 @@ export class AdminController {
   }
 
   @Post('shops/:shopId/reactivate')
-  async reactivate(@Param('shopId') shopId: string) {
+  async reactivate(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
     const ctx = this.requireAdmin();
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.reactivate', resource: 'shop/' + shopId });
     return shop;
   }
 
-  @Post('shops/:shopId/support-session')
-  async supportSession(@Param('shopId') shopId: string, @Body() dto: SupportSessionDto) {
+  @Post('shops/:shopId/delete')
+  async softDelete(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
     const ctx = this.requireAdmin();
-    const shop = (await this.admin.listShops()).find((s) => s.id === shopId);
+    const shop = await this.admin.setStatus(shopId, 'deleted', dto.reason);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: shop.tenantId,
+      action: 'shop.delete',
+      resource: 'shop/' + shopId,
+      reason: dto.reason
+    });
+    return shop;
+  }
+
+  @Post('shops/:shopId/restore')
+  async restore(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
+    const ctx = this.requireAdmin();
+    const shop = await this.admin.setStatus(shopId, 'approved');
+    this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.restore', resource: 'shop/' + shopId });
+    return shop;
+  }
+
+  @Post('shops/:shopId/support-session')
+  async supportSession(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SupportSessionDto) {
+    const ctx = this.requireAdmin();
+    const shop = await this.admin.findShopById(shopId);
     if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
-    const session = this.admin.openSupportSession(shop, dto.reason);
+    const session = this.admin.openSupportSession(shop, dto.reason, ctx.userId);
     this.audit.record({
       actor: ctx.userId,
       tenantId: shop.tenantId,
@@ -90,7 +224,7 @@ export class AdminController {
   }
 
   @Post('shops/:shopId/subscribe')
-  async subscribe(@Param('shopId') shopId: string, @Body() dto: SubscribeShopDto) {
+  async subscribe(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SubscribeShopDto) {
     const ctx = this.requireAdmin();
     const sub = await this.admin.subscribeShop(shopId, dto.plan_id, dto.cycle);
     this.audit.record({
@@ -99,6 +233,20 @@ export class AdminController {
       action: 'admin.subscribe_shop',
       resource: 'shop/' + shopId,
       after: { plan: dto.plan_id, cycle: dto.cycle }
+    });
+    return sub;
+  }
+
+  @Post('shops/:shopId/subscription/cancel')
+  async cancelSubscription(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
+    const ctx = this.requireAdmin();
+    const sub = await this.admin.cancelShopSubscription(shopId, dto.reason ?? 'Cancelled by platform admin');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: shopId,
+      action: 'admin.cancel_subscription',
+      resource: 'shop/' + shopId,
+      reason: dto.reason
     });
     return sub;
   }
@@ -131,5 +279,144 @@ export class AdminController {
         createdAt: r.created_at
       }))
     };
+  }
+
+  @Post('outbox/:id/retry')
+  async retryOutbox(@Param('id', new ParseUUIDPipe()) id: string) {
+    const ctx = this.requireAdmin();
+    const res = await this.admin.retryOutbox(id);
+    this.audit.record({ actor: ctx.userId, tenantId: null, action: 'admin.outbox_retry', resource: 'outbox/' + id });
+    return res;
+  }
+}
+
+class RegisterShopDto {
+  @IsString()
+  @IsNotEmpty()
+  slug!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  city?: string;
+
+  @IsString()
+  @IsNotEmpty()
+  owner_phone!: string;
+
+  @IsOptional()
+  @IsString()
+  owner_name?: string;
+}
+
+@Controller('shops')
+export class ShopPublicController {
+  constructor(private readonly admin: AdminService, private readonly audit: AuditService) {}
+
+  @Post('register')
+  async register(@Body() dto: RegisterShopDto) {
+    const result = await this.admin.registerShop({
+      slug: dto.slug,
+      name: dto.name,
+      city: dto.city,
+      ownerPhone: dto.owner_phone,
+      ownerName: dto.owner_name
+    });
+    this.audit.record({
+      actor: result.owner_user_id,
+      tenantId: result.tenant_id,
+      action: 'shop.register',
+      resource: 'shop/' + result.tenant_id,
+      after: { slug: result.slug, name: result.name }
+    });
+    return result;
+  }
+}
+
+class UpdateShopSettingsDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  city?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  address?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  logo_url?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  banner_url?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  return_policy?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10)
+  invoice_prefix?: string;
+
+  @IsOptional()
+  tax_classes?: unknown;
+
+  @IsOptional()
+  @IsObject()
+  extra?: Record<string, unknown>;
+}
+
+@Controller('shop')
+@UseGuards(OwnerGuard)
+export class ShopSettingsController {
+  constructor(private readonly admin: AdminService, private readonly audit: AuditService) {}
+
+  @Get('settings')
+  async getSettings() {
+    const ctx = requireTenant();
+    return this.admin.getShopSettings(ctx.tenantId);
+  }
+
+  @Patch('settings')
+  async updateSettings(@Body() dto: UpdateShopSettingsDto) {
+    const ctx = requireTenant();
+    const patch: Record<string, unknown> = { ...(dto.extra ?? {}) };
+    if (dto.name !== undefined) patch.name = dto.name;
+    if (dto.city !== undefined) patch.city = dto.city;
+    if (dto.phone !== undefined) patch.phone = dto.phone;
+    if (dto.address !== undefined) patch.address = dto.address;
+    if (dto.logo_url !== undefined) patch.logo_url = dto.logo_url;
+    if (dto.banner_url !== undefined) patch.banner_url = dto.banner_url;
+    if (dto.return_policy !== undefined) patch.return_policy = dto.return_policy;
+    if (dto.invoice_prefix !== undefined) patch.invoice_prefix = dto.invoice_prefix;
+    if (dto.tax_classes !== undefined) patch.tax_classes = dto.tax_classes;
+    const updated = await this.admin.updateShopSettings(ctx.tenantId, patch);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'shop.settings_update',
+      resource: 'shop/' + ctx.tenantId,
+      after: patch
+    });
+    return updated;
   }
 }

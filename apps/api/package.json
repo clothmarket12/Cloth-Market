@@ -7,8 +7,10 @@
     "start": "node dist/main.js",
     "start:dev": "nest start --watch",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "test": "jest --passWithNoTests",
+    "test": "ts-node scripts/unit.spec.ts",
     "test:e2e": "ts-node scripts/e2e.ts",
+    "test:challenger": "ts-node scripts/challenger.spec.ts",
+    "test:financial": "ts-node scripts/challenger-financial.spec.ts",
     "migrate": "ts-node scripts/migrate.ts",
     "migrate:super": "ts-node scripts/migrate.ts --super",
     "migrate:super-only": "ts-node scripts/migrate.ts --super-only"
@@ -20,13 +22,11 @@
     "@nestjs/jwt": "^12.0.2",
     "@nestjs/platform-express": "^10.4.0",
     "@nestjs/typeorm": "^10.0.2",
-    "bullmq": "^5.12.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "dotenv": "^18.0.4",
     "helmet": "^8.1.0",
     "pg": "^8.12.0",
-    "redis": "^4.7.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "typeorm": "^0.3.31"
@@ -34,10 +34,10 @@
   "devDependencies": {
     "@nestjs/cli": "^10.4.0",
     "@nestjs/schematics": "^10.1.0",
-    "@types/node": "^20.14.0",
+    "@types/node": "^24.13.3",
     "@types/pg": "^8.23.1",
     "jest": "^30.2.0",
     "ts-node": "^10.9.2",
-    "typescript": "^5.5.0"
+    "typescript": "^5.9.3"
   }
 }

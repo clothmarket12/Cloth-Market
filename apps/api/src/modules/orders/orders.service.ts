@@ -1,7 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { CatalogRepository } from '../catalog/catalog.repository';
-import { OrderRecord, OrdersRepository } from './orders.repository';
+import { CustomerRepository } from '../customers/customer.repository';
+import { EARN_DIVISOR_PAISA, LoyaltyRepository } from '../loyalty/loyalty.repository';
+import { InvoiceRecord, OrderRecord, OrdersRepository } from './orders.repository';
 
 // Order orchestration that must be atomic across modules.
 @Injectable()
@@ -9,11 +11,13 @@ export class OrdersService {
   constructor(
     private readonly orders: OrdersRepository,
     private readonly catalog: CatalogRepository,
-    private readonly uow: UnitOfWork
+    private readonly uow: UnitOfWork,
+    @Optional() private readonly customers?: CustomerRepository,
+    @Optional() private readonly loyalty?: LoyaltyRepository
   ) {}
 
-  // BR-05/BR-11: cancelling an order restores deducted stock and marks the
-  // lines restored in the same database transaction.
+  // BR-05/BR-11 / F-25 / P4-H03: cancelling an order restores only the unreturned portion
+  // of deducted/reserved stock, marks the lines restored, and reverses customer spend/loyalty.
   async cancel(
     tenantId: string,
     orderId: string,
@@ -25,20 +29,84 @@ export class OrdersService {
       let restoredItems = 0;
       for (const item of order.items) {
         if (item.status === 'deducted' || item.status === 'reserved') {
-          await this.catalog.adjustStock(
-            tenantId,
-            item.variantId,
-            item.qty,
-            'return',
-            'order cancelled ' + order.number,
-            by
-          );
-          restoredItems += item.qty;
+          const unreturnedQty = Math.max(0, item.qty - (item.returnedQty ?? 0));
+          if (unreturnedQty > 0) {
+            await this.catalog.adjustStock(
+              tenantId,
+              item.variantId,
+              unreturnedQty,
+              'return',
+              'order cancelled ' + order.number,
+              by
+            );
+            restoredItems += unreturnedQty;
+          }
         }
       }
       await this.orders.markItemsRestored(tenantId, orderId);
+      const phone = order.customerSnapshot?.phone;
+      if (phone) {
+        // F-017: Only reverse paid amount (unpaid COD orders have paidPaisa=0 and do not add to totalSpentPaisa).
+        const unrefundedPaisa = Math.max(0, order.paidPaisa);
+        await this.customers?.reverseOnRefund(tenantId, phone, unrefundedPaisa, true);
+        if (unrefundedPaisa > 0) {
+          const points = Math.floor(unrefundedPaisa / EARN_DIVISOR_PAISA);
+          if (points > 0) {
+            await this.loyalty?.clawback(tenantId, phone, points, 'order_cancelled', order.id);
+          }
+        }
+      }
       return { order, restoredItems };
     });
   }
-}
 
+  // F-09 / P4-H03 / F-004: Voiding a sale invoice reverses stock, cancels/returns the underlying order,
+  // marks payments refunded, and claws back customer spend and loyalty points atomically.
+  async voidInvoice(
+    tenantId: string,
+    invoiceId: string,
+    reason: string,
+    by: string
+  ): Promise<InvoiceRecord> {
+    return this.uow.run(async () => {
+      const invoice = await this.orders.voidInvoice(tenantId, invoiceId, reason);
+      if (invoice.orderId) {
+        const order = await this.orders.findOrder(tenantId, invoice.orderId);
+        if (order && order.status !== 'cancelled' && order.status !== 'returned') {
+          const priorPaidPaisa = Math.max(0, order.paidPaisa);
+          for (const item of order.items) {
+            if (item.status === 'deducted' || item.status === 'reserved') {
+              const unreturnedQty = Math.max(0, item.qty - (item.returnedQty ?? 0));
+              if (unreturnedQty > 0) {
+                await this.catalog.adjustStock(
+                  tenantId,
+                  item.variantId,
+                  unreturnedQty,
+                  'return',
+                  'invoice voided ' + invoice.number,
+                  by
+                );
+              }
+            }
+          }
+          await this.orders.markItemsRestored(tenantId, order.id);
+          await this.orders.setPaidPaisa(tenantId, order.id, 0);
+          await this.orders.markPaymentsRefunded?.(tenantId, order.id, reason);
+          const phone = order.customerSnapshot?.phone;
+          if (phone) {
+            await this.customers?.reverseOnRefund(tenantId, phone, priorPaidPaisa, true);
+            const points = Math.floor(priorPaidPaisa / EARN_DIVISOR_PAISA);
+            if (points > 0) {
+              await this.loyalty?.clawback(tenantId, phone, points, 'invoice_voided', order.id);
+            }
+          }
+          const targetStatus = order.status === 'delivered' ? 'returned' : 'cancelled';
+          await this.orders.transition(tenantId, order.id, targetStatus, by, {
+            reason: 'invoice voided: ' + reason
+          });
+        }
+      }
+      return invoice;
+    });
+  }
+}

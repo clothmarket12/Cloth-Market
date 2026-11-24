@@ -8,11 +8,13 @@ interface Zone {
   chargePaisa: number;
   freeAbovePaisa?: number;
   deliveryDays: number;
+  active?: boolean;
 }
 
 export default function ShippingScreen() {
   const [zones, setZones] = useState<Zone[]>([]);
   const [error, setError] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [city, setCity] = useState('');
   const [areas, setAreas] = useState('');
   const [charge, setCharge] = useState('');
@@ -27,19 +29,64 @@ export default function ShippingScreen() {
 
   useEffect(() => refresh(), [refresh]);
 
+  const resetForm = () => {
+    setEditingId(null);
+    setCity('');
+    setAreas('');
+    setCharge('');
+    setFreeAbove('');
+    setDays('3');
+  };
+
+  const startEdit = (z: Zone) => {
+    setEditingId(z.id);
+    setCity(z.city);
+    setAreas(z.areas.join(', '));
+    setCharge(String(z.chargePaisa / 100));
+    setFreeAbove(z.freeAbovePaisa !== undefined && z.freeAbovePaisa !== null ? String(z.freeAbovePaisa / 100) : '');
+    setDays(String(z.deliveryDays));
+  };
+
   const addZone = async () => {
+    setError('');
     try {
-      await api('/shipping/zones', 'POST', {
+      const payload = {
         city,
         areas: areas.split(',').map((a) => a.trim()).filter(Boolean),
         charge_paisa: Math.round(Number(charge) * 100),
-        free_above_paisa: freeAbove ? Math.round(Number(freeAbove) * 100) : undefined,
+        free_above_paisa: freeAbove ? Math.round(Number(freeAbove) * 100) : null,
         delivery_days: Number(days)
-      });
-      setCity('');
-      setAreas('');
-      setCharge('');
-      setFreeAbove('');
+      };
+      if (editingId) {
+        await api('/shipping/zones/' + editingId, 'PATCH', payload);
+      } else {
+        await api('/shipping/zones', 'POST', {
+          ...payload,
+          free_above_paisa: payload.free_above_paisa ?? undefined
+        });
+      }
+      resetForm();
+      refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const toggleActive = async (z: Zone) => {
+    setError('');
+    try {
+      await api('/shipping/zones/' + z.id, 'PATCH', { active: !(z.active ?? true) });
+      refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const deleteZone = async (id: string) => {
+    setError('');
+    try {
+      await api('/shipping/zones/' + id, 'DELETE');
+      if (editingId === id) resetForm();
       refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -52,7 +99,7 @@ export default function ShippingScreen() {
       {error && <p className="error">{error}</p>}
       <table>
         <thead>
-          <tr><th>City</th><th>Areas</th><th>Charge</th><th>Free above</th><th>Days</th></tr>
+          <tr><th>City</th><th>Areas</th><th>Charge</th><th>Free above</th><th>Days</th><th>Status</th><th>Actions</th></tr>
         </thead>
         <tbody>
           {zones.map((z) => (
@@ -62,11 +109,23 @@ export default function ShippingScreen() {
               <td>{formatPaisa(z.chargePaisa)}</td>
               <td>{z.freeAbovePaisa ? formatPaisa(z.freeAbovePaisa) : '—'}</td>
               <td>{z.deliveryDays}</td>
+              <td>
+                <span className={'badge ' + ((z.active ?? true) ? 'ok' : 'warn')}>
+                  {(z.active ?? true) ? 'active' : 'inactive'}
+                </span>
+              </td>
+              <td>
+                <button className="btn small" onClick={() => startEdit(z)}>Edit</button>{' '}
+                <button className="btn small" onClick={() => void toggleActive(z)}>
+                  {(z.active ?? true) ? 'Deactivate' : 'Activate'}
+                </button>{' '}
+                <button className="btn small warn" onClick={() => void deleteZone(z.id)}>Delete</button>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
-      <h3>Add / update zone</h3>
+      <h3>{editingId ? 'Edit zone' : 'Add zone'}</h3>
       <div className="form">
         <label>
           City
@@ -88,7 +147,14 @@ export default function ShippingScreen() {
           Delivery days
           <input type="number" value={days} onChange={(e) => setDays(e.target.value)} placeholder="2" />
         </label>
-        <button className="btn" disabled={!city || !charge} onClick={() => void addZone()}>Save zone</button>
+        <div className="row">
+          <button className="btn" disabled={!city || !charge} onClick={() => void addZone()}>
+            {editingId ? 'Update zone' : 'Save zone'}
+          </button>
+          {editingId && (
+            <button className="btn ghost" onClick={resetForm}>Cancel</button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -3,8 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { withTx } from '../../database/tx-context';
 
-// Dev identities ('owner-1') are not UUIDs; the users table will provide
-// real UUIDs — normalize non-UUID actor references to NULL at the DB boundary.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 import { InvoiceEntity } from './entities/invoice.entity';
 import { OrderItemEntity } from './entities/order-item.entity';
@@ -20,8 +18,6 @@ import {
   TRANSITIONS
 } from './orders.repository';
 
-// TypeORM-backed order book. Same transaction-local tenant scoping as the
-// catalog repository (Architecture.md section 5).
 @Injectable()
 export class TypeOrmOrdersRepository extends OrdersRepository {
   constructor(private readonly dataSource: DataSource) {
@@ -77,7 +73,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         discountPaisa: i.discountPaisa,
         taxPaisa: i.taxPaisa,
         status: i.status as OrderLineRecord['status'],
-        returnedQty: returned?.get(i.id) ?? 0
+        returnedQty: returned?.get(i.id) ?? i.returnedQty ?? 0
       })),
       timeline: o.timeline ?? [],
       trackingNo: o.trackingNo ?? undefined,
@@ -102,14 +98,26 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     };
   }
 
-  // BR-09: per-tenant gapless sequence from next_tenant_seq (migration 001).
   async nextNumber(tenantId: string, prefix: string): Promise<string> {
     const kind = prefix === 'ORD' ? 'order' : prefix === 'INV' ? 'invoice' : 'credit_note';
     return withTx(this.dataSource, async (em) => {
+      let effectivePrefix = prefix;
+      if (prefix === 'INV') {
+        // F-055: Respect configured tenant invoice_prefix when generating sale invoices.
+        try {
+          const tRows: { p: string }[] = await em.query(
+            "SELECT COALESCE(NULLIF(TRIM(invoice_prefix), ''), 'INV') AS p FROM tenants WHERE id = $1 LIMIT 1",
+            [tenantId]
+          );
+          if (tRows[0]?.p) effectivePrefix = tRows[0].p.toUpperCase();
+        } catch {
+          effectivePrefix = 'INV';
+        }
+      }
       const rows: { seq: string }[] = await em.query('SELECT next_tenant_seq($1, $2) AS seq', [tenantId, kind]);
       const seq = Number(rows[0].seq);
       const year = new Date().getFullYear();
-      return prefix + '-' + year + '-' + String(seq).padStart(6, '0');
+      return effectivePrefix + '-' + year + '-' + String(seq).padStart(6, '0');
     });
   }
 
@@ -117,13 +125,26 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, order.tenantId);
       const now = new Date();
+      // F-58: Populate orders.customer_id when a matching customer exists for the phone.
+      let customerId: string | null = null;
+      if (order.customerSnapshot?.phone) {
+        const custRows: { id: string }[] = await em.query(
+          `SELECT id::text AS id FROM customers
+           WHERE tenant_id = $1
+             AND (phone = $2 OR normalize_pk_phone(phone) = normalize_pk_phone($2))
+           LIMIT 1`,
+          [order.tenantId, order.customerSnapshot.phone]
+        );
+        customerId = custRows[0]?.id ?? null;
+      }
+
       const entity = em.create(OrderEntity, {
         id: order.id,
         tenantId: order.tenantId,
         number: order.number,
         source: order.source,
         status: order.status,
-        customerId: null,
+        customerId,
         customerSnapshot: order.customerSnapshot,
         subtotalPaisa: order.subtotalPaisa,
         discountPaisa: order.discountPaisa,
@@ -211,16 +232,33 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     const invoice = await this.addInvoice({
       id: note.id,
       tenantId: note.tenantId,
+      orderId: note.orderId,
       type: 'credit',
       number: note.number,
       totalPaisa: note.amountPaisa,
-      taxBreakdown: [],
+      taxBreakdown: [{ taxClass: 'refund:' + note.refundMethod, rateBps: 0, amountPaisa: note.amountPaisa }],
       voided: false,
       createdAt: note.createdAt
     });
+    if (note.orderId) {
+      await withTx(this.dataSource, async (em) => {
+        await this.scope(em, note.tenantId);
+        await em.query(
+          `UPDATE payments
+           SET refunds = COALESCE(refunds, '[]'::jsonb) || $3::jsonb
+           WHERE tenant_id = $1 AND order_id = $2`,
+          [
+            note.tenantId,
+            note.orderId,
+            JSON.stringify([{ creditNoteId: note.id, amountPaisa: note.amountPaisa, method: note.refundMethod, at: note.createdAt }])
+          ]
+        );
+      });
+    }
     return {
       id: invoice.id,
       tenantId: invoice.tenantId,
+      orderId: note.orderId,
       number: invoice.number,
       invoiceNumber: note.invoiceNumber,
       amountPaisa: invoice.totalPaisa,
@@ -235,19 +273,23 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   ): Promise<{ data: OrderRecord[]; total: number }> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      const size = Math.min(filters.pageSize || 20, 100);
-      const page = Math.max(filters.page || 1, 1);
+      const rawSize = Number(filters.pageSize);
+      const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
+      const rawPage = Number(filters.page);
+      const page = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
+
+      const searchClause =
+        "(o.number ILIKE :q OR o.customer_snapshot->>'phone' ILIKE :q OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND oi.sku_snapshot ILIKE :q))";
 
       const countQb = em.getRepository(OrderEntity).createQueryBuilder('o').where('o.tenantId = :tenantId', { tenantId });
       if (filters.status) countQb.andWhere('o.status = :status', { status: filters.status });
       if (filters.q) {
-        countQb.andWhere(
-          "(o.number ILIKE :q OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id = o.id AND i.sku_snapshot ILIKE :q))",
-          { q: '%' + filters.q + '%' }
-        );
+        countQb.andWhere(searchClause, { q: '%' + filters.q + '%' });
       }
       const total = await countQb.getCount();
 
+      // F-49: Use EXISTS subquery for SKU filter instead of filtering the joined alias `i`,
+      // so all order_items of matching orders are returned intact.
       const qb = em
         .getRepository(OrderEntity)
         .createQueryBuilder('o')
@@ -259,7 +301,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         .take(size);
       if (filters.status) qb.andWhere('o.status = :status', { status: filters.status });
       if (filters.q) {
-        qb.andWhere('(o.number ILIKE :q OR i.skuSnapshot ILIKE :q)', { q: '%' + filters.q + '%' });
+        qb.andWhere(searchClause, { q: '%' + filters.q + '%' });
       }
       const rows = await qb.getMany();
       const returned = await this.returnedQtyMap(em, rows.flatMap((o) => o.items ?? []));
@@ -279,10 +321,35 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     });
   }
 
+  // Locking read used by return flows: serializes concurrent returns on the
+  // same order so the returnedQty map is authoritative before stock changes.
+  async findOrderForUpdate(tenantId: string, orderId: string): Promise<OrderRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      // TypeORM's relation LEFT JOINs cannot carry FOR UPDATE (Postgres
+      // rejects locks on the nullable side), so lock the row directly.
+      const locked: { id: string }[] = await em.query(
+        'SELECT id::text AS id FROM orders WHERE id = $1 AND tenant_id = $2 FOR UPDATE',
+        [orderId, tenantId]
+      );
+      if (!locked || locked.length === 0) return undefined;
+      const o = await em.getRepository(OrderEntity).findOne({
+        where: { id: orderId, tenantId },
+        relations: { items: true, payments: true }
+      });
+      if (!o) return undefined;
+      return this.orderToRecord(o, await this.returnedQtyMap(em, o.items ?? []));
+    });
+  }
+
   async findInvoice(tenantId: string, invoiceId: string): Promise<InvoiceRecord | undefined> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      const i = await em.getRepository(InvoiceEntity).findOne({ where: { id: invoiceId, tenantId } });
+      const trimmed = (invoiceId ?? '').trim();
+      const where = UUID_RE.test(trimmed)
+        ? { id: trimmed, tenantId }
+        : { number: trimmed.toUpperCase(), tenantId };
+      const i = await em.getRepository(InvoiceEntity).findOne({ where });
       return i ? this.invoiceToRecord(i) : undefined;
     });
   }
@@ -304,6 +371,13 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   ): Promise<OrderRecord> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
+      // F-004: Serialize concurrent status transitions with FOR UPDATE so concurrent
+      // cancellations or returns cannot double-restore inventory or loyalty points.
+      const locked: { id: string }[] = await em.query(
+        'SELECT id::text AS id FROM orders WHERE id = $1 AND tenant_id = $2 FOR UPDATE',
+        [orderId, tenantId]
+      );
+      if (locked.length === 0) throw new Error('ORDER_NOT_FOUND');
       const o = await em.getRepository(OrderEntity).findOne({
         where: { id: orderId, tenantId },
         relations: { items: true, payments: true }
@@ -322,6 +396,18 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
           updatedAt: new Date()
         }
       );
+      if (to === 'delivered') {
+        await em.query(
+          'UPDATE orders SET delivered_at = COALESCE(delivered_at, now()) WHERE id = $1 AND tenant_id = $2',
+          [orderId, tenantId]
+        );
+      }
+      if (to === 'cancelled') {
+        await em.query(
+          "UPDATE shipments SET status = 'undelivered', pickup_code = NULL, updated_at = now() WHERE tenant_id = $1 AND order_id = $2 AND status NOT IN ('delivered', 'picked_up')",
+          [tenantId, orderId]
+        );
+      }
       o.status = to as OrderRecord['status'];
       o.timeline = timeline;
       if (extra.trackingNo) o.trackingNo = extra.trackingNo;
@@ -332,13 +418,63 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   async voidInvoice(tenantId: string, invoiceId: string, reason: string): Promise<InvoiceRecord> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      const i = await em.getRepository(InvoiceEntity).findOne({ where: { id: invoiceId, tenantId } });
+      const trimmed = (invoiceId ?? '').trim();
+      const where = UUID_RE.test(trimmed)
+        ? { id: trimmed, tenantId }
+        : { number: trimmed.toUpperCase(), tenantId };
+      const i = await em.getRepository(InvoiceEntity).findOne({ where });
       if (!i) throw new Error('INVOICE_NOT_FOUND');
+      if (i.type !== 'sale') throw new Error('CANNOT_VOID_CREDIT_NOTE');
       if (i.voided) throw new Error('ALREADY_VOIDED');
-      await em.update(InvoiceEntity, { id: invoiceId, tenantId }, { voided: true, voidReason: reason });
+      await em.update(InvoiceEntity, { id: i.id, tenantId }, { voided: true, voidReason: reason });
       i.voided = true;
       i.voidReason = reason;
       return this.invoiceToRecord(i);
+    });
+  }
+
+  async markPaymentsRefunded(tenantId: string, orderId: string, reason?: string): Promise<void> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await em.query(
+        `UPDATE payments
+            SET status = 'refunded',
+                refunds = COALESCE(refunds, '[]'::jsonb) || $3::jsonb
+          WHERE tenant_id = $1 AND order_id = $2`,
+        [
+          tenantId,
+          orderId,
+          JSON.stringify([{ reason: reason ?? 'invoice_voided', at: new Date().toISOString() }])
+        ]
+      );
+    });
+  }
+
+  async recordPayment(tenantId: string, orderId: string, payment: PaymentLineRecord): Promise<void> {
+    if (payment.amountPaisa <= 0) return;
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const existing = await em.getRepository(PaymentEntity).findOne({
+        where: { tenantId, orderId }
+      });
+      if (existing) return;
+      const now = new Date();
+      await em.save(
+        em.create(PaymentEntity, {
+          id: randomUUID(),
+          tenantId,
+          invoiceId: payment.invoiceId ?? null,
+          orderId,
+          method: payment.method,
+          gatewayRef: payment.gatewayRef ?? null,
+          amountPaisa: payment.amountPaisa,
+          status: 'paid',
+          capturedAt: now,
+          refunds: [],
+          idempotencyKey: randomUUID(),
+          createdAt: now
+        })
+      );
     });
   }
 
@@ -346,8 +482,8 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       for (const item of items) {
-        const itemRows: { id: string }[] = await em.query(
-          'SELECT id::text AS id FROM order_items WHERE order_id = $1 AND tenant_id = $2 AND variant_id = $3',
+        const itemRows: { id: string; qty: number }[] = await em.query(
+          'SELECT id::text AS id, qty FROM order_items WHERE order_id = $1 AND tenant_id = $2 AND variant_id = $3 FOR UPDATE',
           [orderId, tenantId, item.variantId]
         );
         if (!itemRows || itemRows.length === 0) {
@@ -361,6 +497,12 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
                          updated_at = now()`,
           [itemRows[0].id, tenantId, item.qty]
         );
+        await em.query(
+          `UPDATE order_items
+           SET returned_qty = LEAST(qty, COALESCE(returned_qty, 0) + $2)
+           WHERE id = $1`,
+          [itemRows[0].id, item.qty]
+        );
       }
     });
   }
@@ -368,7 +510,21 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   async markItemsRestored(tenantId: string, orderId: string): Promise<void> {
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      await em.update(OrderItemEntity, { orderId, tenantId }, { status: 'restored' });
+      await em.query(
+        `INSERT INTO order_item_returns (order_item_id, tenant_id, returned_qty, updated_at)
+         SELECT id, tenant_id, qty, now()
+         FROM order_items
+         WHERE order_id = $1 AND tenant_id = $2
+         ON CONFLICT (order_item_id)
+         DO UPDATE SET returned_qty = EXCLUDED.returned_qty, updated_at = now()`,
+        [orderId, tenantId]
+      );
+      await em.query(
+        `UPDATE order_items
+         SET status = 'restored', returned_qty = qty
+         WHERE order_id = $1 AND tenant_id = $2`,
+        [orderId, tenantId]
+      );
     });
   }
 
@@ -379,40 +535,91 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     });
   }
 
-  // NFR-013: claim the idempotency key inside the checkout transaction.
-  async tryClaimCheckout(tenantId: string, key: string): Promise<boolean> {
+  async tryClaimCheckout(tenantId: string, key: string, requestHash?: string): Promise<boolean> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      // L-09: opportunistic sweep keeps the table bounded (spec: 24 h replay).
       await em.query(
         "DELETE FROM checkout_idempotency WHERE tenant_id = $1 AND created_at < now() - interval '24 hours'",
         [tenantId]
       );
+      const initPayload = requestHash ? JSON.stringify({ __request_hash: requestHash }) : null;
       const rows: { key: string }[] = await em.query(
-        'INSERT INTO checkout_idempotency (tenant_id, key) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING key',
-        [tenantId, key]
+        'INSERT INTO checkout_idempotency (tenant_id, key, response) VALUES ($1, $2, $3::jsonb) ON CONFLICT DO NOTHING RETURNING key',
+        [tenantId, key, initPayload]
       );
+      if (rows.length === 0 && requestHash) {
+        const existing: { hash: string | null }[] = await em.query(
+          "SELECT response->>'__request_hash' AS hash FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2",
+          [tenantId, key]
+        );
+        if (existing[0]?.hash && existing[0].hash !== requestHash) {
+          throw new Error('IDEMPOTENCY_KEY_REUSED');
+        }
+      }
       return rows.length > 0;
     });
   }
 
-  async getCheckoutReplay(tenantId: string, key: string): Promise<unknown | undefined> {
+  async getCheckoutReplay(tenantId: string, key: string, requestHash?: string): Promise<unknown | undefined> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      const rows: { response: unknown }[] = await em.query(
-        'SELECT response FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2',
+      const rows: { response: Record<string, unknown> | null; completed_at: Date | null }[] = await em.query(
+        'SELECT response, completed_at FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2',
         [tenantId, key]
       );
-      return rows[0] ? rows[0].response : undefined;
+      if (!rows[0]) return undefined;
+      const stored = rows[0].response;
+      const storedHash =
+        stored && typeof stored === 'object' ? (stored.__request_hash as string | undefined) : undefined;
+      if (storedHash && requestHash && storedHash !== requestHash) {
+        throw new Error('IDEMPOTENCY_KEY_REUSED');
+      }
+      if (!rows[0].completed_at || !stored) return undefined;
+      if (typeof stored === 'object' && '__request_hash' in stored) {
+        const { __request_hash: _ignored, ...clean } = stored;
+        return clean;
+      }
+      return stored;
     });
   }
 
-  async completeCheckout(tenantId: string, key: string, orderNumber: string, response: unknown): Promise<void> {
+  async getCheckoutStatus(
+    tenantId: string,
+    key: string
+  ): Promise<{ status: 'completed' | 'in_progress' | 'not_found'; response?: unknown }> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { response: Record<string, unknown> | null; completed_at: Date | null }[] = await em.query(
+        'SELECT response, completed_at FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2',
+        [tenantId, key]
+      );
+      if (!rows[0]) return { status: 'not_found' };
+      if (!rows[0].completed_at || !rows[0].response) return { status: 'in_progress' };
+      const stored = rows[0].response;
+      if (typeof stored === 'object' && '__request_hash' in stored) {
+        const { __request_hash: _ignored, ...clean } = stored;
+        return { status: 'completed', response: clean };
+      }
+      return { status: 'completed', response: stored };
+    });
+  }
+
+  async completeCheckout(
+    tenantId: string,
+    key: string,
+    orderNumber: string,
+    response: unknown,
+    requestHash?: string
+  ): Promise<void> {
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
+      const payload =
+        requestHash && response && typeof response === 'object'
+          ? { ...(response as Record<string, unknown>), __request_hash: requestHash }
+          : response;
       await em.query(
         'UPDATE checkout_idempotency SET order_number = $3, response = $4, completed_at = now() WHERE tenant_id = $1 AND key = $2',
-        [tenantId, key, orderNumber, JSON.stringify(response)]
+        [tenantId, key, orderNumber, JSON.stringify(payload)]
       );
     });
   }
@@ -429,21 +636,43 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         .andWhere('o.createdAt BETWEEN :from AND :to', { from, to })
         .orderBy('o.createdAt', 'ASC')
         .getMany();
+      // F-063: Filter credit notes by date range in SQL and resolve original sale invoice numbers.
       const credits = await em
         .getRepository(InvoiceEntity)
-        .find({ where: { tenantId, type: 'credit' } });
-      const creditNotes: CreditNoteRecord[] = credits
-        .filter((c) => c.createdAt.getTime() >= from.getTime() && c.createdAt.getTime() <= to.getTime())
-        .map((c) => ({
+        .createQueryBuilder('c')
+        .where('c.tenantId = :tenantId', { tenantId })
+        .andWhere("c.type = 'credit'")
+        .andWhere('c.voided = false')
+        .andWhere('c.createdAt BETWEEN :from AND :to', { from, to })
+        .orderBy('c.createdAt', 'ASC')
+        .getMany();
+      const creditOrderIds = [...new Set(credits.map((c) => c.orderId).filter((id): id is string => Boolean(id)))];
+      const saleInvoiceByOrder = new Map<string, string>();
+      if (creditOrderIds.length > 0) {
+        const saleInvs: { order_id: string; number: string }[] = await em.query(
+          "SELECT order_id::text AS order_id, number FROM invoices WHERE tenant_id = $1 AND type = 'sale' AND order_id = ANY($2::uuid[])",
+          [tenantId, creditOrderIds]
+        );
+        for (const row of saleInvs) {
+          saleInvoiceByOrder.set(row.order_id, row.number);
+        }
+      }
+      const creditNotes: CreditNoteRecord[] = credits.map((c) => {
+        const methodTag = (c.taxBreakdown ?? [])[0]?.taxClass ?? '';
+        const refundMethod: 'cash' | 'original' = methodTag === 'refund:original' ? 'original' : 'cash';
+        return {
           id: c.id,
           tenantId: c.tenantId,
+          orderId: c.orderId ?? undefined,
           number: c.number,
-          invoiceNumber: c.number,
+          invoiceNumber: (c.orderId ? saleInvoiceByOrder.get(c.orderId) : undefined) ?? c.number,
           amountPaisa: c.totalPaisa,
-          refundMethod: 'cash' as const, // TODO: persist refund method (payments.refunds JSON)
+          refundMethod,
           createdAt: c.createdAt.toISOString()
-        }));
-      return { orders: orders.map((o) => this.orderToRecord(o)), creditNotes };
+        };
+      });
+      const returned = await this.returnedQtyMap(em, orders.flatMap((o) => o.items ?? []));
+      return { orders: orders.map((o) => this.orderToRecord(o, returned)), creditNotes };
     });
   }
 
@@ -465,14 +694,25 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     });
   }
 
-  // Public tracking: SECURITY DEFINER function (migration 005) reads the row
-  // across tenants without weakening RLS for the application role.
-  async findOrderPublic(number: string, phone: string): Promise<OrderRecord | undefined> {
-    const rows = await this.dataSource.query('SELECT * FROM order_public_lookup($1, $2)', [number, phone]);
+  async findOrderPublic(
+    number: string,
+    phone: string,
+    slug?: string
+  ): Promise<(OrderRecord & { deliveredAt?: string | null }) | undefined> {
+    const rows = await this.dataSource.query('SELECT * FROM order_public_lookup($1, $2, $3)', [
+      number,
+      phone,
+      slug ?? null
+    ]);
     if (!rows || rows.length === 0) return undefined;
     const o = rows[0] as {
-      id: string; tenant_id: string; number: string; status: string;
-      timeline: { status: string; at: string; by: string }[]; tracking_no: string | null;
+      id: string;
+      tenant_id: string;
+      number: string;
+      status: string;
+      timeline: { status: string; at: string; by: string }[];
+      tracking_no: string | null;
+      delivered_at?: Date | string | null;
     };
     return {
       id: o.id,
@@ -492,6 +732,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       items: [],
       timeline: o.timeline ?? [],
       trackingNo: o.tracking_no ?? undefined,
+      deliveredAt: o.delivered_at ? new Date(o.delivered_at).toISOString() : null,
       createdAt: new Date().toISOString()
     };
   }

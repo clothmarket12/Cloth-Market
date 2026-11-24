@@ -60,9 +60,56 @@ export class ProblemFilter implements ExceptionFilter {
         if (typeof b.retry_after_seconds === 'number') extra.retry_after_seconds = b.retry_after_seconds;
         if (typeof b.threshold_percent === 'number') extra.threshold_percent = b.threshold_percent;
       }
+      if (status >= 500) {
+        this.logger.error(`${req.method ?? ''} ${req.originalUrl ?? ''}: ${detail}`);
+      }
+      // F-38: Never leak raw SQL/TypeORM error strings in 5xx or catch-all responses
+      if (
+        /invalid input syntax for type uuid|violates foreign key|violates unique constraint|relation ".*" does not exist|column ".*" of relation/i.test(
+          detail
+        )
+      ) {
+        if (/invalid input syntax for type uuid/i.test(detail)) {
+          status = HttpStatus.BAD_REQUEST;
+          code = 'INVALID_UUID';
+          detail = 'Invalid UUID identifier';
+        } else if (/violates unique constraint/i.test(detail)) {
+          status = HttpStatus.CONFLICT;
+          code = 'DUPLICATE_RESOURCE';
+          detail = 'A record with the same unique identifier already exists';
+        } else {
+          status = HttpStatus.INTERNAL_SERVER_ERROR;
+          code = 'INTERNAL_ERROR';
+          detail = 'An unexpected database error occurred';
+        }
+      }
     } else {
       // Unexpected errors must not leak internals; log the full stack.
       this.logger.error(exception instanceof Error ? (exception.stack ?? exception.message) : String(exception));
+      if (
+        exception instanceof Error &&
+        /invalid input syntax for type uuid/i.test(exception.message)
+      ) {
+        status = HttpStatus.BAD_REQUEST;
+        code = 'INVALID_UUID';
+        detail = 'Invalid UUID identifier';
+      } else if (
+        exception instanceof Error &&
+        ((exception as { code?: string }).code === '23505' ||
+          /violates unique constraint/i.test(exception.message))
+      ) {
+        status = HttpStatus.CONFLICT;
+        code = 'DUPLICATE_RESOURCE';
+        detail = 'A record with the same unique identifier already exists';
+      } else if (exception instanceof Error && exception.message === 'STOCK_INSUFFICIENT') {
+        status = HttpStatus.CONFLICT;
+        code = 'STOCK_INSUFFICIENT';
+        detail = 'Not enough stock';
+      } else if (exception instanceof Error && exception.message === 'VARIANT_NOT_FOUND') {
+        status = HttpStatus.NOT_FOUND;
+        code = 'VARIANT_NOT_FOUND';
+        detail = 'Variant not found';
+      }
     }
 
     const title = TITLES[status] ?? String(status);

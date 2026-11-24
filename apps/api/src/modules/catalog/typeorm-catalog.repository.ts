@@ -4,26 +4,30 @@ import { DataSource, EntityManager } from 'typeorm';
 import { withTx } from '../../database/tx-context';
 import { NotificationService } from '../notifications/notifications.service';
 
-// Dev identities ('owner-1') are not UUIDs; the users table will provide
-// real UUIDs — normalize non-UUID actor references to NULL at the DB boundary.
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function detectBarcodeType(code: string): 'EAN13' | 'UPCA' | 'Code128' {
+  const trimmed = (code ?? '').trim();
+  if (/^\d{13}$/.test(trimmed)) return 'EAN13';
+  if (/^\d{12}$/.test(trimmed)) return 'UPCA';
+  return 'Code128';
+}
 import { BarcodeEntity } from './entities/barcode.entity';
 import { ProductEntity } from './entities/product.entity';
 import { StockMovementEntity } from './entities/stock-movement.entity';
 import { VariantEntity } from './entities/variant.entity';
 import {
   CatalogRepository,
+  CategoryRecord,
   CreateProductRecord,
   LowStockRecord,
   ProductFilters,
   ProductRecord,
+  UpdateProductRecord,
+  UpdateVariantRecord,
   VariantRecord
 } from './catalog.repository';
 
-// TypeORM-backed catalog repository. Tenant isolation layer 4 (row-level
-// security) requires the app.tenant_id session variable: each operation runs
-// in ONE transaction and sets the GUC transaction-locally at its start, so
-// pooled connections never leak tenant context between requests.
 @Injectable()
 export class TypeOrmCatalogRepository extends CatalogRepository {
   constructor(
@@ -68,6 +72,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     };
   }
 
+  // F-47 / F-59: Category filter + SQL pagination on products.
   async listProducts(tenantId: string, filters: ProductFilters): Promise<{ data: ProductRecord[]; total: number }> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -79,13 +84,30 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         .where('p.tenantId = :tenantId', { tenantId })
         .orderBy('p.createdAt', 'DESC');
       if (filters.status) qb.andWhere('p.status = :status', { status: filters.status });
+      if (filters.category && UUID_RE.test(filters.category)) {
+        qb.andWhere('p.categoryId = :category', { category: filters.category });
+      }
       if (filters.search) {
-        // FR-CAT-002: search covers name, SKU, and barcode (web POS scan path).
-        qb.andWhere('(p.name ILIKE :q OR v.sku ILIKE :q OR b.code ILIKE :q)', { q: '%' + filters.search + '%' });
+        qb.andWhere(
+          `EXISTS (
+             SELECT 1 FROM products p2
+             LEFT JOIN variants v2 ON v2.product_id = p2.id
+             LEFT JOIN barcodes b2 ON b2.variant_id = v2.id
+             WHERE p2.id = p.id
+               AND (p2.name ILIKE :q OR v2.sku ILIKE :q OR b2.code ILIKE :q)
+           )`,
+          { q: '%' + filters.search + '%' }
+        );
+      }
+      const total = await qb.getCount();
+      if (filters.page && filters.pageSize) {
+        const size = Math.min(Math.max(Math.floor(filters.pageSize), 1), 100);
+        const page = Math.max(Math.floor(filters.page), 1);
+        qb.skip((page - 1) * size).take(size);
       }
       const rows = await qb.getMany();
       const data = rows.map((p) => this.toProductRecord(p));
-      return { data, total: data.length };
+      return { data, total };
     });
   }
 
@@ -121,7 +143,8 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         .leftJoinAndSelect('v.barcodes', 'b')
         .leftJoinAndSelect('v.product', 'p')
         .where('v.tenantId = :tenantId', { tenantId })
-        .andWhere('b.code = :code', { code })
+        .andWhere("p.status != 'archived'")
+        .andWhere('((b.code = :code AND b.isActive = true) OR v.sku = :code)', { code })
         .getOne();
       if (!v) return undefined;
       return { product: this.toProductRecord(v.product), variant: this.toVariantRecord(v) };
@@ -150,7 +173,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         name: input.name,
         description: input.description ?? '',
         brand: input.brand ?? null,
-        categoryId: input.categoryId ?? null,
+        categoryId: input.categoryId && UUID_RE.test(input.categoryId) ? input.categoryId : null,
         taxClass: input.taxClass ?? 'std',
         status: input.status ?? 'draft',
         images: input.images ?? [],
@@ -183,7 +206,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
             tenantId,
             variantId: variant.id,
             code,
-            type: 'Code128',
+            type: detectBarcodeType(code),
             isActive: true,
             createdAt: now
           })
@@ -218,6 +241,201 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     });
   }
 
+  // F-11: Update product fields & lifecycle status (draft / active / archived).
+  async updateProduct(tenantId: string, productId: string, input: UpdateProductRecord): Promise<ProductRecord | undefined> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const repo = em.getRepository(ProductEntity);
+      const existing = await repo.findOne({ where: { id: productId, tenantId } });
+      if (!existing) return;
+      const patch: Partial<ProductEntity> = { updatedAt: new Date() };
+      if (input.name !== undefined) patch.name = input.name;
+      if (input.description !== undefined) patch.description = input.description;
+      if (input.brand !== undefined) patch.brand = input.brand || null;
+      if (input.categoryId !== undefined) {
+        patch.categoryId = input.categoryId && UUID_RE.test(input.categoryId) ? input.categoryId : null;
+      }
+      if (input.taxClass !== undefined) patch.taxClass = input.taxClass;
+      if (input.status !== undefined) patch.status = input.status;
+      if (input.images !== undefined) patch.images = input.images;
+      await repo.update({ id: productId, tenantId }, patch);
+    });
+    return this.findProduct(tenantId, productId);
+  }
+
+  async deleteProduct(tenantId: string, productId: string): Promise<boolean> {
+    const updated = await this.updateProduct(tenantId, productId, { status: 'archived' });
+    return !!updated;
+  }
+
+  // F-11: Update variant attributes & pricing.
+  async updateVariant(
+    tenantId: string,
+    productId: string,
+    variantId: string,
+    input: UpdateVariantRecord
+  ): Promise<VariantRecord | undefined> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const repo = em.getRepository(VariantEntity);
+      const existing = await repo.findOne({ where: { id: variantId, productId, tenantId } });
+      if (!existing) return;
+      const patch: Partial<VariantEntity> = { updatedAt: new Date() };
+      if (input.sku !== undefined) patch.sku = input.sku;
+      if (input.size !== undefined) patch.size = input.size || null;
+      if (input.color !== undefined) patch.color = input.color || null;
+      if (input.pricePaisa !== undefined) patch.pricePaisa = input.pricePaisa;
+      if (input.compareAtPaisa !== undefined) patch.compareAtPaisa = input.compareAtPaisa ?? null;
+      if (input.lowStockThreshold !== undefined) patch.lowStockThreshold = input.lowStockThreshold;
+      await repo.update({ id: variantId, tenantId }, patch);
+      if (input.barcode) {
+        const bType = detectBarcodeType(input.barcode);
+        // F-058: Update only the primary active barcode row (or insert one if none exists).
+        const existingBarcodes: { id: string }[] = await em.query(
+          'SELECT id::text AS id FROM barcodes WHERE variant_id = $1 AND tenant_id = $2 ORDER BY is_active DESC, created_at ASC LIMIT 1',
+          [variantId, tenantId]
+        );
+        if (existingBarcodes.length > 0) {
+          await em.query(
+            'UPDATE barcodes SET code = $1, type = $2::barcode_type, is_active = true WHERE id = $3 AND tenant_id = $4',
+            [input.barcode, bType, existingBarcodes[0].id, tenantId]
+          );
+        } else {
+          await em.save(
+            em.create(BarcodeEntity, {
+              id: randomUUID(),
+              tenantId,
+              variantId,
+              code: input.barcode,
+              type: bType,
+              isActive: true,
+              createdAt: new Date()
+            })
+          );
+        }
+      }
+    });
+    const found = await this.findVariant(tenantId, variantId);
+    return found?.variant;
+  }
+
+  // F-11: Categories CRUD backed by the categories table.
+  async listCategories(tenantId: string): Promise<CategoryRecord[]> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { id: string; tenant_id: string; name: string; parent_id: string | null; sort_order: number }[] =
+        await em.query(
+          `SELECT id::text AS id, tenant_id::text AS tenant_id, name, parent_id::text AS parent_id, sort_order
+           FROM categories
+           WHERE tenant_id = $1
+           ORDER BY sort_order ASC, name ASC`,
+          [tenantId]
+        );
+      return rows.map((r) => ({
+        id: r.id,
+        tenantId: r.tenant_id,
+        name: r.name,
+        slug: r.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        parentId: r.parent_id ?? undefined,
+        sortOrder: Number(r.sort_order ?? 0)
+      }));
+    });
+  }
+
+  async createCategory(
+    tenantId: string,
+    input: { name: string; parentId?: string; sortOrder?: number }
+  ): Promise<CategoryRecord> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const dup: { id: string }[] = await em.query(
+        'SELECT id::text AS id FROM categories WHERE tenant_id = $1::uuid AND lower(name) = lower($2) LIMIT 1',
+        [tenantId, input.name.trim()]
+      );
+      if (dup.length > 0) {
+        const err = new Error('DUPLICATE_RESOURCE') as Error & { code?: string };
+        err.code = '23505';
+        throw err;
+      }
+      const id = randomUUID();
+      const parentId = input.parentId && UUID_RE.test(input.parentId) ? input.parentId : null;
+      const sortOrder = input.sortOrder ?? 0;
+      const trimmedName = input.name.trim();
+      await em.query(
+        `INSERT INTO categories (id, tenant_id, name, parent_id, sort_order)
+         VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5)`,
+        [id, tenantId, trimmedName, parentId, sortOrder]
+      );
+      return {
+        id,
+        tenantId,
+        name: trimmedName,
+        slug: trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        parentId: parentId ?? undefined,
+        sortOrder
+      };
+    });
+  }
+
+  async updateCategory(
+    tenantId: string,
+    categoryId: string,
+    input: { name?: string; parentId?: string; sortOrder?: number }
+  ): Promise<CategoryRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const existing = await this.listCategories(tenantId);
+      const target = existing.find((c) => c.id === categoryId);
+      if (!target) return undefined;
+      const name = (input.name ?? target.name).trim();
+      // P4-M03: Prevent renaming a category to another existing category's name in the same tenant.
+      if (input.name !== undefined) {
+        const dup = existing.find((c) => c.id !== categoryId && c.name.trim().toLowerCase() === name.toLowerCase());
+        if (dup) {
+          const err = new Error('DUPLICATE_RESOURCE') as Error & { code?: string };
+          err.code = '23505';
+          throw err;
+        }
+      }
+      const parentId =
+        input.parentId !== undefined
+          ? input.parentId && UUID_RE.test(input.parentId)
+            ? input.parentId
+            : null
+          : target.parentId ?? null;
+      const sortOrder = input.sortOrder ?? target.sortOrder;
+      await em.query(
+        `UPDATE categories SET name = $3, parent_id = $4::uuid, sort_order = $5
+         WHERE id = $1::uuid AND tenant_id = $2::uuid`,
+        [categoryId, tenantId, name, parentId, sortOrder]
+      );
+      return {
+        id: categoryId,
+        tenantId,
+        name,
+        slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        parentId: parentId ?? undefined,
+        sortOrder
+      };
+    });
+  }
+
+  async deleteCategory(tenantId: string, categoryId: string): Promise<boolean> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await em.query(`UPDATE products SET category_id = NULL WHERE tenant_id = $1::uuid AND category_id = $2::uuid`, [
+        tenantId,
+        categoryId
+      ]);
+      const raw = await em.query(
+        `DELETE FROM categories WHERE id = $1::uuid AND tenant_id = $2::uuid RETURNING id`,
+        [categoryId, tenantId]
+      );
+      const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
+      return Array.isArray(rows) && rows.length > 0;
+    });
+  }
+
   async countLowStock(tenantId: string): Promise<number> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -229,7 +447,6 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     });
   }
 
-  // FR-CAT-005: variants at or below their threshold, worst first.
   async listLowStock(tenantId: string, limit = 5): Promise<LowStockRecord[]> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -262,15 +479,11 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   ): Promise<VariantRecord> {
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      // BR-05: deductions may not drive stock negative without a PIN-gated
-      // override (the controller enforces the PIN before allowNegative=1).
       const guard = delta < 0 && !allowNegative ? ' AND stock >= ' + Math.abs(delta) : '';
       const raw: { id: string; sku: string; stock: number; low_stock_threshold: number }[] = await em.query(
         'UPDATE variants SET stock = stock + $1, updated_at = now() WHERE id = $2 AND tenant_id = $3' + guard + ' RETURNING id, sku, stock, low_stock_threshold',
         [delta, variantId, tenantId]
       );
-      // The driver returns UPDATE ... RETURNING rows one level deeper than
-      // plain SELECT rows; normalize either shape (admin.service pattern).
       const rows = (Array.isArray(raw?.[0]) ? raw[0] : raw) as typeof raw;
       if (!rows || rows.length === 0) {
         throw new Error(delta < 0 ? 'STOCK_INSUFFICIENT' : 'VARIANT_NOT_FOUND');
@@ -289,8 +502,6 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
           createdAt: new Date()
         })
       );
-      // FR-CAT-005/BR-08: alert whenever any stock movement (POS sale,
-      // checkout, adjustment, restock) leaves the variant at/below threshold.
       const after = rows[0];
       if (after.low_stock_threshold > 0 && after.stock <= after.low_stock_threshold) {
         await this.notifications.send({

@@ -13,7 +13,10 @@ export class InMemoryOrdersRepository extends OrdersRepository {
   private readonly invoices: InvoiceRecord[] = [];
   private readonly creditNotes: CreditNoteRecord[] = [];
   private readonly counters = new Map<string, number>();
-  private readonly checkoutKeys = new Map<string, { orderNumber?: string; response?: unknown; createdAt: number }>();
+  private readonly checkoutKeys = new Map<
+    string,
+    { orderNumber?: string; response?: unknown; requestHash?: string; completedAt?: number; createdAt: number }
+  >();
 
   async nextNumber(tenantId: string, prefix: string): Promise<string> {
     const key = tenantId + ':' + prefix;
@@ -52,8 +55,10 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     }
     list = [...list].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
     const total = list.length;
-    const size = Math.min(filters.pageSize || 20, 100);
-    const page = Math.max(filters.page || 1, 1);
+    const rawSize = Number(filters.pageSize);
+    const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
+    const rawPage = Number(filters.page);
+    const page = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
     return { data: list.slice((page - 1) * size, page * size), total };
   }
 
@@ -61,8 +66,16 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     return this.orders.find((o) => o.tenantId === tenantId && o.id === orderId);
   }
 
+  // In-memory store is single-threaded per process; locking is a no-op alias.
+  async findOrderForUpdate(tenantId: string, orderId: string): Promise<OrderRecord | undefined> {
+    return this.findOrder(tenantId, orderId);
+  }
+
   async findInvoice(tenantId: string, invoiceId: string): Promise<InvoiceRecord | undefined> {
-    return this.invoices.find((i) => i.tenantId === tenantId && i.id === invoiceId);
+    const trimmed = (invoiceId ?? '').trim();
+    return this.invoices.find(
+      (i) => i.tenantId === tenantId && (i.id === trimmed || i.number.toUpperCase() === trimmed.toUpperCase())
+    );
   }
 
   async findInvoiceByOrder(tenantId: string, orderId: string): Promise<InvoiceRecord | undefined> {
@@ -89,10 +102,28 @@ export class InMemoryOrdersRepository extends OrdersRepository {
   async voidInvoice(tenantId: string, invoiceId: string, reason: string): Promise<InvoiceRecord> {
     const invoice = await this.findInvoice(tenantId, invoiceId);
     if (!invoice) throw new Error('INVOICE_NOT_FOUND');
+    if (invoice.type !== 'sale') throw new Error('CANNOT_VOID_CREDIT_NOTE');
     if (invoice.voided) throw new Error('ALREADY_VOIDED');
     invoice.voided = true;
     invoice.voidReason = reason;
     return invoice;
+  }
+
+  async markPaymentsRefunded(tenantId: string, orderId: string): Promise<void> {
+    const order = await this.findOrder(tenantId, orderId);
+    if (!order) return;
+    order.paidPaisa = 0;
+  }
+
+  async recordPayment(
+    tenantId: string,
+    orderId: string,
+    payment: { method: 'cash' | 'card' | 'jazzcash' | 'easypaisa'; amountPaisa: number; gatewayRef?: string; invoiceId?: string }
+  ): Promise<void> {
+    if (payment.amountPaisa <= 0) return;
+    const order = await this.findOrder(tenantId, orderId);
+    if (!order || order.payments.length > 0) return;
+    order.payments.push(payment);
   }
 
   async restoreOrderItems(tenantId: string, orderId: string, items: { variantId: string; qty: number }[]): Promise<void> {
@@ -109,7 +140,10 @@ export class InMemoryOrdersRepository extends OrdersRepository {
   async markItemsRestored(tenantId: string, orderId: string): Promise<void> {
     const order = await this.findOrder(tenantId, orderId);
     if (!order) throw new Error('ORDER_NOT_FOUND');
-    for (const line of order.items) line.status = 'restored';
+    for (const line of order.items) {
+      line.status = 'restored';
+      line.returnedQty = line.qty;
+    }
   }
 
   async attachInvoiceToPayments(tenantId: string, orderId: string, invoiceId: string): Promise<void> {
@@ -118,24 +152,67 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     for (const p of order.payments) p.invoiceId = invoiceId;
   }
 
-  async tryClaimCheckout(tenantId: string, key: string): Promise<boolean> {
+  async tryClaimCheckout(tenantId: string, key: string, requestHash?: string): Promise<boolean> {
     const k = tenantId + ':' + key;
     // L-09: prune expired keys (24 h) opportunistically.
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
     for (const [mk, v] of this.checkoutKeys) {
       if (v.createdAt < cutoff) this.checkoutKeys.delete(mk);
     }
-    if (this.checkoutKeys.has(k)) return false;
-    this.checkoutKeys.set(k, { createdAt: Date.now() });
+    const existing = this.checkoutKeys.get(k);
+    if (existing) {
+      if (existing.requestHash && requestHash && existing.requestHash !== requestHash) {
+        throw new Error('IDEMPOTENCY_KEY_REUSED');
+      }
+      return false;
+    }
+    this.checkoutKeys.set(k, { requestHash, createdAt: Date.now() });
     return true;
   }
 
-  async getCheckoutReplay(tenantId: string, key: string): Promise<unknown | undefined> {
-    return this.checkoutKeys.get(tenantId + ':' + key)?.response;
+  async getCheckoutReplay(tenantId: string, key: string, requestHash?: string): Promise<unknown | undefined> {
+    const entry = this.checkoutKeys.get(tenantId + ':' + key);
+    if (!entry) return undefined;
+    if (entry.requestHash && requestHash && entry.requestHash !== requestHash) {
+      throw new Error('IDEMPOTENCY_KEY_REUSED');
+    }
+    if (!entry.completedAt) return undefined;
+    return entry.response;
   }
 
-  async completeCheckout(tenantId: string, key: string, orderNumber: string, response: unknown): Promise<void> {
-    this.checkoutKeys.set(tenantId + ':' + key, { orderNumber, response, createdAt: Date.now() });
+  async getCheckoutStatus(
+    tenantId: string,
+    key: string
+  ): Promise<{ status: 'completed' | 'in_progress' | 'not_found'; response?: unknown }> {
+    const entry = this.checkoutKeys.get(tenantId + ':' + key);
+    if (!entry) return { status: 'not_found' };
+    if (!entry.completedAt || !entry.response) return { status: 'in_progress' };
+    return { status: 'completed', response: entry.response };
+  }
+
+  async releaseCheckout(tenantId: string, key: string): Promise<void> {
+    const entry = this.checkoutKeys.get(tenantId + ':' + key);
+    if (entry && !entry.completedAt) {
+      this.checkoutKeys.delete(tenantId + ':' + key);
+    }
+  }
+
+  async completeCheckout(
+    tenantId: string,
+    key: string,
+    orderNumber: string,
+    response: unknown,
+    requestHash?: string
+  ): Promise<void> {
+    const k = tenantId + ':' + key;
+    const prev = this.checkoutKeys.get(k);
+    this.checkoutKeys.set(k, {
+      orderNumber,
+      response,
+      requestHash: requestHash ?? prev?.requestHash,
+      completedAt: Date.now(),
+      createdAt: prev?.createdAt ?? Date.now()
+    });
   }
 
   async report(tenantId: string, from: Date, to: Date): Promise<{ orders: OrderRecord[]; creditNotes: CreditNoteRecord[] }> {

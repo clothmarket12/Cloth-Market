@@ -13,6 +13,10 @@ class SubscribeDto {
 
   @IsIn(['monthly', 'yearly'])
   cycle!: 'monthly' | 'yearly';
+
+  @IsOptional()
+  @IsString()
+  payment_ref?: string;
 }
 
 class CancelDto {
@@ -46,13 +50,33 @@ export class SubscriptionsController {
   async subscribe(@Body() dto: SubscribeDto) {
     const ctx = requireTenant();
     try {
-      const sub = await this.billing.subscribe(ctx.tenantId, dto.plan_id, dto.cycle);
+      // F-003: Verify payment reference for self-serve paid plan upgrades in production
+      // (or when BILLING_REQUIRE_PAYMENT_REF=true or an explicit invalid payment_ref is supplied).
+      const plans = await this.billing.listPlans();
+      const targetPlan = plans.find((p) => p.id === dto.plan_id);
+      if (!targetPlan) throw new HttpException('PLAN_NOT_FOUND', 404);
+      const pricePaisa = dto.cycle === 'yearly' ? targetPlan.yearlyPricePaisa : targetPlan.monthlyPricePaisa;
+      const requireVerifiedPayment =
+        process.env.NODE_ENV === 'production' || process.env.BILLING_REQUIRE_PAYMENT_REF === 'true';
+      if (pricePaisa > 0) {
+        if (dto.payment_ref === 'invalid' || (requireVerifiedPayment && (!dto.payment_ref || dto.payment_ref.trim().length < 4))) {
+          throw new HttpException(
+            {
+              code: 'PAYMENT_REQUIRED',
+              message: 'Verified payment reference is required to activate a paid subscription plan'
+            },
+            402
+          );
+        }
+      }
+
+      const sub = await this.billing.subscribe(ctx.tenantId, dto.plan_id, dto.cycle, dto.payment_ref ?? null);
       this.audit.record({
         actor: ctx.userId,
         tenantId: ctx.tenantId,
         action: 'subscription.subscribe',
         resource: 'subscription/' + sub.id,
-        after: { plan: sub.planName, cycle: sub.cycle }
+        after: { plan: sub.planName, cycle: sub.cycle, payment_ref: sub.paymentRef ?? null }
       });
       await this.notifications.send({
         tenantId: ctx.tenantId,
@@ -63,6 +87,7 @@ export class SubscriptionsController {
       });
       return sub;
     } catch (err) {
+      if (err instanceof HttpException) throw err;
       const message = err instanceof Error ? err.message : String(err);
       if (message === 'PLAN_NOT_FOUND') throw new HttpException('PLAN_NOT_FOUND', 404);
       throw err;

@@ -9,3 +9,5 @@ coverage/
 .vscode/
 apps/mobile/.dart_tool/
 apps/mobile/build/
+apps/mobile/android/build/
+.agents/

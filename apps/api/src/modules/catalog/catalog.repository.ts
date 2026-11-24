@@ -1,6 +1,3 @@
-// Repository seam for the catalog module: the TypeORM implementation is backed
-// by migration 001_initial_schema.sql; the in-memory one serves as a fallback
-// when DATABASE_URL is not configured.
 export interface VariantRecord {
   id: string;
   sku: string;
@@ -28,10 +25,21 @@ export interface ProductRecord {
   updatedAt: string;
 }
 
+export interface CategoryRecord {
+  id: string;
+  tenantId: string;
+  name: string;
+  slug?: string;
+  parentId?: string;
+  sortOrder: number;
+}
+
 export interface ProductFilters {
   search?: string;
   category?: string;
   status?: string;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface VariantInputRecord {
@@ -56,6 +64,26 @@ export interface CreateProductRecord {
   variants?: VariantInputRecord[];
 }
 
+export interface UpdateProductRecord {
+  name?: string;
+  description?: string;
+  brand?: string;
+  categoryId?: string;
+  taxClass?: string;
+  status?: 'draft' | 'active' | 'archived';
+  images?: string[];
+}
+
+export interface UpdateVariantRecord {
+  sku?: string;
+  size?: string;
+  color?: string;
+  pricePaisa?: number;
+  compareAtPaisa?: number;
+  lowStockThreshold?: number;
+  barcode?: string;
+}
+
 export interface VariantLookup {
   product: ProductRecord;
   variant: VariantRecord;
@@ -75,6 +103,22 @@ export abstract class CatalogRepository {
   abstract findVariantByCode(tenantId: string, code: string): Promise<VariantLookup | undefined>;
   abstract findVariantBySku(tenantId: string, sku: string): Promise<VariantLookup | undefined>;
   abstract createProduct(tenantId: string, input: CreateProductRecord): Promise<ProductRecord>;
+  abstract updateProduct(tenantId: string, productId: string, input: UpdateProductRecord): Promise<ProductRecord | undefined>;
+  abstract deleteProduct(tenantId: string, productId: string): Promise<boolean>;
+  abstract updateVariant(
+    tenantId: string,
+    productId: string,
+    variantId: string,
+    input: UpdateVariantRecord
+  ): Promise<VariantRecord | undefined>;
+  abstract listCategories(tenantId: string): Promise<CategoryRecord[]>;
+  abstract createCategory(tenantId: string, input: { name: string; parentId?: string; sortOrder?: number }): Promise<CategoryRecord>;
+  abstract updateCategory(
+    tenantId: string,
+    categoryId: string,
+    input: { name?: string; parentId?: string; sortOrder?: number }
+  ): Promise<CategoryRecord | undefined>;
+  abstract deleteCategory(tenantId: string, categoryId: string): Promise<boolean>;
   abstract countLowStock(tenantId: string): Promise<number>;
   abstract listLowStock(tenantId: string, limit?: number): Promise<LowStockRecord[]>;
   abstract adjustStock(

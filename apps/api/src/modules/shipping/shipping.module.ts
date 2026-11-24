@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { BillingModule } from '../billing/billing.module';
+import { CustomersModule } from '../customers/customers.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
+import { LoyaltyModule } from '../loyalty/loyalty.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrdersModule } from '../orders/orders.module';
 import { ShipmentEntity } from './entities/shipment.entity';
@@ -14,11 +16,12 @@ import { TypeOrmShippingRepository } from './typeorm-shipping.repository';
 
 const dbEnabled = !!process.env.DATABASE_URL;
 
-// Owns delivery zones, fulfillment, COD reconciliation, pickup (FR-SHP-*).
 @Module({
   imports: [
     OrdersModule,
     BillingModule,
+    CustomersModule,
+    LoyaltyModule,
     NotificationsModule,
     IntegrationsModule,
     ...(dbEnabled ? [TypeOrmModule.forFeature([ShippingZoneEntity, ShipmentEntity])] : [])

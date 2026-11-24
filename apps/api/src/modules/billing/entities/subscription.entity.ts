@@ -23,6 +23,12 @@ export class SubscriptionEntity {
   @Column({ type: 'text', nullable: true })
   paymentRef!: string | null;
 
+  @Column({ type: 'text', nullable: true })
+  cancelReason!: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  cancelledAt!: Date | null;
+
   @Column({ type: 'timestamptz', default: () => 'now()' })
   createdAt!: Date;
 

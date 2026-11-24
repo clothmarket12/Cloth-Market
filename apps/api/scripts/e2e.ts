@@ -24,6 +24,8 @@ const SUPER_URL = process.env.PG_SUPER_URL;
 const TENANT = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
 const DEMO = '11111111-1111-4111-8111-111111111111';
+// Scratch tenant used only by the F-024 plan-limit check (section 6).
+const LIMIT_TENANT = '55555555-5555-4555-8555-555555555555';
 const USER = 'e2e-owner';
 
 async function pg(sql: string, params: unknown[] = []): Promise<void> {
@@ -44,6 +46,56 @@ async function ensureTenants(): Promise<void> {
   await client.query(
     "INSERT INTO tenants (id, slug, name, status) VALUES ($1, $2, 'E2E Test Shop', 'approved'), ($3, $4, 'E2E Other Shop', 'approved') ON CONFLICT (id) DO NOTHING",
     [TENANT, 'e2e-shop', OTHER, 'e2e-other']
+  );
+  // The suite creates many products per run; keep the E2E tenant on Pro
+  // (limit 10000) so accumulated products never trip F-024's lower caps.
+  await client.query(
+    `UPDATE subscriptions SET plan_id = '10000000-0000-4000-8000-000000000004'
+      WHERE tenant_id = $1 AND status IN ('trial', 'active', 'dunning')`,
+    [TENANT]
+  );
+  await client.query(
+    `INSERT INTO subscriptions (tenant_id, plan_id, cycle, status, current_period_end)
+     SELECT $1, '10000000-0000-4000-8000-000000000004', 'monthly', 'active', now() + interval '1 year'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM subscriptions WHERE tenant_id = $1 AND status IN ('trial', 'active', 'dunning')
+     )`,
+    [TENANT]
+  );
+
+  // F-024 coverage: seed a scratch tenant on Free Trial with exactly 50
+  // products so section 6 can assert the 51st is rejected. Idempotent: the
+  // scratch tenant's products never gain orders, so a plain DELETE is safe.
+  await client.query(
+    "INSERT INTO tenants (id, slug, name, status) VALUES ($1, 'limit-shop', 'Limit Test Shop', 'approved') ON CONFLICT (id) DO NOTHING",
+    [LIMIT_TENANT]
+  );
+  await client.query(
+    `UPDATE subscriptions SET plan_id = '10000000-0000-4000-8000-000000000001'
+      WHERE tenant_id = $1 AND status IN ('trial', 'active', 'dunning')`,
+    [LIMIT_TENANT]
+  );
+  await client.query(
+    `INSERT INTO subscriptions (tenant_id, plan_id, cycle, status, current_period_end)
+     SELECT $1, '10000000-0000-4000-8000-000000000001', 'monthly', 'active', now() + interval '1 year'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM subscriptions WHERE tenant_id = $1 AND status IN ('trial', 'active', 'dunning')
+     )`,
+    [LIMIT_TENANT]
+  );
+  await client.query('DELETE FROM products WHERE tenant_id = $1', [LIMIT_TENANT]);
+  await client.query(
+    `INSERT INTO products (id, tenant_id, name, tax_class, status)
+     SELECT gen_random_uuid(), $1, 'Limit Product ' || g, 'zero', 'active'
+     FROM generate_series(1, 50) AS g`,
+    [LIMIT_TENANT]
+  );
+  await client.query(
+    `INSERT INTO variants (id, product_id, tenant_id, sku, price_paisa, stock)
+     SELECT gen_random_uuid(), p.id, $1, 'LIM-SKU-' || row_number() OVER (), 100000, 1
+     FROM products p
+     WHERE p.tenant_id = $1`,
+    [LIMIT_TENANT]
   );
   await client.end();
 }
@@ -137,6 +189,8 @@ function totpCode(secret: string): string {
 
 async function main(): Promise<void> {
   await ensureTenants();
+  await pg('DELETE FROM otp_rate_windows');
+  await pg('DELETE FROM otp_challenges');
   // Loyalty balances accumulate across suite runs: baseline before any
   // checkout earns points.
   const loyaltyBaseResp = await api('/loyalty?phone=03009990000');
@@ -227,10 +281,11 @@ async function main(): Promise<void> {
     // token issued by /auth/pin/verify (OTP purpose pos_sensitive).
     const pinCart = await api('/pos/carts', 'POST', { device_id: 'e2e-pin' });
     await api('/pos/carts/' + pinCart.json.id + '/items', 'POST', { variantId, qty: 1 });
-    const pinReq = await api('/auth/otp/request', 'POST', { phone: '03009998888', purpose: 'pos_sensitive' });
+    const pinPhone = '0300999' + String(1000 + Math.floor(Math.random() * 8999));
+    const pinReq = await api('/auth/otp/request', 'POST', { phone: pinPhone, purpose: 'pos_sensitive' });
     check('elevation OTP requested 201', pinReq.status === 201 && !!pinReq.json?.devCode, pinReq.status);
     const pinVerify = await api('/auth/pin/verify', 'POST', {
-      phone: '03009998888',
+      phone: pinPhone,
       pin: pinReq.json?.devCode,
       purpose: 'pos_sensitive'
     });
@@ -322,6 +377,24 @@ async function main(): Promise<void> {
 
     const cancel = await api('/subscriptions/cancel', 'POST', { reason: 'e2e' });
     check('cancel works', cancel.status === 201 && cancel.json?.status === 'cancelled');
+
+    // F-024: Free Trial caps products at 50 — the 51st creation is rejected.
+    const overLimit = await api(
+      '/products',
+      'POST',
+      {
+        name: 'Over Limit Product',
+        taxClass: 'zero',
+        status: 'active',
+        variants: [{ sku: 'LIM-OVER-' + Date.now(), pricePaisa: 100000, stock: 1 }]
+      },
+      { 'X-Dev-Tenant-Id': LIMIT_TENANT }
+    );
+    check(
+      'F-024: 51st product rejected 403 PLAN_LIMIT_EXCEEDED',
+      overLimit.status === 403 && overLimit.json?.code === 'PLAN_LIMIT_EXCEEDED',
+      [overLimit.status, overLimit.json?.code]
+    );
   }
 
   console.log('\n=== 7. Notifications ===');
@@ -375,22 +448,35 @@ async function main(): Promise<void> {
   console.log('\n=== 11. Loyalty points (P2) ===');
   {
     const bal = await api('/loyalty?phone=03009990000');
-    check('points earned on POS checkout (+54)',
-      bal.status === 200 && bal.json?.balance === loyaltyBase + 54, bal.json?.balance);
+    const balPoints = typeof bal.json?.balance === 'number' ? bal.json.balance : 0;
+    // Section 3's sale earned +54; section 5's return of one line clawed
+    // back 27 (F-019) before this section runs.
+    check('points on hand = base + 27 (earn 54, then −27 return clawback)',
+      bal.status === 200 && balPoints === loyaltyBase + 27, balPoints);
+
+    // Redeem what is actually available and derive every expectation from the
+    // live balance so the suite also passes on a fresh DB (base 0 → 27 points).
+    const redeem = Math.min(54, balPoints);
+    const expectTotal = 300000 - redeem * 100;
+    const expectEarn = Math.floor(expectTotal / 10000);
+    const expectBalance = balPoints - redeem + expectEarn;
 
     const lcart = await api('/pos/carts', 'POST', { device_id: 'e2e-loyalty' });
     const lcartId = lcart.json?.id ?? '';
     await api('/pos/carts/' + lcartId + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + lcartId + '/customer', 'POST', { phone: '03009990000' });
     const co = await api('/pos/carts/' + lcartId + '/checkout', 'POST', {
-      payments: [{ method: 'cash', amountPaisa: 294600 }],
-      redeem_points: 54
+      payments: [{ method: 'cash', amountPaisa: expectTotal }],
+      redeem_points: redeem
     }, { 'Idempotency-Key': uuid() });
-    check('redeem 54 points → Rs 5,400 discount (300,000 → 294,600)',
-      co.status === 201 && co.json?.order?.totalPaisa === 294600, co.json?.order?.totalPaisa);
+    check(
+      'redeem ' + redeem + ' points → total ' + expectTotal,
+      co.status === 201 && co.json?.order?.totalPaisa === expectTotal,
+      co.json?.order?.totalPaisa
+    );
 
     const bal2 = await api('/loyalty?phone=03009990000');
-    check('balance after redeem + earn = base + 29', bal2.json?.balance === loyaltyBase + 29, bal2.json?.balance);
+    check('balance after redeem + earn matches expected', bal2.json?.balance === expectBalance, bal2.json?.balance);
     check('ledger history has 3 entries', Array.isArray(bal2.json?.history) && bal2.json.history.length >= 3, bal2.json?.history?.length);
 
     const lcart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-loyalty-2' });
@@ -852,13 +938,26 @@ async function main(): Promise<void> {
       negNoFlag.status === 409 && negNoFlag.json?.code === 'STOCK_INSUFFICIENT',
       [negNoFlag.status, negNoFlag.json?.code]
     );
-    const negOk = await api(
+    // F-18: elevation tokens are single-use; reusing hdr after voidOk is rejected 403.
+    const negReplay = await api(
       '/products/x/variants/' + negVariant + '/stock/adjust',
       'POST',
       { delta: -5, reason: 'damaged', allow_negative: true },
       hdr
     );
-    check('negative stock with PIN + flag allowed', negOk.status === 201 && negOk.json?.stock === -4, [negOk.status, negOk.json?.stock]);
+    check(
+      'reused elevation token rejected 403 (single-use F-18)',
+      negReplay.status === 403 && negReplay.json?.code === 'PIN_REQUIRED',
+      [negReplay.status, negReplay.json?.code]
+    );
+    const elevNeg = await elevationToken();
+    const negOk = await api(
+      '/products/x/variants/' + negVariant + '/stock/adjust',
+      'POST',
+      { delta: -5, reason: 'damaged', allow_negative: true },
+      { 'X-Elevation-Token': elevNeg }
+    );
+    check('negative stock with fresh PIN + flag allowed', negOk.status === 201 && negOk.json?.stock === -4, [negOk.status, negOk.json?.stock]);
     const restore = await api('/products/x/variants/' + negVariant + '/stock/adjust', 'POST', {
       delta: 4,
       reason: 'count_adjustment'
@@ -869,7 +968,7 @@ async function main(): Promise<void> {
   console.log('\n=== 17. Staff management + RBAC (FR-AUTH-003/004) ===');
   {
     // Owner invites a staff member via the staff_invite OTP flow.
-    const phone = '03007770001';
+    const phone = '0300777' + String(1000 + Math.floor(Math.random() * 8999));
     const invite = await api('/staff/invite', 'POST', { phone, role: 'staff', name: 'E2E Staff' });
     check('staff invite 201 with devCode', invite.status === 201 && !!invite.json?.devCode, invite.status);
     const staffUserId = invite.json?.userId ?? '';
@@ -913,8 +1012,10 @@ async function main(): Promise<void> {
     check('staff gone from list', !gone.json?.some((s: { userId: string }) => s.userId === staffUserId), gone.json?.length);
 
     // Admin billing: subscribe a shop to a plan on its behalf (FR-SUB-002).
+    // Pick Pro explicitly — the suite creates hundreds of products and the
+    // first-listed plan (Free Trial) caps tenants at 50 (F-024).
     const plans = await api('/plans');
-    const planId = plans.json?.[0]?.id ?? '';
+    const planId = (plans.json ?? []).find((p: { name: string }) => p.name === 'Pro')?.id ?? '';
     const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
     const sub = await api('/admin/shops/' + TENANT + '/subscribe', 'POST', { plan_id: planId, cycle: 'monthly' }, adminH);
     check('admin subscribes shop to plan', sub.status === 201 && !!sub.json?.planName, [sub.status, sub.json?.planName]);
@@ -942,16 +1043,23 @@ async function main(): Promise<void> {
 
     const statusOn = await api('/auth/2fa/status?phone=' + phone2);
     check(
-      '2fa status reports enabled after enroll',
-      statusOn.status === 200 && statusOn.json?.enabled === true,
+      '2fa status reports pending after enroll (F-015)',
+      statusOn.status === 200 && statusOn.json?.enabled === false && statusOn.json?.pending === true,
       [statusOn.status, statusOn.json]
     );
 
     const verifyOk = await api('/auth/2fa/verify', 'POST', { phone: phone2, code: totpCode(secret) });
     check(
-      '2fa verify accepts a valid code without mutating state',
+      '2fa verify accepts a valid code and confirms enrollment',
       verifyOk.status === 201 && verifyOk.json?.valid === true,
       verifyOk.status
+    );
+
+    const statusConfirmed = await api('/auth/2fa/status?phone=' + phone2);
+    check(
+      '2fa status reports enabled after verify',
+      statusConfirmed.status === 200 && statusConfirmed.json?.enabled === true,
+      [statusConfirmed.status, statusConfirmed.json]
     );
 
     const verifyBad = await api('/auth/2fa/verify', 'POST', { phone: phone2, code: '000000' });
@@ -961,10 +1069,11 @@ async function main(): Promise<void> {
       [verifyBad.status, verifyBad.json?.code]
     );
 
+    const loginCode = await freshLogin();
     const noTotp = await api('/auth/otp/verify', 'POST', {
       phone: phone2,
       purpose: 'login',
-      code: await freshLogin()
+      code: loginCode
     });
     check(
       'login without totp rejected 401',
@@ -975,7 +1084,7 @@ async function main(): Promise<void> {
     const badTotp = await api('/auth/otp/verify', 'POST', {
       phone: phone2,
       purpose: 'login',
-      code: await freshLogin(),
+      code: loginCode,
       totp: '000000'
     });
     check(
@@ -987,7 +1096,7 @@ async function main(): Promise<void> {
     const goodTotp = await api('/auth/otp/verify', 'POST', {
       phone: phone2,
       purpose: 'login',
-      code: await freshLogin(),
+      code: loginCode,
       totp: totpCode(secret)
     });
     check('login with valid totp 201', goodTotp.status === 201 && !!goodTotp.json?.access_token, goodTotp.status);
@@ -1005,6 +1114,7 @@ async function main(): Promise<void> {
       [statusOff.status, statusOff.json]
     );
 
+    await pg('DELETE FROM otp_rate_windows WHERE phone = $1', [phone2]);
     const again = await api('/auth/otp/verify', 'POST', {
       phone: phone2,
       purpose: 'login',
@@ -1064,10 +1174,22 @@ async function main(): Promise<void> {
         })
       });
       const json = await res.json();
-      return { number: json?.order?.number ?? '' };
+      return { number: json?.order?.number ?? '', id: json?.order?.id ?? '', totalPaisa: qty * 150000 };
+    };
+
+    // Return requests require a delivered order (F-26 / migration 027), so
+    // walk COD orders through confirm → process → fulfill → cod-deliver.
+    // Each order gets a distinct tracking number so cross-order tracking
+    // contamination cannot be masked (reviewer P3).
+    const deliver = async (order: { id: string; totalPaisa: number }, trackingNo: string) => {
+      await api('/orders/' + order.id + '/status', 'POST', { to: 'confirmed' }, demHeaders);
+      await api('/orders/' + order.id + '/status', 'POST', { to: 'processing' }, demHeaders);
+      await api('/orders/' + order.id + '/fulfill', 'POST', { courier: 'tcs', tracking_no: trackingNo }, demHeaders);
+      return api('/orders/' + order.id + '/cod-delivered', 'POST', { cod_amount_paisa: order.totalPaisa }, demHeaders);
     };
 
     const orderA = await makeOrder('03008881111', 2);
+    await deliver(orderA, 'E2E-TRK-RET-A');
     const track = await fetch(BASE + '/track/' + orderA.number + '?phone=03008881111');
     const trackJson = await track.json();
     const itemId = trackJson?.items?.[0]?.order_item_id ?? '';
@@ -1161,6 +1283,7 @@ async function main(): Promise<void> {
 
     // Reject path on a second order.
     const orderB = await makeOrder('03008881112', 1);
+    await deliver(orderB, 'E2E-TRK-RET-B');
     const trackB = await fetch(BASE + '/track/' + orderB.number + '?phone=03008881112');
     const itemB = (await trackB.json())?.items?.[0]?.order_item_id ?? '';
     await api('/returns', 'POST', {
@@ -1227,6 +1350,11 @@ async function main(): Promise<void> {
       })
     });
     const orderC = await checkoutC.json();
+    const orderCId = orderC?.order?.id ?? '';
+    await api('/orders/' + orderCId + '/status', 'POST', { to: 'confirmed' }, demHeaders);
+    await api('/orders/' + orderCId + '/status', 'POST', { to: 'processing' }, demHeaders);
+    await api('/orders/' + orderCId + '/fulfill', 'POST', { courier: 'tcs', tracking_no: 'E2E-TRK-ACC' }, demHeaders);
+    await api('/orders/' + orderCId + '/cod-delivered', 'POST', { cod_amount_paisa: 90000 }, demHeaders);
     const trackC = await fetch(BASE + '/track/' + orderC.order.number + '?phone=' + acctPhone);
     const itemC = (await trackC.json())?.items?.[0]?.order_item_id ?? '';
     const retC = await api('/returns', 'POST', {
@@ -1533,6 +1661,895 @@ async function main(): Promise<void> {
       await new Promise((r) => setTimeout(r, 500));
     }
     check('outbox worker transitions notification to sent', notifStatus === 'sent', notifStatus);
+  }
+
+  console.log('\n=== 25. Full-Platform Remediation Verification (F-02..F-85) ===');
+  {
+    const demHeaders = { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-User-Id': 'owner-1' };
+
+    // F-17: Static 4-6 digit Manager PIN set + status + elevation verification
+    const pinPhone = '03007779999';
+    const setPin = await api('/auth/pin/set', 'POST', { phone: pinPhone, pin: '5842' }, demHeaders);
+    check('manager 4-digit PIN set (201)', setPin.status === 201 && setPin.json?.ok === true, setPin.status);
+    const pinStat = await api('/auth/pin/status?phone=' + pinPhone, 'GET', undefined, demHeaders);
+    check('manager PIN status reports configured', pinStat.status === 200 && pinStat.json?.configured === true, pinStat.json);
+    const pinElev = await api('/auth/pin/verify', 'POST', { phone: pinPhone, pin: '5842', purpose: 'pos_sensitive' }, demHeaders);
+    check('4-digit manager PIN issues elevation token', pinElev.status === 201 && !!pinElev.json?.elevation_token, pinElev.status);
+
+    // F-11: Category CRUD + Product PATCH/DELETE + Barcode lookup (F-49)
+    const catSlug = 'e2e-cat-' + Date.now();
+    const catCreate = await api('/categories', 'POST', { name: 'E2E Category', slug: catSlug }, demHeaders);
+    check('category created (201)', catCreate.status === 201 && !!catCreate.json?.id, catCreate.status);
+    const catId = catCreate.json?.id ?? '';
+    const catPatch = await api('/categories/' + catId, 'PATCH', { name: 'E2E Category Updated' }, demHeaders);
+    check('category updated (200)', catPatch.status === 200 && catPatch.json?.name === 'E2E Category Updated', catPatch.status);
+
+    const bcode = '896499' + String(Date.now()).slice(-7);
+    const prodCreate = await api(
+      '/products',
+      'POST',
+      {
+        name: 'E2E Std Tax Product',
+        categoryId: catId,
+        taxClass: 'std',
+        status: 'active',
+        variants: [{ sku: 'E2E-STD-' + Date.now(), barcode: bcode, pricePaisa: 100000, stock: 5 }]
+      },
+      demHeaders
+    );
+    const prodId = prodCreate.json?.id ?? '';
+    const stdVarId = prodCreate.json?.variants?.[0]?.id ?? '';
+    const bcLookup = await api('/barcodes/' + bcode, 'GET', undefined, demHeaders);
+    check('barcode lookup resolves variant (200)', bcLookup.status === 200 && bcLookup.json?.variant?.id === stdVarId, bcLookup.status);
+
+    // F-03: Storefront checkout applies 17% GST on 'std' taxClass products
+    const stdCo = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Tax Buyer', phone: '03001119999', address: 'Lahore' },
+        payment: 'cod',
+        items: [{ variantId: stdVarId, qty: 1 }]
+      })
+    });
+    const stdCoJson = await stdCo.json();
+    check(
+      'storefront checkout applies 17% tax on std product (100000 + 17000 = 117000)',
+      stdCo.status === 201 && stdCoJson?.order?.taxPaisa === 17000 && stdCoJson?.order?.totalPaisa === 117000,
+      [stdCo.status, stdCoJson?.order?.taxPaisa, stdCoJson?.order?.totalPaisa]
+    );
+
+    const prodPatch = await api('/products/' + prodId, 'PATCH', { name: 'E2E Std Updated' }, demHeaders);
+    check('product PATCH updates name (200)', prodPatch.status === 200 && prodPatch.json?.name === 'E2E Std Updated', prodPatch.status);
+    const prodDel = await api('/products/' + prodId, 'DELETE', undefined, demHeaders);
+    check('product DELETE archives product (200)', prodDel.status === 200 && prodDel.json?.archived === true, prodDel.status);
+    const catDel = await api('/categories/' + catId, 'DELETE', undefined, demHeaders);
+    check('category DELETE succeeds (200)', catDel.status === 200 && catDel.json?.deleted === true, catDel.status);
+
+    // F-57: Shipping zone PATCH & DELETE
+    const zoneCreate = await api('/shipping/zones', 'POST', {
+      city: 'Multan-' + Date.now(),
+      areas: ['Cantt'],
+      charge_paisa: 25000,
+      delivery_days: 3
+    }, demHeaders);
+    const zoneId = zoneCreate.json?.id ?? '';
+    const zonePatch = await api('/shipping/zones/' + zoneId, 'PATCH', { charge_paisa: 30000 }, demHeaders);
+    check('shipping zone PATCH updates charge (200)', zonePatch.status === 200 && zonePatch.json?.chargePaisa === 30000, zonePatch.status);
+    const zoneDel = await api('/shipping/zones/' + zoneId, 'DELETE', undefined, demHeaders);
+    check('shipping zone DELETE succeeds (200)', zoneDel.status === 200 && zoneDel.json?.deleted === true, zoneDel.status);
+
+    // F-16 & F-56: Shop registration + Shop settings GET/PATCH
+    const newSlug = 'e2e-reg-' + Date.now();
+    const regShop = await fetch(BASE + '/shops/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slug: newSlug,
+        name: 'E2E Registered Boutique',
+        city: 'Islamabad',
+        owner_phone: '0300555' + String(1000 + Math.floor(Math.random() * 8999))
+      })
+    });
+    const regJson = await regShop.json();
+    check('public shop registration creates pending tenant (201)', regShop.status === 201 && regJson?.slug === newSlug, [regShop.status, regJson]);
+
+    const getSettings = await api('/shop/settings', 'GET', undefined, demHeaders);
+    check('GET /shop/settings returns tenant settings (200)', getSettings.status === 200 && getSettings.json?.slug === 'demo-shop', getSettings.status);
+    const patchSettings = await api('/shop/settings', 'PATCH', { city: 'Lahore' }, demHeaders);
+    check('PATCH /shop/settings updates settings (200)', patchSettings.status === 200, patchSettings.status);
+
+    // F-28: Self-merge rejected 400
+    const selfMerge = await api('/customers/merge', 'POST', { keep_id: DEMO, merge_id: DEMO }, demHeaders);
+    check('customer self-merge rejected 400', selfMerge.status === 400 && selfMerge.json?.code === 'SELF_MERGE', [selfMerge.status, selfMerge.json?.code]);
+
+    // F-07: SSRF IPv4-mapped IPv6 webhook rejected 400
+    const ssrfWh = await api('/webhooks', 'POST', { url: 'http://[::ffff:169.254.169.254]/latest/meta-data' }, demHeaders);
+    check('SSRF IPv4-mapped IPv6 webhook rejected 400', ssrfWh.status === 400, ssrfWh.status);
+
+    // F-85: Admin support session is read-only on owner-guarded mutations
+    const supSession = await api(
+      '/admin/shops/' + TENANT + '/support-session',
+      'POST',
+      { reason: 'e2e read-only check' },
+      { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' }
+    );
+    const supTok = supSession.json?.scoped_token ?? '';
+    const supMutate = await fetch(BASE + '/shop/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + supTok },
+      body: JSON.stringify({ city: 'Hacked' })
+    });
+    check('support session blocked from owner mutations (403)', supMutate.status === 403, supMutate.status);
+
+    // === 26. Second-Pass Audit Remediation Verification (C-01..M-21) ===
+    console.log('\n=== 26. Second-Pass Audit Remediation Verification (C-01..M-21) ===');
+    // C-01: registerShop returns both id and tenant_id
+    check(
+      'register_shop returns both id and tenant_id (C-01)',
+      typeof regJson?.id === 'string' && regJson.id === regJson?.tenant_id,
+      regJson
+    );
+
+    // C-02: staff role blocked from setting Manager PIN
+    const staffSetPin = await api(
+      '/auth/pin/set',
+      'POST',
+      { pin: '9999', phone: '03007770001' },
+      { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-User-Id': 'staff-1', 'X-Dev-Role': 'staff' }
+    );
+    check('staff blocked from setting Manager PIN (403 C-02)', staffSetPin.status === 403, [staffSetPin.status, staffSetPin.json]);
+
+    // H-03: support session blocked from non-owner POS mutations globally (403 SUPPORT_SESSION_READ_ONLY)
+    const supPosMutate = await fetch(BASE + '/pos/carts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + supTok },
+      body: JSON.stringify({ device_id: 'sup-hack' })
+    });
+    const supPosJson = await supPosMutate.json();
+    check(
+      'support session blocked on POS POST (403 SUPPORT_SESSION_READ_ONLY H-03)',
+      supPosMutate.status === 403 && supPosJson?.code === 'SUPPORT_SESSION_READ_ONLY',
+      [supPosMutate.status, supPosJson?.code]
+    );
+
+    // H-04: staff blocked from catalog mutations (403 OWNER_REQUIRED)
+    const staffCreateProd = await api(
+      '/products',
+      'POST',
+      { name: 'Staff Unauthorized', variants: [{ sku: 'STF-1', pricePaisa: 10000, stock: 1 }] },
+      { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-User-Id': 'staff-1', 'X-Dev-Role': 'staff' }
+    );
+    check(
+      'staff blocked from POST /products (403 OWNER_REQUIRED H-04)',
+      staffCreateProd.status === 403 && staffCreateProd.json?.code === 'OWNER_REQUIRED',
+      [staffCreateProd.status, staffCreateProd.json?.code]
+    );
+
+    // H-10: deactivated shipping zone stays visible in /shipping/zones but hidden from /s/:slug/zones
+    const zInact = await api('/shipping/zones', 'POST', {
+      city: 'Quetta-' + Date.now(),
+      areas: ['Jinnah Road'],
+      charge_paisa: 35000,
+      delivery_days: 4
+    }, demHeaders);
+    const zInactId = zInact.json?.id ?? '';
+    await api('/shipping/zones/' + zInactId, 'PATCH', { active: false }, demHeaders);
+    const dashZones = await api('/shipping/zones', 'GET', undefined, demHeaders);
+    const sfZonesRes = await fetch(BASE + '/s/demo-shop/zones');
+    const sfZones = (await sfZonesRes.json()) as { id: string }[];
+    check(
+      'inactive zone visible in dashboard /shipping/zones but hidden from storefront /s/:slug/zones (H-10)',
+      Array.isArray(dashZones.json) &&
+        dashZones.json.some((z: { id: string }) => z.id === zInactId) &&
+        Array.isArray(sfZones) &&
+        !sfZones.some((z) => z.id === zInactId),
+      [dashZones.status, sfZonesRes.status]
+    );
+    await api('/shipping/zones/' + zInactId, 'DELETE', undefined, demHeaders);
+
+    // M-15: invalid date range in reports returns 400 INVALID_DATE_RANGE instead of 500
+    const badReport = await api('/reports/sales?from=not-a-date&to=2026-12-31', 'GET', undefined, demHeaders);
+    check(
+      'invalid report date range rejected 400 INVALID_DATE_RANGE (M-15)',
+      badReport.status === 400 && badReport.json?.code === 'INVALID_DATE_RANGE',
+      [badReport.status, badReport.json?.code]
+    );
+
+    // H-06: POS return on a taxed ('std', 17% GST) sale refunds the full taxed amount (117000 paisa)
+    const taxProd = await api(
+      '/products',
+      'POST',
+      {
+        name: 'Taxed Return Test',
+        taxClass: 'std',
+        status: 'active',
+        variants: [{ sku: 'TAX-RET-' + Date.now(), pricePaisa: 100000, stock: 5 }]
+      },
+      demHeaders
+    );
+    const taxVarId = taxProd.json?.variants?.[0]?.id ?? '';
+    const taxVarSku = taxProd.json?.variants?.[0]?.sku ?? '';
+    const taxCart = await api('/pos/carts', 'POST', { device_id: 'e2e-tax-ret' }, demHeaders);
+    await api('/pos/carts/' + taxCart.json.id + '/items', 'POST', { variantId: taxVarId, qty: 1 }, demHeaders);
+    const taxCo = await api(
+      '/pos/carts/' + taxCart.json.id + '/checkout',
+      'POST',
+      { payments: [{ method: 'cash', amountPaisa: 117000 }] },
+      { ...demHeaders, 'Idempotency-Key': 'idem-tax-ret-' + Date.now() }
+    );
+    const taxElev = await api(
+      '/auth/pin/verify',
+      'POST',
+      { phone: pinPhone, pin: '5842', purpose: 'pos_sensitive', tenant_id: DEMO },
+      demHeaders
+    );
+    const taxRet = await api(
+      '/pos/returns',
+      'POST',
+      {
+        invoiceId: taxCo.json?.invoice?.id ?? taxCo.json?.invoice?.number,
+        items: [{ variantId: taxVarId, qty: 1, reason: 'Tax refund test' }],
+        refundMethod: 'cash'
+      },
+      { ...demHeaders, 'X-Elevation-Token': taxElev.json?.elevation_token ?? '' }
+    );
+    check(
+      'POS return on taxed std item refunds full 117000 paisa (100000 + 17000 GST, H-06)',
+      taxRet.status === 201 && taxRet.json?.credit_note?.amountPaisa === 117000,
+      [taxRet.status, taxRet.json?.credit_note?.amountPaisa]
+    );
+
+    // H-07: archiving product blocks barcode lookup (404) and POS cart add (409 PRODUCT_UNAVAILABLE)
+    await api('/products/' + taxProd.json.id, 'DELETE', undefined, demHeaders);
+    const archLookup = await api('/barcodes/' + encodeURIComponent(taxVarSku), 'GET', undefined, demHeaders);
+    check('archived product hidden from barcode lookup (404 H-07)', archLookup.status === 404, archLookup.status);
+    const archCart = await api('/pos/carts', 'POST', { device_id: 'e2e-arch-cart' }, demHeaders);
+    const archCartAdd = await api('/pos/carts/' + archCart.json.id + '/items', 'POST', { variantId: taxVarId, qty: 1 }, demHeaders);
+    check(
+      'archived product blocked from POS cart add (409 PRODUCT_UNAVAILABLE H-07)',
+      archCartAdd.status === 409 && archCartAdd.json?.code === 'PRODUCT_UNAVAILABLE',
+      [archCartAdd.status, archCartAdd.json?.code]
+    );
+
+    // M-04: duplicate category name/slug returns 409 DUPLICATE_RESOURCE (not 500)
+    const dupSlug = 'dup-cat-' + Date.now();
+    await api('/categories', 'POST', { name: dupSlug, slug: dupSlug }, demHeaders);
+    const dupCat2 = await api('/categories', 'POST', { name: dupSlug, slug: dupSlug }, demHeaders);
+    check(
+      'duplicate category slug returns 409 DUPLICATE_RESOURCE (M-04)',
+      dupCat2.status === 409 && dupCat2.json?.code === 'DUPLICATE_RESOURCE',
+      [dupCat2.status, dupCat2.json?.code]
+    );
+  }
+
+  console.log('\n27. Pass-3 Audit Remediation Verification');
+  {
+    // P3-C01: Customer phone cannot self-elevate via pos_sensitive OTP when caller role is staff
+    const custElevPhone = '03005554444';
+    await api('/customers', 'POST', { name: 'Customer Self-Elev Test', phone: custElevPhone });
+    const custOtp = await api('/auth/otp/request', 'POST', { phone: custElevPhone, purpose: 'pos_sensitive' });
+    const custPinRes = await api(
+      '/auth/pin/verify',
+      'POST',
+      { phone: custElevPhone, pin: custOtp.json?.devCode ?? '1234', purpose: 'pos_sensitive', tenant_id: TENANT },
+      { 'X-Dev-Role': 'staff' }
+    );
+    check(
+      'P3-C01: customer phone rejected from pos_sensitive PIN elevation when caller is staff (401 PIN_INVALID)',
+      custPinRes.status === 401 && custPinRes.json?.code === 'PIN_INVALID',
+      [custPinRes.status, custPinRes.json]
+    );
+
+    // P3-H04: Elevation token issued for OTHER tenant rejected on TENANT operation
+    const otherElevReq = await api(
+      '/auth/pin/verify',
+      'POST',
+      { phone: '03007778888', pin: '1234', purpose: 'pos_sensitive', tenant_id: OTHER },
+      { 'X-Dev-Tenant-Id': OTHER, 'X-Dev-Role': 'owner' }
+    );
+    const p3Cart = await api('/pos/carts', 'POST', { device_id: 'p3-dev' });
+    const p3DiscCrossTenant = await api(
+      '/pos/carts/' + p3Cart.json.id + '/discount',
+      'POST',
+      { type: 'percent', value: 50 },
+      { 'X-Elevation-Token': otherElevReq.json?.elevation_token ?? '' }
+    );
+    check(
+      'P3-H04: elevation token issued for OTHER tenant rejected on TENANT discount override (403 PIN_REQUIRED)',
+      p3DiscCrossTenant.status === 403 && p3DiscCrossTenant.json?.code === 'PIN_REQUIRED',
+      [p3DiscCrossTenant.status, p3DiscCrossTenant.json]
+    );
+
+    // P3-H01 & P3-M02: Invoice lookup/void by human-readable number & POS return updates paidPaisa + status='returned'
+    const p3Sku = 'P3-SKU-' + Date.now();
+    const p3Prod = await api('/products', 'POST', {
+      name: 'Pass-3 Kurta',
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: p3Sku, pricePaisa: 150000, stock: 10 }]
+    });
+    const p3VarId = p3Prod.json.variants[0].id as string;
+
+    // Create first POS sale and return all items via human-readable invoice number
+    const p3Cart1 = await api('/pos/carts', 'POST', { device_id: 'p3-pos-1' });
+    await api('/pos/carts/' + p3Cart1.json.id + '/items', 'POST', { variantId: p3VarId, qty: 1 });
+    const p3Co1 = await api(
+      '/pos/carts/' + p3Cart1.json.id + '/checkout',
+      'POST',
+      { payments: [{ method: 'cash', amountPaisa: 150000 }] },
+      { 'Idempotency-Key': 'p3-co-1-' + Date.now() }
+    );
+    const p3InvNum1 = p3Co1.json?.invoice?.number as string;
+    const p3OrdId1 = p3Co1.json?.order?.id as string;
+
+    const p3GetInvByNum = await api('/invoices/' + encodeURIComponent(p3InvNum1), 'GET');
+    check(
+      'P3-H01: GET /invoices/:number resolves human-readable invoice number',
+      p3GetInvByNum.status === 200 && p3GetInvByNum.json?.number === p3InvNum1,
+      [p3GetInvByNum.status, p3GetInvByNum.json?.number]
+    );
+
+    const p3RetElev = await elevationToken();
+    const p3RetByNum = await api(
+      '/pos/returns',
+      'POST',
+      {
+        invoiceId: p3InvNum1,
+        items: [{ variantId: p3VarId, qty: 1, reason: 'P3 full return by invoice number' }],
+        refundMethod: 'cash'
+      },
+      { 'X-Elevation-Token': p3RetElev }
+    );
+    const p3OrdAfterRet = await api('/orders/' + p3OrdId1, 'GET');
+    check(
+      'P3-H01 & P3-M02: POS return by invoice number succeeds, decrements paidPaisa to 0, and transitions order to returned',
+      p3RetByNum.status === 201 &&
+        p3OrdAfterRet.json?.paidPaisa === 0 &&
+        p3OrdAfterRet.json?.status === 'returned',
+      [p3RetByNum.status, p3OrdAfterRet.json?.paidPaisa, p3OrdAfterRet.json?.status]
+    );
+
+    // Create second POS sale and void by human-readable invoice number
+    const p3Cart2 = await api('/pos/carts', 'POST', { device_id: 'p3-pos-2' });
+    await api('/pos/carts/' + p3Cart2.json.id + '/items', 'POST', { variantId: p3VarId, qty: 1 });
+    const p3Co2 = await api(
+      '/pos/carts/' + p3Cart2.json.id + '/checkout',
+      'POST',
+      { payments: [{ method: 'cash', amountPaisa: 150000 }] },
+      { 'Idempotency-Key': 'p3-co-2-' + Date.now() }
+    );
+    const p3InvNum2 = p3Co2.json?.invoice?.number as string;
+    const p3VoidElev = await elevationToken();
+    const p3VoidByNum = await api(
+      '/invoices/' + encodeURIComponent(p3InvNum2) + '/void',
+      'POST',
+      { reason: 'Void by number test' },
+      { 'X-Elevation-Token': p3VoidElev }
+    );
+    check(
+      'P3-H01: POST /invoices/:number/void voids invoice by human-readable number',
+      p3VoidByNum.status === 201 && p3VoidByNum.json?.voided === true,
+      [p3VoidByNum.status, p3VoidByNum.json?.voided]
+    );
+
+    // P3-H02: Pickup OTP verification completes order from processing -> delivered
+    const p3PickupCo = await api(
+      '/s/e2e-shop/checkout',
+      'POST',
+      {
+        customer: { name: 'Pickup Buyer', phone: '03009998877', address: 'Pickup Counter' },
+        payment: 'cod',
+        items: [{ variantId: p3VarId, qty: 1 }]
+      },
+      { 'Idempotency-Key': 'p3-pickup-' + Date.now() }
+    );
+    const p3PickupOrdId = p3PickupCo.json?.order?.id as string;
+    await api('/orders/' + p3PickupOrdId + '/status', 'POST', { to: 'confirmed' });
+    await api('/orders/' + p3PickupOrdId + '/status', 'POST', { to: 'processing' });
+    const issuedPickup = await api('/orders/' + p3PickupOrdId + '/pickup-code', 'POST', {});
+    const badVerify = await api('/orders/' + p3PickupOrdId + '/pickup-code', 'POST', { code: '0000' });
+    check(
+      'P3-H02: invalid pickup OTP rejected with 400 INVALID_PICKUP_CODE',
+      badVerify.status === 400 && badVerify.json?.code === 'INVALID_PICKUP_CODE',
+      [badVerify.status, badVerify.json]
+    );
+    const goodVerify = await api('/orders/' + p3PickupOrdId + '/pickup-code', 'POST', {
+      code: issuedPickup.json?.code
+    });
+    check(
+      'P3-H02: valid pickup OTP transitions processing order to delivered and records paidPaisa',
+      goodVerify.status === 201 &&
+        goodVerify.json?.verified === true &&
+        goodVerify.json?.order?.status === 'delivered' &&
+        goodVerify.json?.order?.paidPaisa === 150000,
+      [goodVerify.status, goodVerify.json?.order?.status, goodVerify.json?.order?.paidPaisa]
+    );
+
+    // P3-H06: Staff role without X-Elevation-Token rejected on return approve/reject with 403 PIN_REQUIRED
+    const p3StaffRetApprove = await api(
+      '/returns/' + uuid() + '/approve',
+      'POST',
+      { restock: true, resolution: 'refund' },
+      { 'X-Dev-Role': 'staff' }
+    );
+    check(
+      'P3-H06: staff role without elevation token blocked on POST /returns/:id/approve (403 PIN_REQUIRED)',
+      p3StaffRetApprove.status === 403 && p3StaffRetApprove.json?.code === 'PIN_REQUIRED',
+      [p3StaffRetApprove.status, p3StaffRetApprove.json]
+    );
+
+    // P3-M01: Storefront & public API accept ?q= search query parameter
+    const sfQueryRes = await api('/s/e2e-shop/products?q=' + encodeURIComponent('Pass-3 Kurta'), 'GET');
+    check(
+      'P3-M01: GET /s/:slug/products?q= filters products by search query',
+      sfQueryRes.status === 200 &&
+        Array.isArray(sfQueryRes.json?.data) &&
+        sfQueryRes.json.data.some((p: { id: string }) => p.id === p3Prod.json.id),
+      [sfQueryRes.status, sfQueryRes.json?.data?.length]
+    );
+
+    // P3-M04: Reports KPIs include net_sales_paisa
+    const p3Kpis = await api('/reports/kpis', 'GET');
+    check(
+      'P3-M04: GET /reports/kpis includes net_sales_paisa',
+      p3Kpis.status === 200 && typeof p3Kpis.json?.net_sales_paisa === 'number',
+      [p3Kpis.status, p3Kpis.json?.net_sales_paisa]
+    );
+
+    console.log('\n=== 28. Pass-4 Audit Remediation Verification ===');
+    // P4-H02: Customer JWT and Support Session JWT blocked on /auth/2fa/* and /auth/pin/verify
+    const p4CustPhone = '0304' + String(1000000 + Math.floor(Math.random() * 8999999));
+    const p4CustOtp = await api('/storefront/otp/request', 'POST', { slug: 'e2e-shop', phone: p4CustPhone });
+    const p4CustVer = await api('/storefront/otp/verify', 'POST', {
+      slug: 'e2e-shop',
+      phone: p4CustPhone,
+      code: p4CustOtp.json?.dev_code
+    });
+    const p4CustHeaders = { Authorization: 'Bearer ' + p4CustVer.json?.access_token };
+    const p4Cust2faStatus = await api('/auth/2fa/status', 'GET', undefined, p4CustHeaders);
+    check(
+      'P4-H02: Customer JWT rejected on GET /auth/2fa/status (403 TOKEN_SCOPE_INVALID)',
+      p4Cust2faStatus.status === 403 && p4Cust2faStatus.json?.code === 'TOKEN_SCOPE_INVALID',
+      [p4Cust2faStatus.status, p4Cust2faStatus.json]
+    );
+    const p4Cust2faEnroll = await api('/auth/2fa/enroll', 'POST', {}, p4CustHeaders);
+    check(
+      'P4-H02: Customer JWT rejected on POST /auth/2fa/enroll (403 TOKEN_SCOPE_INVALID)',
+      p4Cust2faEnroll.status === 403 && p4Cust2faEnroll.json?.code === 'TOKEN_SCOPE_INVALID',
+      [p4Cust2faEnroll.status, p4Cust2faEnroll.json]
+    );
+
+    // P4-H03 & P4-M01: Full Return / Void reverses Customer LTV & Loyalty Points and nets payment_mix
+    const p4LtvPhone = '0300' + String(7000000 + Math.floor(Math.random() * 1999999));
+    const p4Cart = await api('/pos/carts', 'POST', { device_id: 'e2e-p4-pos' });
+    await api('/pos/carts/' + p4Cart.json.id + '/items', 'POST', {
+      variantId: p3VarId,
+      qty: 1
+    });
+    await api('/pos/carts/' + p4Cart.json.id + '/customer', 'POST', {
+      name: 'Pass-4 Buyer',
+      phone: p4LtvPhone
+    });
+    const p4Chk = await api('/pos/carts/' + p4Cart.json.id + '/checkout', 'POST', {
+      payments: [{ method: 'cash', amountPaisa: 150000 }]
+    });
+    check('P4-H03: POS checkout succeeds for LTV/Loyalty reversal test', p4Chk.status === 201, p4Chk.status);
+    const p4BalAfterSale = await api('/loyalty?phone=' + p4LtvPhone, 'GET');
+    const p4PtsEarned = p4BalAfterSale.json?.balance ?? 0;
+    check('P4-H03: POS checkout earned loyalty points (15)', p4PtsEarned === 15, p4PtsEarned);
+
+    // Void the invoice and verify customer LTV and loyalty points are reversed
+    const p4VoidElev = await elevationToken();
+    const p4Void = await api(
+      '/invoices/' + p4Chk.json.invoice.id + '/void',
+      'POST',
+      { reason: 'P4 reversal test' },
+      { 'X-Elevation-Token': p4VoidElev }
+    );
+    check('P4-H03: Invoice void succeeds', p4Void.status === 201, p4Void.status);
+    const p4BalAfterVoid = await api('/loyalty?phone=' + p4LtvPhone, 'GET');
+    check(
+      'P4-H03: Invoice void claws back earned loyalty points to 0',
+      p4BalAfterVoid.status === 200 && p4BalAfterVoid.json?.balance === 0,
+      p4BalAfterVoid.json
+    );
+    const p4CustList = await api('/customers?q=' + encodeURIComponent(p4LtvPhone), 'GET');
+    const p4CustArr = Array.isArray(p4CustList.json?.data) ? p4CustList.json.data : [];
+    const p4CustRec = p4CustArr.find((c: { phone: string }) => c.phone === p4LtvPhone);
+    check(
+      'P4-H03: Invoice void reverses customer totalSpentPaisa and totalOrders to 0',
+      !!p4CustRec && p4CustRec.totalSpentPaisa === 0 && p4CustRec.totalOrders === 0,
+      p4CustRec
+    );
+
+    // P4-M02: Customer merge updates orders.customer_snapshot->>'phone'
+    const p4MergeSource = '0305' + String(1000000 + Math.floor(Math.random() * 3999999));
+    const p4MergeTarget = '0305' + String(5000000 + Math.floor(Math.random() * 3999999));
+    const p4MergeCheckout = await fetch(BASE + '/s/e2e-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Merge Source', phone: p4MergeSource, address: 'Karachi' },
+        payment: 'cod',
+        items: [{ variantId: p3VarId, qty: 1 }]
+      })
+    });
+    const p4MergeOrdJson = await p4MergeCheckout.json();
+    await fetch(BASE + '/s/e2e-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Merge Target', phone: p4MergeTarget, address: 'Lahore' },
+        payment: 'cod',
+        items: [{ variantId: p3VarId, qty: 1 }]
+      })
+    });
+    const p4SrcLookup = await api('/customers?q=' + encodeURIComponent(p4MergeSource), 'GET');
+    const p4TgtLookup = await api('/customers?q=' + encodeURIComponent(p4MergeTarget), 'GET');
+    const p4SrcId = p4SrcLookup.json?.data?.[0]?.id;
+    const p4TgtId = p4TgtLookup.json?.data?.[0]?.id;
+    const p4MergeRes = await api('/customers/merge', 'POST', {
+      keep_id: p4TgtId,
+      merge_id: p4SrcId
+    });
+    check('P4-M02: POST /customers/merge succeeds', p4MergeRes.status === 201, [p4MergeRes.status, p4MergeRes.json]);
+    const p4TargetOtp = await api('/storefront/otp/request', 'POST', { slug: 'e2e-shop', phone: p4MergeTarget });
+    const p4TargetVer = await api('/storefront/otp/verify', 'POST', {
+      slug: 'e2e-shop',
+      phone: p4MergeTarget,
+      code: p4TargetOtp.json?.dev_code
+    });
+    const p4TargetMe = await api('/storefront/me', 'GET', undefined, {
+      Authorization: 'Bearer ' + p4TargetVer.json?.access_token
+    });
+    check(
+      'P4-M02: Merged customer sees source phone orders in GET /storefront/me',
+      p4TargetMe.status === 200 &&
+        Array.isArray(p4TargetMe.json?.orders) &&
+        p4TargetMe.json.orders.some((o: { number: string }) => o.number === p4MergeOrdJson?.order?.number),
+      [p4TargetMe.status, p4TargetMe.json?.orders?.length]
+    );
+
+    // P4-M03: Category update duplicate name returns 409 DUPLICATE_RESOURCE
+    const p4CatA = await api('/categories', 'POST', { name: 'P4-Cat-A-' + Date.now() });
+    const p4CatB = await api('/categories', 'POST', { name: 'P4-Cat-B-' + Date.now() });
+    const p4CatCollision = await api('/categories/' + p4CatB.json.id, 'PATCH', {
+      name: p4CatA.json.name
+    });
+    check(
+      'P4-M03: PATCH /categories/:id with duplicate name returns 409 DUPLICATE_RESOURCE',
+      p4CatCollision.status === 409 && p4CatCollision.json?.code === 'DUPLICATE_RESOURCE',
+      [p4CatCollision.status, p4CatCollision.json]
+    );
+
+    // P4-M04: GET /s/:slug/products/:productId returns single product for deep links
+    const p4SingleProd = await api('/s/e2e-shop/products/' + p3Prod.json.id, 'GET');
+    check(
+      'P4-M04: GET /s/:slug/products/:productId resolves deep-linked product',
+      p4SingleProd.status === 200 && p4SingleProd.json?.id === p3Prod.json.id,
+      [p4SingleProd.status, p4SingleProd.json?.id]
+    );
+
+    console.log('\n=== 29. Pass-5 Platform Hardening, Gateway Resilience, Presigned Media & Parity Verification ===');
+
+    // 1. PR4-01 & P5-B02: Multi-replica rate limit route tiering & table eviction helper
+    await api('/auth/pin/status?phone=03001234567', 'GET');
+    await api('/categories', 'GET');
+    const clientSec29 = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await clientSec29.connect();
+    let hasStrictBucket = false;
+    let hasStandardBucket = false;
+    let prunedCount = -1;
+    try {
+      const bucketRows = await clientSec29.query("SELECT key FROM rate_limit_buckets WHERE key LIKE '%:strict' OR key LIKE '%:standard'");
+      hasStrictBucket = bucketRows.rows.some((r: { key: string }) => r.key.endsWith(':strict'));
+      hasStandardBucket = bucketRows.rows.some((r: { key: string }) => r.key.endsWith(':standard'));
+
+      // P5-DB01 / PR4-01: verify prune_rate_limit_buckets function executes without SQL errors
+      const pruneRes = await clientSec29.query("SELECT prune_rate_limit_buckets('0 seconds'::interval) AS pruned");
+      prunedCount = Number(pruneRes.rows[0]?.pruned ?? 0);
+    } finally {
+      await clientSec29.end();
+    }
+    check(
+      'P5-B02 & PR4-01: Rate limit route tiering tracks both :strict and :standard composite keys',
+      hasStrictBucket && hasStandardBucket,
+      { hasStrictBucket, hasStandardBucket }
+    );
+    check(
+      'P5-B02 & PR4-01: Migration 025 prune_rate_limit_buckets executes cleanly',
+      prunedCount >= 0,
+      prunedCount
+    );
+
+    // 2. PR4-01 & P5-B03/B04: OTP 60-second cooldown enforcement & atomic verification lock
+    const p5CooldownPhone = '0309' + String(1000000 + Math.floor(Math.random() * 8999999));
+    const p5Otp1 = await api('/auth/otp/request', 'POST', { phone: p5CooldownPhone, purpose: 'login' });
+    check('P5-B03: First OTP request succeeds (201)', p5Otp1.status === 201, p5Otp1.status);
+    const p5Otp2 = await api('/auth/otp/request', 'POST', { phone: p5CooldownPhone, purpose: 'login' });
+    check(
+      'P5-B03: Immediate second OTP request within 60s rejected with 429',
+      p5Otp2.status === 429,
+      [p5Otp2.status, p5Otp2.json]
+    );
+
+    // P5-B04: Atomic attempt locking (3 wrong codes lock out the challenge)
+    const p5WrongPhone = '0308' + String(1000000 + Math.floor(Math.random() * 8999999));
+    const p5WrongReq = await api('/auth/otp/request', 'POST', { phone: p5WrongPhone, purpose: 'pos_sensitive' });
+    check('P5-B04: OTP request for lockout test succeeds', p5WrongReq.status === 201, p5WrongReq.status);
+    await api('/auth/pin/verify', 'POST', { phone: p5WrongPhone, pin: '000000', purpose: 'pos_sensitive' });
+    await api('/auth/pin/verify', 'POST', { phone: p5WrongPhone, pin: '000001', purpose: 'pos_sensitive' });
+    await api('/auth/pin/verify', 'POST', { phone: p5WrongPhone, pin: '000002', purpose: 'pos_sensitive' });
+    const p5LockedOut = await api('/auth/pin/verify', 'POST', {
+      phone: p5WrongPhone,
+      pin: p5WrongReq.json?.devCode,
+      purpose: 'pos_sensitive'
+    });
+    check(
+      'P5-B04: 4th attempt after 3 failures is locked out even with correct code',
+      p5LockedOut.status === 401 && p5LockedOut.json?.code === 'PIN_INVALID',
+      [p5LockedOut.status, p5LockedOut.json]
+    );
+
+    // 3. PR4-03 & P5-B05: Catalog media validation & presigned URL endpoint
+    const p5BadUrlProd = await api('/products', 'POST', {
+      name: 'Bad Media Product 1',
+      taxClass: 'std',
+      images: ['ftp://malicious.com/exploit.jpg'],
+      variants: [{ sku: 'P5-BAD-1-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+    });
+    check(
+      'P5-B05: Product rejection on non-http(s) image URL (400)',
+      p5BadUrlProd.status === 400,
+      p5BadUrlProd.status
+    );
+
+    const p5BadExtProd = await api('/products', 'POST', {
+      name: 'Bad Media Product 2',
+      taxClass: 'std',
+      images: ['https://example.com/malware.exe'],
+      variants: [{ sku: 'P5-BAD-2-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+    });
+    check(
+      'P5-B05: Product rejection on invalid image extension .exe (400)',
+      p5BadExtProd.status === 400,
+      p5BadExtProd.status
+    );
+
+    const elevenImages = Array.from({ length: 11 }, (_, i) => `https://example.com/image-${i}.webp`);
+    const p5ElevenProd = await api('/products', 'POST', {
+      name: 'Bad Media Product 3',
+      taxClass: 'std',
+      images: elevenImages,
+      variants: [{ sku: 'P5-BAD-3-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+    });
+    check(
+      'P5-B05: Product rejection on >10 images (400 ArrayMaxSize)',
+      p5ElevenProd.status === 400,
+      p5ElevenProd.status
+    );
+
+    const p5Presigned = await api('/catalog/media/presigned-url', 'POST', {
+      filename: 'summer-kurta-front.webp',
+      contentType: 'image/webp',
+      sizeBytes: 102400
+    });
+    const p5Upload = p5Presigned.json?.uploadUrl ?? p5Presigned.json?.upload_url;
+    const p5Public = p5Presigned.json?.publicUrl ?? p5Presigned.json?.public_url;
+    check(
+      'P5-B05: POST /catalog/media/presigned-url returns upload_url and public_url',
+      p5Presigned.status === 201 &&
+        typeof p5Upload === 'string' &&
+        typeof p5Public === 'string' &&
+        p5Public.includes('.webp') &&
+        p5Public.includes('products/'),
+      [p5Presigned.status, p5Presigned.json]
+    );
+
+    // 4. P5-DB01: Migration 025 outbox_retry(uuid) execution without locked_at/locked_by errors
+    const dummyEventId = uuid();
+    await pg(
+      `INSERT INTO outbox_events (id, tenant_id, kind, payload, status, attempts, next_attempt_at, created_at, updated_at)
+       VALUES ($1, $2, 'notification', '{"test": true}'::jsonb, 'failed', 5, now() - interval '1 hour', now(), now())`,
+      [dummyEventId, TENANT]
+    );
+    const retryRes = await api('/admin/outbox/' + dummyEventId + '/retry', 'POST', {}, {
+      'X-Dev-Role': 'admin',
+      'X-Dev-User-Id': 'admin-user'
+    });
+    check(
+      'P5-DB01: POST /admin/outbox/:id/retry executes outbox_retry cleanly without column errors',
+      retryRes.status === 201 && retryRes.json?.retried === true,
+      [retryRes.status, retryRes.json]
+    );
+    let eventStatusAfter = '';
+    let eventAttemptsAfter = -1;
+    const clientEv = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await clientEv.connect();
+    try {
+      const evRow = await clientEv.query('SELECT status, attempts FROM outbox_events WHERE id = $1', [dummyEventId]);
+      eventStatusAfter = evRow.rows[0]?.status;
+      eventAttemptsAfter = Number(evRow.rows[0]?.attempts);
+    } finally {
+      await clientEv.end();
+    }
+    check(
+      'P5-DB01: outbox_retry resets event status to pending and attempts to 0',
+      // outbox_retry sets next_attempt_at = now(), so the worker may claim
+      // (attempts → 1) and complete (status → done) before this read lands.
+      // Either observation proves the reset made the event claimable again.
+      (eventStatusAfter === 'pending' && eventAttemptsAfter === 0) ||
+        (eventStatusAfter === 'done' && eventAttemptsAfter === 1),
+      { eventStatusAfter, eventAttemptsAfter }
+    );
+
+    // 5. PR4-02 & P5-B06: Courier & SMS Gateway boundary resilience
+    const p5Prod = await api('/products', 'POST', {
+      name: 'Pass-5 Gateway Kurta',
+      taxClass: 'std',
+      status: 'active',
+      images: ['https://example.com/p5-item.webp'],
+      variants: [{ sku: 'P5-GATEWAY-' + Date.now(), pricePaisa: 250000, stock: 20 }]
+    });
+    const p5VarId = p5Prod.json?.variants?.[0]?.id;
+    const p5CustPhone = '03009991234';
+    const p5CheckoutRes = await fetch(BASE + '/s/e2e-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'p5-chk-' + Date.now() },
+      body: JSON.stringify({
+        customer: { name: 'P5 Resilience Buyer', phone: p5CustPhone, address: 'Islamabad' },
+        payment: 'cod',
+        items: [{ variantId: p5VarId, qty: 2 }]
+      })
+    });
+    const p5Checkout = await p5CheckoutRes.json();
+    const p5OrderId = p5Checkout?.order?.id;
+    const p5OrderNumber = p5Checkout?.order?.number;
+    await api('/orders/' + p5OrderId + '/status', 'POST', { to: 'confirmed' });
+    await api('/orders/' + p5OrderId + '/status', 'POST', { to: 'processing' });
+
+    const p5Fulfill = await api('/orders/' + p5OrderId + '/fulfill', 'POST', {
+      courier: 'trax',
+      tracking_no: 'TRX-P5-TEST-99'
+    });
+    check(
+      'PR4-02 & P5-B06: POST /orders/:id/fulfill succeeds with resilient courier fallback',
+      p5Fulfill.status === 201 && (p5Fulfill.json?.order?.status === 'shipped' || p5Fulfill.json?.status === 'shipped'),
+      [p5Fulfill.status, p5Fulfill.json]
+    );
+
+    // Return requests require a delivered order (F-26 / migration 027).
+    await api('/orders/' + p5OrderId + '/cod-delivered', 'POST', { cod_amount_paisa: 500000 });
+
+    // 6. R2: Return Requests API Lifecycle & Status Filtering
+    const trackRes = await fetch(BASE + '/track/' + p5OrderNumber + '?phone=' + p5CustPhone);
+    const trackJson = await trackRes.json();
+    const orderItemId = trackJson.items?.[0]?.order_item_id;
+
+    const p5RetReq = await fetch(BASE + '/returns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        order_number: p5OrderNumber,
+        phone: p5CustPhone,
+        order_item_id: orderItemId,
+        qty: 1,
+        reason: 'Wrong size'
+      })
+    });
+    const p5RetReqJson = await p5RetReq.json();
+    check(
+      'R2: Customer creates return request via POST /returns (201)',
+      p5RetReq.status === 201 && p5RetReqJson.ok === true && !!p5RetReqJson.id,
+      [p5RetReq.status, p5RetReqJson]
+    );
+    const p5ReturnId = p5RetReqJson.id;
+
+    const p5ListPending = await api('/returns?status=pending', 'GET');
+    const returnList = Array.isArray(p5ListPending.json) ? p5ListPending.json : p5ListPending.json?.data;
+    check(
+      'R2: GET /returns lists tenant returns and filters by status=pending',
+      p5ListPending.status === 200 &&
+        Array.isArray(returnList) &&
+        returnList.some((r: { id: string }) => r.id === p5ReturnId),
+      returnList?.length
+    );
+    const p5BadStatus = await api('/returns?status=invalid_status', 'GET');
+    check(
+      'R2: GET /returns?status=invalid returns 400 INVALID_STATUS',
+      p5BadStatus.status === 400 && p5BadStatus.json?.code === 'INVALID_STATUS',
+      [p5BadStatus.status, p5BadStatus.json]
+    );
+
+    const p5RetApprove = await api('/returns/' + p5ReturnId + '/approve', 'POST', {
+      resolution: 'refund',
+      restock: true
+    });
+    check(
+      'R2: POST /returns/:id/approve with resolution=refund and restock=true succeeds (201)',
+      p5RetApprove.status === 201 && p5RetApprove.json?.approved === true,
+      [p5RetApprove.status, p5RetApprove.json]
+    );
+
+    const p5CheckoutRes2 = await fetch(BASE + '/s/e2e-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'p5-chk2-' + Date.now() },
+      body: JSON.stringify({
+        customer: { name: 'P5 Resilience Buyer 2', phone: p5CustPhone, address: 'Islamabad' },
+        payment: 'cod',
+        items: [{ variantId: p5VarId, qty: 1 }]
+      })
+    });
+    const p5Checkout2 = await p5CheckoutRes2.json();
+    const p5OrderId2 = p5Checkout2?.order?.id;
+    const p5OrderNumber2 = p5Checkout2?.order?.number;
+    // Deliver the second order too — return requests require delivered status.
+    await api('/orders/' + p5OrderId2 + '/status', 'POST', { to: 'confirmed' });
+    await api('/orders/' + p5OrderId2 + '/status', 'POST', { to: 'processing' });
+    await api('/orders/' + p5OrderId2 + '/fulfill', 'POST', { courier: 'trax', tracking_no: 'TRX-P5-TEST-100' });
+    await api('/orders/' + p5OrderId2 + '/cod-delivered', 'POST', { cod_amount_paisa: 250000 });
+    const trackRes2 = await fetch(BASE + '/track/' + p5OrderNumber2 + '?phone=' + p5CustPhone);
+    const trackJson2 = await trackRes2.json();
+    const orderItemId2 = trackJson2.items?.[0]?.order_item_id;
+
+    const p5RetReq2 = await fetch(BASE + '/returns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        order_number: p5OrderNumber2,
+        phone: p5CustPhone,
+        order_item_id: orderItemId2,
+        qty: 1,
+        reason: 'Changed mind'
+      })
+    });
+    const p5RetReq2Json = await p5RetReq2.json();
+    const p5ReturnId2 = p5RetReq2Json.id;
+
+    const p5RetReject = await api('/returns/' + p5ReturnId2 + '/reject', 'POST', {
+      note: 'Item shows signs of wear and tag missing'
+    });
+    check(
+      'R2: POST /returns/:id/reject with audit note succeeds (201)',
+      p5RetReject.status === 201 && p5RetReject.json?.rejected === true,
+      [p5RetReject.status, p5RetReject.json]
+    );
+
+    // 7. R2: Manager-elevated Variant Stock Adjustments (allow_negative: true)
+    const p5StockProd = await api('/products', 'POST', {
+      name: 'Pass-5 Negative Stock Kurta',
+      taxClass: 'std',
+      status: 'active',
+      variants: [{ sku: 'P5-STOCK-' + Date.now(), pricePaisa: 200000, stock: 20 }]
+    });
+    const p5StockVarId = p5StockProd.json?.variants?.[0]?.id;
+
+    const p5NegElevToken = await elevationToken();
+    const p5NegWithoutFlag = await api(
+      '/products/' + p5StockProd.json.id + '/variants/' + p5StockVarId + '/stock/adjust',
+      'POST',
+      { delta: -25, reason: 'damaged', allow_negative: false },
+      { 'X-Elevation-Token': p5NegElevToken }
+    );
+    check(
+      'R2: Driving stock negative without allow_negative flag returns 409 STOCK_INSUFFICIENT',
+      p5NegWithoutFlag.status === 409 && p5NegWithoutFlag.json?.code === 'STOCK_INSUFFICIENT',
+      [p5NegWithoutFlag.status, p5NegWithoutFlag.json]
+    );
+
+    const p5NegElevToken2 = await elevationToken();
+    const p5NegWithFlag = await api(
+      '/products/' + p5StockProd.json.id + '/variants/' + p5StockVarId + '/stock/adjust',
+      'POST',
+      { delta: -25, reason: 'damaged', allow_negative: true },
+      { 'X-Elevation-Token': p5NegElevToken2 }
+    );
+    check(
+      'R2: Manager elevation token + allow_negative: true successfully drives stock negative',
+      p5NegWithFlag.status === 201 && p5NegWithFlag.json?.stock === -5,
+      [p5NegWithFlag.status, p5NegWithFlag.json]
+    );
   }
 
   console.log('\n========================================');

@@ -19,8 +19,10 @@ export class InMemoryCustomerRepository extends CustomerRepository {
     }
     list = [...list].sort((a, b) => b.totalSpentPaisa - a.totalSpentPaisa);
     const total = list.length;
-    const size = Math.min(pageSize || 20, 100);
-    const p = Math.max(page || 1, 1);
+    const rawSize = Number(pageSize);
+    const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
+    const rawPage = Number(page);
+    const p = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
     return { data: list.slice((p - 1) * size, p * size), total };
   }
 
@@ -66,8 +68,28 @@ export class InMemoryCustomerRepository extends CustomerRepository {
     const customer = await this.findByPhone(tenantId, phone);
     if (!customer) return;
     customer.totalOrders += 1;
-    customer.totalSpentPaisa += totalPaisa;
+    customer.totalSpentPaisa += Math.max(0, totalPaisa);
     customer.lastOrderAt = new Date().toISOString();
+  }
+
+  async addSpendOnCollection(tenantId: string, phone: string, amountPaisa: number): Promise<void> {
+    const customer = await this.findByPhone(tenantId, phone);
+    if (!customer) return;
+    customer.totalSpentPaisa += Math.max(0, amountPaisa);
+  }
+
+  async reverseOnRefund(
+    tenantId: string,
+    phone: string,
+    refundPaisa: number,
+    decrementOrderCount = false
+  ): Promise<void> {
+    const customer = await this.findByPhone(tenantId, phone);
+    if (!customer) return;
+    if (decrementOrderCount) {
+      customer.totalOrders = Math.max(0, customer.totalOrders - 1);
+    }
+    customer.totalSpentPaisa = Math.max(0, customer.totalSpentPaisa - Math.max(0, refundPaisa));
   }
 
   async merge(tenantId: string, keepId: string, mergeId: string): Promise<CustomerRecord> {

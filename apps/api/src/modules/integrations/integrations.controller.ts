@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
-import { IsNotEmpty, IsString, IsUrl } from 'class-validator';
+import { IsArray, IsIn, IsNotEmpty, IsOptional, IsString, IsUrl } from 'class-validator';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
@@ -10,6 +10,11 @@ class ApiKeyCreateDto {
   @IsString()
   @IsNotEmpty()
   name!: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsIn(['products:read', 'orders:read', 'orders:pii'], { each: true })
+  scopes?: string[];
 }
 
 class WebhookCreateDto {
@@ -26,7 +31,7 @@ export class ApiKeysController {
   @Post()
   async create(@Body() dto: ApiKeyCreateDto) {
     const ctx = requireTenant();
-    const key = await this.keys.create(ctx.tenantId, dto.name);
+    const key = await this.keys.create(ctx.tenantId, dto.name, dto.scopes);
     this.audit.record({ actor: ctx.userId, tenantId: ctx.tenantId, action: 'api_key.create', resource: 'api_key/' + key.id });
     return key;
   }

@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpException, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpException, Inject, Optional, Param, Post, Query } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { AuditService } from '../../common/audit/audit.service';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { WebhooksService } from '../integrations/webhooks.service';
@@ -14,8 +15,22 @@ export class OrdersController {
     private readonly ordersService: OrdersService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationService,
-    private readonly webhooks: WebhooksService
+    private readonly webhooks: WebhooksService,
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
+
+  private async resolveShopName(tenantId: string): Promise<string> {
+    if (!this.dataSource?.isInitialized) return 'ClothMarket Shop';
+    try {
+      const rows: { name: string }[] = await this.dataSource.query(
+        'SELECT name FROM tenants WHERE id = $1 LIMIT 1',
+        [tenantId]
+      );
+      return rows[0]?.name || 'ClothMarket Shop';
+    } catch {
+      return 'ClothMarket Shop';
+    }
+  }
 
   @Get()
   async list(
@@ -25,13 +40,17 @@ export class OrdersController {
     @Query('page_size') pageSize?: string
   ) {
     const ctx = requireTenant();
+    const rawPage = Number(page);
+    const p = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
+    const rawSize = Number(pageSize);
+    const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
     const result = await this.orders.listOrders(ctx.tenantId, {
       status,
       q,
-      page: Number(page) || 1,
-      pageSize: Number(pageSize) || 20
+      page: p,
+      pageSize: size
     });
-    return { data: result.data, meta: { page: Number(page) || 1, page_size: Math.min(Number(pageSize) || 20, 100), total: result.total } };
+    return { data: result.data, meta: { page: p, page_size: size, total: result.total } };
   }
 
   @Get(':orderId')
@@ -84,12 +103,13 @@ export class OrdersController {
         cancelled: 'order_cancelled'
       };
       if (phone && notifyMap[order.status]) {
+        const shopName = await this.resolveShopName(ctx.tenantId);
         await this.notifications.send({
           tenantId: ctx.tenantId,
           channel: 'sms',
           template: notifyMap[order.status],
           recipient: phone,
-          payload: { order: order.number, tracking: order.trackingNo ?? '—', shop: 'Demo Clothing Store' }
+          payload: { order: order.number, tracking: order.trackingNo ?? '—', shop: shopName }
         });
       }
       if (notifyMap[order.status]) {

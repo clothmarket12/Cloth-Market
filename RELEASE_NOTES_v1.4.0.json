@@ -1,0 +1,10 @@
+{
+  "version": "1.4.0",
+  "release": "Core software company package separated from the dedicated game-development studio.",
+  "changes": [
+    "Removed all game-specific custom agents from the core software-company package.",
+    "Removed mobile-game-development and Blender game-asset-pipeline skills and game prompts/tooling.",
+    "Removed game routing from the AI CTO agent.",
+    "Retained web, mobile application, API, ecommerce, CMS and comprehensive technical audit capabilities."
+  ]
+}

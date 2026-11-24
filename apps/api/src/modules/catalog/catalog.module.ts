@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
+import { BillingModule } from '../billing/billing.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { BarcodeController } from './barcode.controller';
-import { CatalogController } from './catalog.controller';
+import { CatalogController, CatalogMediaController, CategoriesController } from './catalog.controller';
 import { CatalogRepository } from './catalog.repository';
+import { CatalogService } from './catalog.service';
 import { BarcodeEntity } from './entities/barcode.entity';
 import { ProductEntity } from './entities/product.entity';
 import { StockMovementEntity } from './entities/stock-movement.entity';
@@ -19,22 +21,25 @@ const dbEnabled = !!process.env.DATABASE_URL;
 // otherwise the in-memory repository serves as the dev fallback.
 @Module({
   imports: dbEnabled
-    ? [TypeOrmModule.forFeature([ProductEntity, VariantEntity, BarcodeEntity, StockMovementEntity]), NotificationsModule, AuthModule]
-    : [NotificationsModule, AuthModule],
-  controllers: [CatalogController, BarcodeController],
-  providers: dbEnabled
-    ? [
-        TypeOrmCatalogRepository,
-        {
-          provide: CatalogRepository,
-          useFactory: (repo: TypeOrmCatalogRepository) => repo,
-          inject: [TypeOrmCatalogRepository]
-        }
-      ]
-    : [
-        InMemoryCatalogRepository,
-        { provide: CatalogRepository, useClass: InMemoryCatalogRepository }
-      ],
-  exports: [CatalogRepository]
+    ? [TypeOrmModule.forFeature([ProductEntity, VariantEntity, BarcodeEntity, StockMovementEntity]), NotificationsModule, AuthModule, BillingModule]
+    : [NotificationsModule, AuthModule, BillingModule],
+  controllers: [CatalogController, CategoriesController, BarcodeController, CatalogMediaController],
+  providers: [
+    CatalogService,
+    ...(dbEnabled
+      ? [
+          TypeOrmCatalogRepository,
+          {
+            provide: CatalogRepository,
+            useFactory: (repo: TypeOrmCatalogRepository) => repo,
+            inject: [TypeOrmCatalogRepository]
+          }
+        ]
+      : [
+          InMemoryCatalogRepository,
+          { provide: CatalogRepository, useClass: InMemoryCatalogRepository }
+        ])
+  ],
+  exports: [CatalogRepository, CatalogService]
 })
 export class CatalogModule {}

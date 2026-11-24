@@ -1,12 +1,14 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
-import { withTx } from '../../database/tx-context';
+import { calculateOrderTotals, normalizePhone, TaxClassConfig } from '@clothmarket/shared';
+import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { OtpService } from '../auth/otp.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
+import { WebhooksService } from '../integrations/webhooks.service';
 import { EARN_DIVISOR_PAISA, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrderLineRecord, OrdersRepository } from '../orders/orders.repository';
@@ -35,6 +37,7 @@ interface ShopInfo {
   description?: string;
   categories: string[];
   deliveryNote?: string;
+  taxClasses?: TaxClassConfig[];
 }
 
 @Injectable()
@@ -49,11 +52,10 @@ export class StorefrontService {
     private readonly jwt: JwtService,
     private readonly otp: OtpService,
     private readonly notifications: NotificationService,
+    private readonly webhooks: WebhooksService,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
-  // Shop resolution from the tenants table (approved, non-deleted); the
-  // hardcoded demo list remains only as the no-database fallback (H-03).
   private async resolveShop(slug: string): Promise<ShopInfo> {
     if (this.dataSource) {
       const rows: {
@@ -61,8 +63,9 @@ export class StorefrontService {
         slug: string;
         name: string;
         settings: { city?: string; description?: string; categories?: string[]; delivery_note?: string } | null;
+        tax_classes: TaxClassConfig[] | null;
       }[] = await this.dataSource.query(
-        "SELECT id::text AS id, slug, name, settings FROM tenants WHERE slug = $1 AND status = 'approved' AND deleted_at IS NULL",
+        "SELECT id::text AS id, slug, name, settings, tax_classes FROM tenants WHERE slug = $1 AND status = 'approved' AND deleted_at IS NULL",
         [slug]
       );
       if (rows.length > 0) {
@@ -74,7 +77,8 @@ export class StorefrontService {
           city: s.city,
           description: s.description,
           categories: s.categories ?? [],
-          deliveryNote: s.delivery_note
+          deliveryNote: s.delivery_note,
+          taxClasses: Array.isArray(rows[0].tax_classes) ? rows[0].tax_classes : undefined
         };
       }
     }
@@ -83,75 +87,207 @@ export class StorefrontService {
     return shop;
   }
 
-  async shopInfo(slug: string): Promise<unknown> {
-    const shop = await this.resolveShop(slug);
-    const featured = (await this.catalog.listProducts(shop.tenantId, { status: 'active' })).data.slice(0, 6);
-    return { ...shop, featured };
+  private async assertTenantActive(tenantId: string): Promise<void> {
+    if (!this.dataSource?.isInitialized) return;
+    const runner = getTxEntityManager() ?? this.dataSource;
+    const rows: { status: string; deleted_at: Date | null }[] = await runner.query(
+      'SELECT status::text AS status, deleted_at FROM tenants WHERE id = $1 LIMIT 1',
+      [tenantId]
+    );
+    if (rows.length === 0 || rows[0].status !== 'approved' || rows[0].deleted_at !== null) {
+      throw new HttpException(
+        { code: 'TENANT_SUSPENDED', message: 'This shop is currently unavailable' },
+        403
+      );
+    }
   }
 
-  // FR-STF-002: public catalog with filters; only active products are visible.
+  async resolveShopTenantId(slug: string): Promise<string> {
+    const shop = await this.resolveShop(slug);
+    return shop.tenantId;
+  }
+
+  // F-01: Do not leak internal `tenantId` UUID on the public GET /s/:slug response.
+  async shopInfo(slug: string): Promise<unknown> {
+    const { tenantId, taxClasses, ...publicShop } = await this.resolveShop(slug);
+    const [featuredRes, dbCategories] = await Promise.all([
+      this.catalog.listProducts(tenantId, { status: 'active', page: 1, pageSize: 6 }),
+      this.catalog.listCategories(tenantId).catch(() => [])
+    ]);
+    const featured = featuredRes.data.slice(0, 6);
+    return {
+      ...publicShop,
+      tax_classes: taxClasses ?? [],
+      category_items: dbCategories,
+      featured
+    };
+  }
+
+  // FR-STF-002 / F-47 / F-048: public catalog with search and category filters; only active products are visible.
   async products(slug: string, filters: { search?: string; category?: string; page?: string; page_size?: string }): Promise<unknown> {
     const shop = await this.resolveShop(slug);
-    const result = await this.catalog.listProducts(shop.tenantId, { search: filters.search, status: 'active' });
-    const size = Math.min(Number(filters.page_size) || 20, 100);
-    const p = Math.max(Number(filters.page) || 1, 1);
-    const start = (p - 1) * size;
+    const rawSize = Number(filters.page_size);
+    const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
+    const rawPage = Number(filters.page);
+    const p = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
+    const result = await this.catalog.listProducts(shop.tenantId, {
+      search: filters.search,
+      category: filters.category,
+      status: 'active',
+      page: p,
+      pageSize: size
+    });
     return {
-      data: result.data.slice(start, start + size),
+      data: result.data,
       meta: { page: p, page_size: size, total: result.total }
     };
   }
 
+  // P4-M04: Fetch a single active product on a shop so deep links (?product=<id>) always resolve even beyond page 1.
+  async product(slug: string, productId: string): Promise<unknown> {
+    const shop = await this.resolveShop(slug);
+    const p = await this.catalog.findProduct(shop.tenantId, productId);
+    if (!p || p.status !== 'active') throw new HttpException('PRODUCT_NOT_FOUND', 404);
+    return p;
+  }
+
   // FR-STF-004: guest/registered checkout, COD or prepaid.
-  // Prepaid requires a configured gateway (SEC-03); idempotency keys are
-  // claimed inside the checkout transaction (NFR-013) so replays return the
-  // original order instead of creating duplicates.
   async checkout(
     slug: string,
-    input: { customer: { name: string; phone: string; address?: string }; payment: 'cod' | 'prepaid'; items: { variantId: string; qty: number }[]; zoneId?: string },
+    input: {
+      customer: { name: string; phone: string; address?: string };
+      payment: 'cod' | 'prepaid';
+      gatewayRef?: string;
+      items: { variantId: string; qty: number }[];
+      zoneId?: string;
+    },
     idempotencyKey?: string
   ): Promise<unknown> {
     const shop = await this.resolveShop(slug);
 
-    // SEC-02/C-4: no gateway integration exists — never fabricate a captured
-    // payment. Even the explicit sandbox flag records the payment as sandbox.
-    if (input.payment === 'prepaid' && process.env.GATEWAY_PROVIDER !== 'sandbox-capture') {
-      throw new HttpException(
-        { code: 'PREPAID_UNAVAILABLE', message: 'Prepaid checkout is not enabled' },
-        400
-      );
+    if (input.payment === 'prepaid') {
+      const isProd = process.env.NODE_ENV === 'production';
+      const provider = process.env.GATEWAY_PROVIDER ?? '';
+      if (!provider || (isProd && provider === 'sandbox-capture')) {
+        throw new HttpException(
+          { code: 'PREPAID_UNAVAILABLE', message: 'Prepaid checkout is not enabled' },
+          400
+        );
+      }
+      if (provider !== 'sandbox-capture' && (!input.gatewayRef || input.gatewayRef.trim().length < 4)) {
+        throw new HttpException(
+          { code: 'PREPAID_UNAVAILABLE', message: 'Verified payment gateway reference is required for prepaid checkout' },
+          400
+        );
+      }
     }
 
-    let subtotalPaisa = 0;
-    const lines: OrderLineRecord[] = [];
+    // F-40: Aggregate duplicate variantId entries so stock validation cannot be bypassed
+    // by splitting quantities across multiple lines.
+    const mergedItems = new Map<string, number>();
     for (const item of input.items) {
-      const lookup = await this.catalog.findVariant(shop.tenantId, item.variantId);
+      mergedItems.set(item.variantId, (mergedItems.get(item.variantId) ?? 0) + item.qty);
+    }
+
+    const normalizedPhone = normalizePhone(input.customer.phone);
+    const requestHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          slug,
+          payment: input.payment,
+          zoneId: input.zoneId ?? null,
+          phone: normalizedPhone,
+          items: [...mergedItems.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+        })
+      )
+      .digest('hex');
+
+    if (idempotencyKey) {
+      try {
+        const existing = await this.orders.getCheckoutReplay(shop.tenantId, idempotencyKey, requestHash);
+        if (existing) return existing;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+          throw new HttpException(
+            { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different checkout payload' },
+            409
+          );
+        }
+        throw err;
+      }
+    }
+
+    const rawLines: {
+      variantId: string;
+      name: string;
+      sku: string;
+      qty: number;
+      unitPricePaisa: number;
+      taxClass: string;
+    }[] = [];
+    for (const [variantId, qty] of mergedItems.entries()) {
+      const lookup = await this.catalog.findVariant(shop.tenantId, variantId);
       if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
-      if (lookup.variant.stock < item.qty) {
+      // F-22: Draft or archived products cannot be purchased via storefront checkout.
+      if (lookup.product.status !== 'active') {
+        throw new HttpException(
+          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
+          409
+        );
+      }
+      if (lookup.variant.stock < qty) {
         throw new HttpException(
           { code: 'STOCK_INSUFFICIENT', message: 'Not enough stock for ' + lookup.variant.sku },
           409
         );
       }
-      subtotalPaisa += lookup.variant.pricePaisa * item.qty;
-      lines.push({
+      rawLines.push({
         variantId: lookup.variant.id,
         name: lookup.product.name,
         sku: lookup.variant.sku,
-        qty: item.qty,
+        qty,
         unitPricePaisa: lookup.variant.pricePaisa,
-        discountPaisa: 0,
-        taxPaisa: 0,
-        status: 'deducted' as const,
-        returnedQty: 0
+        taxClass: lookup.product.taxClass
       });
     }
-    // FR-SHP-001: zone charge (free above the zone threshold). An unknown
-    // zone is rejected instead of silently granting free shipping (M-04).
+
+    // F-020: Use unified calculateOrderTotals with tenant tax_classes.
+    const calculated = calculateOrderTotals(
+      rawLines.map((l) => ({
+        variantId: l.variantId,
+        qty: l.qty,
+        unitPricePaisa: l.unitPricePaisa,
+        taxClass: l.taxClass
+      })),
+      shop.taxClasses,
+      null
+    );
+    const subtotalPaisa = calculated.subtotalPaisa;
+    const taxPaisa = calculated.taxPaisa;
+    const lines: OrderLineRecord[] = rawLines.map((l, idx) => ({
+      variantId: l.variantId,
+      name: l.name,
+      sku: l.sku,
+      qty: l.qty,
+      unitPricePaisa: l.unitPricePaisa,
+      discountPaisa: calculated.lines[idx]?.discountPaisa ?? 0,
+      taxPaisa: calculated.lines[idx]?.taxPaisa ?? 0,
+      status: 'deducted' as const,
+      returnedQty: 0
+    }));
+    const taxBreakdown = calculated.taxBreakdown.map((t) => ({
+      taxClass: t.taxClass,
+      rateBps: t.rateBps,
+      amountPaisa: t.amountPaisa
+    }));
+
     let shippingPaisa = 0;
-    if (input.zoneId) {
+    if (input.zoneId !== undefined) {
+      if (!input.zoneId.trim()) {
+        throw new HttpException({ code: 'ZONE_NOT_FOUND', message: 'Delivery zone not found' }, 400);
+      }
       const zone = await this.shipping.findZone(shop.tenantId, input.zoneId);
-      if (!zone) {
+      if (!zone || !zone.active) {
         throw new HttpException({ code: 'ZONE_NOT_FOUND', message: 'Delivery zone not found' }, 400);
       }
       if (!(zone.freeAbovePaisa && subtotalPaisa >= zone.freeAbovePaisa)) {
@@ -159,111 +295,179 @@ export class StorefrontService {
       }
     }
 
+    const totalPaisa = subtotalPaisa + taxPaisa + shippingPaisa;
     const now = new Date().toISOString();
     const isCod = input.payment === 'cod';
-    // Stock deduction + order creation commit atomically (BR-05).
-    const result = await this.uow.run(async () => {
-      // NFR-013: claim the idempotency key first; replays return the stored
-      // response without touching stock or creating a second order.
-      if (idempotencyKey) {
-        const owned = await this.orders.tryClaimCheckout(shop.tenantId, idempotencyKey);
-        if (!owned) {
-          const replay = await this.orders.getCheckoutReplay(shop.tenantId, idempotencyKey);
-          if (replay) return replay as { order: unknown; track_url: string };
-          throw new HttpException(
-            { code: 'CHECKOUT_IN_PROGRESS', message: 'A checkout with this idempotency key is already in progress' },
-            409
-          );
+
+    let result: unknown;
+    try {
+      result = await this.uow.run(async () => {
+        if (idempotencyKey) {
+          const owned = await this.orders.tryClaimCheckout(shop.tenantId, idempotencyKey, requestHash);
+          if (!owned) {
+            const replay = await this.orders.getCheckoutReplay(shop.tenantId, idempotencyKey, requestHash);
+            if (replay) return replay as { order: unknown; invoice?: unknown; track_url: string };
+            throw new HttpException(
+              { code: 'CHECKOUT_IN_PROGRESS', message: 'A checkout with this idempotency key is already in progress' },
+              409
+            );
+          }
         }
-      }
-      for (const item of input.items) {
-        await this.catalog.adjustStock(shop.tenantId, item.variantId, -item.qty, 'sale', 'storefront checkout', 'customer');
-      }
-      // FR-CRM: the order creates/updates the customer record atomically.
-      await this.customers.upsertByPhone(shop.tenantId, {
-        phone: input.customer.phone,
-        name: input.customer.name,
-        address: input.customer.address
+        for (const [variantId, qty] of mergedItems.entries()) {
+          await this.catalog.adjustStock(shop.tenantId, variantId, -qty, 'sale', 'storefront checkout', 'customer');
+        }
+        await this.customers.upsertByPhone(shop.tenantId, {
+          phone: normalizedPhone,
+          name: input.customer.name,
+          address: input.customer.address
+        });
+        // F-017: Only increment total_spent_paisa immediately on prepaid orders; COD orders
+        // record spend when payment is collected on delivery (codDelivered / verifyPickup).
+        await this.customers.touchOnOrder(shop.tenantId, normalizedPhone, isCod ? 0 : totalPaisa);
+
+        // F-27: Only award loyalty points immediately on prepaid orders; COD orders
+        // earn points when payment is collected at delivery (ShippingService.codDelivered).
+        if (!isCod) {
+          const earned = Math.floor(totalPaisa / EARN_DIVISOR_PAISA);
+          if (earned > 0) {
+            await this.loyalty.earn(shop.tenantId, normalizedPhone, earned, 'earn_order', undefined);
+          }
+        }
+
+        const created = await this.orders.addOrder({
+          id: randomUUID(),
+          tenantId: shop.tenantId,
+          number: await this.orders.nextNumber(shop.tenantId, 'ORD'),
+          source: 'storefront',
+          status: 'pending',
+          customerSnapshot: {
+            name: input.customer.name,
+            phone: normalizedPhone,
+            address: input.customer.address
+          },
+          subtotalPaisa,
+          discountPaisa: 0,
+          taxPaisa,
+          shippingPaisa,
+          totalPaisa,
+          paidPaisa: isCod ? 0 : totalPaisa,
+          codFlag: isCod,
+          payments: isCod || totalPaisa <= 0 ? [] : [{ method: 'card', amountPaisa: totalPaisa, gatewayRef: input.gatewayRef ?? 'sandbox-capture' }],
+          items: lines,
+          timeline: [{ status: 'pending', at: now, by: 'customer' }],
+          createdAt: now
+        });
+
+        // F-017: Issue a sale invoice for storefront orders so GET /orders/:id/invoice
+        // and invoice/return workflows operate consistently across POS and Storefront.
+        const invoice = await this.orders.addInvoice({
+          id: randomUUID(),
+          tenantId: shop.tenantId,
+          orderId: created.id,
+          type: 'sale',
+          number: await this.orders.nextNumber(shop.tenantId, 'INV'),
+          totalPaisa,
+          taxBreakdown,
+          voided: false,
+          createdAt: now
+        });
+        if (!isCod && totalPaisa > 0) {
+          await this.orders.attachInvoiceToPayments(shop.tenantId, created.id, invoice.id);
+        }
+
+        // F-35: Emit order.created webhook and order_placed notification atomically inside UoW.
+        await this.webhooks.dispatch(shop.tenantId, 'order.created', {
+          order: created.number,
+          total_paisa: created.totalPaisa
+        });
+        await this.notifications.send({
+          tenantId: shop.tenantId,
+          channel: 'sms',
+          template: 'order_placed',
+          recipient: normalizedPhone,
+          payload: { order: created.number, total: created.totalPaisa }
+        });
+
+        const response = {
+          order: created,
+          invoice,
+          track_url:
+            '/api/v1/track/' +
+            created.number +
+            '?phone=' +
+            encodeURIComponent(normalizedPhone) +
+            '&slug=' +
+            encodeURIComponent(slug)
+        };
+        if (idempotencyKey) {
+          await this.orders.completeCheckout(shop.tenantId, idempotencyKey, created.number, response, requestHash);
+        }
+        return response;
       });
-      await this.customers.touchOnOrder(shop.tenantId, input.customer.phone, subtotalPaisa + shippingPaisa);
-      const earned = Math.floor((subtotalPaisa + shippingPaisa) / EARN_DIVISOR_PAISA);
-      if (earned > 0) {
-        await this.loyalty.earn(shop.tenantId, input.customer.phone, earned, 'earn_order', undefined);
-      }
-      const created = await this.orders.addOrder({
-        id: randomUUID(),
-        tenantId: shop.tenantId,
-        number: await this.orders.nextNumber(shop.tenantId, 'ORD'),
-        source: 'storefront',
-        status: 'pending',
-        customerSnapshot: { name: input.customer.name, phone: input.customer.phone, address: input.customer.address },
-        subtotalPaisa,
-        discountPaisa: 0,
-        taxPaisa: 0,
-        shippingPaisa,
-        totalPaisa: subtotalPaisa + shippingPaisa,
-        paidPaisa: isCod ? 0 : subtotalPaisa + shippingPaisa,
-        codFlag: isCod,
-        payments: isCod ? [] : [{ method: 'card', amountPaisa: subtotalPaisa, gatewayRef: 'sandbox-capture' }],
-        items: lines,
-        timeline: [{ status: 'pending', at: now, by: 'customer' }],
-        createdAt: now
-      });
-      const response = {
-        order: created,
-        track_url: '/api/v1/track/' + created.number + '?phone=' + encodeURIComponent(input.customer.phone)
-      };
+    } catch (err) {
       if (idempotencyKey) {
-        await this.orders.completeCheckout(shop.tenantId, idempotencyKey, created.number, response);
+        await this.orders.releaseCheckout?.(shop.tenantId, idempotencyKey);
       }
-      return response;
-    });
-    // FR-NTF-002: checkout confirmation (dev SMS log).
-    const placed = (result as { order?: { number?: string; totalPaisa?: number } })?.order;
-    if (placed?.number) {
-      await this.notifications.send({
-        tenantId: shop.tenantId,
-        channel: 'sms',
-        template: 'order_placed',
-        recipient: input.customer.phone,
-        payload: { order: placed.number, total: placed.totalPaisa ?? 0 }
-      });
+      if (err instanceof HttpException) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === 'IDEMPOTENCY_KEY_REUSED') {
+        throw new HttpException(
+          { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different checkout payload' },
+          409
+        );
+      }
+      if (msg === 'STOCK_INSUFFICIENT') {
+        throw new HttpException({ code: 'STOCK_INSUFFICIENT', message: 'Not enough stock' }, 409);
+      }
+      throw err;
     }
+
     return result;
   }
 
-  // FR-STF-005: public tracking by order number + phone.
-  async track(orderNumber: string, phone?: string): Promise<unknown> {
+  // FR-STF-005 / F-019 / F-030: public tracking by order number + phone (+ optional shop slug).
+  async track(orderNumber: string, phone?: string, slug?: string): Promise<unknown> {
     if (!phone) throw new HttpException('PHONE_REQUIRED', 400);
-    const order = await this.orders.findOrderPublic(orderNumber, phone);
+    const normPhone = normalizePhone(phone);
+    const order = await this.orders.findOrderPublic(orderNumber, normPhone, slug);
     if (!order) throw new HttpException('ORDER_NOT_FOUND', 404);
     let items: unknown[] = [];
     if (this.dataSource) {
-      items = await this.dataSource.query('SELECT * FROM public_order_items($1, $2)', [orderNumber, phone]);
+      items = await this.dataSource.query('SELECT * FROM public_order_items($1, $2, $3)', [
+        orderNumber,
+        normPhone,
+        slug ?? null
+      ]);
     }
+    const deliveredAt = order.deliveredAt ?? null;
+    const withinWindow =
+      !deliveredAt || Date.now() - new Date(deliveredAt).getTime() <= 7 * 24 * 3600 * 1000;
+    const returnEligible = order.status === 'delivered' && withinWindow;
     return {
       number: order.number,
       status: order.status,
       timeline: order.timeline.map((t) => ({ status: t.status, at: t.at })),
       tracking_no: order.trackingNo ?? null,
+      delivered_at: deliveredAt,
+      return_eligible: returnEligible,
       items
     };
   }
 
-  // FR-ORD-008: customer return request. Creation goes through the
-  // SECURITY DEFINER function (public_create_return_request) so the phone
-  // check, quantity bounding, and tenant resolution stay server-side.
+  // FR-ORD-008 / F-26 / F-019: customer return request via hardened public_create_return_request.
   async createReturn(input: {
     orderNumber: string;
     phone: string;
     orderItemId: string;
     qty: number;
     reason: string;
+    slug?: string;
   }): Promise<unknown> {
     if (!this.dataSource) throw new HttpException('DATABASE_UNAVAILABLE', 503);
+    const normPhone = normalizePhone(input.phone);
     const rows: { result: { ok: boolean; id?: string; code?: string } }[] = await this.dataSource.query(
-      'SELECT public_create_return_request($1, $2, $3, $4, $5) AS result',
-      [input.orderNumber, input.phone, input.orderItemId, input.qty, input.reason]
+      'SELECT public_create_return_request($1, $2, $3, $4, $5, $6) AS result',
+      [input.orderNumber, normPhone, input.orderItemId, input.qty, input.reason, input.slug ?? null]
     );
     const result = rows[0]?.result ?? { ok: false, code: 'FAILED' };
     if (!result.ok) {
@@ -271,16 +475,26 @@ export class StorefrontService {
       if (code === 'ORDER_NOT_FOUND') throw new HttpException({ code, message: 'Order not found' }, 404);
       if (code === 'ITEM_NOT_IN_ORDER') throw new HttpException({ code, message: 'Item does not belong to this order' }, 400);
       if (code === 'PENDING_EXISTS') throw new HttpException({ code, message: 'A return request is already pending for this item' }, 409);
-      if (code === 'QTY_EXCEEDS') throw new HttpException({ code, message: 'Return quantity exceeds the sold quantity' }, 400);
+      if (code === 'QTY_EXCEEDS' || code === 'INVALID_QTY') {
+        throw new HttpException({ code, message: 'Return quantity exceeds the sold quantity' }, 400);
+      }
+      if (code === 'SLUG_REQUIRED') {
+        throw new HttpException({ code, message: 'Shop slug is required to disambiguate this order number' }, 400);
+      }
+      if (code === 'ORDER_CANCELLED' || code === 'ORDER_NOT_ELIGIBLE') {
+        throw new HttpException({ code, message: 'Order must be delivered before requesting a return' }, 409);
+      }
+      if (code === 'RETURN_WINDOW_EXPIRED') throw new HttpException({ code, message: 'The 7-day return window has expired' }, 400);
       throw new HttpException({ code, message: 'Return request failed' }, 400);
     }
     return { ok: true, id: result.id };
   }
 
-  // FR-STF-006: customer account session — OTP scoped to the shop slug.
+  // FR-STF-006 / F-061: customer account session — OTP scoped to the shop slug with canonical phone.
   async customerOtpRequest(slug: string, phone: string): Promise<{ expires_in: number; dev_code?: string }> {
     const shop = await this.resolveShop(slug);
-    const r = this.otp.request(phone, 'customer:' + shop.tenantId);
+    const normPhone = normalizePhone(phone);
+    const r = await this.otp.request(normPhone, 'customer:' + shop.tenantId);
     return { expires_in: r.expiresIn, dev_code: r.devCode };
   }
 
@@ -290,25 +504,23 @@ export class StorefrontService {
     code: string
   ): Promise<{ access_token: string; user: Record<string, unknown> }> {
     const shop = await this.resolveShop(slug);
-    if (!this.otp.verify(phone, 'customer:' + shop.tenantId, code)) {
+    const normPhone = normalizePhone(phone);
+    if (!(await this.otp.verify(normPhone, 'customer:' + shop.tenantId, code))) {
       throw new HttpException({ code: 'PIN_INVALID', message: 'Invalid or expired code' }, 401);
     }
-    // Customer token: tenant scoping comes from the shop the customer logged
-    // into; it can only access customer-facing storefront endpoints.
     const payload: Record<string, unknown> = {
-      sub: phone,
-      phone,
+      sub: normPhone,
+      phone: normPhone,
       role: 'customer',
       customer: true,
       tenant_id: shop.tenantId
     };
     return {
       access_token: this.jwt.sign(payload),
-      user: { id: phone, phone, name: '', email: null, locale: 'en' }
+      user: { id: normPhone, phone: normPhone, name: '', email: null, locale: 'en' }
     };
   }
 
-  // FR-STF-006: authenticated customer view — order history + return status.
   private resolveCustomerToken(authorization?: string): { tenantId: string; phone: string } {
     if (!authorization?.startsWith('Bearer ')) {
       throw new HttpException({ code: 'AUTH_REQUIRED', message: 'Bearer token required' }, 401);
@@ -322,51 +534,85 @@ export class StorefrontService {
     if (payload.customer !== true || !payload.tenant_id || !payload.sub) {
       throw new HttpException({ code: 'AUTH_REQUIRED', message: 'Customer token required' }, 401);
     }
-    return { tenantId: String(payload.tenant_id), phone: String(payload.sub) };
+    return { tenantId: String(payload.tenant_id), phone: normalizePhone(String(payload.sub)) };
   }
 
   private async mePayload(tenantId: string, phone: string): Promise<unknown> {
-    if (!this.dataSource) return { profile: { phone, name: '', addresses: [] }, orders: [], returns: [] };
+    if (!this.dataSource) {
+      return { profile: { phone, name: '', addresses: [], loyalty_balance: 0 }, orders: [], returns: [] };
+    }
+    // F-012: Enforce shop status on customer account reads/writes.
+    await this.assertTenantActive(tenantId);
     return withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-      const orders = await em.query(
+      const rawOrders: {
+        number: string;
+        status: string;
+        total_paisa: number;
+        cod_flag: boolean;
+        created_at: string;
+        customer_name: string | null;
+        timeline: { status: string; at: string; by?: string }[] | null;
+      }[] = await em.query(
         `SELECT number, status, total_paisa, cod_flag, created_at::text AS created_at,
                 customer_snapshot->>'name' AS customer_name, timeline
            FROM orders
-          WHERE tenant_id = $1 AND customer_snapshot->>'phone' = $2
+          WHERE tenant_id = $1
+            AND (customer_snapshot->>'phone' = $2 OR normalize_pk_phone(customer_snapshot->>'phone') = normalize_pk_phone($2))
           ORDER BY created_at DESC
           LIMIT 50`,
         [tenantId, phone]
       );
+      // F-43: Strip internal staff `by` identifier from customer-facing timeline.
+      const orders = rawOrders.map((o) => ({
+        ...o,
+        timeline: (o.timeline ?? []).map((t) => ({ status: t.status, at: t.at }))
+      }));
+
       const returns = await em.query(
-        `SELECT rr.id::text AS id, rr.status, rr.reason, rr.requested_qty, rr.resolution,
+        `SELECT rr.id::text AS id, rr.status, rr.reason, rr.requested_qty, rr.resolution, rr.rejection_note,
                 rr.created_at::text AS created_at, o.number AS order_number,
                 i.name_snapshot AS item_name, i.sku_snapshot AS sku
            FROM return_requests rr
            JOIN orders o ON o.id = rr.order_id
            JOIN order_items i ON i.id = rr.order_item_id
-          WHERE rr.tenant_id = $1 AND rr.customer_phone = $2
+          WHERE rr.tenant_id = $1
+            AND (rr.customer_phone = $2 OR normalize_pk_phone(rr.customer_phone) = normalize_pk_phone($2))
           ORDER BY rr.created_at DESC
           LIMIT 50`,
         [tenantId, phone]
       );
-      const custRows: { addresses: string[] | null }[] = await em.query(
-        'SELECT addresses FROM customers WHERE tenant_id = $1 AND phone = $2',
+      const custRows: { addresses: string[] | null; name: string | null }[] = await em.query(
+        `SELECT addresses, name FROM customers
+          WHERE tenant_id = $1
+            AND (phone = $2 OR normalize_pk_phone(phone) = normalize_pk_phone($2))
+          LIMIT 1`,
         [tenantId, phone]
       );
-      const name: string = orders[0]?.customer_name ?? '';
-      return { profile: { phone, name, addresses: custRows[0]?.addresses ?? [] }, orders, returns };
+      const loyaltyBalance = await this.loyalty.balance(tenantId, phone).catch(() => 0);
+      const name: string = custRows[0]?.name || orders[0]?.customer_name || '';
+      return {
+        profile: {
+          phone,
+          name,
+          addresses: custRows[0]?.addresses ?? [],
+          loyalty_balance: loyaltyBalance
+        },
+        orders,
+        returns
+      };
     });
   }
 
   async customerMe(authorization?: string): Promise<unknown> {
     const { tenantId, phone } = this.resolveCustomerToken(authorization);
+    await this.assertTenantActive(tenantId);
     return this.mePayload(tenantId, phone);
   }
 
-  // FR-STF-006: replace the customer's saved addresses (address book).
   async customerPatchAddresses(authorization: string | undefined, addresses: string[]): Promise<unknown> {
     const { tenantId, phone } = this.resolveCustomerToken(authorization);
+    await this.assertTenantActive(tenantId);
     const clean = addresses
       .map((a) => a.trim())
       .filter(Boolean)

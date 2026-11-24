@@ -18,8 +18,8 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: 'ClothMarket — local clothing, delivered',
-  description: 'Demo customer storefront for the ClothMarket platform.'
+  title: 'ClothMarket — Pakistan neighbourhood fashion & boutiques online',
+  description: 'Shop lawn, kameez, shalwar, and everyday wear from verified Pakistani boutiques with cash on delivery, live tracking, and 7-day shop-verified returns.'
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

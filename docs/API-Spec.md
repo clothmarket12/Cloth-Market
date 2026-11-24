@@ -26,9 +26,10 @@
 | POST /auth/refresh | { refresh_token } → new tokens |
 | POST /auth/logout | revoke session |
 | POST /auth/staff/invite | owner only: { phone, role: staff, permissions[] } (FR-AUTH-003) |
+| POST /auth/pin/set | owner/manager/admin: { pin, phone? } → { ok: true } (BR-10) |
 | POST /auth/pin/verify | { pin, purpose: pos_sensitive } → { elevation_token } (BR-10) |
 
-Sensitive POS requests send elevation_token in the X-Pos-Elevation header; the server validates expiry (2 min) and purpose.
+Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-Pos-Elevation is also accepted as an alias); the server validates expiry (5 min), single-use jti burn, and purpose.
 
 ## 3. Catalog, Variants, Stock (FR-CAT-001…007)
 
@@ -116,6 +117,7 @@ Sensitive POS requests send elevation_token in the X-Pos-Elevation header; the s
 | POST /admin/shops/{id}/support-session | { reason } → { scoped_token, expires_in: 900 } — audited (BR-03) |
 | POST /admin/shops/{id}/approve | suspend | reactivate | lifecycle actions (FR-ADM-002) |
 | DELETE /admin/shops/{id} | per BR-13 with confirmation |
+| POST /admin/outbox/{id}/retry | reset failed/dead/stuck outbox event to pending |
 | GET /admin/plans | plan catalogue; POST/PATCH to edit (FR-SUB-002) |
 | PATCH /admin/shops/{id}/subscription | { plan_id, cycle, waive_next: bool, credit_paisa } (FR-ADM-003) |
 | GET /admin/users?q | all users; POST /admin/users/{id}/block (FR-ADM-004) |

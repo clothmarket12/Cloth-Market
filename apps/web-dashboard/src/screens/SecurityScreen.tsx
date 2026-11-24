@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { api } from '../lib/api';
+import { api, setAuthToken } from '../lib/api';
 
 // FR-AUTH-007: shop security settings — TOTP 2FA enrollment (QR display),
 // confirmation of a freshly scanned code, disable, and a login simulation
@@ -24,6 +24,24 @@ export default function SecurityScreen() {
   const [loginTotp, setLoginTotp] = useState('');
   const [loginResult, setLoginResult] = useState('');
 
+  // F-17: Static 4-6 digit Manager PIN
+  const [managerPin, setManagerPin] = useState('');
+  const [pinMsg, setPinMsg] = useState('');
+
+  // F-56: Shop Settings
+  const [shopName, setShopName] = useState('');
+  const [shopCity, setShopCity] = useState('');
+  const [shopPhone, setShopPhone] = useState('');
+  const [shopAddress, setShopAddress] = useState('');
+  const [shopMsg, setShopMsg] = useState('');
+
+  // F-16: Merchant Onboarding (register a new shop)
+  const [regSlug, setRegSlug] = useState('');
+  const [regName, setRegName] = useState('');
+  const [regCity, setRegCity] = useState('');
+  const [regPhone, setRegPhone] = useState('');
+  const [regMsg, setRegMsg] = useState('');
+
   const errText = (e: unknown, fallback: string): string => {
     const err = e as Error & { code?: string; status?: number };
     return err.code ? err.code + ' — ' + err.message : err.message || fallback;
@@ -42,6 +60,7 @@ export default function SecurityScreen() {
 
   useEffect(() => {
     void loadStatus();
+    void loadShopSettings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -100,9 +119,63 @@ export default function SecurityScreen() {
       const body: Record<string, string> = { phone, purpose: 'login', code: loginOtp };
       if (loginTotp) body.totp = loginTotp;
       const res = await api<{ access_token: string }>('/auth/otp/verify', 'POST', body);
-      setLoginResult('Login OK — access token issued (' + res.access_token.slice(0, 24) + '…)');
+      setAuthToken(res.access_token);
+      setLoginResult('Login OK — Bearer access token saved (' + res.access_token.slice(0, 24) + '…)');
     } catch (e) {
       setLoginResult('Login rejected: ' + errText(e, 'error'));
+    }
+  };
+
+  const saveManagerPin = async () => {
+    setPinMsg('');
+    try {
+      await api('/auth/pin/set', 'POST', { phone, pin: managerPin });
+      setManagerPin('');
+      setPinMsg('Manager PIN (4–6 digits) saved.');
+    } catch (e) {
+      setPinMsg('Failed to save PIN: ' + errText(e, 'error'));
+    }
+  };
+
+  const loadShopSettings = async () => {
+    try {
+      const s = await api<{ name?: string; settings?: { city?: string; phone?: string; address?: string } }>('/shop/settings');
+      setShopName(s.name ?? '');
+      setShopCity(s.settings?.city ?? '');
+      setShopPhone(s.settings?.phone ?? '');
+      setShopAddress(s.settings?.address ?? '');
+    } catch {
+      /* ignore on initial load */
+    }
+  };
+
+  const saveShopSettings = async () => {
+    setShopMsg('');
+    try {
+      await api('/shop/settings', 'PATCH', {
+        name: shopName || undefined,
+        city: shopCity || undefined,
+        phone: shopPhone || undefined,
+        address: shopAddress || undefined
+      });
+      setShopMsg('Shop settings saved.');
+    } catch (e) {
+      setShopMsg('Failed to save settings: ' + errText(e, 'error'));
+    }
+  };
+
+  const registerNewShop = async () => {
+    setRegMsg('');
+    try {
+      const res = await api<{ slug: string; status: string }>('/shops/register', 'POST', {
+        slug: regSlug,
+        name: regName,
+        city: regCity || undefined,
+        owner_phone: regPhone
+      });
+      setRegMsg('Shop /' + res.slug + ' registered (' + res.status + ').');
+    } catch (e) {
+      setRegMsg('Registration failed: ' + errText(e, 'error'));
     }
   };
 
@@ -162,6 +235,76 @@ export default function SecurityScreen() {
           <button className="btn" onClick={() => void testLogin()}>Verify login</button>
         </div>
         {loginResult && <p className={loginResult.startsWith('Login OK') ? 'ok' : 'error'} style={{ marginTop: 8 }}>{loginResult}</p>}
+      </div>
+
+      <div className="card" style={{ marginTop: 14 }}>
+        <strong>Manager PIN (4–6 digits)</strong>
+        <p className="muted" style={{ marginTop: 4 }}>
+          Used to authorize sensitive POS actions (&gt;20% discount, returns, invoice voids, and negative stock overrides).
+        </p>
+        <div className="search-row" style={{ marginTop: 8 }}>
+          <input
+            type="password"
+            value={managerPin}
+            onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            placeholder="4–6 digit numeric PIN"
+            maxLength={6}
+          />
+          <button className="btn" disabled={managerPin.length < 4} onClick={() => void saveManagerPin()}>
+            Save Manager PIN
+          </button>
+        </div>
+        {pinMsg && <p className={pinMsg.startsWith('Manager PIN') ? 'ok' : 'error'} style={{ marginTop: 8 }}>{pinMsg}</p>}
+      </div>
+
+      <div className="card" style={{ marginTop: 14 }}>
+        <strong>Shop Settings</strong>
+        <div className="form" style={{ marginTop: 8 }}>
+          <label>
+            Shop name
+            <input value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder="Demo Clothing Store" />
+          </label>
+          <label>
+            City
+            <input value={shopCity} onChange={(e) => setShopCity(e.target.value)} placeholder="Lahore" />
+          </label>
+          <label>
+            Contact phone
+            <input value={shopPhone} onChange={(e) => setShopPhone(e.target.value)} placeholder="03001234567" />
+          </label>
+          <label>
+            Address
+            <input value={shopAddress} onChange={(e) => setShopAddress(e.target.value)} placeholder="Main Boulevard, Gulberg" />
+          </label>
+          <button className="btn" onClick={() => void saveShopSettings()}>Save shop settings</button>
+        </div>
+        {shopMsg && <p className={shopMsg.startsWith('Shop settings') ? 'ok' : 'error'} style={{ marginTop: 8 }}>{shopMsg}</p>}
+      </div>
+
+      <div className="card" style={{ marginTop: 14 }}>
+        <strong>Merchant Onboarding (Register New Shop)</strong>
+        <div className="form" style={{ marginTop: 8 }}>
+          <label>
+            Shop slug
+            <input value={regSlug} onChange={(e) => setRegSlug(e.target.value)} placeholder="my-boutique" />
+          </label>
+          <label>
+            Shop name
+            <input value={regName} onChange={(e) => setRegName(e.target.value)} placeholder="My Boutique" />
+          </label>
+          <label>
+            City
+            <input value={regCity} onChange={(e) => setRegCity(e.target.value)} placeholder="Karachi" />
+          </label>
+          <label>
+            Owner phone
+            <input value={regPhone} onChange={(e) => setRegPhone(e.target.value)} placeholder="03001234567" />
+          </label>
+          <button className="btn" disabled={!regSlug || !regName || !regPhone} onClick={() => void registerNewShop()}>
+            Register shop
+          </button>
+        </div>
+        {regMsg && <p className={regMsg.startsWith('Shop /') ? 'ok' : 'error'} style={{ marginTop: 8 }}>{regMsg}</p>}
       </div>
     </div>
   );

@@ -1,0 +1,21 @@
+{
+  "name": "@clothmarket/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "tsc --noEmit",
+    "test:harness": "node --test harness/harness.test.ts",
+    "test:list": "playwright test --list",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@playwright/test": "^1.52.0",
+    "pg": "^8.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.0",
+    "typescript": "^5.7.2"
+  }
+}
