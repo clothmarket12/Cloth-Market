@@ -101,11 +101,11 @@ export default function TrackForm() {
       >
         <label>
           {t('track.orderNumber')}
-          <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="ORD-2026-000001" required />
+          <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={t('track.orderPh')} required />
         </label>
         <label>
           {t('track.phoneUsed')}
-          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="03001234567" inputMode="tel" required />
+          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={t('track.phonePh')} inputMode="tel" required />
         </label>
         {error && <p className="error">{error}</p>}
         <button type="submit" className="btn" disabled={busy || !number.trim() || !phone.trim()}>
@@ -121,15 +121,15 @@ export default function TrackForm() {
                 (result.status === 'delivered' ? 'ok' : result.status === 'cancelled' ? 'warn' : 'info')
               }
             >
-              {result.status}
+              {t('status.' + result.status)}
             </span>
             {result.tracking_no ? ' · ' + t('track.trackingNo', { no: result.tracking_no }) : ''}
           </p>
           <ol className="timeline">
-            {result.timeline.map((t, i) => (
-              <li key={t.status + '-' + t.at + '-' + i}>
-                <span>{t.status}</span>
-                <span className="muted">{new Date(t.at).toLocaleString()}</span>
+            {result.timeline.map((ev, i) => (
+              <li key={ev.status + '-' + ev.at + '-' + i}>
+                <span>{t('status.' + ev.status)}</span>
+                <span className="muted">{new Date(ev.at).toLocaleString()}</span>
               </li>
             ))}
           </ol>

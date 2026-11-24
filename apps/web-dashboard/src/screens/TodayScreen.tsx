@@ -160,12 +160,20 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
 
   useEffect(() => {
+    // Cycle-3 fix: ignore stale results after unmount.
+    let active = true;
     Promise.all([api<Kpis>('/dashboard/kpis'), api<TrendPoint[]>('/reports/sales/trend?days=14')])
-      .then(([k, t]) => {
+      .then(([k, tr]) => {
+        if (!active) return;
         setKpis(k);
-        setTrend(t);
+        setTrend(tr);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => {
+        if (active) setError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Onboarding checklist — fetched independently from the KPIs so a missing or
@@ -173,11 +181,17 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
   // screen when another tab is selected, so this mount effect also runs
   // whenever the screen becomes visible again.
   useEffect(() => {
+    let active = true;
     api<Onboarding>('/shop/onboarding')
-      .then(setOnboarding)
+      .then((o) => {
+        if (active) setOnboarding(o);
+      })
       .catch(() => {
         // The checklist is a helper card — hide it quietly on failure.
       });
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Both the sales and statement reports use the API default (PKT today window), so

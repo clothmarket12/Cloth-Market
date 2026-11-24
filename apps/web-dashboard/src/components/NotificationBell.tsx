@@ -101,11 +101,11 @@ export default function NotificationBell() {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
-  const [items, setItems] = useState<NotificationItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [items, setItems] = useState<NotificationItem[]>([]);  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const bellRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const refreshCount = useCallback(() => {
     fetchUnreadCount()
@@ -163,8 +163,30 @@ export default function NotificationBell() {
       if (event.key === 'Escape') {
         setOpen(false);
         bellRef.current?.focus();
+        return;
+      }
+      // Cycle-3 a11y: trap Tab/Shift+Tab inside the open panel.
+      if (event.key === 'Tab' && panelRef.current) {
+        const focusables = panelRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !panelRef.current.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !panelRef.current.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
+    // Move focus into the panel on open.
+    panelRef.current?.focus();
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
@@ -219,7 +241,13 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div className="notif-panel" role="dialog" aria-label={t('notif.title')}>
+        <div
+          className="notif-panel"
+          role="dialog"
+          aria-label={t('notif.title')}
+          ref={panelRef}
+          tabIndex={-1}
+        >
           <div className="notif-head">
             <span className="notif-title">{t('notif.title')}</span>
             <button

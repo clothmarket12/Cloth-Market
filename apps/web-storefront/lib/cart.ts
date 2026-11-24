@@ -26,6 +26,8 @@ export function loadCart(slug = ''): CartLine[] {
 }
 
 export function saveCart(lines: CartLine[], slug = ''): void {
+  // SSR-safe guard (parity with loadCart): cart writes only happen in the browser.
+  if (typeof window === 'undefined') return;
   localStorage.setItem(cacheKey(slug), JSON.stringify(lines));
 }
 

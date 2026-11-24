@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'models.dart';
 
@@ -348,6 +349,42 @@ String formatPaisa(num paisa) => 'Rs ${(paisa / 100).toStringAsFixed(2)}';
 /// Global client instance.
 final ApiClient api = ApiClient();
 
+// Cycle-3 hardening: JWT access/refresh tokens live in the platform secure
+// storage (Keystore/Keychain) via flutter_secure_storage; non-secret settings
+// stay in SharedPreferences. Secure storage may be unavailable (tests,
+// desktop) — fall back to prefs so the app keeps working there.
+const _secureStorage = FlutterSecureStorage();
+
+Future<void> _writeSecret(String key, String value) async {
+  try {
+    await _secureStorage.write(key: key, value: value);
+  } catch (_) {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, value);
+  }
+}
+
+Future<String?> _readSecret(String key) async {
+  try {
+    final v = await _secureStorage.read(key: key);
+    if (v != null && v.isNotEmpty) return v;
+  } catch (_) {
+    // fall through to prefs
+  }
+  final prefs = await SharedPreferences.getInstance();
+  return prefs.getString(key);
+}
+
+Future<void> _deleteSecret(String key) async {
+  try {
+    await _secureStorage.delete(key: key);
+  } catch (_) {
+    // ignore
+  }
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.remove(key);
+}
+
 Future<void> saveConnection() async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.setString('apiBaseUrl', api.baseUrl);
@@ -360,14 +397,14 @@ Future<void> saveConnection() async {
     await prefs.remove('apiUserPhone');
   }
   if (api.accessToken != null) {
-    await prefs.setString('apiAccessToken', api.accessToken!);
+    await _writeSecret('apiAccessToken', api.accessToken!);
   } else {
-    await prefs.remove('apiAccessToken');
+    await _deleteSecret('apiAccessToken');
   }
   if (api.refreshToken != null) {
-    await prefs.setString('apiRefreshToken', api.refreshToken!);
+    await _writeSecret('apiRefreshToken', api.refreshToken!);
   } else {
-    await prefs.remove('apiRefreshToken');
+    await _deleteSecret('apiRefreshToken');
   }
 }
 
@@ -378,6 +415,6 @@ Future<void> loadSavedConnection() async {
   api.userId = prefs.getString('apiUserId') ?? api.userId;
   api.role = prefs.getString('apiRole') ?? api.role;
   api.userPhone = prefs.getString('apiUserPhone');
-  api.accessToken = prefs.getString('apiAccessToken');
-  api.refreshToken = prefs.getString('apiRefreshToken');
+  api.accessToken = await _readSecret('apiAccessToken');
+  api.refreshToken = await _readSecret('apiRefreshToken');
 }

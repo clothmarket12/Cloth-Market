@@ -184,7 +184,7 @@ export default function AccountForm() {
                 </div>
               </div>
               <div className="row" style={{ gap: 10 }}>
-                <span className={'badge ' + badgeClass(o.status)}>{o.status}</span>
+                <span className={'badge ' + badgeClass(o.status)}>{t('status.' + o.status)}</span>
                 <strong>
                   <Ltr>{formatPaisa(o.total_paisa)}</Ltr>
                 </strong>
@@ -275,7 +275,7 @@ export default function AccountForm() {
                 {r.resolution && <div className="muted">{t('account.resolution', { text: r.resolution })}</div>}
                 {r.rejection_note && <div className="err">{t('account.note', { text: r.rejection_note })}</div>}
               </div>
-              <span className={'badge ' + badgeClass(r.status)}>{r.status}</span>
+              <span className={'badge ' + badgeClass(r.status)}>{t('status.' + r.status)}</span>
             </div>
           ))}
         </div>
@@ -314,7 +314,7 @@ export default function AccountForm() {
               value={slug}
               disabled={step === 'code'}
               onChange={(e) => setSlug(e.target.value)}
-              placeholder="demo-shop"
+              placeholder={t('account.slugPh')}
             />
           )}
         </label>
@@ -324,7 +324,7 @@ export default function AccountForm() {
             value={phone}
             disabled={step === 'code'}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="03XXXXXXXXX"
+            placeholder={t('account.phonePh')}
             inputMode="tel"
           />
         </label>

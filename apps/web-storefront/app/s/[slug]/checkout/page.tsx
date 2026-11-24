@@ -285,14 +285,14 @@ export default function CheckoutPage() {
             <h3 style={{ marginBottom: 4 }}>{t('checkout.deliveryDetails')}</h3>
             <label>
               {t('checkout.name')}
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ahmed Khan" required />
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('checkout.namePh')} required />
             </label>
             <label>
               {t('checkout.phone')}
               <input
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="03001234567"
+                placeholder={t('checkout.phonePh')}
                 inputMode="tel"
                 required
               />
@@ -322,7 +322,7 @@ export default function CheckoutPage() {
                 </option>
                 {zones.map((z) => (
                   <option key={z.id} value={z.id}>
-                    {z.city} ({z.deliveryDays}d) — <Ltr>{formatPaisa(z.chargePaisa)}</Ltr>
+                    {z.city} ({z.deliveryDays}{t('checkout.daysShort')}) — <Ltr>{formatPaisa(z.chargePaisa)}</Ltr>
                     {z.freeAbovePaisa ? t('checkout.freeAbove', { price: formatPaisa(z.freeAbovePaisa) }) : ''}
                   </option>
                 ))}

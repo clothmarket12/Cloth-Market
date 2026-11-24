@@ -298,6 +298,40 @@ export default function CatalogScreen() {
     labelTriggerRef.current?.focus();
   };
 
+  // Cycle-3 a11y: Escape closes and Tab is trapped inside the label dialog.
+  useEffect(() => {
+    if (!labelDialog) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeLabelDialog();
+        return;
+      }
+      if (event.key === 'Tab' && labelDialogRef.current) {
+        const focusables = labelDialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !labelDialogRef.current.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !labelDialogRef.current.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    labelDialogRef.current?.focus();
+    return () => document.removeEventListener('keydown', onKeyDown);
+    // closeLabelDialog is stable enough for this effect (state setters only).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labelDialog]);
+
   const changeLabelCount = (delta: number) => {
     const next = Math.min(10, Math.max(1, labelCount + delta));
     setLabelCount(next);
