@@ -1,12 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, In } from 'typeorm';
+import { withTx } from '../../database/tx-context';
 import { PlanEntity } from './entities/plan.entity';
 import { SubscriptionEntity } from './entities/subscription.entity';
 import { BillingRepository, PlanRecord, SubscriptionRecord } from './billing.repository';
 
-// Plans and subscriptions are platform-level tables (no RLS); tenant scoping
-// is explicit in the WHERE clauses.
+// Subscriptions are RLS-scoped (fail-closed since migration 033): tenant
+// methods set the app.tenant_id GUC via withTx; the cross-tenant admin paths
+// go through the platform_list_subscriptions()/platform_run_dunning()
+// SECURITY DEFINER functions.
 @Injectable()
 export class TypeOrmBillingRepository extends BillingRepository {
   constructor(private readonly dataSource: DataSource) {
@@ -57,7 +60,8 @@ export class TypeOrmBillingRepository extends BillingRepository {
     cycle: 'monthly' | 'yearly',
     paymentRef?: string | null
   ): Promise<SubscriptionRecord> {
-    return this.dataSource.transaction(async (em) => {
+    return withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
       const plan = await em.getRepository(PlanEntity).findOne({ where: { id: planId, active: true } });
       if (!plan) throw new Error('PLAN_NOT_FOUND');
 
@@ -89,39 +93,57 @@ export class TypeOrmBillingRepository extends BillingRepository {
   }
 
   async getSubscription(tenantId: string): Promise<SubscriptionRecord | undefined> {
-    const rows = await this.dataSource
-      .getRepository(SubscriptionEntity)
-      .createQueryBuilder('s')
-      .innerJoin(PlanEntity, 'p', 'p.id = s.planId')
-      .addSelect(['p.name'])
-      .where('s.tenantId = :tenantId', { tenantId })
-      .andWhere("(s.status IN ('active', 'trial', 'dunning') OR (s.status = 'cancelled' AND s.currentPeriodEnd > now()))")
-      .orderBy("CASE WHEN s.status IN ('active', 'trial', 'dunning') THEN 0 ELSE 1 END", 'ASC')
-      .addOrderBy('s.createdAt', 'DESC')
-      .limit(1)
-      .getRawAndEntities();
+    const rows = await withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+      return em
+        .getRepository(SubscriptionEntity)
+        .createQueryBuilder('s')
+        .innerJoin(PlanEntity, 'p', 'p.id = s.planId')
+        .addSelect(['p.name'])
+        .where('s.tenantId = :tenantId', { tenantId })
+        .andWhere("(s.status IN ('active', 'trial', 'dunning') OR (s.status = 'cancelled' AND s.currentPeriodEnd > now()))")
+        .orderBy("CASE WHEN s.status IN ('active', 'trial', 'dunning') THEN 0 ELSE 1 END", 'ASC')
+        .addOrderBy('s.createdAt', 'DESC')
+        .limit(1)
+        .getRawAndEntities();
+    });
     if (rows.entities.length === 0) return undefined;
     const planName = (rows.raw[0] as { p_name?: string })?.p_name ?? 'Unknown';
     return this.subToRecord(rows.entities[0], planName);
   }
 
   async listSubscriptions(): Promise<SubscriptionRecord[]> {
-    const rows = await this.dataSource
-      .getRepository(SubscriptionEntity)
-      .createQueryBuilder('s')
-      .innerJoin(PlanEntity, 'p', 'p.id = s.planId')
-      .addSelect(['p.name'])
-      .where("s.status IN ('active', 'trial', 'dunning')")
-      .orderBy('s.createdAt', 'DESC')
-      .getRawAndEntities();
-    return rows.entities.map((s, i) => {
-      const planName = (rows.raw[i] as { p_name?: string })?.p_name ?? 'Unknown';
-      return this.subToRecord(s, planName);
-    });
+    const rows: {
+      id: string;
+      tenant_id: string;
+      plan_id: string;
+      plan_name: string;
+      cycle: string;
+      status: string;
+      current_period_end: Date | string;
+      payment_ref: string | null;
+      cancel_reason: string | null;
+      cancelled_at: Date | string | null;
+      created_at: Date | string;
+    }[] = await this.dataSource.query('SELECT * FROM platform_list_subscriptions()');
+    return rows.map((r) => ({
+      id: r.id,
+      tenantId: r.tenant_id,
+      planId: r.plan_id,
+      planName: r.plan_name,
+      cycle: r.cycle as SubscriptionRecord['cycle'],
+      status: r.status as SubscriptionRecord['status'],
+      currentPeriodEnd: new Date(r.current_period_end).toISOString(),
+      paymentRef: r.payment_ref,
+      cancelReason: r.cancel_reason,
+      cancelledAt: r.cancelled_at ? new Date(r.cancelled_at).toISOString() : null,
+      createdAt: new Date(r.created_at).toISOString()
+    }));
   }
 
   async cancel(tenantId: string, reason: string): Promise<SubscriptionRecord> {
-    return this.dataSource.transaction(async (em) => {
+    return withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
       const repo = em.getRepository(SubscriptionEntity);
       const active = await repo.findOne({
         where: { tenantId, status: In(['active', 'trial', 'dunning']) },

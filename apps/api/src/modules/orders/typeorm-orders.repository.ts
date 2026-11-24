@@ -538,6 +538,12 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
           JSON.stringify([{ reason: reason ?? 'invoice_voided', at: new Date().toISOString() }])
         ]
       );
+      // Parity with the in-memory repository: fully refunded payments zero
+      // the order's paid amount.
+      await em.query('UPDATE orders SET paid_paisa = 0 WHERE tenant_id = $1 AND id = $2', [
+        tenantId,
+        orderId
+      ]);
     });
   }
 
@@ -585,7 +591,9 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
            VALUES ($1, $2, $3, now())
            ON CONFLICT (order_item_id)
            DO UPDATE SET returned_qty = order_item_returns.returned_qty + EXCLUDED.returned_qty,
-                         updated_at = now()`,
+                         updated_at = now()
+           WHERE order_item_returns.returned_qty + EXCLUDED.returned_qty <=
+                 (SELECT qty FROM order_items WHERE id = order_item_returns.order_item_id)`,
           [itemRows[0].id, tenantId, item.qty]
         );
         await em.query(
@@ -648,6 +656,18 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         }
       }
       return rows.length > 0;
+    });
+  }
+
+  async releaseCheckout(tenantId: string, key: string): Promise<void> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      // Cycle-2 fix: a failed checkout releases its idempotency claim so the
+      // same key can be retried instead of 409 CHECKOUT_IN_PROGRESS for 24h.
+      await em.query('DELETE FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2', [
+        tenantId,
+        key
+      ]);
     });
   }
 

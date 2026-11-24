@@ -887,27 +887,17 @@ export class AdminService {
   /**
    * E1 dunning pass: trial/active subscriptions past their period end move
    * to 'dunning'; dunning subscriptions past 3 overdue days are suspended.
-   * Idempotent and safe to run on a schedule; returns transition counts.
+   * Runs inside the SECURITY DEFINER platform_run_dunning() (subscriptions
+   * is RLS fail-closed since migration 033).
    */
   async runDunning(): Promise<{ dunning: number; suspended: number }> {
     if (!this.dataSource) return { dunning: 0, suspended: 0 };
-    const parseCount = (raw: unknown): number => {
-      if (Array.isArray(raw)) return raw.length;
-      const r = raw as { rowCount?: number } | null;
-      return typeof r?.rowCount === 'number' ? r.rowCount : 0;
+    const rows: { dunning: number; suspended: number }[] = await this.dataSource.query(
+      'SELECT * FROM platform_run_dunning()'
+    );
+    return {
+      dunning: Number(rows?.[0]?.dunning ?? 0),
+      suspended: Number(rows?.[0]?.suspended ?? 0)
     };
-    const dunningRaw = await this.dataSource.query(
-      `UPDATE subscriptions SET status = 'dunning', updated_at = now()
-       WHERE status IN ('trial', 'active') AND current_period_end < now()
-       RETURNING id`
-    );
-    const dunning = parseCount(dunningRaw);
-    const suspendedRaw = await this.dataSource.query(
-      `UPDATE subscriptions SET status = 'suspended', updated_at = now()
-       WHERE status = 'dunning' AND current_period_end < now() - interval '3 days'
-       RETURNING id`
-    );
-    const suspended = parseCount(suspendedRaw);
-    return { dunning, suspended };
   }
 }

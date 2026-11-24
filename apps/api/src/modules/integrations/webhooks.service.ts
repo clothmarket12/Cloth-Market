@@ -216,7 +216,11 @@ export class WebhooksService {
       );
     });
     if (endpoints.length === 0) return;
-    const results = await Promise.allSettled(endpoints.map((ep) => this.deliver(tenantId, ep, event, data)));
+    // Cycle-2 fix: the delivery id is STABLE per outbox event (not a fresh
+    // UUID per attempt) so receivers can dedupe at-least-once redeliveries.
+    const results = await Promise.allSettled(
+      endpoints.map((ep) => this.deliver(tenantId, ep, event, data, eventRecord.id))
+    );
     const failed = results.filter((r) => r.status === 'rejected');
     if (failed.length > 0) {
       const reason = (failed[0] as PromiseRejectedResult).reason;
@@ -231,11 +235,11 @@ export class WebhooksService {
     tenantId: string,
     ep: { id: string; url: string; secret: string },
     event: string,
-    data: Record<string, unknown>
+    data: Record<string, unknown>,
+    deliveryId: string
   ): Promise<void> {
     const body = JSON.stringify({ event, tenant_id: tenantId, occurred_at: new Date().toISOString(), data });
     const signature = createHmac('sha256', ep.secret).update(body).digest('hex');
-    const deliveryId = randomUUID();
 
     try {
       // F-07: Re-validate URL & DNS resolution at delivery time and block redirects.

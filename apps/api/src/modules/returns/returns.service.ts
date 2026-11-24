@@ -51,7 +51,7 @@ export class ReturnsService {
           LIMIT 200`,
         [tenantId, status ?? null]
       );
-      return { data: rows, meta: { total: rows.length } };
+      return { data: rows, meta: { total: rows.length, page: 1, page_size: rows.length } };
     });
   }
 
