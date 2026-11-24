@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import CodSummary from '../components/CodSummary';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
@@ -16,6 +17,7 @@ interface Zone {
 export default function ShippingScreen() {
   const { t } = useI18n();
   const [zones, setZones] = useState<Zone[]>([]);
+  const [zonesVersion, setZonesVersion] = useState(0);
   const [error, setError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [city, setCity] = useState('');
@@ -70,6 +72,7 @@ export default function ShippingScreen() {
       }
       resetForm();
       refresh();
+      setZonesVersion((v) => v + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -80,6 +83,7 @@ export default function ShippingScreen() {
     try {
       await api('/shipping/zones/' + z.id, 'PATCH', { active: !(z.active ?? true) });
       refresh();
+      setZonesVersion((v) => v + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -91,6 +95,7 @@ export default function ShippingScreen() {
       await api('/shipping/zones/' + id, 'DELETE');
       if (editingId === id) resetForm();
       refresh();
+      setZonesVersion((v) => v + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -99,6 +104,7 @@ export default function ShippingScreen() {
   return (
     <div>
       <h2>{t('shipping.title')}</h2>
+      <CodSummary refreshKey={zonesVersion} />
       {error && <p className="error">{error}</p>}
       <table>
         <thead>

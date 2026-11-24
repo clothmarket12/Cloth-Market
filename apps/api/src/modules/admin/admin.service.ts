@@ -759,4 +759,177 @@ export class AdminService {
     if (!user) throw new HttpException({ code: 'USER_NOT_FOUND', message: 'User not found' }, 404);
     return user;
   }
+
+  // ---- E14 (CM-076/CM-077): dispute & moderation queue ----
+
+  async listReports(
+    filters: { kind?: 'dispute' | 'content'; status?: 'open' | 'resolved' | 'dismissed' },
+    page: number,
+    pageSize: number
+  ): Promise<{
+    data: {
+      id: string;
+      tenantId: string | null;
+      tenantName: string | null;
+      kind: string;
+      targetType: string;
+      targetId: string;
+      reason: string;
+      status: string;
+      resolution: string | null;
+      reporterName: string | null;
+      createdAt: string;
+      resolvedAt: string | null;
+    }[];
+    meta: { page: number; page_size: number; total: number };
+  }> {
+    if (!this.dataSource) return { data: [], meta: { page, page_size: pageSize, total: 0 } };
+    const kind = filters.kind ?? null;
+    const status = filters.status ?? null;
+    const rows: {
+      id: string;
+      tenantId: string | null;
+      tenantName: string | null;
+      kind: string;
+      targetType: string;
+      targetId: string;
+      reason: string;
+      status: string;
+      resolution: string | null;
+      reporterName: string | null;
+      createdAt: Date | string;
+      resolvedAt: Date | string | null;
+    }[] = await this.dataSource.query(
+      `SELECT r.id::text AS id,
+              r.tenant_id::text AS "tenantId",
+              t.name AS "tenantName",
+              r.kind,
+              r.target_type AS "targetType",
+              r.target_id AS "targetId",
+              r.reason,
+              r.status::text AS status,
+              r.resolution,
+              u.name AS "reporterName",
+              r.created_at AS "createdAt",
+              r.resolved_at AS "resolvedAt"
+         FROM reports r
+         LEFT JOIN tenants t ON t.id = r.tenant_id
+         LEFT JOIN users u ON u.id = r.reporter_user_id
+        WHERE ($1::text IS NULL OR r.kind = $1)
+          AND ($2::text IS NULL OR r.status::text = $2)
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT $3 OFFSET $4`,
+      [kind, status, pageSize, (page - 1) * pageSize]
+    );
+    const countRows: { total: number }[] = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS total
+         FROM reports r
+        WHERE ($1::text IS NULL OR r.kind = $1)
+          AND ($2::text IS NULL OR r.status::text = $2)`,
+      [kind, status]
+    );
+    return {
+      data: rows.map((r) => ({
+        ...r,
+        createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : new Date(0).toISOString(),
+        resolvedAt: r.resolvedAt ? new Date(r.resolvedAt).toISOString() : null
+      })),
+      meta: { page, page_size: pageSize, total: Number(countRows?.[0]?.total ?? 0) }
+    };
+  }
+
+  async resolveReport(
+    reportId: string,
+    action: 'resolve' | 'dismiss',
+    resolution: string | null,
+    actor: string
+  ): Promise<{
+    id: string;
+    tenantId: string | null;
+    status: string;
+    resolution: string | null;
+    resolvedAt: string | null;
+  }> {
+    if (!this.dataSource) {
+      throw new HttpException({ code: 'REPORT_NOT_FOUND', message: 'Report not found' }, 404);
+    }
+    const cleanResolution = resolution ? resolution.trim() : null;
+    // The enum values are 'resolved'/'dismissed' while the API actions are
+    // 'resolve'/'dismiss' — map before the parameterized enum cast.
+    const nextStatus = action === 'resolve' ? 'resolved' : 'dismissed';
+    // Guarded update: the status = 'open' predicate makes resolution idempotent
+    // at the database level, so concurrent resolves cannot double-fire.
+    const raw = await this.dataSource.query(
+      `UPDATE reports
+          SET status = $2::report_status,
+              resolution = $3,
+              resolved_at = now(),
+              resolved_by = $4
+        WHERE id = $1::uuid AND status = 'open'
+        RETURNING id::text AS id, tenant_id::text AS "tenantId", status::text AS status,
+                  resolution, resolved_at AS "resolvedAt"`,
+      [reportId, nextStatus, cleanResolution, this.resolveActorId(actor)]
+    );
+    const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
+    const row = rows?.[0];
+    if (!row) {
+      const existing: { status: string }[] = await this.dataSource.query(
+        'SELECT status::text AS status FROM reports WHERE id = $1::uuid LIMIT 1',
+        [reportId]
+      );
+      if (existing.length === 0) {
+        throw new HttpException({ code: 'REPORT_NOT_FOUND', message: 'Report not found' }, 404);
+      }
+      throw new HttpException(
+        { code: 'ALREADY_RESOLVED', message: 'Report is already resolved or dismissed' },
+        409
+      );
+    }
+    return {
+      id: row.id,
+      tenantId: row.tenantId ?? null,
+      status: row.status,
+      resolution: row.resolution ?? null,
+      resolvedAt: row.resolvedAt ? new Date(row.resolvedAt).toISOString() : null
+    };
+  }
+
+  /** RFC-4180 CSV of the audit log (BR-03 export; values escaped). */
+  buildAuditCsv(
+    rows: { at: string; actor?: string | null; tenantId?: string | null; action: string; resource: string; reason?: string | null }[]
+  ): string {
+    const field = (v: string): string => (/[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+    const lines = ['at,actor,tenant_id,action,resource,reason'];
+    for (const r of rows) {
+      lines.push([r.at, r.actor ?? '', r.tenantId ?? '', r.action, r.resource, r.reason ?? ''].map(field).join(','));
+    }
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  /**
+   * E1 dunning pass: trial/active subscriptions past their period end move
+   * to 'dunning'; dunning subscriptions past 3 overdue days are suspended.
+   * Idempotent and safe to run on a schedule; returns transition counts.
+   */
+  async runDunning(): Promise<{ dunning: number; suspended: number }> {
+    if (!this.dataSource) return { dunning: 0, suspended: 0 };
+    const parseCount = (raw: unknown): number => {
+      if (Array.isArray(raw)) return raw.length;
+      const r = raw as { rowCount?: number } | null;
+      return typeof r?.rowCount === 'number' ? r.rowCount : 0;
+    };
+    const dunningRaw = await this.dataSource.query(
+      `UPDATE subscriptions SET status = 'dunning', updated_at = now()
+       WHERE status IN ('trial', 'active') AND current_period_end < now()
+       RETURNING id`
+    );
+    const dunning = parseCount(dunningRaw);
+    const suspendedRaw = await this.dataSource.query(
+      `UPDATE subscriptions SET status = 'suspended', updated_at = now()
+       WHERE status = 'dunning' AND current_period_end < now() - interval '3 days'
+       RETURNING id`
+    );
+    const suspended = parseCount(suspendedRaw);
+    return { dunning, suspended };
+  }
 }

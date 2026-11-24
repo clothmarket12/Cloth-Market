@@ -145,6 +145,7 @@ tr:last-child td { border-bottom: none; }
 .badge.ok { background: var(--success-soft); color: var(--success); }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .badge.info { background: var(--info-soft); color: var(--info); }
+.badge.muted { background: var(--surface-2); color: var(--muted); }
 
 /* ---------- Notices & messages ---------- */
 .notice { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--r-md); align-items: flex-start; }
@@ -187,3 +188,12 @@ code { background: var(--surface-2); padding: 2px 6px; border-radius: 4px; font-
 .kpi-card .label { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
 .kpi-card .num { font-family: var(--font-display); font-size: 26px; font-weight: 800; }
 .kpi-card .num.warn { color: var(--warn); }
+
+/* ---------- Reports tab ---------- */
+.filters { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.filters label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.filters select {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: var(--r-sm); padding: 8px 10px; font-family: var(--font-ui); font-size: 13.5px; cursor: pointer;
+}
+.truncate { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

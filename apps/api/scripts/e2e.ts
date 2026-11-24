@@ -3183,6 +3183,222 @@ async function main(): Promise<void> {
     );
   }
 
+  console.log('\n=== 38. Disputes & moderation queue (E14: CM-076/CM-077) ===');
+  {
+    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+
+    // A delivered order in the e2e tenant, then a dispute raised with the
+    // order's customer phone (same identity pattern as tracking/returns).
+    const dispSku = 'E14-DSP-' + Date.now();
+    const dispProd = await api('/products', 'POST', {
+      name: 'E14 Dispute Item',
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: dispSku, pricePaisa: 120000, stock: 3 }]
+    });
+    const dispVariant = dispProd.json?.variants?.[0]?.id ?? '';
+    const dispPhone = '03007771111';
+    const dispCheckout = await api('/s/e2e-shop/checkout', 'POST', {
+      customer: { name: 'E14 Buyer', phone: dispPhone, address: 'Lahore' },
+      payment: 'cod',
+      items: [{ variantId: dispVariant, qty: 1 }]
+    });
+    const dispOrder = dispCheckout.json?.order ?? {};
+    await api('/orders/' + dispOrder.id + '/status', 'POST', { to: 'confirmed' });
+    await api('/orders/' + dispOrder.id + '/status', 'POST', { to: 'processing' });
+    await api('/orders/' + dispOrder.id + '/fulfill', 'POST', {
+      courier: 'tcs',
+      tracking_no: 'E14-TRK-' + Date.now()
+    });
+    await api('/orders/' + dispOrder.id + '/cod-delivered', 'POST', {
+      cod_amount_paisa: dispOrder.totalPaisa
+    });
+
+    const raise = await api('/storefront/disputes', 'POST', {
+      order_number: dispOrder.number,
+      reason: 'Item not as described',
+      phone: dispPhone
+    });
+    check(
+      'E14 POST /storefront/disputes → 201 open dispute bound to the order',
+      raise.status === 201 &&
+        raise.json?.status === 'open' &&
+        raise.json?.order_number === dispOrder.number &&
+        typeof raise.json?.id === 'string',
+      [raise.status, raise.json]
+    );
+
+    const dupRaise = await api('/storefront/disputes', 'POST', {
+      order_number: dispOrder.number,
+      reason: 'Raising again',
+      phone: dispPhone
+    });
+    check(
+      'E14 duplicate dispute → 409 DISPUTE_EXISTS',
+      dupRaise.status === 409 && dupRaise.json?.code === 'DISPUTE_EXISTS',
+      [dupRaise.status, dupRaise.json]
+    );
+
+    const list = await api('/admin/reports?kind=dispute', 'GET', undefined, adminH);
+    const row = Array.isArray(list.json?.data)
+      ? list.json.data.find((r: any) => r.targetId === dispOrder.number)
+      : undefined;
+    check(
+      'E14 GET /admin/reports?kind=dispute → 200 row with tenantName',
+      list.status === 200 &&
+        !!row &&
+        row.kind === 'dispute' &&
+        row.status === 'open' &&
+        row.tenantName === 'E2E Test Shop',
+      [list.status, row]
+    );
+
+    const resolve = await api(
+      '/admin/reports/' + row.id + '/resolve',
+      'POST',
+      { action: 'resolve', resolution: 'Refund issued' },
+      adminH
+    );
+    check(
+      'E14 POST /admin/reports/:id/resolve → status resolved with resolution',
+      (resolve.status === 200 || resolve.status === 201) &&
+        resolve.json?.status === 'resolved' &&
+        resolve.json?.resolution === 'Refund issued',
+      [resolve.status, resolve.json]
+    );
+
+    const resolveAgain = await api('/admin/reports/' + row.id + '/resolve', 'POST', { action: 'dismiss' }, adminH);
+    check(
+      'E14 second resolve → 409 ALREADY_RESOLVED',
+      resolveAgain.status === 409 && resolveAgain.json?.code === 'ALREADY_RESOLVED',
+      [resolveAgain.status, resolveAgain.json]
+    );
+
+    const repShop = await api('/storefront/reports', 'POST', {
+      target_type: 'shop',
+      target_id: 'e2e-shop',
+      reason: 'Misleading listing'
+    });
+    const repUnknown = await api('/storefront/reports', 'POST', {
+      target_type: 'shop',
+      target_id: 'no-such-shop-' + Date.now(),
+      reason: 'Not real'
+    });
+    check(
+      'E14 POST /storefront/reports → 201 real slug, 404 TARGET_NOT_FOUND unknown slug',
+      repShop.status === 201 &&
+        repShop.json?.status === 'open' &&
+        typeof repShop.json?.id === 'string' &&
+        repUnknown.status === 404 &&
+        repUnknown.json?.code === 'TARGET_NOT_FOUND',
+      [repShop.status, repShop.json, repUnknown.status, repUnknown.json]
+    );
+  }
+
+  console.log('\n=== 39. Dunning lifecycle (E1) ===');
+  {
+    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    // pg() is fire-and-forget; this local helper returns rows for read-backs.
+    const pgRead = async (sql: string, params: unknown[] = []): Promise<{ status?: string }[]> => {
+      const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+      await client.connect();
+      try {
+        return (await client.query<{ status?: string }>(sql, params)).rows;
+      } finally {
+        await client.end();
+      }
+    };
+    const scratchTenant = '99999999-9999-4999-8999-999999999999';
+    const scratchPlan = '10000000-0000-4000-8000-000000000004'; // Pro (seeded)
+    const subId = '88888888-8888-4888-8888-888888888888';
+    // Seed a scratch tenant + overdue trial subscription (idempotent).
+    await pg(
+      `INSERT INTO tenants (id, slug, name, status) VALUES ($1, 'dunning-scratch', 'Dunning Scratch', 'approved')
+       ON CONFLICT (id) DO NOTHING`,
+      [scratchTenant]
+    );
+    await pg(
+      `INSERT INTO subscriptions (id, tenant_id, plan_id, cycle, status, current_period_end)
+       VALUES ($1, $2, $3, 'monthly', 'trial', now() - interval '1 day')
+       ON CONFLICT (id) DO UPDATE SET status = 'trial', current_period_end = now() - interval '1 day'`,
+      [subId, scratchTenant, scratchPlan]
+    );
+
+    const run1 = await api('/admin/billing/run-dunning', 'POST', undefined, adminH);
+    const subAfter1 = await pgRead(`SELECT status::text AS status FROM subscriptions WHERE id = $1`, [subId]);
+    check(
+      'E1 run-dunning: overdue trial → dunning',
+      run1.status === 201 && run1.json?.dunning >= 1 &&
+        Array.isArray(subAfter1) && subAfter1.some((r: any) => r?.status === 'dunning'),
+      [run1.status, run1.json, subAfter1]
+    );
+
+    await pg(
+      `UPDATE subscriptions SET status = 'dunning', current_period_end = now() - interval '4 days' WHERE id = $1`,
+      [subId]
+    );
+    const run2 = await api('/admin/billing/run-dunning', 'POST', undefined, adminH);
+    const subAfter2 = await pgRead(`SELECT status::text AS status FROM subscriptions WHERE id = $1`, [subId]);
+    check(
+      'E1 run-dunning: dunning overdue 3+ days → suspended',
+      run2.status === 201 && run2.json?.suspended >= 1 &&
+        Array.isArray(subAfter2) && subAfter2.some((r: any) => r?.status === 'suspended'),
+      [run2.status, run2.json, subAfter2]
+    );
+  }
+
+  console.log('\n=== 40. Audit log CSV export (E14 CM-079) ===');
+  {
+    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    const csvRes = await fetch(BASE + '/admin/audit-log?format=csv', { headers: adminH });
+    const csvBody = await csvRes.text();
+    check(
+      'E14 GET /admin/audit-log?format=csv → 200 text/csv with header + a known action',
+      csvRes.status === 200 &&
+        (csvRes.headers.get('content-type') ?? '').startsWith('text/csv') &&
+        csvBody.split(/\r?\n/)[0] === 'at,actor,tenant_id,action,resource,reason' &&
+        csvBody.includes('admin.billing.dunning_run'),
+      [csvRes.status, csvRes.headers.get('content-type'), csvBody.slice(0, 120)]
+    );
+    const badFmt = await api('/admin/audit-log?format=xml', 'GET', undefined, adminH);
+    check(
+      'E14 audit-log bad format → 400 VALIDATION_ERROR',
+      badFmt.status === 400 && badFmt.json?.code === 'VALIDATION_ERROR',
+      [badFmt.status, badFmt.json]
+    );
+  }
+
+  console.log('\n=== 41. COD reconciliation report (E8) ===');
+  {
+    const codH = { 'X-Dev-Tenant-Id': TENANT, 'X-Dev-User-Id': USER };
+    const cod = await api('/reports/cod', 'GET', undefined, codH);
+    check(
+      'E8 GET /reports/cod → 200 with totals and delivered COD rows',
+      cod.status === 200 &&
+        !!cod.json?.totals &&
+        typeof cod.json.totals.orders === 'number' &&
+        cod.json.totals.orders >= 1 &&
+        Array.isArray(cod.json.data) &&
+        cod.json.data.every((r: any) => r.status === 'collected' || r.status === 'outstanding'),
+      [cod.status, cod.json?.totals, cod.json?.data?.length]
+    );
+    const codCsvRes = await fetch(BASE + '/reports/cod?format=csv', { headers: codH });
+    const codCsvBody = await codCsvRes.text();
+    check(
+      'E8 GET /reports/cod?format=csv → header + totals row',
+      codCsvRes.status === 200 &&
+        codCsvBody.split(/\r?\n/)[0] === 'order_number,source,date,total_paisa,collected_paisa,outstanding_paisa,status' &&
+        codCsvBody.includes('TOTALS'),
+      [codCsvRes.status, codCsvBody.slice(0, 120)]
+    );
+    const codBad = await api('/reports/cod?format=xml', 'GET', undefined, codH);
+    check(
+      'E8 /reports/cod bad format → 400 VALIDATION_ERROR',
+      codBad.status === 400 && codBad.json?.code === 'VALIDATION_ERROR',
+      [codBad.status, codBad.json]
+    );
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

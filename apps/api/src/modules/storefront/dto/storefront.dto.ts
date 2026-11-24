@@ -9,6 +9,7 @@ import {
   IsString,
   IsUUID,
   Matches,
+  MaxLength,
   Min,
   ValidateNested
 } from 'class-validator';
@@ -111,4 +112,42 @@ export class StorefrontAddressesDto {
   @IsArray()
   @IsString({ each: true })
   addresses!: string[];
+}
+
+// E14 (CM-076): customer order dispute. The order is validated by number +
+// caller phone like tracking/returns; the phone may come from a customer
+// session (Authorization header) or, for guest flows, from the body.
+export class StorefrontDisputeDto {
+  @IsString()
+  @IsNotEmpty()
+  order_number!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason!: string;
+
+  @IsOptional()
+  @Matches(/^\+?[0-9\s-]{10,18}$/, { message: 'phone must be 10-15 digits' })
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  slug?: string;
+}
+
+// E14 (CM-077): public content report for a shop or product.
+export class StorefrontReportDto {
+  @IsIn(['shop', 'product'])
+  target_type!: 'shop' | 'product';
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  target_id!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  reason!: string;
 }

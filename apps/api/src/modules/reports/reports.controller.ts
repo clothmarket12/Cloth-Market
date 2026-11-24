@@ -2,7 +2,7 @@ import { Controller, Get, HttpException, Query, Res, StreamableFile } from '@nes
 import { toPktDateKey } from '@clothmarket/shared';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { ReportsService } from './reports.service';
-import { buildSalesCsv, buildSalesPdf, buildStatementsCsv, buildStatementsPdf } from './sales-export';
+import { buildCsv, buildSalesCsv, buildSalesPdf, buildStatementsCsv, buildStatementsPdf } from './sales-export';
 
 /** Header-safe filename segment (no quotes/CR/LF/backslash). */
 function sanitizeSegment(segment: string): string {
@@ -108,5 +108,39 @@ export class SalesReportController {
     res?.setHeader('Content-Length', String(pdf.length));
     res?.setHeader('Content-Disposition', `attachment; filename="${stem}.pdf"`);
     return new StreamableFile(pdf);
+  }
+
+  // E8 / FR-SHP-004: COD reconciliation report — JSON by default, CSV via ?format=csv.
+  @Get('cod')
+  async cod(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('format') formatRaw?: string,
+    @Res({ passthrough: true }) res?: any
+  ): Promise<unknown | StreamableFile> {
+    const ctx = requireTenant();
+    const format = formatRaw === undefined ? 'json' : String(formatRaw).trim();
+    if (!['json', 'csv'].includes(format)) {
+      throw new HttpException({ code: 'VALIDATION_ERROR', message: 'format must be "json" or "csv"' }, 400);
+    }
+    const { data, totals } = await this.reports.codReport(ctx.tenantId, from, to);
+    if (format === 'json') {
+      return { data, totals };
+    }
+    const columns = [
+      { key: 'order_number', label: 'order_number' },
+      { key: 'source', label: 'source' },
+      { key: 'date', label: 'date' },
+      { key: 'total_paisa', label: 'total_paisa' },
+      { key: 'collected_paisa', label: 'collected_paisa' },
+      { key: 'outstanding_paisa', label: 'outstanding_paisa' },
+      { key: 'status', label: 'status' }
+    ];
+    const body =
+      buildCsv(columns, data as unknown as Record<string, string | number>[]) +
+      `TOTALS,,,${totals.total_paisa},${totals.collected_paisa},${totals.outstanding_paisa},\r\n`;
+    res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res?.setHeader('Content-Disposition', 'attachment; filename="cod-reconciliation.csv"');
+    return body;
   }
 }

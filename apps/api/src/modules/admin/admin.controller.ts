@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
 import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuditService } from '../../common/audit/audit.service';
@@ -129,6 +129,39 @@ class ListUsersQueryDto {
   @Min(1)
   @Max(100)
   page_size?: number;
+}
+
+class ListReportsQueryDto {
+  @IsOptional()
+  @IsIn(['dispute', 'content'])
+  kind?: 'dispute' | 'content';
+
+  @IsOptional()
+  @IsIn(['open', 'resolved', 'dismissed'])
+  status?: 'open' | 'resolved' | 'dismissed';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  page_size?: number;
+}
+
+class ResolveReportDto {
+  @IsIn(['resolve', 'dismiss'])
+  action!: 'resolve' | 'dismiss';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  resolution?: string;
 }
 
 @Controller('admin')
@@ -288,9 +321,38 @@ export class AdminController {
   }
 
   @Get('audit-log')
-  auditLog(@Query('action') action?: string) {
+  async auditLog(
+    @Query('action') action?: string,
+    @Query('format') formatRaw?: string,
+    @Res({ passthrough: true }) res?: any
+  ) {
     this.requireAdmin();
-    return this.audit.list(action);
+    const format = formatRaw === undefined ? 'json' : String(formatRaw).trim();
+    if (!['json', 'csv'].includes(format)) {
+      throw new HttpException({ code: 'VALIDATION_ERROR', message: 'format must be "json" or "csv"' }, 400);
+    }
+    const rows = await this.audit.list(action);
+    if (format === 'csv') {
+      res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res?.setHeader('Content-Disposition', 'attachment; filename="audit-log.csv"');
+      return this.admin.buildAuditCsv(rows);
+    }
+    return rows;
+  }
+
+  // E1: overdue subscription lifecycle pass (cron-able; also runs on demand).
+  @Post('billing/run-dunning')
+  async runDunning() {
+    const ctx = this.requireAdmin();
+    const result = await this.admin.runDunning();
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: null,
+      action: 'admin.billing.dunning_run',
+      resource: 'billing/dunning',
+      after: result
+    });
+    return result;
   }
 
   @Get('outbox')
@@ -367,6 +429,31 @@ export class AdminController {
       after: { status: dto.status }
     });
     return user;
+  }
+
+  // E14 (CM-076/CM-077): dispute & moderation queue.
+  @Get('reports')
+  async listReports(@Query() query: ListReportsQueryDto) {
+    this.requireAdmin();
+    return this.admin.listReports(
+      { kind: query.kind, status: query.status },
+      query.page ?? 1,
+      query.page_size ?? 20
+    );
+  }
+
+  @Post('reports/:id/resolve')
+  async resolveReport(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ResolveReportDto) {
+    const ctx = this.requireAdmin();
+    const report = await this.admin.resolveReport(id, dto.action, dto.resolution ?? null, ctx.userId);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: report.tenantId,
+      action: 'admin.report_resolve',
+      resource: 'report/' + id,
+      after: { action: dto.action, resolution: dto.resolution ?? null }
+    });
+    return report;
   }
 }
 

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ShippingRepository } from '../shipping/shipping.repository';
-import { ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto } from './dto/storefront.dto';
+import { ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontReportDto } from './dto/storefront.dto';
 import { StorefrontService } from './storefront.service';
 
 // Public routes (no tenant middleware; tenant resolves from the slug).
@@ -98,5 +98,24 @@ export class StorefrontController {
       reason: dto.reason,
       slug: dto.slug
     });
+  }
+
+  // E14 (CM-076): customer order dispute. Public: identity comes from a
+  // customer session token when present, otherwise from the optional phone.
+  @Post('storefront/disputes')
+  createDispute(@Body() dto: StorefrontDisputeDto, @Headers('authorization') authorization?: string) {
+    return this.storefront.createDispute(
+      { orderNumber: dto.order_number, reason: dto.reason, phone: dto.phone, slug: dto.slug },
+      authorization
+    );
+  }
+
+  // E14 (CM-077): public content report (shop or product), anonymous allowed.
+  @Post('storefront/reports')
+  createReport(@Body() dto: StorefrontReportDto, @Headers('authorization') authorization?: string) {
+    return this.storefront.createContentReport(
+      { targetType: dto.target_type, targetId: dto.target_id, reason: dto.reason },
+      authorization
+    );
   }
 }

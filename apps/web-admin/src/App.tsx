@@ -34,6 +34,24 @@ interface AuditEntry {
   at: string;
 }
 
+interface PlatformKpis {
+  total_shops: number;
+  approved_shops: number;
+  pending_shops: number;
+  suspended_shops: number;
+  deleted_shops: number;
+  active_subscriptions: number;
+  mrr_paisa: number;
+}
+
+interface ApiHealth {
+  status?: string;
+  db?: string;
+  outbox_stuck?: number;
+  uptime?: number;
+  env?: string;
+}
+
 interface Plan {
   id: string;
   name: string;
@@ -88,6 +106,31 @@ interface AdminUsersResponse {
   meta: AdminUsersMeta;
 }
 
+interface AdminReport {
+  id: string;
+  tenantId: string;
+  tenantName: string;
+  kind: 'dispute' | 'content';
+  targetType: 'order' | 'product' | 'shop';
+  targetId: string;
+  reason: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  resolution: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+interface AdminReportsMeta {
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+interface AdminReportsResponse {
+  data: AdminReport[];
+  meta: AdminReportsMeta;
+}
+
 interface PlatformSetting {
   key: string;
   set: boolean;
@@ -105,8 +148,18 @@ async function api(path: string, method = 'GET', body?: unknown): Promise<unknow
   return json;
 }
 
+// Compact number formatting for KPI cards: 999 → "999", 1200 → "1.2k", 3.4 L, 5.6 Cr.
+function compact(n: number): string {
+  if (!Number.isFinite(n)) return '—';
+  const abs = Math.abs(n);
+  if (abs >= 10000000) return (n / 10000000).toFixed(1) + ' Cr';
+  if (abs >= 100000) return (n / 100000).toFixed(1) + ' L';
+  if (abs >= 1000) return (n / 1000).toFixed(1) + 'k';
+  return String(n);
+}
+
 export default function App() {
-  const [tab, setTab] = useState<'shops' | 'billing' | 'outbox' | 'users' | 'settings'>('shops');
+  const [tab, setTab] = useState<'shops' | 'billing' | 'outbox' | 'users' | 'reports' | 'ops' | 'settings'>('shops');
   const [shops, setShops] = useState<Shop[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
@@ -131,6 +184,16 @@ export default function App() {
   const [settingKey, setSettingKey] = useState('');
   const [settingValue, setSettingValue] = useState('');
   const [settingSaving, setSettingSaving] = useState(false);
+  const [reports, setReports] = useState<AdminReport[] | null>(null);
+  const [reportsMeta, setReportsMeta] = useState<AdminReportsMeta>({ page: 1, page_size: 20, total: 0 });
+  const [reportsLoading, setReportsLoading] = useState(false);
+  const [reportKind, setReportKind] = useState<AdminReport['kind'] | ''>('');
+  const [reportStatus, setReportStatus] = useState<AdminReport['status'] | ''>('');
+  const [reportPage, setReportPage] = useState(1);
+  const [kpis, setKpis] = useState<PlatformKpis | null>(null);
+  const [health, setHealth] = useState<{ data: ApiHealth | null; ok: boolean } | null>(null);
+  const [opsLoading, setOpsLoading] = useState(false);
+  const [csvBusy, setCsvBusy] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -197,6 +260,44 @@ export default function App() {
     }
   }, [tab, loadUsers]);
 
+  // Reports tab — filters refetch automatically (loadReports depends on them) and reset to page 1.
+  const loadReports = useCallback(async () => {
+    setReportsLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (reportKind) params.set('kind', reportKind);
+      if (reportStatus) params.set('status', reportStatus);
+      params.set('page', String(reportPage));
+      params.set('page_size', '20');
+      const res = (await api('/admin/reports?' + params.toString())) as AdminReportsResponse;
+      setReports(res.data);
+      setReportsMeta(res.meta);
+      setError('');
+    } catch (e) {
+      setReports(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportsLoading(false);
+    }
+  }, [reportKind, reportStatus, reportPage]);
+
+  useEffect(() => {
+    if (tab === 'reports') {
+      // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on tab switch
+      void loadReports();
+    }
+  }, [tab, loadReports]);
+
+  const onKindFilter = (value: string) => {
+    setReportKind(value as AdminReport['kind'] | '');
+    setReportPage(1);
+  };
+
+  const onStatusFilter = (value: string) => {
+    setReportStatus(value as AdminReport['status'] | '');
+    setReportPage(1);
+  };
+
   const loadSettings = useCallback(async () => {
     setSettingsLoading(true);
     try {
@@ -217,6 +318,40 @@ export default function App() {
     }
   }, [tab, loadSettings]);
 
+  // Ops tab — re-fetches all three feeds (KPIs, outbox, health) on switch and on Refresh.
+  const loadOps = useCallback(async () => {
+    setOpsLoading(true);
+    try {
+      setKpis((await api('/admin/kpis')) as PlatformKpis);
+      setError('');
+    } catch (e) {
+      setKpis(null);
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    // Outbox metrics are best-effort (endpoint ships with migration 021).
+    try {
+      setOutbox((await api('/admin/outbox')) as OutboxData);
+    } catch {
+      /* ignore */
+    }
+    // API health is best-effort: a degraded DB should render as a badge, not a hard error.
+    try {
+      const res = await fetch(API + '/health');
+      const h = (await res.json()) as ApiHealth;
+      setHealth({ data: h, ok: res.ok });
+    } catch {
+      setHealth({ data: null, ok: false });
+    }
+    setOpsLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'ops') {
+      // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on tab switch
+      void loadOps();
+    }
+  }, [tab, loadOps]);
+
   const setUserStatus = async (user: AdminUser, status: 'active' | 'blocked') => {
     const verb = status === 'blocked' ? 'Block' : 'Unblock';
     if (!window.confirm(verb + ' user ' + (user.name || user.phone) + ' (' + user.phone + ')?')) return;
@@ -224,6 +359,24 @@ export default function App() {
       await api('/admin/users/' + user.id + '/status', 'POST', { status });
       setError('');
       await loadUsers();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const actOnReport = async (report: AdminReport, action: 'resolve' | 'dismiss') => {
+    const verb = action === 'resolve' ? 'Resolve' : 'Dismiss';
+    if (!window.confirm(verb + ' this report?')) return;
+    const note = window.prompt(verb + ' this report — resolution note (optional):');
+    // Cancelling the prompt returns null — abort instead of acting without a note.
+    if (note === null) return;
+    try {
+      await api('/admin/reports/' + report.id + '/resolve', 'POST', {
+        action,
+        resolution: note.trim() || undefined
+      });
+      setError('');
+      await loadReports();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -310,6 +463,41 @@ export default function App() {
     }
   };
 
+  // F-E16: authenticated blob download of the audit log CSV attachment.
+  const exportAuditCsv = async () => {
+    setCsvBusy(true);
+    setError('');
+    try {
+      const res = await fetch(API + '/admin/audit-log?format=csv', {
+        method: 'GET',
+        headers: buildAdminHeaders()
+      });
+      if (!res.ok) {
+        let detail = 'HTTP ' + res.status;
+        try {
+          const j = (await res.json()) as { message?: string };
+          if (j.message) detail = j.message;
+        } catch {
+          /* non-JSON error body */
+        }
+        throw new Error(detail);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'audit-log.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCsvBusy(false);
+    }
+  };
+
   const requestAdminOtp = async () => {
     setError('');
     try {
@@ -354,6 +542,7 @@ export default function App() {
   const pendingCount = shops.filter((s) => s.status === 'pending').length;
   const suspendedCount = shops.filter((s) => s.status === 'suspended').length;
   const totalPages = Math.max(1, Math.ceil(usersMeta.total / usersMeta.page_size));
+  const reportTotalPages = Math.max(1, Math.ceil(reportsMeta.total / reportsMeta.page_size));
   const blockedOnPage = users ? users.filter((u) => u.status === 'blocked').length : 0;
   // F-52 / M-12: Only count approved shops with active/trial/dunning subscriptions, amortized by cycle
   const mrr = shops
@@ -372,6 +561,8 @@ export default function App() {
         <button className={'side-link' + (tab === 'billing' ? ' active' : '')} onClick={() => setTab('billing')}>💳 Billing</button>
         <button className={'side-link' + (tab === 'outbox' ? ' active' : '')} onClick={() => { setTab('outbox'); void refresh(); }}>📤 Outbox</button>
         <button className={'side-link' + (tab === 'users' ? ' active' : '')} onClick={() => setTab('users')}>👥 Users</button>
+        <button className={'side-link' + (tab === 'reports' ? ' active' : '')} onClick={() => setTab('reports')}>⚖️ Reports</button>
+        <button className={'side-link' + (tab === 'ops' ? ' active' : '')} onClick={() => setTab('ops')}>📈 Ops</button>
         <button className={'side-link' + (tab === 'settings' ? ' active' : '')} onClick={() => setTab('settings')}>⚙️ Settings</button>
         <div className="side-foot">
           <button className="side-link" onClick={() => setDark(!dark)}>
@@ -392,8 +583,8 @@ export default function App() {
       </aside>
       <main className="content">
         <div className="page-head">
-          <h2>{tab === 'shops' ? 'Shops' : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : 'Settings'}</h2>
-          <button className="btn ghost" onClick={() => { void refresh(); if (tab === 'users') void loadUsers(); if (tab === 'settings') void loadSettings(); }}>Refresh</button>
+          <h2>{tab === 'shops' ? 'Shops' : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : tab === 'reports' ? 'Reports' : tab === 'ops' ? 'Ops' : 'Settings'}</h2>
+          <button className="btn ghost" onClick={() => { void refresh(); if (tab === 'users') void loadUsers(); if (tab === 'settings') void loadSettings(); if (tab === 'reports') void loadReports(); if (tab === 'ops') void loadOps(); }}>Refresh</button>
         </div>
         {error && <p className="error">API error: {error} — is the API running on port 3000?</p>}
         {showLogin && (
@@ -590,6 +781,90 @@ export default function App() {
       </div>
       </>
       )}
+      {tab === 'reports' && (
+      <>
+      <div className="filters" style={{ marginBottom: 16 }}>
+        <label>
+          Kind{' '}
+          <select value={reportKind} onChange={(e) => onKindFilter(e.target.value)}>
+            <option value="">All</option>
+            <option value="dispute">Dispute</option>
+            <option value="content">Content</option>
+          </select>
+        </label>
+        <label>
+          Status{' '}
+          <select value={reportStatus} onChange={(e) => onStatusFilter(e.target.value)}>
+            <option value="">All</option>
+            <option value="open">Open</option>
+            <option value="resolved">Resolved</option>
+            <option value="dismissed">Dismissed</option>
+          </select>
+        </label>
+      </div>
+      {reportsLoading && <p className="muted">Loading…</p>}
+      {!reportsLoading && reports && reports.length === 0 && (
+        <p className="muted">No reports found{reportKind || reportStatus ? ' for the selected filters' : ''}.</p>
+      )}
+      {!reportsLoading && reports && reports.length > 0 && (
+      <table>
+        <thead>
+          <tr>
+            <th>Kind</th>
+            <th>Target</th>
+            <th>Tenant</th>
+            <th>Reason</th>
+            <th>Status</th>
+            <th>Created</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {reports.map((r) => (
+            <tr key={r.id}>
+              <td>
+                <span className={'badge ' + (r.kind === 'dispute' ? 'warn' : 'info')}>{r.kind}</span>
+              </td>
+              <td className="small truncate" title={r.targetType + ' #' + r.targetId}>{r.targetType} #{r.targetId}</td>
+              <td>{r.tenantName || r.tenantId.slice(0, 8)}</td>
+              <td className="small truncate" title={r.reason}>{r.reason}</td>
+              <td>
+                <span className={'badge ' + (r.status === 'open' ? 'warn' : r.status === 'resolved' ? 'ok' : 'muted')}>
+                  {r.status}
+                </span>
+                {r.resolution && (
+                  <div className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>
+                    “{r.resolution}”
+                  </div>
+                )}
+              </td>
+              <td className="small">{new Date(r.createdAt).toLocaleDateString()}</td>
+              <td>
+                {r.status === 'open' && (
+                  <>
+                    <button className="btn small" onClick={() => void actOnReport(r, 'resolve')}>Resolve</button>{' '}
+                    <button className="btn small warn" onClick={() => void actOnReport(r, 'dismiss')}>Dismiss</button>
+                  </>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      )}
+      <div className="row2" style={{ marginBottom: 28 }}>
+        <button className="btn small ghost" disabled={reportsMeta.page <= 1} onClick={() => setReportPage(reportsMeta.page - 1)}>
+          ← Prev
+        </button>
+        <span className="small">
+          Page {reportsMeta.page} of {reportTotalPages} · {reportsMeta.total} report{reportsMeta.total === 1 ? '' : 's'}
+        </span>
+        <button className="btn small ghost" disabled={reportsMeta.page >= reportTotalPages} onClick={() => setReportPage(reportsMeta.page + 1)}>
+          Next →
+        </button>
+      </div>
+      </>
+      )}
       {tab === 'settings' && (
       <>
       <div className="card" style={{ marginBottom: 16 }}>
@@ -632,6 +907,75 @@ export default function App() {
           ))}
         </tbody>
       </table>
+      )}
+      </>
+      )}
+      {tab === 'ops' && (
+      <>
+      {opsLoading && <p className="muted">Loading…</p>}
+      <div className="kpis">
+        <div className="kpi-card"><span className="label">Total shops</span><span className="num">{kpis ? compact(kpis.total_shops) : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Approved</span><span className="num">{kpis ? compact(kpis.approved_shops) : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (kpis && kpis.pending_shops > 0 ? ' warn' : '')}>{kpis ? compact(kpis.pending_shops) : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Suspended</span><span className="num">{kpis ? compact(kpis.suspended_shops) : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Deleted</span><span className="num">{kpis ? compact(kpis.deleted_shops) : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Active subscriptions</span><span className="num">{kpis ? compact(kpis.active_subscriptions) : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Platform MRR</span><span className="num">{kpis ? 'Rs ' + compact(Math.round(kpis.mrr_paisa / 100)) : '—'}</span></div>
+      </div>
+      <h2>Outbox health</h2>
+      {outbox && outbox.stuck > 0 && (
+        <div className="notice warn" style={{ marginBottom: 14 }}>
+          <span>⚠</span>
+          <span className="small">
+            {outbox.stuck} event(s) stuck in <b>processing</b> for over 5 minutes — the worker may be down.
+          </span>
+        </div>
+      )}
+      <div className="kpis">
+        <div className="kpi-card"><span className="label">Pending</span><span className="num">{outbox?.stats.find((s) => s.status === 'pending')?.n ?? 0}</span></div>
+        <div className="kpi-card"><span className="label">Failed</span><span className={'num' + ((outbox?.stats.find((s) => s.status === 'failed')?.n ?? 0) > 0 ? ' warn' : '')}>{outbox?.stats.find((s) => s.status === 'failed')?.n ?? 0}</span></div>
+        <div className="kpi-card"><span className="label">Stuck in processing</span><span className={'num' + ((outbox?.stuck ?? 0) > 0 ? ' warn' : '')}>{outbox?.stuck ?? 0}</span></div>
+      </div>
+      {outbox && (
+      <table>
+        <thead>
+          <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Next attempt</th></tr>
+        </thead>
+        <tbody>
+          {outbox.recent.slice(0, 8).map((e) => (
+            <tr key={e.id}>
+              <td>{e.kind}</td>
+              <td className="small">{e.tenantId ? e.tenantId.slice(0, 8) + '…' : '—'}</td>
+              <td>
+                <span className={'badge ' + (e.status === 'done' ? 'ok' : e.status === 'failed' ? 'warn' : e.status === 'processing' ? 'info' : '')}>
+                  {e.status}
+                </span>
+              </td>
+              <td>{e.attempts}</td>
+              <td className="small">{e.lastError ?? '—'}</td>
+              <td className="small">{new Date(e.nextAttemptAt).toLocaleString()}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      )}
+      <h2>API health</h2>
+      {health ? (
+        <div className="row2" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 28 }}>
+          <span className={'badge ' + (health.ok && health.data?.status === 'ok' ? 'ok' : 'warn')}>
+            status: {health.ok ? health.data?.status ?? 'ok' : health.data?.status ?? 'unreachable'}
+          </span>
+          <span className={'badge ' + (health.data?.db === 'ok' ? 'ok' : 'warn')}>
+            db: {health.data?.db ?? 'unknown'}
+          </span>
+          {health.data?.uptime !== undefined && (
+            <span className="small" style={{ color: 'var(--muted)' }}>
+              uptime {Math.floor(health.data.uptime)}s · env {health.data.env ?? '—'}
+            </span>
+          )}
+        </div>
+      ) : (
+        <p className="muted">Loading…</p>
       )}
       </>
       )}
@@ -690,6 +1034,11 @@ export default function App() {
         </tbody>
       </table>
       <h2>Audit log (newest first)</h2>
+      <div className="row2" style={{ marginBottom: 10 }}>
+        <button className="btn small ghost" disabled={csvBusy} onClick={() => void exportAuditCsv()}>
+          {csvBusy ? 'Exporting…' : 'Export CSV'}
+        </button>
+      </div>
       <table>
         <thead>
           <tr>

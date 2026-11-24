@@ -24,7 +24,13 @@ async function bootstrap() {
     .filter(Boolean);
   app.enableCors({
     origin: (origin: string | undefined, cb: (err: Error | null, ok?: boolean) => void) => {
-      if (!origin || corsOrigins.includes(origin)) cb(null, true);
+      // ALLOW_TUNNEL_ORIGINS=true permits browser origins from ephemeral
+      // cloudflared quick tunnels (https://<name>.trycloudflare.com) so live
+      // tunnel demos can call the API. Off by default.
+      const tunnelAllowed =
+        process.env.ALLOW_TUNNEL_ORIGINS === 'true' &&
+        /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(origin ?? '');
+      if (!origin || corsOrigins.includes(origin) || tunnelAllowed) cb(null, true);
       else cb(null, false);
     }
   });

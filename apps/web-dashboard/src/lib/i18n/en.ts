@@ -324,6 +324,24 @@ export const en = {
   'shipping.activate': 'Activate',
   'shipping.deactivate': 'Deactivate',
 
+  /* ---------- COD reconciliation (E8) ---------- */
+  'cod.title': 'COD reconciliation',
+  'cod.orders': 'Orders',
+  'cod.total': 'Total',
+  'cod.collected': 'Collected',
+  'cod.outstanding': 'Outstanding',
+  'cod.exportCsv': 'Export CSV',
+  'cod.exportError': 'Export failed: {error}',
+  'cod.loadError': 'Could not load COD summary',
+  'cod.retry': 'Retry',
+  'cod.empty': 'No COD orders yet.',
+  'cod.statusCollected': 'Collected',
+  'cod.statusOutstanding': 'Outstanding',
+  'cod.showingLatest': 'Showing latest {n}',
+  'cod.colNumber': 'Order #',
+  'cod.colDate': 'Date',
+  'cod.colStatus': 'Status',
+
   /* ---------- Order / return statuses (API values as keys) ---------- */
   'status.pending': 'Pending',
   'status.confirmed': 'Confirmed',

@@ -499,6 +499,140 @@ export class StorefrontService {
     return { ok: true, id: result.id };
   }
 
+  // E14 (CM-076): resolve the caller identity for public dispute/content-report
+  // endpoints. A customer session token wins; otherwise an optional body phone
+  // (guest flow). The reporter_user_id FK is filled when a users row matches
+  // the phone (NULL otherwise — anonymous reporters are allowed).
+  private async resolveCallerIdentity(
+    authorization?: string,
+    bodyPhone?: string
+  ): Promise<{ phone: string; reporterUserId: string | null } | null> {
+    let phone: string | undefined;
+    if (authorization) {
+      // Invalid or non-customer tokens are rejected (401) rather than silently
+      // downgraded to anonymous.
+      phone = this.resolveCustomerToken(authorization).phone;
+    }
+    const normalized = phone ?? (bodyPhone ? normalizePhone(bodyPhone) : '');
+    if (!normalized) return null;
+    if (!this.dataSource?.isInitialized) return { phone: normalized, reporterUserId: null };
+    const rows: { id: string }[] = await this.dataSource.query(
+      'SELECT id::text AS id FROM users WHERE normalize_pk_phone(phone) = normalize_pk_phone($1) LIMIT 1',
+      [normalized]
+    );
+    return { phone: normalized, reporterUserId: rows[0]?.id ?? null };
+  }
+
+  // E14 (CM-076): customer order dispute. Public endpoint (no tenant context):
+  // the order is resolved by number + caller phone exactly like tracking and
+  // return requests, the tenant is taken from the order itself, and duplicate
+  // open disputes for the same order + reporter are rejected with 409.
+  async createDispute(
+    input: { orderNumber: string; reason: string; phone?: string; slug?: string },
+    authorization?: string
+  ): Promise<{ id: string; order_number: string; status: string }> {
+    if (!this.dataSource?.isInitialized) throw new HttpException('DATABASE_UNAVAILABLE', 503);
+    const orderNumber = input.orderNumber.trim();
+    const reason = input.reason.trim();
+    if (!orderNumber || !reason) {
+      throw new HttpException(
+        { code: 'VALIDATION_ERROR', message: 'order_number and reason are required' },
+        400
+      );
+    }
+    const identity = await this.resolveCallerIdentity(authorization, input.phone);
+    if (!identity) {
+      throw new HttpException(
+        { code: 'VALIDATION_ERROR', message: 'Customer phone or session is required' },
+        400
+      );
+    }
+    const order = await this.orders.findOrderPublic(
+      orderNumber,
+      identity.phone,
+      input.slug?.trim() || undefined
+    );
+    if (!order) throw new HttpException({ code: 'ORDER_NOT_FOUND', message: 'Order not found' }, 404);
+
+    const existing: { id: string }[] = await this.dataSource.query(
+      `SELECT id::text AS id
+         FROM reports
+        WHERE kind = 'dispute' AND target_type = 'order' AND target_id = $1 AND status = 'open'
+          AND reporter_user_id IS NOT DISTINCT FROM $2
+        LIMIT 1`,
+      [order.number, identity.reporterUserId]
+    );
+    if (existing.length > 0) {
+      throw new HttpException(
+        { code: 'DISPUTE_EXISTS', message: 'An open dispute already exists for this order' },
+        409
+      );
+    }
+
+    const raw = await this.dataSource.query(
+      `INSERT INTO reports (tenant_id, reporter_user_id, kind, target_type, target_id, reason)
+       VALUES ($1, $2, 'dispute', 'order', $3, $4)
+       RETURNING id::text AS id`,
+      [order.tenantId, identity.reporterUserId, order.number, reason]
+    );
+    const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
+    const id = rows?.[0]?.id as string | undefined;
+    if (!id) throw new HttpException('DISPUTE_FAILED', 500);
+    return { id, order_number: order.number, status: 'open' };
+  }
+
+  // E14 (CM-077): public content report for a shop or product. Target identity
+  // is validated server-side (404 TARGET_NOT_FOUND); anonymous reporters are
+  // allowed and keep reporter_user_id NULL.
+  async createContentReport(
+    input: { targetType: 'shop' | 'product'; targetId: string; reason: string },
+    authorization?: string
+  ): Promise<{ id: string; target_type: string; target_id: string; status: string }> {
+    if (!this.dataSource?.isInitialized) throw new HttpException('DATABASE_UNAVAILABLE', 503);
+    const targetId = input.targetId.trim();
+    const reason = input.reason.trim();
+    if (!targetId || !reason) {
+      throw new HttpException(
+        { code: 'VALIDATION_ERROR', message: 'target_id and reason are required' },
+        400
+      );
+    }
+    const identity = await this.resolveCallerIdentity(authorization);
+    const reporterUserId = identity?.reporterUserId ?? null;
+
+    let tenantId: string | null = null;
+    if (input.targetType === 'shop') {
+      const rows: { id: string }[] = await this.dataSource.query(
+        'SELECT id::text AS id FROM tenants WHERE slug = $1 LIMIT 1',
+        [targetId]
+      );
+      tenantId = rows[0]?.id ?? null;
+    } else {
+      // Products are RLS-protected and the storefront has no tenant context,
+      // so the tenant resolves through the SECURITY DEFINER function from
+      // migration 030.
+      const rows: { tenant_id: string | null }[] = await this.dataSource.query(
+        'SELECT public_lookup_product_tenant($1::uuid) AS tenant_id',
+        [targetId]
+      );
+      tenantId = rows[0]?.tenant_id ?? null;
+    }
+    if (!tenantId) {
+      throw new HttpException({ code: 'TARGET_NOT_FOUND', message: 'Reported target not found' }, 404);
+    }
+
+    const raw = await this.dataSource.query(
+      `INSERT INTO reports (tenant_id, reporter_user_id, kind, target_type, target_id, reason)
+       VALUES ($1, $2, 'content', $3, $4, $5)
+       RETURNING id::text AS id`,
+      [tenantId, reporterUserId, input.targetType, targetId, reason]
+    );
+    const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
+    const id = rows?.[0]?.id as string | undefined;
+    if (!id) throw new HttpException('REPORT_FAILED', 500);
+    return { id, target_type: input.targetType, target_id: targetId, status: 'open' };
+  }
+
   // FR-STF-006 / F-061: customer account session — OTP scoped to the shop slug with canonical phone.
   async customerOtpRequest(slug: string, phone: string): Promise<{ expires_in: number; dev_code?: string }> {
     const shop = await this.resolveShop(slug);

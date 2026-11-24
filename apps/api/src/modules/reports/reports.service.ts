@@ -182,4 +182,47 @@ export class ReportsService {
     }
     return Array.from(buckets.entries()).map(([date, v]) => ({ date, ...v }));
   }
+
+  // E8 / FR-SHP-004: COD reconciliation — delivered COD orders vs collected cash.
+  async codReport(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{
+    data: {
+      order_number: string;
+      source: string;
+      date: string;
+      total_paisa: number;
+      collected_paisa: number;
+      outstanding_paisa: number;
+      status: 'collected' | 'outstanding';
+    }[];
+    totals: { orders: number; total_paisa: number; collected_paisa: number; outstanding_paisa: number };
+  }> {
+    const { fromDate, toDate } = this.window(from, to);
+    const { orders } = await this.orders.report(tenantId, fromDate, toDate);
+    const rows = orders
+      .filter((o) => o.codFlag && o.status === 'delivered')
+      .map((o) => {
+        const collected = Math.max(0, Math.min(o.paidPaisa, o.totalPaisa));
+        return {
+          order_number: o.number,
+          source: o.source,
+          date: formatPktYmdHm(o.createdAt),
+          total_paisa: o.totalPaisa,
+          collected_paisa: collected,
+          outstanding_paisa: Math.max(0, o.totalPaisa - collected),
+          status: o.paidPaisa >= o.totalPaisa ? ('collected' as const) : ('outstanding' as const)
+        };
+      })
+      .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
+    const totals = {
+      orders: rows.length,
+      total_paisa: rows.reduce((s, r) => s + r.total_paisa, 0),
+      collected_paisa: rows.reduce((s, r) => s + r.collected_paisa, 0),
+      outstanding_paisa: rows.reduce((s, r) => s + r.outstanding_paisa, 0)
+    };
+    return { data: rows, totals };
+  }
 }

@@ -292,6 +292,23 @@ tr:last-child td { border-bottom: none; }
 .badge.err { background: var(--danger-soft); color: var(--danger); }
 .badge.rose { background: var(--rose-soft); color: var(--rose); }
 
+/* ---------- COD reconciliation summary (E8) ---------- */
+.cod-summary { margin-bottom: 18px; gap: 12px; }
+.cod-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cod-head h3 { margin: 0; }
+.cod-actions { display: flex; gap: 8px; align-items: center; }
+.cod-kpi {
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 10px 14px; display: flex; flex-direction: column; gap: 2px;
+}
+.cod-kpi .kpi { font-size: 20px; }
+.cod-kpi .kpi.ok { color: var(--success); }
+.cod-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.cod-scroll table { border: none; border-radius: 0; }
+.cod-capped { margin: 8px 2px 0; }
+.cod-error { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cod-export-error { margin: 0; }
+
 /* ---------- Notices & messages ---------- */
 .notice { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--r-md); align-items: flex-start; }
 .notice.warn { background: var(--warn-soft); color: #7a4d06; }

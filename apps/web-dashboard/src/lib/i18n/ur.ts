@@ -325,6 +325,24 @@ const urStrings = {
   'shipping.activate': 'فعال کریں',
   'shipping.deactivate': 'غیر فعال کریں',
 
+  /* ---------- COD تصفیہ (E8) ---------- */
+  'cod.title': 'کیش آن ڈیلیوری مفاہمت',
+  'cod.orders': 'آرڈرز',
+  'cod.total': 'کل',
+  'cod.collected': 'وصول شدہ',
+  'cod.outstanding': 'بقایا',
+  'cod.exportCsv': 'CSV ایکسپورٹ کریں',
+  'cod.exportError': 'ایکسپورٹ ناکام: {error}',
+  'cod.loadError': 'COD خلاصہ لوڈ نہیں ہو سکا',
+  'cod.retry': 'دوبارہ کوشش کریں',
+  'cod.empty': 'ابھی کوئی COD آرڈر نہیں۔',
+  'cod.statusCollected': 'وصول شدہ',
+  'cod.statusOutstanding': 'بقایا',
+  'cod.showingLatest': 'تازہ ترین {n} دکھائے جا رہے ہیں',
+  'cod.colNumber': 'آرڈر نمبر',
+  'cod.colDate': 'تاریخ',
+  'cod.colStatus': 'اسٹیٹس',
+
   /* ---------- Order / return statuses (API values as keys) ---------- */
   'status.pending': 'زیر التوا',
   'status.confirmed': 'تصدیق شدہ',
