@@ -670,7 +670,7 @@ async function runChallengerVerification() {
     }
   });
 
-  // 3.6 Inspect deliver() implementation to verify redirect: 'manual'
+  // 3.6 Inspect deliver() implementation to verify redirect: 'manual' + DNS pinning
   await test('3.6 SSRF Manual Redirect: Verify deliver() uses redirect: manual in source', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
@@ -685,6 +685,43 @@ async function runChallengerVerification() {
       content.includes('await this.assertSafeUrl(ep.url, true)'),
       'webhooks.service.ts deliver() must re-validate URL & DNS with requireDnsResolution=true before fetch'
     );
+    assert.ok(
+      content.includes('verifyPinnedIps'),
+      'webhooks.service.ts deliver() must enforce DNS pinning via verifyPinnedIps'
+    );
+    assert.ok(
+      content.includes('pinned_ips'),
+      'webhooks.service.ts register() must persist pinned_ips at registration'
+    );
+  });
+
+  // 3.7 DNS pinning enforcement: drift / non-resolution blocks delivery
+  await test('3.7 SSRF DNS Pinning: verifyPinnedIps blocks resolution drift', () => {
+    const webhooks = new WebhooksService({} as any, { registerHandler: () => {} } as any);
+
+    // Same resolution → allowed.
+    webhooks.verifyPinnedIps(['93.184.216.34'], ['93.184.216.34']);
+    webhooks.verifyPinnedIps(['93.184.216.34', '1.1.1.1'], ['93.184.216.34']);
+
+    // New IP not in the pinned set → blocked (rebinding).
+    assert.throws(
+      () => webhooks.verifyPinnedIps(['93.184.216.34'], ['93.184.216.34', '8.8.8.8']),
+      /changed since registration/
+    );
+    assert.throws(
+      () => webhooks.verifyPinnedIps(['93.184.216.34'], ['8.8.8.8']),
+      /changed since registration/
+    );
+
+    // Hostname stopped resolving → blocked.
+    assert.throws(
+      () => webhooks.verifyPinnedIps(['93.184.216.34'], []),
+      /no longer resolves/
+    );
+
+    // Legacy endpoints without pins keep working (back-compat).
+    webhooks.verifyPinnedIps(null, ['8.8.8.8']);
+    webhooks.verifyPinnedIps([], []);
   });
 
   // =========================================================================

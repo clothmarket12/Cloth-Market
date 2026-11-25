@@ -36,7 +36,11 @@ export default function CheckoutPage() {
   const [zonesError, setZonesError] = useState('');
   const [zoneId, setZoneId] = useState('');
   const [error, setError] = useState('');
-  const [order, setOrder] = useState<{ number: string; totalPaisa: number } | null>(null);
+  const [order, setOrder] = useState<{
+    number: string;
+    totalPaisa: number;
+    trackingToken: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadCheckoutData = useCallback(async () => {
@@ -169,7 +173,11 @@ export default function CheckoutPage() {
         }
         return;
       }
-      setOrder({ number: body.order.number, totalPaisa: body.order.totalPaisa });
+      setOrder({
+        number: body.order.number,
+        totalPaisa: body.order.totalPaisa,
+        trackingToken: typeof body.tracking_token === 'string' ? body.tracking_token : ''
+      });
       clearCart(slug);
     } catch {
       // Network failure / timeout: preserve idemKey so retry does not create a duplicate order!
@@ -204,12 +212,14 @@ export default function CheckoutPage() {
             <Link
               className="btn"
               href={
-                '/track?number=' +
-                encodeURIComponent(order.number) +
-                '&phone=' +
-                encodeURIComponent(normalizedPhone) +
-                '&slug=' +
-                encodeURIComponent(slug)
+                order.trackingToken
+                  ? '/track?t=' + encodeURIComponent(order.trackingToken)
+                  : '/track?number=' +
+                    encodeURIComponent(order.number) +
+                    '&phone=' +
+                    encodeURIComponent(normalizedPhone) +
+                    '&slug=' +
+                    encodeURIComponent(slug)
               }
             >
               {t('checkout.track')}

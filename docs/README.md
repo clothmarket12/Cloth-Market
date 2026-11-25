@@ -50,14 +50,14 @@ cd apps/web-dashboard && pnpm dev         # :3003
 | Suite | Command | Result (cycle 5) |
 | --- | --- | --- |
 | API unit | `pnpm --filter @clothmarket/api test` | 37/37 suites |
-| API e2e | `pnpm --filter @clothmarket/api test:e2e` | 285 checks, 0 failed |
-| Challenger | `pnpm --filter @clothmarket/api test:challenger` | 58/58 |
+| API e2e | `pnpm --filter @clothmarket/api test:e2e` | 290 checks, 0 failed |
+| Challenger | `pnpm --filter @clothmarket/api test:challenger` | 59/59 |
 | Financial | `pnpm --filter @clothmarket/api test:financial` | 14/14 |
 | Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | 10/10 |
 | Harness | `pnpm --dir tests/e2e test:harness` | 18/18 |
-| Browser E2E | `pnpm --dir tests/e2e test` | tier4 storefront checkout (1/1) |
+| Browser E2E | `pnpm --dir tests/e2e test` | tier1 API smoke + tier4 storefront checkout |
 | Dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 3/3 |
-| Admin unit | `pnpm --filter @clothmarket/web-admin test` | 1/1 |
+| Admin unit | `pnpm --filter @clothmarket/web-admin test` | 2/2 |
 | Flutter | `cd apps/mobile && flutter test` | 31/31 |
 | Flutter analyze | `cd apps/mobile && flutter analyze` | clean |
 

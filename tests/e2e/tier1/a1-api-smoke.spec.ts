@@ -1,0 +1,67 @@
+// Tier-1 API smoke through the ephemeral harness servers (no web servers).
+// Proves the API + DB wiring end-to-end from the browser-tier CI project:
+// health, admin login (seeded OTP), shop approval, public shop/catalog reads.
+import fs from 'node:fs';
+import { expect, test } from '@playwright/test';
+import { ApiClient } from '../harness/api-client.ts';
+import { clearAdminLoginCache, loginAdmin } from '../harness/auth.ts';
+import { createApprovedShop, createProductWithVariant } from '../fixtures/builders.ts';
+
+interface RuntimeState {
+  apiUrl: string;
+  superUrl: string;
+}
+
+function loadRuntimeState(): RuntimeState {
+  const stateFile = process.env.E2E_STATE_FILE;
+  if (!stateFile || !fs.existsSync(stateFile)) {
+    throw new Error(`E2E state file missing (${stateFile}) — global-setup did not run.`);
+  }
+  return JSON.parse(fs.readFileSync(stateFile, 'utf8')) as RuntimeState;
+}
+
+test.describe('t1-api-smoke', () => {
+  test('health, admin login, approved shop, public catalog', async ({ request }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    // Health endpoint must be green with the database reachable.
+    const health = await request.get(`${state.apiUrl}/health`);
+    expect(health.status()).toBe(200);
+    const healthBody = (await health.json()) as { status: string; db: string };
+    expect(healthBody.status).toBe('ok');
+    expect(healthBody.db).toBe('ok');
+
+    // Admin OTP login (challenge seeded via superuser, like CI e2e).
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    expect(admin.accessToken.length).toBeGreaterThan(20);
+
+    // Approve a shop and seed a product through the owner's Bearer token.
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `T1 Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 250000,
+      stock: 3
+    });
+
+    // Public storefront reads return the provisioned shop and product.
+    const shopRes = await request.get(`${state.apiUrl}/s/${shop.slug}`);
+    expect(shopRes.status()).toBe(200);
+    const shopBody = (await shopRes.json()) as { name: string };
+    expect(shopBody.name).toBe(shop.name);
+
+    const productsRes = await request.get(`${state.apiUrl}/s/${shop.slug}/products`);
+    expect(productsRes.status()).toBe(200);
+    const productsBody = (await productsRes.json()) as { data: Array<{ name: string }> };
+    expect(productsBody.data.some((p) => p.name === product.name)).toBe(true);
+
+    // Marketplace discovery also exposes the approved shop.
+    const marketRes = await request.get(`${state.apiUrl}/marketplace/search?q=${encodeURIComponent(shop.slug)}`);
+    expect(marketRes.status()).toBe(200);
+
+    clearAdminLoginCache(state.apiUrl);
+  });
+});

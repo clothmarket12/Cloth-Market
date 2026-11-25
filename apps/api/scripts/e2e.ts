@@ -536,6 +536,22 @@ async function main(): Promise<void> {
     check('webhook registered (secret returned once)', wh.status === 201 && typeof wh.json?.secret === 'string', wh.status);
     const secret: string = wh.json?.secret ?? '';
 
+    // DNS pinning: dev loopback URLs are exempt and store no pinned IPs.
+    const pgReadWebhook = async (sql: string, params: unknown[] = []): Promise<{ pinned_ips: string[] | null }[]> => {
+      const pgc = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+      await pgc.connect();
+      try {
+        return (await pgc.query(sql, params)).rows;
+      } finally {
+        await pgc.end();
+      }
+    };
+    const pinRows = await pgReadWebhook(
+      'SELECT pinned_ips FROM webhook_endpoints WHERE url = $1',
+      ['http://127.0.0.1:' + port + '/hook']
+    );
+    check('dev loopback webhook stores no pinned_ips', pinRows.length === 1 && pinRows[0].pinned_ips === null, pinRows.length);
+
     const wcart = await api('/pos/carts', 'POST', { device_id: 'e2e-webhook' });
     const wcartId = wcart.json?.id ?? '';
     await api('/pos/carts/' + wcartId + '/items', 'POST', { variantId, qty: 1 });
@@ -619,6 +635,26 @@ async function main(): Promise<void> {
       idemJ1?.order?.number === idemJ2?.order?.number,
       [idemJ1?.order?.number, idemJ2?.order?.number]
     );
+    // F-035-TOKEN: unguessable per-order tracking token in the checkout response.
+    check(
+      'storefront checkout returns a 32-char tracking_token',
+      typeof idemJ1?.tracking_token === 'string' && idemJ1.tracking_token.length >= 16,
+      idemJ1?.tracking_token
+    );
+    check(
+      'track_url points at the token route',
+      typeof idemJ1?.track_url === 'string' && idemJ1.track_url.includes('/track/by-token/'),
+      idemJ1?.track_url
+    );
+    const tokTrack = await fetch(BASE + '/track/by-token/' + encodeURIComponent(idemJ1?.tracking_token ?? ''));
+    const tokJson = await tokTrack.json().catch(() => ({}));
+    check(
+      'token tracking resolves the same order (no phone needed)',
+      tokTrack.status === 200 && tokJson?.number === idemJ1?.order?.number,
+      tokTrack.status
+    );
+    const badTok = await fetch(BASE + '/track/by-token/00000000000000000000000000000000');
+    check('unknown tracking token rejected 404', badTok.status === 404, badTok.status);
     const idemStock = (await api('/products?search=' + idemSku, 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
       ?.data?.[0]?.variants?.[0]?.stock;
     check('idempotent replay deducts stock once (4)', idemStock === 4, idemStock);

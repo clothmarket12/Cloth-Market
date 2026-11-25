@@ -208,6 +208,7 @@ export const en: Messages = {
 
   // Order tracking
   'track.title': 'Track your order',
+  'track.tokenMode': 'Tracking via secure link — order details loaded automatically.',
   'track.orderNumber': 'Order number',
   'track.orderPh': 'ORD-2026-000001',
   'track.phonePh': '03001234567',

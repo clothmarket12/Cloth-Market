@@ -156,6 +156,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         codFlag: order.codFlag,
         timeline: order.timeline,
         trackingNo: order.trackingNo ?? null,
+        trackingToken: order.trackingToken ?? null,
         commissionPaisa: order.commissionPaisa ?? null,
         createdBy: UUID_RE.test(order.createdBy ?? '') ? order.createdBy : null,
         createdAt: now,

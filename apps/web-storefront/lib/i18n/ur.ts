@@ -208,6 +208,7 @@ export const ur: Messages = {
 
   // Order tracking
   'track.title': 'اپنا آرڈر ٹریک کریں',
+  'track.tokenMode': 'محفوظ لنک کے ذریعے ٹریکنگ — آرڈر کی تفصیلات خود بخود لوڈ ہو گئیں۔',
   'track.orderNumber': 'آرڈر نمبر',
   'track.orderPh': 'ORD-2026-000001',
   'track.phonePh': '03001234567',

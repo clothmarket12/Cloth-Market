@@ -39,6 +39,8 @@ export interface OrderRecord {
   items: OrderLineRecord[];
   timeline: { status: string; at: string; by: string }[];
   trackingNo?: string;
+  /** Unguessable public tracking token (storefront orders). */
+  trackingToken?: string | null;
   commissionPaisa?: number;
   createdBy?: string;
   createdAt: string;

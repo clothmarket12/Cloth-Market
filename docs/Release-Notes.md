@@ -55,11 +55,23 @@
    Postgres, backups/WAL are planned but not provisioned; ownership needed.
 3. **Real SMS provider** for OTP login in production.
 4. **Storefront SSR** for per-shop pages (SEO/LCP), currently client-rendered.
-5. **Webhook DNS pinning** and **per-order tracking tokens** (cycle 1 deferrals).
-6. **Admin UI** still uses native `confirm`/`prompt` in a few flows (cycle 3).
+
+## Resolved in the optional-increments pass (after cycle 5)
+
+- Webhook **DNS pinning**: resolved IPs are pinned at registration and
+  re-verified at delivery (drift or non-resolution fails the delivery).
+- **Per-order tracking tokens** (`tracking_token`, migration 035): checkout
+  returns a 32-char hex token and the storefront track page supports
+  `/track?t=<token>`; legacy number+phone tracking still works.
+- Admin console **native `confirm`/`prompt` replaced** with themed in-app
+  modals (block user, report resolution, suspend reason, support session,
+  plan subscription flows).
+- Playwright **tier1 API smoke** spec added (health, admin login, shop +
+  catalog provisioning through public endpoints).
 
 ## Repository state
 
-- Branch: working tree (local). Latest commits include the 5-cycle remediation
-  series (`b05d909`…`d981861`). Cycle-5 commit: `d981861`.
-- Live tunnel URLs (dev demo): see session handover. Not a production deploy.
+- Branch: working tree (local). Latest commits: 5-cycle remediation series
+  (`b05d909`…`d981861`) plus the optional-increments pass (`9959c8f`).
+- Live tunnel URLs (dev demo): API-only tunnel for the mobile app. Not a
+  production deploy.

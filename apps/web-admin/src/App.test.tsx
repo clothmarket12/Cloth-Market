@@ -1,5 +1,5 @@
 // Smoke test for the web-admin console (cycle-5: frontend coverage).
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
@@ -21,6 +21,17 @@ afterEach(() => {
   vi.unstubAllGlobals();
   fetchMock.mockReset();
 });
+
+const adminUser = {
+  id: 'u-1',
+  phone: '03001112222',
+  email: '',
+  name: 'Alice Owner',
+  status: 'active',
+  locale: 'en',
+  createdAt: '2026-11-01T00:00:00Z',
+  tenants: []
+};
 
 describe('web-admin App', () => {
   it('renders the shell and the default Shops tab with empty data', async () => {
@@ -51,5 +62,38 @@ describe('web-admin App', () => {
 
     expect(await screen.findByText('ClothMarket · Admin')).toBeTruthy();
     expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
+  });
+
+  it('blocks a user through the in-app confirm modal (no native dialogs)', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/users') && (!init || init.method === undefined || init.method === 'GET')) {
+        return jsonResponse(200, { data: [adminUser], meta: { page: 1, page_size: 20, total: 1 } });
+      }
+      if (url.includes('/admin/users/u-1/status')) return jsonResponse(200, { ok: true });
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+
+    render(<App />);
+
+    // Switch to the Users tab and wait for the row.
+    fireEvent.click(await screen.findByText('👥 Users'));
+    expect(await screen.findByText('Alice Owner')).toBeTruthy();
+
+    // The Block button opens our modal — not window.confirm.
+    fireEvent.click(await screen.findByText('Block'));
+    const dialog = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(dialog.textContent).toContain('Block user Alice Owner (03001112222)?'));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => {
+      const statusCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/users/u-1/status'));
+      expect(statusCalls.length).toBe(1);
+    });
   });
 });

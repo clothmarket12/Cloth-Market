@@ -1,6 +1,6 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { calculateOrderTotals, normalizePhone, TaxClassConfig } from '@clothmarket/shared';
 import { getTxEntityManager, withTx } from '../../database/tx-context';
@@ -298,6 +298,9 @@ export class StorefrontService {
     const totalPaisa = subtotalPaisa + taxPaisa + shippingPaisa;
     const now = new Date().toISOString();
     const isCod = input.payment === 'cod';
+    // Unguessable public tracking token (migration 035): lets the customer
+    // track without exposing phone+number in the URL.
+    const trackingToken = randomBytes(16).toString('hex');
 
     let result: unknown;
     try {
@@ -340,6 +343,7 @@ export class StorefrontService {
           number: await this.orders.nextNumber(shop.tenantId, 'ORD'),
           source: 'storefront',
           status: 'pending',
+          trackingToken: trackingToken,
           customerSnapshot: {
             name: input.customer.name,
             phone: normalizedPhone,
@@ -400,13 +404,9 @@ export class StorefrontService {
         const response = {
           order: created,
           invoice,
+          tracking_token: trackingToken,
           track_url:
-            '/api/v1/track/' +
-            created.number +
-            '?phone=' +
-            encodeURIComponent(normalizedPhone) +
-            '&slug=' +
-            encodeURIComponent(slug)
+            '/api/v1/track/by-token/' + encodeURIComponent(trackingToken)
         };
         if (idempotencyKey) {
           await this.orders.completeCheckout(shop.tenantId, idempotencyKey, created.number, response, requestHash);
@@ -457,6 +457,45 @@ export class StorefrontService {
       status: order.status,
       timeline: order.timeline.map((t) => ({ status: t.status, at: t.at })),
       tracking_no: order.trackingNo ?? null,
+      delivered_at: deliveredAt,
+      return_eligible: returnEligible,
+      items
+    };
+  }
+
+  // F-035-TOKEN: public tracking by the unguessable per-order token — no phone
+  // or order number in the URL, so links cannot be enumerated.
+  async trackByToken(token: string): Promise<unknown> {
+    if (!this.dataSource?.isInitialized) throw new HttpException('ORDER_NOT_FOUND', 404);
+    const rows: {
+      id: string;
+      tenant_id: string;
+      number: string;
+      status: string;
+      timeline: { status: string; at: string; by: string }[] | null;
+      tracking_no: string | null;
+      delivered_at: string | Date | null;
+      phone: string | null;
+      slug: string | null;
+    }[] = await this.dataSource.query('SELECT * FROM order_public_lookup_by_token($1)', [
+      token
+    ]);
+    if (!rows.length) throw new HttpException('ORDER_NOT_FOUND', 404);
+    const o = rows[0];
+    const items = await this.dataSource.query('SELECT * FROM public_order_items($1, $2, $3)', [
+      o.number,
+      o.phone ?? '',
+      o.slug ?? null
+    ]);
+    const deliveredAt = o.delivered_at ? new Date(o.delivered_at).toISOString() : null;
+    const withinWindow =
+      !deliveredAt || Date.now() - new Date(deliveredAt).getTime() <= 7 * 24 * 3600 * 1000;
+    const returnEligible = o.status === 'delivered' && withinWindow;
+    return {
+      number: o.number,
+      status: o.status,
+      timeline: (o.timeline ?? []).map((t) => ({ status: t.status, at: t.at })),
+      tracking_no: o.tracking_no ?? null,
       delivered_at: deliveredAt,
       return_eligible: returnEligible,
       items

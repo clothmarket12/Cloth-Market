@@ -78,6 +78,71 @@ interface OutboxData {
   recent: OutboxEventRow[];
 }
 
+// In-app modal replacements for native confirm()/prompt() (cycle-3 deferral).
+// Native dialogs block the tab and break the admin theme; these keep the
+// exact semantics the call sites rely on (resolve with boolean / string|null).
+function ConfirmModal(props: {
+  message: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
+      <div className="modal-card" role="alertdialog" aria-modal="true">
+        <h3>Confirm action</h3>
+        <p>{props.message}</p>
+        <div className="modal-actions">
+          <button type="button" className="btn small ghost" onClick={props.onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="btn small" onClick={props.onConfirm}>
+            Confirm
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PromptModal(props: {
+  message: string;
+  defaultValue?: string;
+  onSubmit: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(props.defaultValue ?? '');
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
+      <form
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        onSubmit={(e) => {
+          e.preventDefault();
+          props.onSubmit(value);
+        }}
+      >
+        <h3>Input required</h3>
+        <p>{props.message}</p>
+        <input
+          autoFocus
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          aria-label={props.message}
+        />
+        <div className="modal-actions">
+          <button type="button" className="btn small ghost" onClick={props.onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="btn small">
+            OK
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 interface UserTenant {
   tenantId: string;
   tenantName: string;
@@ -194,11 +259,25 @@ export default function App() {
   const [health, setHealth] = useState<{ data: ApiHealth | null; ok: boolean } | null>(null);
   const [opsLoading, setOpsLoading] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
+  const [confirmReq, setConfirmReq] = useState<{ message: string; resolve: (ok: boolean) => void } | null>(null);
+  const [promptReq, setPromptReq] = useState<{
+    message: string;
+    defaultValue: string;
+    resolve: (value: string | null) => void;
+  } | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     localStorage.setItem('cm-theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  // Promise-based confirm/prompt backed by the in-app modals above.
+  const askConfirm = useCallback((message: string) => {
+    return new Promise<boolean>((resolve) => setConfirmReq({ message, resolve }));
+  }, []);
+  const askPrompt = useCallback((message: string, defaultValue = '') => {
+    return new Promise<string | null>((resolve) => setPromptReq({ message, defaultValue, resolve }));
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -354,7 +433,7 @@ export default function App() {
 
   const setUserStatus = async (user: AdminUser, status: 'active' | 'blocked') => {
     const verb = status === 'blocked' ? 'Block' : 'Unblock';
-    if (!window.confirm(verb + ' user ' + (user.name || user.phone) + ' (' + user.phone + ')?')) return;
+    if (!(await askConfirm(verb + ' user ' + (user.name || user.phone) + ' (' + user.phone + ')?'))) return;
     try {
       await api('/admin/users/' + user.id + '/status', 'POST', { status });
       setError('');
@@ -366,8 +445,8 @@ export default function App() {
 
   const actOnReport = async (report: AdminReport, action: 'resolve' | 'dismiss') => {
     const verb = action === 'resolve' ? 'Resolve' : 'Dismiss';
-    if (!window.confirm(verb + ' this report?')) return;
-    const note = window.prompt(verb + ' this report — resolution note (optional):');
+    if (!(await askConfirm(verb + ' this report?'))) return;
+    const note = await askPrompt(verb + ' this report — resolution note (optional):');
     // Cancelling the prompt returns null — abort instead of acting without a note.
     if (note === null) return;
     try {
@@ -409,7 +488,7 @@ export default function App() {
     try {
       let body: unknown;
       if (action === 'suspend') {
-        const rawReason = window.prompt('Suspension reason (recorded in the audit log):');
+        const rawReason = await askPrompt('Suspension reason (recorded in the audit log):');
         // F-41: cancelling the prompt returns null — abort instead of suspending the shop!
         if (rawReason === null) return;
         body = { reason: rawReason.trim() || undefined };
@@ -422,7 +501,7 @@ export default function App() {
   };
 
   const support = async (id: string) => {
-    const reason = window.prompt('Reason for support access (recorded in the audit log):');
+    const reason = await askPrompt('Reason for support access (recorded in the audit log):');
     if (!reason) return;
     try {
       const res = (await api('/admin/shops/' + id + '/support-session', 'POST', { reason })) as {
@@ -437,14 +516,14 @@ export default function App() {
   };
 
   const subscribe = async (id: string) => {
-    const name = window.prompt('Plan name:', plans[0]?.name ?? '');
+    const name = await askPrompt('Plan name:', plans[0]?.name ?? '');
     if (!name) return;
     const plan = plans.find((p) => p.name === name);
     if (!plan) {
       setError('Unknown plan: ' + name);
       return;
     }
-    const cycle = window.prompt('Cycle (monthly / yearly):', 'monthly');
+    const cycle = await askPrompt('Cycle (monthly / yearly):', 'monthly');
     if (cycle !== 'monthly' && cycle !== 'yearly') return;
     try {
       await api('/admin/shops/' + id + '/subscribe', 'POST', { plan_id: plan.id, cycle });
@@ -554,7 +633,8 @@ export default function App() {
     }, 0);
 
   return (
-    <div className="shell">
+    <>
+      <div className="shell">
       <aside className="sidebar">
         <div className="sbrand"><span className="mark">C</span> ClothMarket · Admin</div>
         <button className={'side-link' + (tab === 'shops' ? ' active' : '')} onClick={() => setTab('shops')}>⌂ Shops</button>
@@ -1064,6 +1144,38 @@ export default function App() {
       </>
       )}
       </main>
-    </div>
+      </div>
+      {confirmReq && (
+        <ConfirmModal
+          message={confirmReq.message}
+          onConfirm={() => {
+            const r = confirmReq.resolve;
+            setConfirmReq(null);
+            r(true);
+          }}
+          onCancel={() => {
+            const r = confirmReq.resolve;
+            setConfirmReq(null);
+            r(false);
+          }}
+        />
+      )}
+      {promptReq && (
+        <PromptModal
+          message={promptReq.message}
+          defaultValue={promptReq.defaultValue}
+          onSubmit={(v) => {
+            const r = promptReq.resolve;
+            setPromptReq(null);
+            r(v);
+          }}
+          onCancel={() => {
+            const r = promptReq.resolve;
+            setPromptReq(null);
+            r(null);
+          }}
+        />
+      )}
+    </>
   );
 }

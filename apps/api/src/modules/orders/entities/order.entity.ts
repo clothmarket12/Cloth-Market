@@ -57,6 +57,10 @@ export class OrderEntity {
   @Column({ type: 'text', nullable: true })
   trackingNo!: string | null;
 
+  /** Unguessable public tracking token (storefront orders, migration 035). */
+  @Column({ type: 'text', nullable: true })
+  trackingToken!: string | null;
+
   @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
   commissionPaisa!: number | null;
 

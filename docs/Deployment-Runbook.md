@@ -84,7 +84,7 @@ Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
 `.github/workflows/ci.yml` runs on push/PR:
 
 1. `build` — pnpm install, lint, test, build across the monorepo
-2. `e2e` — migrations → API boot → e2e (285), challenger (58), financial (14),
+2. `e2e` — migrations → API boot → e2e (290), challenger (59), financial (14),
    prod-auth (10)
 3. `browser-e2e` — Playwright chromium + harness checks + tier specs
 4. `mobile` — Flutter analyze + test

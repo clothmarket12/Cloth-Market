@@ -56,6 +56,12 @@ export class StorefrontController {
     );
   }
 
+  // F-035-TOKEN: tracking by unguessable per-order token (no phone/number in URL).
+  @Get('track/by-token/:token')
+  trackByToken(@Param('token') token: string) {
+    return this.storefront.trackByToken(token);
+  }
+
   @Get('track/:orderNumber')
   track(
     @Param('orderNumber') orderNumber: string,

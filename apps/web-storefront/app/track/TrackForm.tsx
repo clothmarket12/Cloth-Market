@@ -11,9 +11,11 @@ export default function TrackForm() {
   const [number, setNumber] = useState(search.get('number') ?? '');
   const [phone, setPhone] = useState(search.get('phone') ?? '');
   const [slug] = useState(search.get('slug') ?? '');
+  const [token] = useState(search.get('t') ?? '');
   const [result, setResult] = useState<TrackResult | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tokenMode, setTokenMode] = useState(false);
 
   // FR-ORD-008: inline return request per line item.
   const [returnFor, setReturnFor] = useState<string | null>(null);
@@ -59,8 +61,40 @@ export default function TrackForm() {
     }
   };
 
+  // F-035-TOKEN: unguessable per-order token link — no phone or number needed.
+  const trackByToken = async () => {
+    setBusy(true);
+    setError('');
+    setTokenMode(true);
+    setReturnFor(null);
+    try {
+      const res = await fetch(
+        API_BASE + '/track/by-token/' + encodeURIComponent(token.trim())
+      );
+      if (res.status === 404) {
+        setError(t('track.notFound'));
+        setResult(null);
+        return;
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        setError(typeof body?.message === 'string' ? body.message : t('track.failed'));
+        setResult(null);
+        return;
+      }
+      const data = (await res.json()) as TrackResult;
+      setResult(data);
+      if (typeof data.number === 'string' && data.number) setNumber(data.number);
+    } catch {
+      setError(t('track.unreachable'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
-    if (search.get('number') && search.get('phone')) void track();
+    if (token.trim()) void trackByToken();
+    else if (search.get('number') && search.get('phone')) void track();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -92,6 +126,9 @@ export default function TrackForm() {
   return (
     <section className="hero">
       <h1>{t('track.title')}</h1>
+      {tokenMode && (
+        <p className="muted" style={{ marginBottom: 8 }}>{t('track.tokenMode')}</p>
+      )}
       <form
         className="form"
         onSubmit={(e) => {

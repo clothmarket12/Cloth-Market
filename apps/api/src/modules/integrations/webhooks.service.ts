@@ -10,6 +10,8 @@ export interface WebhookEndpointRecord {
   url: string;
   active: boolean;
   createdAt: string;
+  /** IPs pinned at registration for DNS-rebinding protection (null for dev loopback). */
+  pinnedIps?: string[] | null;
 }
 
 // F-07 / F-022 SSRF guard: deny cloud-metadata, RFC1918, loopback (outside dev),
@@ -70,19 +72,22 @@ export class WebhooksService {
   }
 
   async register(tenantId: string, url: string): Promise<WebhookEndpointRecord & { secret: string }> {
-    await this.assertSafeUrl(url, false);
+    const pinned = await this.assertSafeUrl(url, false);
     const secret = randomBytes(24).toString('hex');
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     if (!this.dataSource?.isInitialized) {
       const list = this.memoryEndpoints.get(tenantId) ?? [];
-      list.unshift({ id, url, active: true, createdAt, secret });
+      list.unshift({ id, url, active: true, createdAt, secret, pinnedIps: pinned.length > 0 ? pinned : undefined });
       this.memoryEndpoints.set(tenantId, list);
       return { id, url, active: true, createdAt, secret };
     }
     await withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-      await em.query('INSERT INTO webhook_endpoints (id, tenant_id, url, secret) VALUES ($1, $2, $3, $4)', [id, tenantId, url, secret]);
+      await em.query(
+        'INSERT INTO webhook_endpoints (id, tenant_id, url, secret, pinned_ips) VALUES ($1, $2, $3, $4, $5)',
+        [id, tenantId, url, secret, pinned.length > 0 ? pinned : null]
+      );
     });
     return { id, url, active: true, createdAt, secret };
   }
@@ -116,7 +121,9 @@ export class WebhooksService {
   // - Loopback is allowed ONLY when NODE_ENV === 'development'
   // - Blocks IPv4-mapped IPv6, metadata, RFC1918, CGNAT, and bogon ranges
   // - Re-runs DNS resolution at delivery time (requireDnsResolution = true) to prevent DNS rebinding
-  async assertSafeUrl(raw: string, requireDnsResolution = false): Promise<void> {
+  // Returns the resolved public IPs ([] for dev loopback URLs) so register()
+  // can pin them for DNS-pinning enforcement.
+  async assertSafeUrl(raw: string, requireDnsResolution = false): Promise<string[]> {
     let u: URL;
     try {
       u = new URL(raw);
@@ -152,12 +159,31 @@ export class WebhooksService {
             400
           );
         }
+        return addrs.map((a) => a.address);
       } catch (err) {
         if (err instanceof HttpException) throw err;
         if (requireDnsResolution) {
           throw new Error('Webhook DNS resolution failed');
         }
       }
+    }
+    return [];
+  }
+
+  /**
+   * DNS-pinning enforcement: at delivery time the hostname must still resolve
+   * to exactly the addresses pinned at registration. Any drift (new IP, or no
+   * resolution) fails the delivery instead of following the rebinding.
+   * Legacy endpoints without pins skip the check (back-compat).
+   */
+  verifyPinnedIps(pinned: string[] | null | undefined, current: string[]): void {
+    if (!pinned || pinned.length === 0) return;
+    if (current.length === 0) {
+      throw new Error('Webhook hostname no longer resolves (DNS pinning)');
+    }
+    const pinnedSet = new Set(pinned);
+    if (current.some((ip) => !pinnedSet.has(ip))) {
+      throw new Error('Webhook hostname resolution changed since registration (DNS pinning)');
     }
   }
 
@@ -202,19 +228,22 @@ export class WebhooksService {
       event: string;
       data: Record<string, unknown>;
     };
-    const endpoints: { id: string; url: string; secret: string }[] = await withTx(this.dataSource, async (em) => {
-      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-      if (endpointId) {
+    const endpoints: { id: string; url: string; secret: string; pinnedIps: string[] | null }[] = await withTx(
+      this.dataSource,
+      async (em) => {
+        await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+        if (endpointId) {
+          return em.query(
+            'SELECT id, url, secret, pinned_ips AS "pinnedIps" FROM webhook_endpoints WHERE tenant_id = $1 AND id = $2 AND active',
+            [tenantId, endpointId]
+          );
+        }
         return em.query(
-          'SELECT id, url, secret FROM webhook_endpoints WHERE tenant_id = $1 AND id = $2 AND active',
-          [tenantId, endpointId]
+          'SELECT id, url, secret, pinned_ips AS "pinnedIps" FROM webhook_endpoints WHERE tenant_id = $1 AND active',
+          [tenantId]
         );
       }
-      return em.query(
-        'SELECT id, url, secret FROM webhook_endpoints WHERE tenant_id = $1 AND active',
-        [tenantId]
-      );
-    });
+    );
     if (endpoints.length === 0) return;
     // Cycle-2 fix: the delivery id is STABLE per outbox event (not a fresh
     // UUID per attempt) so receivers can dedupe at-least-once redeliveries.
@@ -233,7 +262,7 @@ export class WebhooksService {
 
   private async deliver(
     tenantId: string,
-    ep: { id: string; url: string; secret: string },
+    ep: { id: string; url: string; secret: string; pinnedIps?: string[] | null },
     event: string,
     data: Record<string, unknown>,
     deliveryId: string
@@ -243,7 +272,9 @@ export class WebhooksService {
 
     try {
       // F-07: Re-validate URL & DNS resolution at delivery time and block redirects.
-      await this.assertSafeUrl(ep.url, true);
+      const resolved = await this.assertSafeUrl(ep.url, true);
+      // DNS pinning: the hostname must still resolve to the IPs pinned at registration.
+      this.verifyPinnedIps(ep.pinnedIps, resolved);
       const res = await fetch(ep.url, {
         method: 'POST',
         redirect: 'manual',
