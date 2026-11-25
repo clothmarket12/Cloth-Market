@@ -177,6 +177,18 @@ async function main(): Promise<void> {
         throw err;
       }
     }
+
+    // Audit (QA/release-readiness): demo seed data is structurally required by
+    // later migrations (007/008/023 reference the demo tenant), so it cannot be
+    // skipped. In production mode, neutralize the demo tenant's live exposure:
+    // suspend it so marketplace listings, shop pages, and checkout reject it.
+    if (process.env.NODE_ENV === 'production') {
+      await client.query(
+        `UPDATE tenants SET status = 'suspended'
+         WHERE id = '11111111-1111-4111-8111-111111111111' AND slug = 'demo-shop' AND status <> 'suspended'`,
+      );
+      console.log('production: suspended demo-shop tenant (seed data kept inert)');
+    }
   } finally {
     await client.end();
   }

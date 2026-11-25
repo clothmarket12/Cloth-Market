@@ -263,6 +263,8 @@ export default function ShopPage() {
                   className="card-img"
                   src={p.images[0]}
                   alt={p.name}
+                  loading="lazy"
+                  decoding="async"
                   onError={() => setBrokenImages((prev) => ({ ...prev, [p.id]: true }))}
                 />
               ) : (

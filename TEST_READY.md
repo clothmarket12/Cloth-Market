@@ -1,24 +1,34 @@
-# E2E Test Suite Ready
+# Test Suite Overview (regenerated cycle 5)
 
-## Test Runner
-- Command: `npm --prefix apps/api run test:e2e`
-- Expected: all tests pass with exit code 0
+All commands use pnpm (the repo is pnpm-only, `packageManager` is pinned to
+`pnpm@11.7.0`). Counts below are from the most recent verified local run
+(cycle 5).
 
-## Coverage Summary
-| Tier | Count | Description |
-|------|------:|-------------|
-| 1. Feature Coverage | 115 | Core domain APIs, authentication, POS, catalog, orders, returns, shipping, customers |
-| 2. Boundary & Corner | 45 | Limits, negative stock overrides, cooldown windows, brute-force locks, SSRF IPs |
-| 3. Cross-Feature | 36 | CRM spend reversals, loyalty clawbacks, payment refunds, staff Z-reports |
-| 4. Real-World Application & Hardening | 30 | Section 29 Pass-5 platform hardening, outbox retry RPC, presigned media, mobile parity |
-| **Total** | **226** | 100% Pass Rate |
+## Suites
 
-## Test Suites Verification
-| Suite | Scope | Command | Passed / Total |
-|---|---|---|---|
-| E2E Integration Suite | End-to-end platform workflows (Sections 1–29) | `npm --prefix apps/api run test:e2e` | 226 / 226 |
-| Security Challenger | Security, RLS, auth elevation, rate limits | `npm --prefix apps/api run test:challenger` | 58 / 58 |
-| Financial Challenger | Ledger, refunds, void math, tax consistency | `npm --prefix apps/api run test:financial` | 14 / 14 |
-| Backend Unit Tests | Domain services & core logic | `npm --prefix apps/api test` | 5 / 5 suites |
-| Mobile Flutter Tests | Screens, widgets, offline queue, dialogs | `cd apps/mobile && flutter test` | 21 / 21 |
-| Monorepo Lint | Static analysis across monorepo | `npm run lint` | 0 errors, 0 warnings |
+| Suite | Command | Result |
+| --- | --- | --- |
+| API unit | `pnpm --filter @clothmarket/api test` | 37/37 suites |
+| API e2e (dev-auth, 41 sections) | `pnpm --filter @clothmarket/api test:e2e` | 285 / 0 failed |
+| Security challenger | `pnpm --filter @clothmarket/api test:challenger` | 58/58 |
+| Financial challenger | `pnpm --filter @clothmarket/api test:financial` | 14/14 |
+| Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | 10/10 |
+| Browser harness checks | `pnpm --dir tests/e2e test:harness` | 18/18 |
+| Playwright browser tiers | `pnpm --dir tests/e2e test` | tier4 storefront spec (1/1) |
+| web-dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 3/3 |
+| web-admin unit | `pnpm --filter @clothmarket/web-admin test` | 1/1 |
+| Flutter tests | `cd apps/mobile && flutter test` | 31/31 |
+| Flutter analyze | `cd apps/mobile && flutter analyze` | no issues |
+
+## Notes
+
+- `test:e2e` requires a live API on `http://localhost:3000/api/v1`
+  (`cd apps/api && pnpm start:dev`) and a dev database. It is intended for a
+  **dedicated dev DB** — set `E2E_CLEAN_OTP=1` only when you own the DB.
+- `test:e2e` sections are order-dependent; investigate the FIRST failure.
+- `tests/e2e` is a standalone pnpm package (not in the workspace): install with
+  `pnpm --dir tests/e2e install` and install Chromium with
+  `pnpm --dir tests/e2e exec playwright install chromium`.
+- The browser suite boots ephemeral Postgres + API + all three web apps via
+  `global-setup.ts` — API `dist/main.js` must exist (`pnpm -r build` first).
+- CI mirrors all of the above in `.github/workflows/ci.yml`.

@@ -4,6 +4,12 @@
 //
 //   pnpm --filter @clothmarket/api test:e2e
 //   (requires the API running: pnpm dev:api)
+//
+// SAFETY: run against a dedicated development database only. The suite
+// provisions tenants 2222.../3333.../5555..., deletes products for the
+// scratch limit tenant, and (with E2E_CLEAN_OTP=1) truncates OTP state.
+// Sections are order-dependent (later sections reuse earlier IDs); a
+// mid-suite failure can cascade, so investigate the FIRST failure.
 
 import { Client } from 'pg';
 import { createHmac } from 'node:crypto';
@@ -189,8 +195,12 @@ function totpCode(secret: string): string {
 
 async function main(): Promise<void> {
   await ensureTenants();
-  await pg('DELETE FROM otp_rate_windows');
-  await pg('DELETE FROM otp_challenges');
+  // Global OTP cleanup is opt-in to avoid clobbering a shared dev DB's live
+  // challenges (audit: suite runs against the same DB as the dev API).
+  if (process.env.E2E_CLEAN_OTP === '1') {
+    await pg('DELETE FROM otp_rate_windows');
+    await pg('DELETE FROM otp_challenges');
+  }
   // Loyalty balances accumulate across suite runs: baseline before any
   // checkout earns points.
   const loyaltyBaseResp = await api('/loyalty?phone=03009990000');
@@ -533,8 +543,13 @@ async function main(): Promise<void> {
       { payments: [{ method: 'cash', amountPaisa: 300000 }] },
       { 'Idempotency-Key': uuid() });
 
-    await new Promise((r) => setTimeout(r, 3000));
-    const delivery = received.find((d) => d.headers['x-cm-event'] === 'order.created');
+    // Poll for delivery up to 15s instead of a fixed sleep (audit: timing flake).
+    const deadline = Date.now() + 15000;
+    let delivery = received.find((d) => d.headers['x-cm-event'] === 'order.created');
+    while (!delivery && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      delivery = received.find((d) => d.headers['x-cm-event'] === 'order.created');
+    }
     check('webhook delivered with X-CM-Event', !!delivery, received.length);
     if (delivery && secret) {
       const expected = createHmac('sha256', secret).update(delivery.body).digest('hex');

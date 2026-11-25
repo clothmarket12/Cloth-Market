@@ -33,11 +33,20 @@ import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
+  let failed = 0;
+  const failures: string[] = [];
   const check = (name: string, fn: () => void | Promise<void>) => {
-    return Promise.resolve(fn()).then(() => {
-      passed += 1;
-      console.log('  ✓ ' + name);
-    });
+    return Promise.resolve(fn())
+      .then(() => {
+        passed += 1;
+        console.log('  ✓ ' + name);
+      })
+      .catch((err) => {
+        failed += 1;
+        const detail = err instanceof Error ? err.message : String(err);
+        failures.push(`${name}: ${detail}`);
+        console.error('  ✗ ' + name + ' -> ' + detail);
+      });
   };
 
   console.log('=== Unit Tests: Platform Remediation ===');
@@ -631,7 +640,13 @@ async function runUnitTests(): Promise<void> {
     assert.equal(all.complete, true);
   });
 
-  console.log(`=== All ${passed} unit test suites passed ===`);
+  if (failed > 0) {
+    console.error(`=== ${failed} unit test suites FAILED ===`);
+    for (const f of failures) console.error('  FAIL: ' + f);
+    process.exitCode = 1;
+  } else {
+    console.log(`=== All ${passed} unit test suites passed ===`);
+  }
 }
 
 void runUnitTests().catch((err) => {

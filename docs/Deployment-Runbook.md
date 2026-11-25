@@ -1,0 +1,107 @@
+# ClothMarket — Deployment Runbook
+
+Scope: deploy **what exists in this repository today**. Kubernetes/Terraform,
+Redis, managed HA Postgres, and blue-green deploys are planned but not
+provisioned (see `docs/Architecture.md` status notes).
+
+## 1. Topology
+
+- One Node.js process serves the API (`apps/api`, port 3000).
+- PostgreSQL 16 database, all data (sessions, rate limits, outbox, idempotency)
+  persisted in it.
+- Web apps are static builds served by any static host; the storefront is a
+  Next.js app that can run `next start` or be statically hosted via `next build`
+  + Node server.
+- `docker-compose.yml` currently provisions a **development** Postgres only.
+
+## 2. Environment variables
+
+All runtime variables are documented in `.env.example`. Critical ones:
+
+| Var | Notes |
+| --- | --- |
+| `NODE_ENV` | `production` rejects weak JWT secrets, disables dev auth, and makes `migrate.ts` suspend the demo tenant |
+| `JWT_SECRET` | ≥32 random chars; startup rejects `change-me-*` / `dev-secret-*` in production |
+| `DATABASE_URL` | App role (least privilege; RLS fail-closed) |
+| `PG_SUPER_URL` | Only for `migrate:super`; never used by the runtime |
+| `CORS_ORIGINS` | Exact allowlist of browser origins |
+| `TRUST_PROXY` | Set behind a TLS-terminating proxy so client IP rate limits resolve |
+| `S3_*` | Production requires full S3 config for media uploads |
+| `SMS_GATEWAY_URL` / `NOTIFY_GATEWAY_URL` | Notification delivery; OTP SMS is a console-only seam (see Release Notes) |
+| `DEV_AUTH_ENABLED` | Must be `false` (default) in production |
+| `ALLOW_TUNNEL_HOSTS` | Explicit quick-tunnel hostnames for demos; never a wildcard |
+
+## 3. Build
+
+```bash
+pnpm install --frozen-lockfile
+pnpm -r build                 # API (nest build), web apps (tsc + vite/next)
+```
+
+## 4. Database migration
+
+```bash
+cd apps/api
+NODE_ENV=production pnpm migrate:super   # applies 001-034, checksum ledger
+```
+
+- Migrations are immutable once applied (checksum ledger,
+  `schema_migrations`). Never edit an applied migration; add a new one.
+- `002_dev_setup.sql` is never applied by the runner. Demo seed (`003`) IS
+  applied (later migrations reference its IDs), but with
+  `NODE_ENV=production` the runner suspends the demo tenant so it is not
+  live-exposed.
+- **Rollback:** there is no down-migration. Restore the database from backup,
+  or apply a compensating migration.
+
+## 5. Start services
+
+```bash
+# API
+cd apps/api && NODE_ENV=production node dist/main.js
+
+# Storefront (must be built with NEXT_PUBLIC_API_BASE pointing at the API)
+cd apps/web-storefront && NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 pnpm start
+
+# Dashboard / Admin (build with VITE_API_URL set, then serve dist/ statically)
+```
+
+Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
+
+## 6. Operational notes
+
+- Graceful shutdown is enabled (`enableShutdownHooks`); the outbox worker
+  drains in-flight batches on SIGTERM.
+- The outbox worker runs in-process; keep it enabled unless a dedicated worker
+  is deployed (then disable via env and run the same app with a worker flag).
+- `health` reports `degraded` (503) when the DB is down or outbox events are
+  stuck — wire this to your load balancer.
+- Rate limiting is fixed-window per client IP persisted in PostgreSQL; set
+  `TRUST_PROXY` correctly or limits collapse to the proxy IP.
+
+## 7. Release gates (CI)
+
+`.github/workflows/ci.yml` runs on push/PR:
+
+1. `build` — pnpm install, lint, test, build across the monorepo
+2. `e2e` — migrations → API boot → e2e (285), challenger (58), financial (14),
+   prod-auth (10)
+3. `browser-e2e` — Playwright chromium + harness checks + tier specs
+4. `mobile` — Flutter analyze + test
+
+A failed health wait, test suite, or browser tier fails the pipeline.
+
+## 8. Backups & secrets
+
+- Take PostgreSQL logical/physical backups per your provider; no WAL tooling is
+  provisioned in this repo yet.
+- Keep secrets out of the repo: `.env` is gitignored; `JWT_SECRET`,
+  `PG_SUPER_URL`, `S3_SECRET_KEY`, `SMS_API_KEY` are never logged (the app
+  redacts connection strings in logs).
+
+## 9. Known limitations (see docs/Release-Notes.md)
+
+- No live payment gateway — cash/COD only; card/JazzCash/Easypaisa are recorded
+  payments.
+- OTP SMS delivery is a console-only adapter seam.
+- No infra-as-code, container images, or managed HA in this repo.

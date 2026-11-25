@@ -30,8 +30,17 @@ Design principles, in priority order:
 | Payments | Gateway **adapter interface** + one provider implementation (contract TBD) | Swap/join providers without touching order flows (SRS open question 2). |
 | Messaging | Notification service fronting SMS provider, WhatsApp Business Cloud API, SES/SMTP, FCM/APNs | Bilingual templates centralized (FR-NTF-002). |
 
-## 3. System Context
+> **Implementation status (audit cycle 5):** of the above, currently implemented
+> are PostgreSQL 16 (RLS fail-closed, all tenant tables), the transactional
+> outbox worker, React+Vite web apps, the Next.js storefront, the Flutter app,
+> and local uploads (S3 optional via env). NOT yet implemented: Redis
+> acceleration, TanStack Query (web apps use fetch), storefront per-shop
+> SSR pre-rendering (renders client-side), OpenTelemetry/Grafana/Prometheus,
+> Docker/Kubernetes/Terraform, the real SMS/payment/courier gateway providers
+> (adapter seams + console fallbacks only), drift/SQLite offline POS, and the
+> worker fleet (single-process outbox worker).
 
+## 3. System Context
 ```
 Shop staff ── Android / iOS app ──┐
 Shop owner ── Shop dashboard (web)──┤
@@ -118,6 +127,16 @@ Inter-module communication is via in-process domain events; anything that must s
 - **Sync protocol:** every offline sale carries a device-generated UUID; replay occurs in creation order; the server dedupes by UUID; stock conflicts surface in a dashboard warning queue, never silently overwrite (BR-15).
 
 ## 11. Environments, CI/CD & Ops
+
+> **Implementation status (audit cycle 5):** this section describes the TARGET
+> production topology. As shipped in this repository, the platform runs on:
+> Docker Compose Postgres (dev), one Node API process, three web dev servers,
+> the Flutter app, and GitHub Actions CI (lint/type/test/build + e2e + browser
+> + Flutter gates). Kubernetes/Terraform, Redis, KMS, managed HA Postgres,
+> blue-green deploys, WAL archiving, and quarterly restore drills are PLANNED
+> but NOT provisioned — no Dockerfiles, IaC, or k8s manifests exist in the
+> repo yet. See docs/Deployment-Runbook.md for what can actually be deployed
+> today.
 
 - **Environments:** dev, staging (production-like), production (blue-green). GitHub Actions pipeline: lint/type/test → build → deploy; database migrations use expand/contract.
 - **Feature flags:** all admin-gated capabilities (plans, gateway, couriers, marketplace) ship behind flags (NFR-030).
