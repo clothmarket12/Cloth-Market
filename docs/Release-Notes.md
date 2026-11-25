@@ -54,7 +54,6 @@
 2. **Infrastructure provisioning** — Dockerfiles, k8s/Terraform, managed HA
    Postgres, backups/WAL are planned but not provisioned; ownership needed.
 3. **Real SMS provider** for OTP login in production.
-4. **Storefront SSR** for per-shop pages (SEO/LCP), currently client-rendered.
 
 ## Resolved in the optional-increments pass (after cycle 5)
 
@@ -68,10 +67,16 @@
   plan subscription flows).
 - Playwright **tier1 API smoke** spec added (health, admin login, shop +
   catalog provisioning through public endpoints).
+- **Storefront per-shop SSR + metadata**: `/s/[slug]` is now a server
+  component — the first paint contains the shop's name, description, and
+  catalog (ISR revalidate 60s), with per-shop `<title>`/OG tags for SEO and
+  social sharing. Search, filters, cart and checkout hydrate on top. Verified
+  by a no-JavaScript Playwright test (tier4) and a raw-HTML check.
 
 ## Repository state
 
 - Branch: working tree (local). Latest commits: 5-cycle remediation series
-  (`b05d909`…`d981861`) plus the optional-increments pass (`9959c8f`).
+  (`b05d909`…`d981861`), optional increments (`9959c8f`), docs (`bcb9c2c`),
+  storefront SSR (`9d0b401`).
 - Live tunnel URLs (dev demo): API-only tunnel for the mobile app. Not a
   production deploy.

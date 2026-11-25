@@ -10,7 +10,7 @@ and one PostgreSQL database with row-level security (fail-closed).
 | App | Port (dev) | Stack | Purpose |
 | --- | --- | --- | --- |
 | `apps/api` | 3000 | NestJS 10 + TypeORM + PostgreSQL 16 | Multi-tenant API, POS checkout, orders, returns, billing, loyalty, marketplace, webhooks, reports |
-| `apps/web-storefront` | 3001 | Next.js | Customer storefront: shop pages, cart/checkout (COD), order tracking, marketplace search |
+| `apps/web-storefront` | 3001 | Next.js | Customer storefront: SSR shop pages with per-shop metadata + ISR, cart/checkout (COD), order tracking, marketplace search |
 | `apps/web-admin` | 3002 | React 19 + Vite | Platform admin: shop approvals, subscriptions, outbox, audit, reports, settings |
 | `apps/web-dashboard` | 3003 | React 19 + Vite | Shop dashboard: POS, catalog, orders, returns, security (EN/UR RTL) |
 | `apps/mobile` | — | Flutter (Android/iOS) | Mobile POS: barcode scan, cart, PIN elevation, offline sales queue, returns, stock (EN/UR RTL) |
@@ -55,7 +55,7 @@ cd apps/web-dashboard && pnpm dev         # :3003
 | Financial | `pnpm --filter @clothmarket/api test:financial` | 14/14 |
 | Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | 10/10 |
 | Harness | `pnpm --dir tests/e2e test:harness` | 18/18 |
-| Browser E2E | `pnpm --dir tests/e2e test` | tier1 API smoke + tier4 storefront checkout |
+| Browser E2E | `pnpm --dir tests/e2e test` | tier1 API smoke + tier4 checkout & no-JS SSR |
 | Dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 3/3 |
 | Admin unit | `pnpm --filter @clothmarket/web-admin test` | 2/2 |
 | Flutter | `cd apps/mobile && flutter test` | 31/31 |

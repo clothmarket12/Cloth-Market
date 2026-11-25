@@ -77,4 +77,42 @@ test.describe('t4-storefront', () => {
       clearAdminLoginCache(state.apiUrl);
     }
   });
+
+  test('shop page is server-rendered (content + metadata without JavaScript)', async ({
+    browser
+  }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `SSR Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 199000,
+      stock: 4
+    });
+
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${state.storeUrl}/s/${shop.slug}`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 90_000
+      });
+
+      // SSR first paint: shop name, catalog, and per-shop <title> must be in
+      // the HTML without any client-side JavaScript.
+      await expect(page.getByRole('heading', { level: 1, name: shop.name })).toBeVisible({
+        timeout: 60_000
+      });
+      await expect(page.getByRole('heading', { level: 3, name: product.name })).toBeVisible();
+      await expect(page).toHaveTitle(`${shop.name} — ClothMarket`);
+    } finally {
+      await context.close();
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
 });

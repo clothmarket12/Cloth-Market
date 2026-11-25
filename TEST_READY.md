@@ -14,7 +14,7 @@ All commands use pnpm (the repo is pnpm-only, `packageManager` is pinned to
 | Financial challenger | `pnpm --filter @clothmarket/api test:financial` | 14/14 |
 | Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | 10/10 |
 | Browser harness checks | `pnpm --dir tests/e2e test:harness` | 18/18 |
-| Playwright browser tiers | `pnpm --dir tests/e2e test` | tier1 API smoke + tier4 storefront |
+| Playwright browser tiers | `pnpm --dir tests/e2e test` | tier1 API smoke + tier4 checkout & no-JS SSR |
 | web-dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 3/3 |
 | web-admin unit | `pnpm --filter @clothmarket/web-admin test` | 2/2 |
 | Flutter tests | `cd apps/mobile && flutter test` | 31/31 |

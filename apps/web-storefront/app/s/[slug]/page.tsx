@@ -1,330 +1,141 @@
-'use client';
+// Server-rendered shop page (SSR + ISR): the first paint contains the shop's
+// real name, description, and first catalog page — crawlable and shareable.
+// Interactive parts hydrate via ShopBrowser with the same data as props.
+//
+// Data is fetched with revalidate=60 so price/stock changes appear within a
+// minute without a rebuild. If the API is unreachable at render time, the
+// page still serves the app shell and the client fetches on mount.
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import ShopBrowser from './ShopBrowser';
+import { API_BASE, Product, ShopInfo } from '@/lib/api';
 
-import Link from 'next/link';
-import { useParams, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
-import LangToggle from '../../components/LangToggle';
-import { Ltr, useI18n } from '@/lib/i18n';
-import { addToCart, loadCart } from '@/lib/cart';
-import { formatPaisa, getShop, getShopProduct, getShopProducts, Product, ShopInfo } from '@/lib/api';
+export const revalidate = 60;
 
 const PAGE_SIZE = 24;
+const FALLBACK_DESCRIPTION = 'Browse and order with cash on delivery, live tracking, and 7-day shop-verified returns.';
 
-export default function ShopPage() {
-  const { t } = useI18n();
-  const params = useParams<{ slug: string }>();
-  const searchParams = useSearchParams();
-  const slug = String(params.slug ?? '');
-  const focusProduct = searchParams.get('product');
-  const initialQuery = searchParams.get('q') ?? '';
-  const [query, setQuery] = useState(initialQuery);
-  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
-  const [categoryId, setCategoryId] = useState('');
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [shop, setShop] = useState<ShopInfo | null>(null);
-  const [catalog, setCatalog] = useState<Product[]>([]);
-  const [error, setError] = useState('');
-  const [notFound, setNotFound] = useState(false);
-  const [loadingProducts, setLoadingProducts] = useState(false);
-  const [selected, setSelected] = useState<Record<string, string>>({});
-  const [cartCount, setCartCount] = useState(0);
-  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+type ShopPageProps = {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
 
-  useEffect(() => {
-    setQuery(initialQuery);
-    setDebouncedQuery(initialQuery);
-  }, [initialQuery]);
+type ShopFetchResult = { status: 'ok'; shop: ShopInfo } | { status: 'not_found' } | { status: 'failed' };
 
-  // F-066: Debounce search input by 250ms so typing does not fire duplicate API calls per keystroke.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setPage(1);
-      setDebouncedQuery(query);
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [query]);
+async function serverFetchShop(slug: string): Promise<ShopFetchResult> {
+  try {
+    const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), {
+      next: { revalidate: 60 }
+    });
+    if (res.status === 404) return { status: 'not_found' };
+    if (!res.ok) return { status: 'failed' };
+    return { status: 'ok', shop: (await res.json()) as ShopInfo };
+  } catch {
+    return { status: 'failed' };
+  }
+}
 
-  const loadShopDetails = useCallback(async (signal?: AbortSignal) => {
-    if (!slug) return;
-    setError('');
-    setNotFound(false);
-    try {
-      const s = await getShop(slug, signal);
-      setShop(s);
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return;
-      const msg = err instanceof Error ? err.message : '';
-      if (msg === 'SHOP_NOT_FOUND') {
-        setNotFound(true);
-        setError(t('shop.notFound'));
-      } else {
-        setError(t('shop.loadFailed'));
+async function serverFetchProducts(
+  slug: string,
+  search: string
+): Promise<{ products: Product[]; total: number } | null> {
+  try {
+    const qs = new URLSearchParams({ page: '1', page_size: String(PAGE_SIZE) });
+    if (search.trim()) qs.set('q', search.trim());
+    const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/products?' + qs.toString(), {
+      next: { revalidate: 60 }
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { data?: Product[]; meta?: { total?: number } };
+    const products = Array.isArray(body?.data) ? body.data : [];
+    const total = Number(body?.meta?.total ?? products.length);
+    return { products, total };
+  } catch {
+    return null;
+  }
+}
+
+async function serverFetchProduct(slug: string, productId: string): Promise<Product | null> {
+  try {
+    const res = await fetch(
+      API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId),
+      { next: { revalidate: 60 } }
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as Product;
+  } catch {
+    return null;
+  }
+}
+
+// Per-shop metadata: real shop name/description in <title> and OG tags so
+// search engines and social scrapers get shop content without JavaScript.
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const { slug: raw } = await params;
+  const slug = String(raw);
+  const res = await serverFetchShop(slug);
+  if (res.status === 'ok') {
+    const shop = res.shop;
+    const description = (shop.description || FALLBACK_DESCRIPTION).slice(0, 200);
+    return {
+      title: `${shop.name} — ClothMarket`,
+      description,
+      openGraph: {
+        title: `${shop.name} — ClothMarket`,
+        description,
+        type: 'website'
+      }
+    };
+  }
+  return {
+    title: 'Shop — ClothMarket',
+    description: FALLBACK_DESCRIPTION
+  };
+}
+
+export default async function ShopPage({ params, searchParams }: ShopPageProps) {
+  const { slug: raw } = await params;
+  const slug = String(raw);
+  const sp = await searchParams;
+  const initialQuery = typeof sp.q === 'string' ? sp.q : '';
+  const focusProduct = typeof sp.product === 'string' ? sp.product : '';
+
+  const shopRes = await serverFetchShop(slug);
+  if (shopRes.status === 'not_found') notFound();
+
+  let initialProducts: Product[] | null = null;
+  let initialTotal = 0;
+  if (shopRes.status === 'ok') {
+    const catalog = await serverFetchProducts(slug, initialQuery);
+    if (catalog) {
+      initialProducts = catalog.products;
+      initialTotal = catalog.total;
+      // P4-M04: deep-linked product must appear even beyond page 1.
+      if (
+        focusProduct &&
+        initialQuery === '' &&
+        !initialProducts.some((p) => p.id === focusProduct)
+      ) {
+        const single = await serverFetchProduct(slug, focusProduct);
+        if (single) initialProducts = [single, ...initialProducts];
       }
     }
-  }, [slug, t]);
-
-  // Fetch shop metadata once per slug change (not on every search keystroke).
-  useEffect(() => {
-    setCartCount(loadCart(slug).length);
-    const ctrl = new AbortController();
-    void loadShopDetails(ctrl.signal);
-    return () => ctrl.abort();
-  }, [slug, loadShopDetails]);
-
-  // Fetch paginated products when slug, debouncedQuery, categoryId, or page changes.
-  useEffect(() => {
-    if (!slug || notFound) return;
-    const ctrl = new AbortController();
-    setLoadingProducts(true);
-    getShopProducts(slug, page, PAGE_SIZE, debouncedQuery, categoryId, ctrl.signal)
-      .then(async (p) => {
-        if (ctrl.signal.aborted) return;
-        let list = p.data ?? [];
-        setTotal(p.meta?.total ?? list.length);
-        // P4-M04: Ensure deep-linked product (?product=<id>) is fetched and prepended if beyond page 1.
-        if (page === 1 && focusProduct && !list.some((item) => item.id === focusProduct)) {
-          const single = await getShopProduct(slug, focusProduct);
-          if (single) list = [single, ...list];
-        }
-        setCatalog((prev) => (page === 1 ? list : [...prev, ...list.filter((item) => !prev.some((x) => x.id === item.id))]));
-      })
-      .catch(() => {
-        /* ignore aborted product fetch */
-      })
-      .finally(() => {
-        if (!ctrl.signal.aborted) setLoadingProducts(false);
-      });
-    return () => ctrl.abort();
-  }, [slug, debouncedQuery, categoryId, page, focusProduct, notFound]);
-
-  // FR-MKT-003: deep links from marketplace search scroll to the product.
-  useEffect(() => {
-    if (!focusProduct || !shop) return;
-    const el = document.getElementById('product-' + focusProduct);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.classList.add('highlight');
-    }
-  }, [focusProduct, shop, catalog]);
-
-  const add = (p: Product) => {
-    const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
-    if (!variant) return;
-    addToCart(
-      {
-        variantId: variant.id,
-        sku: variant.sku,
-        name: p.name,
-        size: variant.size,
-        color: variant.color,
-        qty: 1,
-        unitPricePaisa: variant.pricePaisa,
-        taxClass: p.taxClass ?? 'std',
-        maxStock: variant.stock
-      },
-      slug
-    );
-    setCartCount(loadCart(slug).length);
-  };
-
-  if (error) {
-    return (
-      <main className="container">
-        <div className="notice warn" style={{ marginTop: 24, justifyContent: 'space-between', alignItems: 'center' }}>
-          <span>{error}</span>
-          <div className="row">
-            {!notFound && (
-              <button type="button" className="btn small" onClick={() => void loadShopDetails()}>
-                {t('common.retry')}
-              </button>
-            )}
-            <Link className="btn small ghost" href="/">
-              {t('nav.browseShops')}
-            </Link>
-          </div>
-        </div>
-      </main>
-    );
   }
-  if (!shop)
-    return (
-      <main className="container">
-        <div className="sk sk-line" style={{ height: 28, width: 240, margin: '28px 0 10px' }} />
-        <div className="sk sk-line short" style={{ marginBottom: 24 }} />
-        <div className="grid">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div className="sk-card" key={i}>
-              <div className="sk sk-img" />
-              <div className="sk sk-line" />
-              <div className="sk sk-line short" />
-            </div>
-          ))}
-        </div>
-      </main>
-    );
-
-  const visibleProducts =
-    debouncedQuery.trim() || categoryId
-      ? catalog
-      : catalog.length > 0
-        ? catalog
-        : shop.featured;
 
   return (
-    <main className="container">
-      <header className="header">
-        <span className="brand"><span className="mark">C</span> {shop.name}</span>
-        <nav className="links">
-          <Link href="/">{t('nav.shops')}</Link>
-          <Link href="/track">{t('nav.trackOrder')}</Link>
-          <Link href={'/s/' + encodeURIComponent(slug) + '/checkout'}>{t('nav.cart', { count: cartCount })}</Link>
-          <LangToggle />
-        </nav>
-      </header>
-      <section className="hero">
-        <span className="eyebrow">{t('shop.eyebrow', { city: shop.city ?? t('shop.online') })}</span>
-        <h1>{shop.name}</h1>
-        <p>
-          {shop.description
-            ? shop.description + (shop.city ? ' · ' + shop.city : '')
-            : t('shop.fallback', { city: shop.city ?? t('shop.local') })}
-          {shop.deliveryNote ? ' · ' + shop.deliveryNote : ''}
-        </p>
-        <form
-          className="search-row"
-          style={{ marginTop: 14, maxWidth: 420 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            setPage(1);
-            setDebouncedQuery(query);
-          }}
-        >
-          <input
-            aria-label={t('shop.filterAria')}
-            placeholder={t('shop.filterPlaceholder')}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {query && (
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => {
-                setQuery('');
-                setDebouncedQuery('');
-                setPage(1);
-              }}
-            >
-              {t('shop.clear')}
-            </button>
-          )}
-        </form>
-        {Array.isArray(shop.category_items) && shop.category_items.length > 0 && (
-          <div className="chips" style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              className="chip"
-              style={categoryId === '' ? { borderColor: 'var(--primary)', color: 'var(--primary-strong)' } : undefined}
-              onClick={() => {
-                setCategoryId('');
-                setPage(1);
-              }}
-            >
-              {t('shop.all')}
-            </button>
-            {shop.category_items.map((cat) => (
-              <button
-                type="button"
-                key={cat.id}
-                className="chip"
-                style={categoryId === cat.id ? { borderColor: 'var(--primary)', color: 'var(--primary-strong)' } : undefined}
-                onClick={() => {
-                  setCategoryId(cat.id);
-                  setPage(1);
-                }}
-              >
-                {cat.name}
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-      {visibleProducts.length === 0 && !loadingProducts && (
-        <p className="muted" style={{ marginBottom: 24 }}>{t('shop.noProducts')}</p>
-      )}
-      <div className="grid">
-        {visibleProducts.map((p) => {
-          const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
-          return (
-            <div className="card" key={p.id} id={'product-' + p.id}>
-              {p.images?.[0] && !brokenImages[p.id] ? (
-                <img
-                  className="card-img"
-                  src={p.images[0]}
-                  alt={p.name}
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => setBrokenImages((prev) => ({ ...prev, [p.id]: true }))}
-                />
-              ) : (
-                <div className="ph">{variant?.sku ?? p.name}</div>
-              )}
-              {p.brand && <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>{p.brand}</span>}
-              <h3>{p.name}</h3>
-              {p.description && <p className="muted" style={{ margin: 0 }}>{p.description}</p>}
-              <div className="row" style={{ gap: 8 }}>
-                <span className="price">
-                  <Ltr>{variant ? formatPaisa(variant.pricePaisa) : ''}</Ltr>
-                </span>
-                {variant?.compareAtPaisa && variant.compareAtPaisa > variant.pricePaisa && (
-                  <span className="muted" style={{ textDecoration: 'line-through' }}>
-                    <Ltr>{formatPaisa(variant.compareAtPaisa)}</Ltr>
-                  </span>
-                )}
-              </div>
-              {variant && (
-                <select
-                  aria-label={t('shop.selectVariant', { name: p.name })}
-                  value={variant.id}
-                  onChange={(e) => setSelected({ ...selected, [p.id]: e.target.value })}
-                >
-                  {p.variants.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {[v.size, v.color].filter(Boolean).join(' · ') || v.sku} — <Ltr>{formatPaisa(v.pricePaisa)}</Ltr>
-                    </option>
-                  ))}
-                </select>
-              )}
-              <span className="muted">
-                {variant && variant.stock > 0
-                  ? t('shop.inStock', { count: variant.stock })
-                  : t('shop.outOfStock')}
-              </span>
-              <button
-                type="button"
-                className="btn"
-                disabled={!variant || variant.stock <= 0}
-                onClick={() => add(p)}
-              >
-                {t('shop.addToCart')}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-      {total > catalog.length && (
-        <div style={{ textAlign: 'center', marginTop: 24 }}>
-          <button
-            type="button"
-            className="btn ghost"
-            disabled={loadingProducts}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            {loadingProducts ? t('common.loading') : t('shop.loadMore', { shown: catalog.length, total })}
-          </button>
-        </div>
-      )}
-    </main>
+    <ShopBrowser
+      slug={slug}
+      initialShop={shopRes.status === 'ok' ? shopRes.shop : null}
+      initialProducts={initialProducts}
+      initialTotal={initialTotal}
+      initialQuery={initialQuery}
+      focusProduct={focusProduct}
+    />
   );
 }
+
+
+
+
+
+

@@ -60,11 +60,18 @@ NODE_ENV=production pnpm migrate:super   # applies 001-034, checksum ledger
 # API
 cd apps/api && NODE_ENV=production node dist/main.js
 
-# Storefront (must be built with NEXT_PUBLIC_API_BASE pointing at the API)
+# Storefront (SSR requires a Node runtime — not a pure static host).
+# NEXT_PUBLIC_API_BASE must be reachable FROM THE SERVER as well as from
+# browsers: use an internal URL (e.g. http://api:3000/api/v1) in production.
 cd apps/web-storefront && NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 pnpm start
 
 # Dashboard / Admin (build with VITE_API_URL set, then serve dist/ statically)
 ```
+
+Shop pages (`/s/[slug]`) are server-rendered with ISR (revalidate 60s): the
+server fetches shop + catalog from `NEXT_PUBLIC_API_BASE` at render time. If
+that URL is unreachable from the server, pages still render the app shell and
+fall back to client-side fetching.
 
 Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
 

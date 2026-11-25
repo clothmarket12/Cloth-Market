@@ -32,13 +32,14 @@ Design principles, in priority order:
 
 > **Implementation status (audit cycle 5):** of the above, currently implemented
 > are PostgreSQL 16 (RLS fail-closed, all tenant tables), the transactional
-> outbox worker, React+Vite web apps, the Next.js storefront, the Flutter app,
-> and local uploads (S3 optional via env). NOT yet implemented: Redis
-> acceleration, TanStack Query (web apps use fetch), storefront per-shop
-> SSR pre-rendering (renders client-side), OpenTelemetry/Grafana/Prometheus,
-> Docker/Kubernetes/Terraform, the real SMS/payment/courier gateway providers
-> (adapter seams + console fallbacks only), drift/SQLite offline POS, and the
-> worker fleet (single-process outbox worker).
+> outbox worker, React+Vite web apps, the Next.js storefront (shop pages are
+> now server-rendered with per-shop metadata + ISR revalidate 60s), and the
+> Flutter app, and local uploads (S3 optional via env). NOT yet implemented:
+> Redis acceleration, TanStack Query (web apps use fetch), storefront home/
+> checkout SSR, OpenTelemetry/Grafana/Prometheus, Docker/Kubernetes/Terraform,
+> the real SMS/payment/courier gateway providers (adapter seams + console
+> fallbacks only), drift/SQLite offline POS, and the worker fleet
+> (single-process outbox worker).
 
 ## 3. System Context
 ```
