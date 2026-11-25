@@ -94,8 +94,9 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | GET /s/{slug} | public shop + categories + featured (FR-STF-001) |
 | GET /s/{slug}/products?category&size&color&price_min&price_max&q&sort | public catalog (FR-STF-002) |
 | GET /s/{slug}/products/{id} | public product detail |
-| POST /s/{slug}/checkout | { customer: {name, phone, address} | customer_token, zone_id, payment: cod|prepaid, Idempotency-Key } → order (FR-STF-004) |
-| GET /track/{orderNumber}?phone= | public order status timeline (FR-STF-005) |
+| POST /s/{slug}/checkout | { customer: {name, phone, address} | customer_token, zone_id, payment: cod|prepaid, Idempotency-Key } → order + invoice + tracking_token + track_url (FR-STF-004) |
+| GET /track/{orderNumber}?phone=&slug= | public order status timeline (FR-STF-005) |
+| GET /track/by-token/{token} | public order status timeline by unguessable per-order token — no phone/number in the URL (F-035-TOKEN) |
 
 ## 8. Reports (FR-RPT-001…003)
 
@@ -193,6 +194,10 @@ Response 201: product object with generated variant IDs and auto-assigned intern
 - Signature: HMAC-SHA256 over the raw body in header X-CM-Signature with a per-shop secret.
 - Delivery: 8 retries, exponential backoff; endpoint disabled after 20 consecutive failures with owner notification.
 - Payload: { event, tenant_slug, occurred_at, data: { ... } } — minimal PII (no customer CNIC ever).
+- SSRF: URL must be https (dev loopback excepted); private/reserved/bogon targets are
+  blocked; DNS is re-resolved at delivery. **DNS pinning (F-035):** the hostname's
+  resolved public IPs are pinned at registration (`pinned_ips`) and must still match at
+  delivery — drift or non-resolution fails the delivery.
 
 ## 12. Data Types (summary)
 
@@ -205,5 +210,5 @@ Response 201: product object with generated variant IDs and auto-assigned intern
 | TaxClass | platform + per-shop configurable (e.g., zero, textile, std) with rate_bps |
 | FulfillmentStatus | unfulfilled, packed, shipped, delivered, picked_up, returned |
 | Variant | id, sku, barcode, size, color, price_paisa, compare_at_paisa, stock, low_stock_threshold |
-| Order | id, number, source, status, totals (subtotal/discount/tax/shipping), customer snapshot, items[], timeline[] |
+| Order | id, number, source, status, totals (subtotal/discount/tax/shipping), customer snapshot, items[], timeline[], tracking_token (storefront) |
 | Invoice | id, number, type (sale|credit|subscription), totals, tax_breakdown[], pdf_url |

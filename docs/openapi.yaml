@@ -816,6 +816,9 @@ paths:
                 type: object
                 properties:
                   order: { $ref: "#/components/schemas/Order" }
+                  tracking_token:
+                    type: string
+                    description: Unguessable per-order tracking token (F-035-TOKEN)
                   track_url: { type: string }
   /track/{orderNumber}:
     get:
@@ -857,6 +860,17 @@ paths:
                         pending_qty: { type: integer }
                         request_id: { type: string, format: uuid, nullable: true }
                         request_status: { type: string, nullable: true }
+  /track/by-token/{token}:
+    get:
+      tags: [Storefront (public)]
+      summary: Public order tracking by unguessable per-order token (F-035-TOKEN)
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Public status timeline (same shape as /track/{orderNumber})
+        "404":
+          description: ORDER_NOT_FOUND
   /returns:
     post:
       tags: [Storefront (public)]
