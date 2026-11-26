@@ -35,6 +35,9 @@ export class ShipmentEntity {
   pickupCode!: string | null;
 
   @Column({ type: 'timestamptz', nullable: true })
+  pickupCodeExpiresAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
   deliveredAt!: Date | null;
 
   @Column({ type: 'timestamptz', default: () => 'now()' })

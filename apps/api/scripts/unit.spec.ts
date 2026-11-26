@@ -1002,10 +1002,30 @@ async function runUnitTests(): Promise<void> {
       'postgres://super'
     );
     assert.equal(resolveConnectionString({ DATABASE_URL: 'postgres://app' }, false), 'postgres://app');
-    assert.equal(
-      resolveConnectionString({}, false),
-      'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket'
+    // DEV-024: no silent hardcoded fallback.
+    assert.throws(
+      () => resolveConnectionString({}, false),
+      /No DATABASE_URL configured/
     );
+    // DEV-024: localhost target refused in production unless --allow-local.
+    assert.throws(
+      () => resolveConnectionString({ DATABASE_URL: 'postgres://u@localhost:5432/db' }, false),
+      /Refusing to migrate a localhost database/
+    );
+    const prevAllow = process.argv.includes('--allow-local');
+    if (!prevAllow) process.argv.push('--allow-local');
+    try {
+      assert.equal(
+        resolveConnectionString({ DATABASE_URL: 'postgres://u@localhost:5432/db' }, false),
+        'postgres://u@localhost:5432/db'
+      );
+      assert.equal(
+        resolveConnectionString({ NODE_ENV: 'development', DATABASE_URL: 'postgres://u@localhost:5432/db' }, false),
+        'postgres://u@localhost:5432/db'
+      );
+    } finally {
+      if (!prevAllow) process.argv.pop();
+    }
   });
 
   await check('migrate: CLI exits non-zero for --super without PG_SUPER_URL (no DB needed)', () => {

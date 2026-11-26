@@ -19,7 +19,9 @@ import { createServer as createNetServer } from 'node:net';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
-import { AppModule } from '../src/app.module';
+// qa-15: AppModule is imported DYNAMICALLY after the env block below —
+// app.module.ts reads JWT_SECRET at module evaluation time, so a static
+// import here would sign tokens with the dev fallback secret.
 import { ProblemFilter } from '../src/common/http/problem.filter';
 import { normalizePhone } from '@clothmarket/shared';
 import { Client } from 'pg';
@@ -85,7 +87,8 @@ async function main(): Promise<void> {
     await db.end();
   }
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const mod = await import('../src/app.module');
+  const app = await NestFactory.create<NestExpressApplication>(mod.AppModule as any);
   app.setGlobalPrefix('api/v1');
   app.use(helmet());
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));

@@ -77,7 +77,7 @@ jobs:
         env:
           POSTGRES_USER: clothmarket
           POSTGRES_PASSWORD: clothmarket_dev
-          POSTGRES_DB: clothmarket
+          POSTGRES_DB: clothmarket_e2e
         ports:
           - 5432:5432
         options: >-
@@ -86,7 +86,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket
+      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
       E2E_CLEAN_OTP: '1'
     steps:
       - uses: actions/checkout@v4
@@ -145,7 +145,7 @@ jobs:
         env:
           POSTGRES_USER: clothmarket
           POSTGRES_PASSWORD: clothmarket_dev
-          POSTGRES_DB: clothmarket
+          POSTGRES_DB: clothmarket_e2e
         ports:
           - 5432:5432
         options: >-
@@ -154,7 +154,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket
+      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

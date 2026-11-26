@@ -48,11 +48,40 @@ export function resolveConnectionString(env: NodeJS.ProcessEnv, superMode: boole
         'Set PG_SUPER_URL in .env or the environment, then re-run.'
     );
   }
-  return (
-    (superMode ? env.PG_SUPER_URL : undefined) ??
-    env.DATABASE_URL ??
-    'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket'
-  );
+  const url = (superMode ? env.PG_SUPER_URL : undefined) ?? env.DATABASE_URL;
+  if (!url) {
+    // DEV-024: never silently target a hardcoded local database.
+    throw new Error(
+      'No ' + (superMode ? 'PG_SUPER_URL' : 'DATABASE_URL') +
+        ' configured — refusing to run migrations against a default database. Set it explicitly.'
+    );
+  }
+  const mode = env.NODE_ENV ?? 'production';
+  if (!superMode && !process.argv.includes('--allow-local') && mode !== 'development' && mode !== 'test') {
+    try {
+      const u = new URL(url);
+      if (u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1') {
+        throw new Error(
+          'Refusing to migrate a localhost database in ' + mode + ' mode. ' +
+            'Pass --allow-local to override (never for production deployments).'
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Refusing')) throw err;
+      // Unparseable URL — let the pg client surface the connection error.
+    }
+  }
+  return url;
+}
+
+// DEV-024: print only a redacted target (host + database, never credentials).
+export function redactedTarget(url: string): string {
+  try {
+    const u = new URL(url);
+    return (u.hostname || 'localhost') + '/' + (u.pathname.replace(/^\//, '') || '?');
+  } catch {
+    return '(unparseable target)';
+  }
 }
 
 function sha256(content: string): string {
@@ -178,6 +207,7 @@ async function main(): Promise<void> {
   });
 
   const connectionString = resolveConnectionString(process.env, SUPER);
+  console.log('migrate target: ' + redactedTarget(connectionString));
   const client = new Client({ connectionString });
   await client.connect();
   try {

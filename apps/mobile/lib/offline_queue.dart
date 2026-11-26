@@ -277,9 +277,12 @@ class PendingSalesStore extends ChangeNotifier {
     _syncing = true;
     notifyListeners();
     try {
+      // mob-04: 'Sync All' also retries business-failed sales — the idempotency
+      // probe above makes retries safe (a committed sale is confirmed, never
+      // double-submitted).
       final candidates = _items
           .where((s) =>
-              s.status == 'pending' &&
+              (s.status == 'pending' || s.status == 'failed') &&
               (s.tenantId == null || s.tenantId == api.tenantId))
           .toList();
       for (final sale in candidates) {
@@ -370,6 +373,18 @@ class PendingSalesStore extends ChangeNotifier {
             } catch (_) {
               // Probe failed: fall through and mark failed as before.
             }
+          }
+          // mob-04: transient server-side failures (5xx, auth, throttling)
+          // keep the sale pending so the next sync cycle retries it; only
+          // business 4xx conflicts become a permanent 'failed' sale for the
+          // dead-letter resolution UI.
+          final transient =
+              e.statusCode != null && (e.statusCode! >= 500 || e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 429);
+          if (transient) {
+            sale.status = 'pending';
+            sale.lastError = e.code != null ? '${e.code}: ${e.message}' : e.message;
+            sale.attempts += 1;
+            continue;
           }
           // F-04: Preserve failed sale for staff review & resolution instead of dropping it!
           sale.status = 'failed';

@@ -43,7 +43,27 @@ class ApiClient {
     return headers;
   }
 
+  // mob-05: single-flight refresh — concurrent 401s share ONE POST
+  // /auth/refresh, so a single-use rotating refresh token can never be
+  // replayed by a second request racing the first (the loser used to wipe
+  // the freshly rotated session).
+  Future<bool>? _refreshInFlight;
+
   Future<bool> tryRefreshToken() async {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final attempt = _doRefreshToken();
+    _refreshInFlight = attempt;
+    try {
+      return await attempt;
+    } finally {
+      if (identical(_refreshInFlight, attempt)) {
+        _refreshInFlight = null;
+      }
+    }
+  }
+
+  Future<bool> _doRefreshToken() async {
     if (refreshToken == null || refreshToken!.isEmpty) return false;
     try {
       final res = await client
@@ -75,6 +95,8 @@ class ApiClient {
     } catch (_) {
       // Fall through to clear expired session
     }
+    // mob-05: clear only when the refresh definitively failed (the shared
+    // attempt has completed by now, so no concurrent writer can race us).
     accessToken = null;
     refreshToken = null;
     await saveConnection();
@@ -114,7 +136,7 @@ class ApiClient {
           .timeout(requestTimeout);
     }
     final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
-    if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body));
+    if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body), statusCode: res.statusCode);
     return body;
   }
 
@@ -142,7 +164,7 @@ class ApiClient {
           .timeout(requestTimeout);
     }
     final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
-    if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body));
+    if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body), statusCode: res.statusCode);
     return body;
   }
 
@@ -360,9 +382,12 @@ class ApiClient {
 }
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.code});
+  ApiException(this.message, {this.code, this.statusCode});
   final String message;
   final String? code;
+
+  /// HTTP status, when the failure was an HTTP error (null for network errors).
+  final int? statusCode;
   @override
   String toString() => message;
 }

@@ -346,6 +346,12 @@ export class ShippingService {
         if (msg === 'INVALID_PICKUP_CODE') {
           throw new HttpException({ code: 'INVALID_PICKUP_CODE', message: 'Invalid or expired pickup code' }, 400);
         }
+        if (msg === 'PICKUP_CODE_EXPIRED') {
+          throw new HttpException(
+            { code: 'PICKUP_CODE_EXPIRED', message: 'Pickup code has expired; issue a new code' },
+            400
+          );
+        }
         throw err;
       }
 

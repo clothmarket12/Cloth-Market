@@ -88,8 +88,20 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
     this.timer = setInterval(() => this.kick(), POLL_MS);
   }
 
-  onApplicationShutdown(): void {
+  // PERF-018: in-flight batches are tracked so shutdown can await them
+  // (bounded), instead of aborting mid-delivery on every deploy.
+  private readonly inFlight = new Set<Promise<void>>();
+
+  async onApplicationShutdown(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    if (this.inFlight.size === 0) return;
+    console.log(`[outbox] draining ${this.inFlight.size} in-flight batch(es) on shutdown…`);
+    const deadline = new Promise<void>((resolve) => setTimeout(resolve, 10_000));
+    const draining = Promise.allSettled([...this.inFlight]).then(() => undefined);
+    await Promise.race([draining, deadline]);
+    if (this.inFlight.size > 0) {
+      console.warn(`[outbox] shutdown deadline reached with ${this.inFlight.size} batch(es) still in flight — requeued by outbox_requeue_stale`);
+    }
   }
 
   private async pollOnce(): Promise<void> {
@@ -103,7 +115,8 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
         // still in flight. Retried events are only claimable again once their
         // next_attempt_at delay elapses, and rows stuck in 'processing' are
         // recovered by outbox_requeue_stale (STALE_AFTER_SECONDS).
-        void this.processBatch(batch);
+        const run = this.processBatch(batch).finally(() => this.inFlight.delete(run));
+        this.inFlight.add(run);
       }
     } catch (err) {
       console.error('[outbox] poll failed:', err instanceof Error ? err.message : String(err));

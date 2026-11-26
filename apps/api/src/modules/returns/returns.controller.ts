@@ -26,12 +26,16 @@ export class ReturnsController {
   }
 
   @Get()
-  async list(@Query('status') status?: string) {
+  async list(
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string
+  ) {
     const ctx = requireTenant();
     if (status && !['pending', 'approved', 'rejected'].includes(status)) {
       throw new HttpException({ code: 'INVALID_STATUS', message: 'Invalid status filter' }, 400);
     }
-    return this.returns.list(ctx.tenantId, status);
+    return this.returns.list(ctx.tenantId, status, Number(page ?? 1), Number(pageSize ?? 50));
   }
 
   @Post(':id/approve')

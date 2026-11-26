@@ -24,10 +24,21 @@ export class ReturnsService {
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
-  async list(tenantId: string, status?: string): Promise<unknown> {
-    if (!this.dataSource) return { data: [], meta: { total: 0 } };
+  async list(tenantId: string, status?: string, page = 1, pageSize = 50): Promise<unknown> {
+    if (!this.dataSource) return { data: [], meta: { total: 0, page, page_size: pageSize } };
+    // APIDB-015: real pagination with a true COUNT(*) total; the old LIMIT 200
+    // made older pending returns invisible and meta.total was the page length.
+    const size = Math.min(Math.max(Number.isFinite(pageSize) && pageSize > 0 ? Math.floor(pageSize) : 50, 1), 200);
+    const p = Math.max(Number.isFinite(page) && page > 0 ? Math.floor(page) : 1, 1);
     return withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+      const countRows: { n: string }[] = await em.query(
+        `SELECT count(*)::text AS n
+           FROM return_requests rr
+          WHERE rr.tenant_id = $1
+            AND ($2::text IS NULL OR rr.status = $2)`,
+        [tenantId, status ?? null]
+      );
       const rows = await em.query(
         `SELECT rr.id::text AS id,
                 rr.order_item_id::text AS order_item_id,
@@ -48,10 +59,13 @@ export class ReturnsService {
           WHERE rr.tenant_id = $1
             AND ($2::text IS NULL OR rr.status = $2)
           ORDER BY rr.created_at DESC
-          LIMIT 200`,
-        [tenantId, status ?? null]
+          LIMIT $3 OFFSET $4`,
+        [tenantId, status ?? null, size, (p - 1) * size]
       );
-      return { data: rows, meta: { total: rows.length, page: 1, page_size: rows.length } };
+      return {
+        data: rows,
+        meta: { total: Number(countRows[0]?.n ?? 0), page: p, page_size: size }
+      };
     });
   }
 

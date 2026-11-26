@@ -249,6 +249,13 @@ class _PosScreenState extends State<PosScreen> {
             // Probe failed; fall through to the error below.
           }
         }
+        // mob-04: a server-side 5xx at charge time means the API is degraded,
+        // not that the sale is invalid — queue it for offline replay exactly
+        // like a network failure instead of leaving the cashier stuck.
+        if (e.statusCode != null && e.statusCode! >= 500) {
+          await _enqueueOfflineSale(idem, payments, verifiedElevationToken);
+          return;
+        }
         setState(() => _error = e.toString());
       } else {
         // Network-level failure (timeout / dropped connection): the checkout
@@ -263,48 +270,59 @@ class _PosScreenState extends State<PosScreen> {
         } catch (_) {
           // Probe failed: queue the sale for offline replay as before.
         }
-        await pendingSales.enqueue(
-          id: idem,
-          items: _cart
-              .map((l) => {
-                    'productId': l.productId,
-                    'variantId': l.variantId,
-                    'qty': l.qty,
-                    'unitPricePaisa': l.unitPricePaisa,
-                    'name': l.name,
-                    'sku': l.sku,
-                  })
-              .toList(),
-          payments: payments,
-          discount: _discountValue > 0
-              ? {
-                  'type': _discountType,
-                  'value': _discountType == 'percent'
-                      ? _discountValue.round()
-                      : (_discountValue * 100).round(),
-                }
-              : null,
-          customerPhone: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
-          elevationToken: verifiedElevationToken,
-        );
-        setState(() {
-          _cart.clear();
-          _received.clear();
-          _customer.clear();
-          _discountValue = 0;
-          _cartIdempotencyKey = null;
-          _error = null;
-        });
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(AppLocalizations.of(context)!.offlineSaleSaved),
-          ),
-        );
+        await _enqueueOfflineSale(idem, payments, verifiedElevationToken);
       }
     } finally {
       setState(() => _busy = false);
     }
+  }
+
+  /// mob-04: persist the pending cart as an offline sale (shared by the 5xx
+  /// and network-failure branches of _charge), then reset the cart and tell
+  /// the cashier the sale is queued.
+  Future<void> _enqueueOfflineSale(
+    String idem,
+    List<Map<String, dynamic>> payments,
+    String? verifiedElevationToken,
+  ) async {
+    await pendingSales.enqueue(
+      id: idem,
+      items: _cart
+          .map((l) => {
+                'productId': l.productId,
+                'variantId': l.variantId,
+                'qty': l.qty,
+                'unitPricePaisa': l.unitPricePaisa,
+                'name': l.name,
+                'sku': l.sku,
+              })
+          .toList(),
+      payments: payments,
+      discount: _discountValue > 0
+          ? {
+              'type': _discountType,
+              'value': _discountType == 'percent'
+                  ? _discountValue.round()
+                  : (_discountValue * 100).round(),
+            }
+          : null,
+      customerPhone: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
+      elevationToken: verifiedElevationToken,
+    );
+    setState(() {
+      _cart.clear();
+      _received.clear();
+      _customer.clear();
+      _discountValue = 0;
+      _cartIdempotencyKey = null;
+      _error = null;
+    });
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context)!.offlineSaleSaved),
+      ),
+    );
   }
 
   /// F-38 / NFR-013: reset the cart and show the receipt dialog for a checkout

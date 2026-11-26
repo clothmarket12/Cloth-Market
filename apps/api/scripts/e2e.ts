@@ -20,8 +20,31 @@ import { join } from 'node:path';
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
 const BASE = process.env.E2E_BASE ?? 'http://localhost:3000/api/v1';
-const DATABASE_URL =
-  process.env.DATABASE_URL ?? 'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket';
+// qa-09: this suite performs destructive writes (tenant/product/OTP DELETEs).
+// It must NEVER default to a hardcoded database, and the target name must be
+// an obvious test database — or the run explicitly opts in via
+// E2E_ALLOW_LOCAL_DB=1 (the developer's own dev database).
+const rawE2eDbUrl = process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL;
+if (!rawE2eDbUrl) {
+  console.error('E2E suite requires an explicit DATABASE_URL (or E2E_DATABASE_URL) — refusing to run with a hardcoded default.');
+  process.exit(2);
+}
+{
+  let dbName = '';
+  try {
+    dbName = new URL(rawE2eDbUrl).pathname.replace(/^\//, '');
+  } catch {
+    /* fall through to the guard below */
+  }
+  const safeName = /(_e2e|_test|e2e|test)$/i.test(dbName) || process.env.E2E_ALLOW_LOCAL_DB === '1';
+  if (!safeName) {
+    console.error(
+      `E2E suite refuses database "${dbName}": the name must match _e2e/_test, or set E2E_ALLOW_LOCAL_DB=1 to explicitly allow a local development database.`
+    );
+    process.exit(2);
+  }
+}
+const DATABASE_URL = rawE2eDbUrl;
 // Under least privilege (013) the app role cannot write tenants; tenant
 // provisioning in this suite uses the superuser connection when available
 // (in CI the app role IS the superuser, so the fallback suffices).

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
 import { ShipmentEntity } from './entities/shipment.entity';
@@ -194,16 +194,34 @@ export class TypeOrmShippingRepository extends ShippingRepository {
     });
   }
 
+  // shp-01: the code is stored as a salted hash with a 48h expiry window;
+  // the plaintext is returned exactly once to the issuing cashier.
+  private static readonly PICKUP_CODE_TTL_HOURS = 48;
+  private static readonly PICKUP_SALT = 'cm_pickup:';
+
+  static hashPickupCode(code: string): string {
+    return createHash('sha256')
+      .update(TypeOrmShippingRepository.PICKUP_SALT + code.trim())
+      .digest('hex');
+  }
+
   async issuePickupCode(tenantId: string, orderId: string): Promise<string> {
     const code = String(randomInt(1000, 10000));
+    const codeHash = TypeOrmShippingRepository.hashPickupCode(code);
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       const repo = em.getRepository(ShipmentEntity);
       const existing = await repo.findOne({ where: { tenantId, orderId }, order: { createdAt: 'DESC' } });
       if (existing) {
         await em.query(
-          "UPDATE shipments SET pickup_code = $1, pickup_attempts = 0, status = 'booked', updated_at = now() WHERE id = $2 AND tenant_id = $3",
-          [code, existing.id, tenantId]
+          `UPDATE shipments
+              SET pickup_code = $1,
+                  pickup_attempts = 0,
+                  pickup_code_expires_at = now() + make_interval(hours => $4),
+                  status = 'booked',
+                  updated_at = now()
+            WHERE id = $2 AND tenant_id = $3`,
+          [codeHash, existing.id, tenantId, TypeOrmShippingRepository.PICKUP_CODE_TTL_HOURS]
         );
       } else {
         await repo.save(
@@ -216,7 +234,10 @@ export class TypeOrmShippingRepository extends ShippingRepository {
             labelUrl: null,
             status: 'booked',
             codAmountPaisa: 0,
-            pickupCode: code,
+            pickupCode: codeHash,
+            pickupCodeExpiresAt: new Date(
+              Date.now() + TypeOrmShippingRepository.PICKUP_CODE_TTL_HOURS * 3600 * 1000
+            ),
             deliveredAt: null,
             createdAt: new Date(),
             updatedAt: new Date()
@@ -237,27 +258,38 @@ export class TypeOrmShippingRepository extends ShippingRepository {
       | { kind: 'match'; record: ShipmentRecord }
       | { kind: 'invalid' }
       | { kind: 'locked'; shipmentId: string }
+      | { kind: 'expired'; shipmentId: string }
       | { kind: 'mismatch'; shipmentId: string };
 
     const decision: Decision = await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      const rows: { id: string; pickup_code: string | null; pickup_attempts: number }[] = await em.query(
-        'SELECT id::text AS id, pickup_code, COALESCE(pickup_attempts, 0) AS pickup_attempts FROM shipments WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at DESC LIMIT 1 FOR UPDATE',
+      const rows: {
+        id: string;
+        pickup_code: string | null;
+        pickup_attempts: number;
+        pickup_code_expires_at: Date | string | null;
+      }[] = await em.query(
+        'SELECT id::text AS id, pickup_code, COALESCE(pickup_attempts, 0) AS pickup_attempts, pickup_code_expires_at FROM shipments WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at DESC LIMIT 1 FOR UPDATE',
         [tenantId, orderId]
       );
       const row = rows[0];
       if (!row || !row.pickup_code) {
         return { kind: 'invalid' };
       }
+      // shp-01: codes expire after 48h (or were voided by migration 039 for
+      // legacy plaintext rows).
+      if (row.pickup_code_expires_at && new Date(row.pickup_code_expires_at).getTime() <= Date.now()) {
+        return { kind: 'expired', shipmentId: row.id };
+      }
       if (Number(row.pickup_attempts) >= 5) {
         return { kind: 'locked', shipmentId: row.id };
       }
-      if (row.pickup_code !== code.trim()) {
+      if (row.pickup_code !== TypeOrmShippingRepository.hashPickupCode(code)) {
         return { kind: 'mismatch', shipmentId: row.id };
       }
       const repo = em.getRepository(ShipmentEntity);
       await em.query(
-        "UPDATE shipments SET status = 'picked_up', pickup_code = NULL, pickup_attempts = 0, delivered_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2",
+        "UPDATE shipments SET status = 'picked_up', pickup_code = NULL, pickup_code_expires_at = NULL, pickup_attempts = 0, delivered_at = now(), updated_at = now() WHERE id = $1 AND tenant_id = $2",
         [row.id, tenantId]
       );
       const saved = await repo.findOne({ where: { id: row.id } });
@@ -291,6 +323,19 @@ export class TypeOrmShippingRepository extends ShippingRepository {
         return rows;
       });
       throw new Error(Number(after[0]?.n ?? 1) >= 5 ? 'PICKUP_CODE_LOCKED' : 'INVALID_PICKUP_CODE');
+    }
+
+    if (decision.kind === 'expired') {
+      // shp-01: clear the expired code (tenant-scoped) and tell the caller to
+      // reissue via POST /orders/:id/pickup-code.
+      await withTx(this.dataSource, async (em) => {
+        await this.scope(em, tenantId);
+        await em.query(
+          'UPDATE shipments SET pickup_code = NULL, pickup_code_expires_at = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2',
+          [decision.shipmentId, tenantId]
+        );
+      });
+      throw new Error('PICKUP_CODE_EXPIRED');
     }
 
     if (decision.kind === 'locked') {
