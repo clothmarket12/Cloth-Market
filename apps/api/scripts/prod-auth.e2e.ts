@@ -16,7 +16,7 @@ import { ValidationPipe } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { createServer as createNetServer } from 'node:net';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
 import { AppModule } from '../src/app.module';
@@ -183,7 +183,7 @@ async function main(): Promise<void> {
         const counter = Math.floor(Date.now() / 30000) + stepOffset;
         const buf = Buffer.alloc(8);
         buf.writeBigUInt64BE(BigInt(counter));
-        const hmac = createHash('sha1').update(Buffer.from(bytes)).update(buf).digest();
+        const hmac = createHmac('sha1', Buffer.from(bytes)).update(buf).digest();
         const offset = hmac[hmac.length - 1] & 0x0f;
         const num = ((hmac[offset] & 0x7f) << 24) | (hmac[offset + 1] << 16) | (hmac[offset + 2] << 8) | hmac[offset + 3];
         return String(num % 1000000).padStart(6, '0');
@@ -257,16 +257,25 @@ async function main(): Promise<void> {
 
         // (e) valid TOTP → 201 and enrollment confirmed (fresh challenge).
         await seedChallenge();
+        const debugTotp = totpCode();
+        if (process.env.PROD_AUTH_DEBUG === '1') {
+          console.error(
+            `  [DEBUG step-e] totp=${debugTotp} stepMs=${Date.now() % 30000} counter=${Math.floor(Date.now() / 30000)}`
+          );
+        }
         v = await fetch(BASE + '/auth/otp/verify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ phone: ADMIN_PHONE, purpose: 'login', code: '654321', totp: totpCode() })
+          body: JSON.stringify({ phone: ADMIN_PHONE, purpose: 'login', code: '654321', totp: debugTotp })
         });
         vj = await v.json().catch(() => ({}));
+        if (v.status !== 200 && v.status !== 201) {
+          console.error('  [DEBUG step-e] status=' + v.status + ' body=' + JSON.stringify(vj).slice(0, 400));
+        }
         check(
           'admin first login with valid TOTP → 201 + platform admin claims',
           (v.status === 200 || v.status === 201) && vj.user?.is_platform_admin === true && vj.user?.role === 'admin',
-          [v.status, vj.user]
+          [v.status, vj]
         );
 
         // (f) the pending secret was confirmed into an active one.

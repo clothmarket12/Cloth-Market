@@ -102,7 +102,7 @@ jobs:
       - name: Apply all migrations (001-034)
         working-directory: apps/api
         run: npx ts-node scripts/migrate.ts --super
-      - name: Run e2e, challenger, and financial suites
+      - name: Run e2e, contract, challenger, and financial suites
         working-directory: apps/api
         env:
           JWT_SECRET: ci-secret
@@ -110,6 +110,8 @@ jobs:
           DEV_ADMIN_TOKEN: ci-dev-admin-token
           NODE_ENV: development
           E2E_CLEAN_OTP: '1'
+          # APIDB-002: reject unknown body fields so doc/DTO drift fails CI loudly.
+          FORBID_NON_WHITELISTED: 'true'
         run: |
           node dist/main.js &
           api_pid=$!
@@ -127,6 +129,7 @@ jobs:
             exit 1
           fi
           pnpm test:e2e
+          pnpm test:contract
           pnpm test:challenger
           pnpm test:financial
           pnpm test:financial-selfcheck

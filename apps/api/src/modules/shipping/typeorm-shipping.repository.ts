@@ -267,27 +267,42 @@ export class TypeOrmShippingRepository extends ShippingRepository {
     if (decision.kind === 'match') return decision.record;
 
     if (decision.kind === 'mismatch') {
-      await this.dataSource.query(
-        `UPDATE shipments
-            SET pickup_attempts = pickup_attempts + 1,
-                pickup_code = CASE WHEN pickup_attempts + 1 >= 5 THEN NULL ELSE pickup_code END,
-                updated_at = now()
-          WHERE id = $1 AND tenant_id = $2`,
-        [decision.shipmentId, tenantId]
-      );
-      const after: { n: number }[] = await this.dataSource.query(
-        'SELECT COALESCE(pickup_attempts, 0) AS n FROM shipments WHERE id = $1 AND tenant_id = $2',
-        [decision.shipmentId, tenantId]
-      );
+      // Phase 2 must run inside its own TENANT-SCOPED transaction: the RLS
+      // policies (031) only allow the row when app.tenant_id is set, and a
+      // bare dataSource.query outside a transaction has no tenant context.
+      // The counter update commits here; the throw below happens after.
+      await withTx(this.dataSource, async (em) => {
+        await this.scope(em, tenantId);
+        await em.query(
+          `UPDATE shipments
+              SET pickup_attempts = pickup_attempts + 1,
+                  pickup_code = CASE WHEN pickup_attempts + 1 >= 5 THEN NULL ELSE pickup_code END,
+                  updated_at = now()
+            WHERE id = $1 AND tenant_id = $2`,
+          [decision.shipmentId, tenantId]
+        );
+      });
+      const after: { n: number }[] = await withTx(this.dataSource, async (em) => {
+        await this.scope(em, tenantId);
+        const rows: { n: number }[] = await em.query(
+          'SELECT COALESCE(pickup_attempts, 0) AS n FROM shipments WHERE id = $1 AND tenant_id = $2',
+          [decision.shipmentId, tenantId]
+        );
+        return rows;
+      });
       throw new Error(Number(after[0]?.n ?? 1) >= 5 ? 'PICKUP_CODE_LOCKED' : 'INVALID_PICKUP_CODE');
     }
 
     if (decision.kind === 'locked') {
-      // Previously this null-out was rolled back with the throwing transaction.
-      await this.dataSource.query(
-        'UPDATE shipments SET pickup_code = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2',
-        [decision.shipmentId, tenantId]
-      );
+      // Previously this null-out was rolled back with the throwing transaction;
+      // it must also run tenant-scoped so RLS permits it.
+      await withTx(this.dataSource, async (em) => {
+        await this.scope(em, tenantId);
+        await em.query(
+          'UPDATE shipments SET pickup_code = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2',
+          [decision.shipmentId, tenantId]
+        );
+      });
       throw new Error('PICKUP_CODE_LOCKED');
     }
 

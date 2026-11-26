@@ -11,6 +11,7 @@
 //   pnpm --filter @clothmarket/api test:contract
 //   (requires the API running; CI sets FORBID_NON_WHITELISTED=true)
 
+import 'reflect-metadata';
 import * as assert from 'node:assert/strict';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
@@ -244,10 +245,14 @@ async function layer2OpenapiSchemas(): Promise<void> {
         if (entry?.skip) console.log('  [SKIP] ' + key + ' — ' + entry.skip);
         continue;
       }
-      const schema = op.requestBody.content['application/json'].schema;
+      const rawSchema = op.requestBody.content['application/json'].schema;
+      // Resolve a top-level $ref so referenced request schemas build real bodies.
+      const schema = rawSchema?.$ref
+        ? schemas[rawSchema.$ref.replace('#/components/schemas/', '')] ?? {}
+        : rawSchema;
       const body = buildBody(schema, schemas);
       for (const field of entry.strip ?? []) delete body[field];
-      const instance = plainToInstance(entry.dto, body);
+      const instance = plainToInstance(entry.dto, body) as object;
       const errors = await validate(instance, {
         whitelist: true,
         forbidNonWhitelisted: true,

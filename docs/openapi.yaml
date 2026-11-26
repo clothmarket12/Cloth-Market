@@ -392,7 +392,7 @@ paths:
               properties:
                 barcode: { type: string }
                 sku: { type: string }
-                variantId: { type: string }
+                variantId: { type: string, format: uuid }
                 qty: { type: integer, minimum: 1 }
       responses:
         "200":
@@ -500,7 +500,7 @@ paths:
                     type: object
                     required: [variantId, qty]
                     properties:
-                      variantId: { type: string }
+                      variantId: { type: string, format: uuid }
                       qty: { type: integer, minimum: 1 }
                       reason: { type: string }
                 refundMethod: { type: string, enum: [cash, original] }

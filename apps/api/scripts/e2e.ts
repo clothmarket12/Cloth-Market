@@ -11,7 +11,7 @@
 // Sections are order-dependent (later sections reuse earlier IDs); a
 // mid-suite failure can cascade, so investigate the FIRST failure.
 
-import { Client } from 'pg';
+import { Client, QueryResultRow } from 'pg';
 import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { config as loadEnv } from 'dotenv';
@@ -44,7 +44,7 @@ async function pg(sql: string, params: unknown[] = []): Promise<void> {
   }
 }
 
-async function pgRows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+async function pgRows<T extends QueryResultRow>(sql: string, params: unknown[] = []): Promise<T[]> {
   const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
   await client.connect();
   try {
