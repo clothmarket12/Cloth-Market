@@ -7,6 +7,7 @@ import {
   normalizePhone,
   TaxClassConfig
 } from '@clothmarket/shared';
+import { canCapturePayments } from '../../common/payments/gateway-verification';
 import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { PinService } from '../auth/pin.service';
@@ -356,18 +357,13 @@ export class PosService {
   private validateGatewayPayments(payments: PaymentLine[]): void {
     const nonCash = payments.filter((p) => p.method !== 'cash');
     if (nonCash.length === 0) return;
-    // F-005: Reject sandbox-capture in production; require verified gateway provider + ref.
-    const isProd = process.env.NODE_ENV === 'production';
-    const provider = process.env.GATEWAY_PROVIDER ?? '';
-    if (!provider || (isProd && provider === 'sandbox-capture')) {
+    // SEC-002: no server-to-server gateway verification adapter exists yet.
+    // Card/e-wallet payments are only allowed with the dev sandbox outside
+    // production; a client gatewayRef length check is not verification and
+    // must never gate payment acceptance.
+    if (!canCapturePayments()) {
       throw new HttpException(
         { code: 'GATEWAY_UNAVAILABLE', message: 'Card and e-wallet payments are not enabled' },
-        400
-      );
-    }
-    if (provider !== 'sandbox-capture' && nonCash.some((p) => !p.gatewayRef || p.gatewayRef.trim().length < 4)) {
-      throw new HttpException(
-        { code: 'GATEWAY_UNAVAILABLE', message: 'Verified gateway reference is required for non-cash payments' },
         400
       );
     }

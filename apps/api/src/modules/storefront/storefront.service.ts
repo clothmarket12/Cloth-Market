@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { calculateOrderTotals, normalizePhone, TaxClassConfig } from '@clothmarket/shared';
+import { canCapturePayments } from '../../common/payments/gateway-verification';
 import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { OtpService } from '../auth/otp.service';
@@ -166,17 +167,13 @@ export class StorefrontService {
     const shop = await this.resolveShop(slug);
 
     if (input.payment === 'prepaid') {
-      const isProd = process.env.NODE_ENV === 'production';
-      const provider = process.env.GATEWAY_PROVIDER ?? '';
-      if (!provider || (isProd && provider === 'sandbox-capture')) {
+      // SEC-002: no server-to-server gateway verification adapter exists yet.
+      // Prepaid is only allowed with the dev sandbox outside production; any
+      // real GATEWAY_PROVIDER value is rejected here instead of trusting a
+      // client gatewayRef length check as proof of payment.
+      if (!canCapturePayments()) {
         throw new HttpException(
           { code: 'PREPAID_UNAVAILABLE', message: 'Prepaid checkout is not enabled' },
-          400
-        );
-      }
-      if (provider !== 'sandbox-capture' && (!input.gatewayRef || input.gatewayRef.trim().length < 4)) {
-        throw new HttpException(
-          { code: 'PREPAID_UNAVAILABLE', message: 'Verified payment gateway reference is required for prepaid checkout' },
           400
         );
       }

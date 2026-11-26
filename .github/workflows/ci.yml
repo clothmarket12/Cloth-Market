@@ -16,9 +16,58 @@ jobs:
           node-version: 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r lint
-      - run: pnpm -r test
+      # DEV-003: build before lint/test. @clothmarket/shared publishes only
+      # gitignored dist/* (packages/shared/package.json main/module/types/exports
+      # all point at ./dist/*) and `pnpm -r` runs topologically, so this
+      # compiles shared before the apps that typecheck it (apps/api,
+      # apps/web-storefront) and import it at runtime
+      # (apps/api/scripts/unit.spec.ts).
       - run: pnpm -r build
+      - run: pnpm -r lint
+      # qa-02: NODE_ENV=test keeps the API's runtime env guards (and the
+      # DatabaseModule boot gate) from treating the CI machine as production
+      # when unit specs import the app module. Step-scoped so that
+      # `pnpm -r build` above still runs with production semantics
+      # (next build auto-assigns NODE_ENV=production when unset).
+      - run: pnpm -r test
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-jwt-secret-0123456789abcdef0123456789abcdef
+
+  clean-checkout-smoke:
+    # DEV-003 regression guard: the lint/test gates must pass on a truly clean
+    # checkout. dist/ and .next/ are gitignored and untracked, so a fresh
+    # checkout has no packages/shared/dist; building only @clothmarket/shared
+    # must make it resolvable by the dependent apps (the exact failure mode
+    # this item fixes). Also fails if build artifacts ever get committed,
+    # which would mask build-order regressions.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Assert checkout carries no build artifacts
+        run: |
+          test ! -e packages/shared/dist
+          test ! -e apps/api/dist
+          test ! -e apps/web-storefront/.next
+      - run: pnpm --filter @clothmarket/shared build
+      - name: Assert @clothmarket/shared resolves from its dist after its own build
+        run: |
+          node -e "const fs = require('fs'); const p = fs.realpathSync(require.resolve('@clothmarket/shared', { paths: ['apps/api'] })); if (!p.includes('packages/shared/dist')) { console.error('resolved to ' + p); process.exit(1); }"
+          test -f packages/shared/dist/cjs/index.js
+          test -f packages/shared/dist/cjs/index.d.ts
+          test -f packages/shared/dist/esm/index.js
+      - name: Lint the two apps that typecheck against shared (reported TS2307 sites)
+        run: |
+          pnpm --filter @clothmarket/api lint
+          pnpm --filter @clothmarket/web-storefront lint
 
   e2e:
     runs-on: ubuntu-latest
@@ -58,6 +107,7 @@ jobs:
         env:
           JWT_SECRET: ci-secret
           DEV_AUTH_ENABLED: 'true'
+          DEV_ADMIN_TOKEN: ci-dev-admin-token
           NODE_ENV: development
           E2E_CLEAN_OTP: '1'
         run: |
@@ -79,6 +129,7 @@ jobs:
           pnpm test:e2e
           pnpm test:challenger
           pnpm test:financial
+          pnpm test:financial-selfcheck
           pnpm test:prod-auth
           kill $api_pid 2>/dev/null || true
 

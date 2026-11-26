@@ -21,14 +21,15 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | Var | Notes |
 | --- | --- |
 | `NODE_ENV` | `production` rejects weak JWT secrets, disables dev auth, and makes `migrate.ts` suspend the demo tenant |
-| `JWT_SECRET` | ≥32 random chars; startup rejects `change-me-*` / `dev-secret-*` in production |
+| `JWT_SECRET` | ≥32 random chars; startup rejects placeholders (`change-me-*`, `dev-secret-*`, `REPLACE_WITH*` incl. the shipped `.env.example` value) and low-entropy secrets (<8 distinct chars) in production |
 | `DATABASE_URL` | App role (least privilege; RLS fail-closed) |
 | `PG_SUPER_URL` | Only for `migrate:super`; never used by the runtime |
 | `CORS_ORIGINS` | Exact allowlist of browser origins |
 | `TRUST_PROXY` | Set behind a TLS-terminating proxy so client IP rate limits resolve |
 | `S3_*` | Production requires full S3 config for media uploads |
 | `SMS_GATEWAY_URL` / `NOTIFY_GATEWAY_URL` | Notification delivery; OTP SMS is a console-only seam (see Release Notes) |
-| `DEV_AUTH_ENABLED` | Must be `false` (default) in production |
+| `DEV_AUTH_ENABLED` | Must be `false` (default) in production; an `admin-*` dev identity also requires `DEV_ADMIN_TOKEN` |
+| `HOST` | Bind address (default `127.0.0.1`; auto `0.0.0.0` when `ALLOW_TUNNEL_HOSTS` is set; set explicitly for reverse-proxy/container deploys) |
 | `ALLOW_TUNNEL_HOSTS` | Explicit quick-tunnel hostnames for demos; never a wildcard |
 
 ## 3. Build

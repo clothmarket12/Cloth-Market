@@ -746,6 +746,18 @@ async function main() {
   console.log('FINANCIAL INTEGRITY & TAX CALCULATION CHALLENGE SUITE');
   console.log('================================================================');
 
+  if (process.env.FINANCIAL_SELF_CHECK === '1') {
+    // qa-01 gate self-test: force exactly one failing assertion, then let
+    // printSummary() set the exit code. scripts/financial-selfcheck.ts runs
+    // this file with FINANCIAL_SELF_CHECK=1 and asserts the process exits
+    // non-zero, proving the CI 'financial' gate cannot go false-green.
+    await test('SelfCheck', 'Forced failure must exit non-zero', () => {
+      assert.equal(1, 2, 'intentional forced failure to verify the exit gate');
+    });
+    printSummary();
+    return;
+  }
+
   await setupTestTenant();
 
   // Part 1: Tax Parity Math Fuzzing
@@ -760,6 +772,10 @@ async function main() {
   // Part 4: Atomic Invoice Void
   await runAtomicVoidTests();
 
+  printSummary();
+}
+
+function printSummary() {
   console.log('\n================================================================');
   console.log('FINAL CHALLENGE EXECUTION SUMMARY');
   console.log('================================================================');
@@ -775,6 +791,10 @@ async function main() {
   }
 
   console.log('================================================================\n');
+
+  // qa-01: a failed or empty suite must fail the pipeline (mirrors
+  // prod-auth.e2e.ts: `failed > 0 || passed === 0`).
+  process.exitCode = failed > 0 || results.length === 0 ? 1 : 0;
 }
 
 main().catch((err) => {

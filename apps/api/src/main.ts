@@ -4,10 +4,16 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { mkdirSync } from 'node:fs';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { validateRuntimeEnv } from './runtime-env';
 import { ProblemFilter } from './common/http/problem.filter';
+import { resolveListenHost } from './common/http/listen-host';
 import { UPLOADS_ROOT } from './common/media/media.config';
 
 async function bootstrap() {
+  // F-01: reject weak JWT_SECRET / DEV_AUTH_ENABLED before the app is created.
+  // Runs here instead of at AppModule import, so tests and tooling can import
+  // app.module without production env (qa-02).
+  validateRuntimeEnv();
   // P5-B05: ensure the local (S3-free) media root exists before serving it.
   mkdirSync(UPLOADS_ROOT, { recursive: true });
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -53,6 +59,10 @@ async function bootstrap() {
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     }
   });
-  await app.listen(Number(process.env.PORT ?? 3000));
+  // SEC-001: bind 127.0.0.1 by default so a dev API with dev-auth enabled is
+  // never reachable from the LAN. Live quick-tunnel demos (ALLOW_TUNNEL_HOSTS
+  // set) bind 0.0.0.0 so cloudflared can reach the API; an explicit HOST env
+  // overrides both (e.g. containerized deployments behind a reverse proxy).
+  await app.listen(Number(process.env.PORT ?? 3000), resolveListenHost());
 }
 void bootstrap();

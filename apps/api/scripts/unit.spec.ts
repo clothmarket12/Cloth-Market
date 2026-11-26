@@ -1,7 +1,15 @@
 import * as assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { HttpException } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
-import { validateRuntimeEnv } from '../src/app.module';
+import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
+import { validateRuntimeEnv } from '../src/runtime-env';
+import { DatabaseModule } from '../src/database/database.module';
+import { resolveListenHost } from '../src/common/http/listen-host';
+import { canCapturePayments, DEV_SANDBOX_GATEWAY } from '../src/common/payments/gateway-verification';
 import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.service';
 import { OtpService, ConsoleSmsProvider } from '../src/modules/auth/otp.service';
 import { AuthService } from '../src/modules/auth/auth.service';
@@ -30,6 +38,15 @@ import { OrdersRepository } from '../src/modules/orders/orders.repository';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { maskSecretValue, PLATFORM_SETTING_KEY_RE, isValidSettingKey } from '../src/modules/admin/settings.util';
 import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
+
+// DEV-001: read the JWT_SECRET placeholder shipped in the repo-root .env.example so the
+// startup guard is always tested against the current template value.
+function readExampleEnvJwtSecret(): string {
+  const example = readFileSync(resolve(__dirname, '../../../.env.example'), 'utf8');
+  const line = example.split(/\r?\n/).find((l) => l.startsWith('JWT_SECRET='));
+  if (!line) throw new Error('.env.example has no JWT_SECRET line');
+  return line.slice('JWT_SECRET='.length).trim();
+}
 
 async function runUnitTests(): Promise<void> {
   let passed = 0;
@@ -66,8 +83,19 @@ async function runUnitTests(): Promise<void> {
     assert.deepEqual(DIRECT_ORDER_TRANSITIONS.shipped, ['cancelled']);
   });
 
-  // 3. JWT secret & DEV_AUTH_ENABLED startup validation (F-01, F-22)
-  await check('validateRuntimeEnv rejects missing/short JWT_SECRET and DEV_AUTH_ENABLED in production', () => {
+  // 2b. SEC-002: payment capture is allowed only for the dev sandbox outside production.
+  await check('canCapturePayments allows only dev sandbox-capture outside production', () => {
+    assert.equal(canCapturePayments({ NODE_ENV: 'development', GATEWAY_PROVIDER: DEV_SANDBOX_GATEWAY }), true);
+    assert.equal(canCapturePayments({ NODE_ENV: 'test', GATEWAY_PROVIDER: 'sandbox-capture' }), true);
+    assert.equal(canCapturePayments({ NODE_ENV: 'development', GATEWAY_PROVIDER: '' }), false);
+    assert.equal(canCapturePayments({ NODE_ENV: 'development' }), false);
+    assert.equal(canCapturePayments({ NODE_ENV: 'development', GATEWAY_PROVIDER: 'jazzcash' }), false);
+    assert.equal(canCapturePayments({ NODE_ENV: 'production', GATEWAY_PROVIDER: 'sandbox-capture' }), false);
+    assert.equal(canCapturePayments({ NODE_ENV: 'production', GATEWAY_PROVIDER: 'jazzcash' }), false);
+  });
+
+  // 3. JWT secret & DEV_AUTH_ENABLED startup validation (F-01, F-22, DEV-001)
+  await check('validateRuntimeEnv rejects missing/short/placeholder/low-entropy JWT_SECRET and DEV_AUTH_ENABLED in production', () => {
     const prevNodeEnv = process.env.NODE_ENV;
     const prevSecret = process.env.JWT_SECRET;
     const prevDevAuth = process.env.DEV_AUTH_ENABLED;
@@ -83,7 +111,23 @@ async function runUnitTests(): Promise<void> {
       process.env.JWT_SECRET = 'change-me-in-production-must-be-at-least-32-bytes';
       assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
 
-      process.env.JWT_SECRET = 'a'.repeat(32);
+      // DEV-001: the exact shipped .env.example value (52 chars) must be rejected
+      process.env.JWT_SECRET = readExampleEnvJwtSecret();
+      assert.equal(process.env.JWT_SECRET, 'REPLACE_WITH_32_BYTE_CRYPTOGRAPHIC_RANDOM_HEX_SECRET');
+      assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
+
+      // ...and any REPLACE_WITH* lookalike of legal length, in any casing
+      process.env.JWT_SECRET = 'replace_with_32_byte_cryptographic_random_hex_secret';
+      assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
+      process.env.JWT_SECRET = 'Replace With anything else at all and more!';
+      assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
+
+      // Low-entropy values of legal length are rejected too
+      process.env.JWT_SECRET = 'a'.repeat(64);
+      assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
+
+      // 32-char high-entropy boundary (must succeed)
+      process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
       process.env.DEV_AUTH_ENABLED = 'true';
       assert.throws(() => validateRuntimeEnv(), /DEV_AUTH_ENABLED/);
 
@@ -94,6 +138,58 @@ async function runUnitTests(): Promise<void> {
       process.env.JWT_SECRET = prevSecret;
       process.env.DEV_AUTH_ENABLED = prevDevAuth;
     }
+  });
+
+  // qa-02: the CI build job runs with NODE_ENV=test and a dummy secret; lock
+  // in both the production default and the test-mode exemption.
+  await check('validateRuntimeEnv defaults unset NODE_ENV to production', () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.JWT_SECRET;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    try {
+      delete process.env.NODE_ENV;
+      process.env.DEV_AUTH_ENABLED = 'false';
+      process.env.JWT_SECRET = 'short-secret';
+      assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
+      process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
+      assert.doesNotThrow(() => validateRuntimeEnv());
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      if (prevDevAuth === undefined) delete process.env.DEV_AUTH_ENABLED;
+      else process.env.DEV_AUTH_ENABLED = prevDevAuth;
+    }
+  });
+
+  await check('validateRuntimeEnv skips checks when NODE_ENV=test (CI build job contract)', () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.JWT_SECRET;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    try {
+      process.env.NODE_ENV = 'test';
+      delete process.env.JWT_SECRET;
+      process.env.DEV_AUTH_ENABLED = 'true';
+      assert.doesNotThrow(() => validateRuntimeEnv());
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      if (prevDevAuth === undefined) delete process.env.DEV_AUTH_ENABLED;
+      else process.env.DEV_AUTH_ENABLED = prevDevAuth;
+    }
+  });
+
+  // 3b. Host binding policy (SEC-001)
+  await check('resolveListenHost defaults to 127.0.0.1 and only widens for tunnels or explicit HOST', () => {
+    assert.equal(resolveListenHost({}), '127.0.0.1');
+    assert.equal(resolveListenHost({ ALLOW_TUNNEL_HOSTS: '' }), '127.0.0.1');
+    assert.equal(resolveListenHost({ ALLOW_TUNNEL_HOSTS: ' demo.trycloudflare.com , other.trycloudflare.com ' }), '0.0.0.0');
+    assert.equal(resolveListenHost({ HOST: '0.0.0.0' }), '0.0.0.0');
+    assert.equal(resolveListenHost({ HOST: '  ' }), '127.0.0.1');
+    assert.equal(resolveListenHost({ HOST: '::' }), '::');
   });
 
   // 4. Webhook SSRF protection (F-07)
@@ -638,6 +734,221 @@ async function runUnitTests(): Promise<void> {
       productCount: 1
     });
     assert.equal(all.complete, true);
+  });
+
+  // 11b. APIDB-005: TOTP lookups fail closed on DB error outside development.
+  await check('getTotpSecret retries once on a fresh connection and succeeds', async () => {
+    let calls = 0;
+    const stub = {
+      isInitialized: true,
+      query: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('connection reset by peer');
+        return [{ totp_secret: 'JBSWY3DPEHPK3PXP' }];
+      }
+    };
+    const auth = new AuthService(stub as unknown as DataSource);
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      assert.equal(await auth.getTotpSecret('03001234567'), 'JBSWY3DPEHPK3PXP');
+      assert.equal(calls, 2, 'exactly one retry');
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('getTotpSecret throws 503 TOTP_UNAVAILABLE when both attempts fail in production', async () => {
+    const stub = {
+      isInitialized: true,
+      query: async () => {
+        throw new Error('statement timeout');
+      }
+    };
+    const auth = new AuthService(stub as unknown as DataSource);
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await assert.rejects(
+        () => auth.getTotpSecret('03001234567'),
+        (err: unknown) => {
+          if (!(err instanceof HttpException)) return false;
+          const res = err.getResponse() as { code?: string };
+          return err.getStatus() === 503 && res.code === 'TOTP_UNAVAILABLE';
+        }
+      );
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('getTotpSecret keeps the in-memory fallback in development (missing users table)', async () => {
+    const stub = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('totp_secret FROM users')) throw new Error('relation "users" does not exist');
+        return [];
+      }
+    };
+    const auth = new AuthService(stub as unknown as DataSource);
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    try {
+      await auth.setTotpSecret('03001234567', 'SEEDSECRET');
+      await auth.confirmTotpSecret('03001234567');
+      assert.equal(await auth.getTotpSecret('03001234567'), 'SEEDSECRET');
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('getTotpSecret returns null with no DB configured, even in production', async () => {
+    const auth = new AuthService();
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      assert.equal(await auth.getTotpSecret('03001234567'), null);
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('getPendingOrActiveTotpSecret throws 503 when both attempts fail in production', async () => {
+    const stub = {
+      isInitialized: true,
+      query: async () => {
+        throw new Error('pool exhausted');
+      }
+    };
+    const auth = new AuthService(stub as unknown as DataSource);
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await assert.rejects(
+        () => auth.getPendingOrActiveTotpSecret('03001234567'),
+        (err: unknown) => err instanceof HttpException && err.getStatus() === 503
+      );
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('checkAndRecordTotpStep throws 503 on DB write failure in production', async () => {
+    const stub = {
+      isInitialized: true,
+      query: async () => {
+        throw new Error('read-only transaction');
+      }
+    };
+    const auth = new AuthService(stub as unknown as DataSource);
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      await assert.rejects(
+        () => auth.checkAndRecordTotpStep('03001234567', 12345678),
+        (err: unknown) => err instanceof HttpException && err.getStatus() === 503
+      );
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('checkAndRecordTotpStep keeps in-memory replay protection in development', async () => {
+    const stub = {
+      isInitialized: true,
+      query: async () => {
+        throw new Error('db down');
+      }
+    };
+    const auth = new AuthService(stub as unknown as DataSource);
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    try {
+      assert.equal(await auth.checkAndRecordTotpStep('03001234567', 100), true);
+      assert.equal(await auth.checkAndRecordTotpStep('03001234567', 100), false, 'replay rejected');
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  // 12. Fail-closed DATABASE_URL boot (DEV-002)
+  const withDbEnv = (setup: () => void, fn: () => void) => {
+    const keys = ['NODE_ENV', 'DATABASE_URL', 'ALLOW_IN_MEMORY_DB'] as const;
+    const prev: Record<string, string | undefined> = {};
+    for (const k of keys) prev[k] = process.env[k];
+    try {
+      setup();
+      fn();
+    } finally {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  };
+
+  await check('forRoot throws outside dev/test when DATABASE_URL is unset', () => {
+    withDbEnv(() => {
+      process.env.NODE_ENV = 'production';
+      delete process.env.DATABASE_URL;
+      delete process.env.ALLOW_IN_MEMORY_DB;
+    }, () => {
+      assert.throws(() => DatabaseModule.forRoot(), /DATABASE_URL is required/);
+    });
+  });
+
+  await check('forRoot defaults to fail-closed when NODE_ENV is unset', () => {
+    withDbEnv(() => {
+      delete process.env.NODE_ENV;
+      delete process.env.DATABASE_URL;
+      delete process.env.ALLOW_IN_MEMORY_DB;
+    }, () => {
+      assert.throws(() => DatabaseModule.forRoot(), /DATABASE_URL is required/);
+    });
+  });
+
+  await check('forRoot honours ALLOW_IN_MEMORY_DB=true in a non-dev mode', () => {
+    withDbEnv(() => {
+      process.env.NODE_ENV = 'production';
+      delete process.env.DATABASE_URL;
+      process.env.ALLOW_IN_MEMORY_DB = 'true';
+    }, () => {
+      const mod = DatabaseModule.forRoot();
+      assert.equal(mod.module, DatabaseModule);
+      assert.equal(mod.imports, undefined);
+    });
+  });
+
+  await check('forRoot ignores ALLOW_IN_MEMORY_DB values other than "true"', () => {
+    withDbEnv(() => {
+      process.env.NODE_ENV = 'production';
+      delete process.env.DATABASE_URL;
+      process.env.ALLOW_IN_MEMORY_DB = '1';
+    }, () => {
+      assert.throws(() => DatabaseModule.forRoot(), /DATABASE_URL is required/);
+    });
+  });
+
+  await check('forRoot rejects an unparseable DATABASE_URL outside dev/test', () => {
+    withDbEnv(() => {
+      process.env.NODE_ENV = 'production';
+      process.env.DATABASE_URL = 'not a url';
+      delete process.env.ALLOW_IN_MEMORY_DB;
+    }, () => {
+      assert.throws(() => DatabaseModule.forRoot(), /not a valid connection URL/);
+    });
+  });
+
+  await check('forRoot builds the TypeORM module for a valid DATABASE_URL', () => {
+    withDbEnv(() => {
+      process.env.NODE_ENV = 'production';
+      process.env.DATABASE_URL = 'postgres://u:p@localhost:5432/db';
+      delete process.env.ALLOW_IN_MEMORY_DB;
+    }, () => {
+      const mod = DatabaseModule.forRoot();
+      assert.equal(mod.module, DatabaseModule);
+      assert.ok(mod.imports && mod.imports.length >= 1);
+    });
   });
 
   if (failed > 0) {

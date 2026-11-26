@@ -534,21 +534,42 @@ export class AuthService {
     }
   }
 
+  // APIDB-005: TOTP lookups are security decisions and must fail closed.
+  // Outside development a DB failure throws 503 so 2FA is never silently skipped;
+  // development keeps the fallback for local runs where the users table is
+  // missing. One retry runs on a fresh pooled connection, absorbing transient
+  // pool/connection errors.
+  private async totpLookup<T>(sql: string, params: unknown[], label: string, fallback: T): Promise<T> {
+    if (!this.dataSource?.isInitialized) return fallback;
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return (await this.dataSource!.query(sql, params)) as T;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    console.error(`[auth] ${label}:`, lastErr instanceof Error ? lastErr.message : String(lastErr));
+    if (process.env.NODE_ENV === 'development') {
+      return fallback;
+    }
+    throw new HttpException(
+      { code: 'TOTP_UNAVAILABLE', message: 'Two-factor authentication is temporarily unavailable' },
+      503
+    );
+  }
+
   // FR-AUTH-007: TOTP secret lookup for the 2FA check at OTP login.
   async getTotpSecret(rawPhone: string): Promise<string | null> {
     const phone = normalizePhone(rawPhone);
     const mem = this.inMemoryTotp.get(phone);
-    if (!this.dataSource?.isInitialized) return mem?.active ?? null;
-    try {
-      const rows: { totp_secret: string | null }[] = await this.dataSource.query(
-        'SELECT totp_secret FROM users WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1 ORDER BY created_at ASC LIMIT 1',
-        [phone]
-      );
-      return rows[0]?.totp_secret ?? mem?.active ?? null;
-    } catch (err) {
-      console.error('[auth] totp lookup failed:', err instanceof Error ? err.message : String(err));
-      return mem?.active ?? null;
-    }
+    const rows = await this.totpLookup<{ totp_secret: string | null }[]>(
+      'SELECT totp_secret FROM users WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1 ORDER BY created_at ASC LIMIT 1',
+      [phone],
+      'totp lookup failed',
+      []
+    );
+    return rows[0]?.totp_secret ?? mem?.active ?? null;
   }
 
   async getTotpStatus(rawPhone: string): Promise<{ enabled: boolean; pending: boolean }> {
@@ -575,17 +596,13 @@ export class AuthService {
   async getPendingOrActiveTotpSecret(rawPhone: string): Promise<string | null> {
     const phone = normalizePhone(rawPhone);
     const mem = this.inMemoryTotp.get(phone);
-    if (!this.dataSource?.isInitialized) return mem?.pending ?? mem?.active ?? null;
-    try {
-      const rows: { secret: string | null }[] = await this.dataSource.query(
-        'SELECT COALESCE(pending_totp_secret, totp_secret) AS secret FROM users WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1 ORDER BY created_at ASC LIMIT 1',
-        [phone]
-      );
-      return rows[0]?.secret ?? mem?.pending ?? mem?.active ?? null;
-    } catch (err) {
-      console.error('[auth] totp pending lookup failed:', err instanceof Error ? err.message : String(err));
-      return mem?.pending ?? mem?.active ?? null;
-    }
+    const rows = await this.totpLookup<{ secret: string | null }[]>(
+      'SELECT COALESCE(pending_totp_secret, totp_secret) AS secret FROM users WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1 ORDER BY created_at ASC LIMIT 1',
+      [phone],
+      'totp pending lookup failed',
+      []
+    );
+    return rows[0]?.secret ?? mem?.pending ?? mem?.active ?? null;
   }
 
   async setTotpSecret(rawPhone: string, secret: string | null): Promise<void> {
@@ -674,8 +691,19 @@ export class AuthService {
         if (Array.isArray(rows) && rows.length === 0) {
           return false;
         }
-      } catch {
-        // fallback to in-memory tracking
+      } catch (err) {
+        // APIDB-005: fail closed outside development. No retry here: retrying
+        // an UPDATE whose outcome is ambiguous (connection died after the
+        // server applied it) could hit the totp_last_step < $2 guard, return
+        // 0 rows and falsely report TOTP_REPLAYED for a first-use code.
+        if (process.env.NODE_ENV !== 'development') {
+          console.error('[auth] totp step recording failed:', err instanceof Error ? err.message : String(err));
+          throw new HttpException(
+            { code: 'TOTP_UNAVAILABLE', message: 'Two-factor authentication is temporarily unavailable' },
+            503
+          );
+        }
+        // fallback to in-memory tracking (development only)
       }
     }
     this.inMemoryTotp.set(phone, {

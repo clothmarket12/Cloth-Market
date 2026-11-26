@@ -50,24 +50,23 @@ export class SubscriptionsController {
   async subscribe(@Body() dto: SubscribeDto) {
     const ctx = requireTenant();
     try {
-      // F-003: Verify payment reference for self-serve paid plan upgrades in production
-      // (or when BILLING_REQUIRE_PAYMENT_REF=true or an explicit invalid payment_ref is supplied).
+      // SEC-002: no server-to-server payment verification adapter exists, so a
+      // client-supplied payment_ref can never be trusted. Paid plans activate
+      // only via the platform admin path (admin.service.subscribeShop ->
+      // billing.subscribe(..., 'admin-assigned')). Re-enable self-serve here
+      // only after a real verification flow is implemented.
       const plans = await this.billing.listPlans();
       const targetPlan = plans.find((p) => p.id === dto.plan_id);
       if (!targetPlan) throw new HttpException('PLAN_NOT_FOUND', 404);
       const pricePaisa = dto.cycle === 'yearly' ? targetPlan.yearlyPricePaisa : targetPlan.monthlyPricePaisa;
-      const requireVerifiedPayment =
-        process.env.NODE_ENV === 'production' || process.env.BILLING_REQUIRE_PAYMENT_REF === 'true';
       if (pricePaisa > 0) {
-        if (dto.payment_ref === 'invalid' || (requireVerifiedPayment && (!dto.payment_ref || dto.payment_ref.trim().length < 4))) {
-          throw new HttpException(
-            {
-              code: 'PAYMENT_REQUIRED',
-              message: 'Verified payment reference is required to activate a paid subscription plan'
-            },
-            402
-          );
-        }
+        throw new HttpException(
+          {
+            code: 'PAYMENT_REQUIRED',
+            message: 'Self-serve paid plan activation is unavailable until gateway verification exists; contact support to subscribe'
+          },
+          402
+        );
       }
 
       const sub = await this.billing.subscribe(ctx.tenantId, dto.plan_id, dto.cycle, dto.payment_ref ?? null);

@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { JwtService } from '@nestjs/jwt';
 import { HttpException, UnauthorizedException } from '@nestjs/common';
-import { validateRuntimeEnv } from '../src/app.module';
+import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
+import { validateRuntimeEnv } from '../src/runtime-env';
 import { isPrivateOrReservedAddr, WebhooksService } from '../src/modules/integrations/webhooks.service';
 import { TenantMiddleware } from '../src/common/tenant/tenant.middleware';
 import { OwnerGuard } from '../src/common/tenant/owner.guard';
@@ -240,6 +241,83 @@ async function runChallengerVerification() {
     }
   });
 
+  // 1.11 SEC-001: admin impersonation rejected when DEV_ADMIN_TOKEN is unset
+  await test('1.11 Dev Auth Admin: rejected when DEV_ADMIN_TOKEN is unset', () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'development';
+      process.env.DEV_AUTH_ENABLED = 'true';
+      delete process.env.DEV_ADMIN_TOKEN;
+
+      let capturedCtx: TenantContext | undefined;
+      const req = {
+        originalUrl: '/api/v1/admin/tenants',
+        headers: { 'x-dev-user-id': 'admin-attacker' }
+      };
+      middleware.use(req, {}, () => {
+        capturedCtx = getTenantContext();
+      });
+
+      assert.equal(capturedCtx?.tenantId, '');
+      assert.equal(capturedCtx?.userId, '');
+      assert.equal(capturedCtx?.role, 'customer');
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
+  // 1.12 SEC-001: admin impersonation accepted only with matching token
+  await test('1.12 Dev Auth Admin: accepted when DEV_ADMIN_TOKEN matches', () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'development';
+      process.env.DEV_AUTH_ENABLED = 'true';
+      process.env.DEV_ADMIN_TOKEN = 'dev-admin-token-123';
+
+      let capturedCtx: TenantContext | undefined;
+      const req = {
+        originalUrl: '/api/v1/admin/tenants',
+        headers: {
+          'x-dev-user-id': 'admin-dev',
+          'x-dev-admin-token': 'dev-admin-token-123'
+        }
+      };
+      middleware.use(req, {}, () => {
+        capturedCtx = getTenantContext();
+      });
+
+      assert.equal(capturedCtx?.role, 'admin');
+      assert.equal(capturedCtx?.userId, 'admin-dev');
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
+  // 1.13 SEC-001: rejected on wrong or missing X-Dev-Admin-Token
+  await test('1.13 Dev Auth Admin: rejected on wrong or missing X-Dev-Admin-Token', () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'development';
+      process.env.DEV_AUTH_ENABLED = 'true';
+      process.env.DEV_ADMIN_TOKEN = 'dev-admin-token-123';
+
+      for (const headers of [
+        { 'x-dev-user-id': 'admin-dev', 'x-dev-admin-token': 'wrong' },
+        { 'x-dev-user-id': 'admin-dev' }
+      ]) {
+        let capturedCtx: TenantContext | undefined;
+        const req = { originalUrl: '/api/v1/admin/tenants', headers };
+        middleware.use(req, {}, () => {
+          capturedCtx = getTenantContext();
+        });
+        assert.notEqual(capturedCtx?.role, 'admin');
+        assert.equal(capturedCtx?.role, 'customer');
+      }
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
   // 1.8 Downstream protection: requireTenant() rejects requests when dev auth is locked out
   await test('1.8 Dev Auth Downstream: requireTenant() throws TENANT_SCOPE_VIOLATION in production', () => {
     const prevEnv = { ...process.env };
@@ -401,8 +479,8 @@ async function runChallengerVerification() {
         process.env.JWT_SECRET = 'a'.repeat(31);
         assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
 
-        // 32 chars boundary check (must succeed)
-        process.env.JWT_SECRET = 'a'.repeat(32);
+        // 32 chars boundary check (must succeed) — DEV-001: high-entropy only
+        process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
         assert.doesNotThrow(() => validateRuntimeEnv());
       } finally {
         process.env = prevEnv;
@@ -433,8 +511,8 @@ async function runChallengerVerification() {
         if (mode === undefined) delete process.env.NODE_ENV;
         else process.env.NODE_ENV = mode;
 
-        // Even with a strong 64-character secret
-        process.env.JWT_SECRET = 'a'.repeat(64);
+        // Even with a strong 64-character high-entropy secret (DEV-001)
+        process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924'.repeat(2);
         process.env.DEV_AUTH_ENABLED = 'true';
         assert.throws(() => validateRuntimeEnv(), /DEV_AUTH_ENABLED/);
       } finally {

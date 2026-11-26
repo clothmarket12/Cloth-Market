@@ -105,13 +105,20 @@ export class TenantMiddleware implements NestMiddleware {
           ? rawDevRole
           : 'owner';
       if (devUser && devUser.startsWith('admin')) {
-        // Cycle-1 hardening: when DEV_ADMIN_TOKEN is configured, admin
-        // impersonation requires the matching X-Dev-Admin-Token header;
-        // otherwise the request falls back to the unprivileged customer
-        // context and admin routes 403 via requireAdmin.
+        // SEC-001 (cycle-2 hardening): admin impersonation requires
+        // DEV_ADMIN_TOKEN to be configured AND the matching
+        // X-Dev-Admin-Token header. When the token is unset or mismatched
+        // the request falls back to the unprivileged customer context and
+        // admin routes 403 via requireAdmin.
         const requiredToken = process.env.DEV_ADMIN_TOKEN;
         const suppliedToken = req.headers?.['x-dev-admin-token'];
-        if (requiredToken && suppliedToken !== requiredToken) {
+        if (!requiredToken || suppliedToken !== requiredToken) {
+          console.warn(
+            '[dev-auth] admin identity rejected (' +
+              (requiredToken ? 'token mismatch' : 'DEV_ADMIN_TOKEN unset') +
+              '): ' +
+              devUser
+          );
           ctx = undefined;
         } else {
           console.warn('[dev-auth] admin identity accepted: ' + devUser);

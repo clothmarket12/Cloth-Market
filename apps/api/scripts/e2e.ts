@@ -119,6 +119,20 @@ function check(name: string, cond: boolean, detail?: unknown): void {
   }
 }
 
+// SEC-001: 'admin-*' dev identities now require the matching DEV_ADMIN_TOKEN
+// (fail-closed when unset). The API server and this suite load the same env
+// (.env locally, ci.yml step env in CI), so read it once here and send it
+// with every admin impersonation.
+const DEV_ADMIN_TOKEN = process.env.DEV_ADMIN_TOKEN ?? '';
+function adminHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    'X-Dev-User-Id': 'admin-1',
+    'X-Dev-Tenant-Id': '',
+    ...(DEV_ADMIN_TOKEN ? { 'X-Dev-Admin-Token': DEV_ADMIN_TOKEN } : {}),
+    ...extra
+  };
+}
+
 async function api(
   path: string,
   method = 'GET',
@@ -379,11 +393,31 @@ async function main(): Promise<void> {
     const plans = await api('/plans');
     check('plan catalogue served', plans.status === 200 && plans.json?.length >= 4, plans.json?.length);
 
-    const sub = await api('/subscriptions/subscribe', 'POST', {
+    // SEC-002: self-serve activation of PAID plans is blocked (no gateway
+    // verification adapter); even a plausible payment_ref must be rejected.
+    const paidDenied = await api('/subscriptions/subscribe', 'POST', {
       plan_id: '10000000-0000-4000-8000-000000000003',
-      cycle: 'monthly'
+      cycle: 'monthly',
+      payment_ref: 'fake-ref-1234567890'
     });
-    check('subscribe 201', sub.status === 201 && sub.json?.status === 'active', sub.json?.status);
+    check(
+      'SEC-002: paid self-serve subscribe rejected 402 PAYMENT_REQUIRED',
+      paidDenied.status === 402 && paidDenied.json?.code === 'PAYMENT_REQUIRED',
+      [paidDenied.status, paidDenied.json?.code]
+    );
+
+    // SEC-002: the free (0-paisa) trial plan remains self-serve.
+    const trialSub = await api(
+      '/subscriptions/subscribe',
+      'POST',
+      { plan_id: '10000000-0000-4000-8000-000000000001', cycle: 'monthly' },
+      { 'X-Dev-Tenant-Id': LIMIT_TENANT }
+    );
+    check(
+      'SEC-002: free trial self-serve subscribe 201',
+      trialSub.status === 201 && trialSub.json?.status === 'active',
+      [trialSub.status, trialSub.json?.status]
+    );
 
     const cancel = await api('/subscriptions/cancel', 'POST', { reason: 'e2e' });
     check('cancel works', cancel.status === 201 && cancel.json?.status === 'cancelled');
@@ -419,10 +453,10 @@ async function main(): Promise<void> {
     const denied = await api('/admin/shops');
     check('non-admin blocked 403', denied.status === 403, denied.status);
 
-    const ok = await api('/admin/shops', 'GET', undefined, { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' });
+    const ok = await api('/admin/shops', 'GET', undefined, adminHeaders());
     check('admin can list shops', ok.status === 200 && Array.isArray(ok.json));
 
-    const log = await api('/admin/audit-log', 'GET', undefined, { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' });
+    const log = await api('/admin/audit-log', 'GET', undefined, adminHeaders());
     check('audit log readable', log.status === 200 && Array.isArray(log.json) && log.json.length > 0, log.json?.length);
   }
 
@@ -839,7 +873,7 @@ async function main(): Promise<void> {
     check('unknown zone rejected 400 ZONE_NOT_FOUND', badZone.status === 400 && badZoneJson?.code === 'ZONE_NOT_FOUND', [badZone.status, badZoneJson?.code]);
 
     // H-02: admin lifecycle persists to the tenants table and is enforced.
-    const suspended2 = await api('/admin/shops/' + TENANT + '/suspend', 'POST', undefined, { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' });
+    const suspended2 = await api('/admin/shops/' + TENANT + '/suspend', 'POST', undefined, adminHeaders());
     check('admin suspend persists (returns suspended)', suspended2.status === 201 && suspended2.json?.status === 'suspended', suspended2.json);
     const dbStatus = await (async () => {
       const client = new Client({ connectionString: DATABASE_URL });
@@ -853,13 +887,13 @@ async function main(): Promise<void> {
     })();
     check('DB tenant status is suspended', dbStatus === 'suspended', dbStatus);
     const blocked2 = await api('/products');
-    const react2 = await api('/admin/shops/' + TENANT + '/reactivate', 'POST', undefined, { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' });
+    const react2 = await api('/admin/shops/' + TENANT + '/reactivate', 'POST', undefined, adminHeaders());
     check('admin suspension blocks API (403)', blocked2.status === 403, blocked2.status);
     const unblocked = await api('/products');
     check('admin reactivation restores access', react2.status === 201 && unblocked.status === 200, [react2.status, unblocked.status]);
 
     // BR-03: support-session token is now a usable scoped JWT.
-    const session = await api('/admin/shops/' + TENANT + '/support-session', 'POST', { reason: 'e2e support' }, { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' });
+    const session = await api('/admin/shops/' + TENANT + '/support-session', 'POST', { reason: 'e2e support' }, adminHeaders());
     const scoped = session.json?.scoped_token ?? '';
     const scopedAccess = await fetch(BASE + '/products', { headers: { Authorization: 'Bearer ' + scoped } });
     check('support-session token accesses target tenant', scopedAccess.status === 200, scopedAccess.status);
@@ -1067,7 +1101,7 @@ async function main(): Promise<void> {
     // first-listed plan (Free Trial) caps tenants at 50 (F-024).
     const plans = await api('/plans');
     const planId = (plans.json ?? []).find((p: { name: string }) => p.name === 'Pro')?.id ?? '';
-    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    const adminH = adminHeaders();
     const sub = await api('/admin/shops/' + TENANT + '/subscribe', 'POST', { plan_id: planId, cycle: 'monthly' }, adminH);
     check('admin subscribes shop to plan', sub.status === 201 && !!sub.json?.planName, [sub.status, sub.json?.planName]);
     const me = await api('/subscriptions/me');
@@ -1823,7 +1857,7 @@ async function main(): Promise<void> {
       '/admin/shops/' + TENANT + '/support-session',
       'POST',
       { reason: 'e2e read-only check' },
-      { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' }
+      adminHeaders()
     );
     const supTok = supSession.json?.scoped_token ?? '';
     const supMutate = await fetch(BASE + '/shop/settings', {
@@ -2407,7 +2441,8 @@ async function main(): Promise<void> {
     );
     const retryRes = await api('/admin/outbox/' + dummyEventId + '/retry', 'POST', {}, {
       'X-Dev-Role': 'admin',
-      'X-Dev-User-Id': 'admin-user'
+      'X-Dev-User-Id': 'admin-user',
+      ...(DEV_ADMIN_TOKEN ? { 'X-Dev-Admin-Token': DEV_ADMIN_TOKEN } : {})
     });
     check(
       'P5-DB01: POST /admin/outbox/:id/retry executes outbox_retry cleanly without column errors',
@@ -3101,7 +3136,7 @@ async function main(): Promise<void> {
 
   console.log('\n=== 36. Platform settings & user management (E14) ===');
   {
-    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    const adminH = adminHeaders();
     const e2eOwnerId = '66666666-6666-4666-8666-666666666666';
     const e2eOwnerPhone = '03011119999';
     const platformAdminId = '00000000-0000-4000-8000-000000000001';
@@ -3236,7 +3271,7 @@ async function main(): Promise<void> {
 
   console.log('\n=== 38. Disputes & moderation queue (E14: CM-076/CM-077) ===');
   {
-    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    const adminH = adminHeaders();
 
     // A delivered order in the e2e tenant, then a dispute raised with the
     // order's customer phone (same identity pattern as tracking/returns).
@@ -3348,7 +3383,7 @@ async function main(): Promise<void> {
 
   console.log('\n=== 39. Dunning lifecycle (E1) ===');
   {
-    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    const adminH = adminHeaders();
     // pg() is fire-and-forget; this local helper returns rows for read-backs.
     const pgRead = async (sql: string, params: unknown[] = []): Promise<{ status?: string }[]> => {
       const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
@@ -3400,7 +3435,7 @@ async function main(): Promise<void> {
 
   console.log('\n=== 40. Audit log CSV export (E14 CM-079) ===');
   {
-    const adminH = { 'X-Dev-User-Id': 'admin-1', 'X-Dev-Tenant-Id': '' };
+    const adminH = adminHeaders();
     const csvRes = await fetch(BASE + '/admin/audit-log?format=csv', { headers: adminH });
     const csvBody = await csvRes.text();
     check(
