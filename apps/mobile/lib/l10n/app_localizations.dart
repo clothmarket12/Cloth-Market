@@ -1210,7 +1210,7 @@ abstract class AppLocalizations {
   /// No description provided for @inventoryReconciled.
   ///
   /// In en, this message translates to:
-  /// **'Inventory reconciled. Syncing sale with Manager elevation...'**
+  /// **'Inventory reconciled. Sale synced successfully.'**
   String get inventoryReconciled;
 
   /// No description provided for @reconciliationFailed.
@@ -1218,6 +1218,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reconciliation failed: {error}'**
   String reconciliationFailed(String error);
+
+  /// No description provided for @reconcileAdjustmentFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Stock adjustment failed for: {skus}. Sale was not synced.'**
+  String reconcileAdjustmentFailed(String skus);
+
+  /// No description provided for @reconcileStillQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Inventory reconciled, but the device is still offline. The sale will sync automatically when reconnected.'**
+  String get reconcileStillQueued;
 
   /// No description provided for @modifyItemsTitle.
   ///

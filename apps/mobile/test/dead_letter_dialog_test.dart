@@ -68,6 +68,7 @@ void main() {
       id: 'conflict-reconcile-1',
       items: [
         {
+          'productId': 'prod-10',
           'variantId': 'var-10',
           'sku': 'KUR-10',
           'name': 'Lawn Kurta',
@@ -92,8 +93,14 @@ void main() {
         );
       }
       if (request.url.path.contains('/stock/adjust')) {
+        // mob-02: the adjust route must receive the REAL product id, not the
+        // variant id (the old code passed variantId as productId and 404'd).
+        expect(
+          request.url.path,
+          contains('/products/prod-10/variants/var-10/stock/adjust'),
+        );
         return http.Response(
-          jsonEncode({'success': true}),
+          jsonEncode({'success': true, 'new_stock': 3}),
           200,
           headers: {'content-type': 'application/json'},
         );
@@ -173,5 +180,145 @@ void main() {
 
     // Verify sale is removed from store
     expect(pendingSales.items.isEmpty, isTrue);
+  });
+
+  testWidgets('Reconcile reports failure when a stock adjustment fails', (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-fail-1',
+      items: [
+        {
+          'productId': 'prod-11',
+          'variantId': 'var-11',
+          'sku': 'KUR-11',
+          'name': 'Failing Kurta',
+          'qty': 1,
+          'unitPricePaisa': 150000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-11';
+
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/auth/pin/verify')) {
+        return http.Response(
+          jsonEncode({'elevation_token': 'rec-token-123'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.contains('/stock/adjust')) {
+        return http.Response(
+          jsonEncode({'code': 'STOCK_ADJUST_FAILED', 'message': 'boom'}),
+          500,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(
+          body: DeadLetterResolutionDialog(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Reconcile Stock & Sync (Recommended)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Authorize'));
+    await tester.pumpAndSettle();
+
+    // No false success: the adjustment failed, so the failure snackbar shows
+    // and the sale is NOT retried/synced.
+    expect(find.textContaining('Stock adjustment failed for: KUR-11'), findsOneWidget);
+    expect(pendingSales.items.first.status, 'failed');
+  });
+
+  testWidgets('Legacy queued sale without productId resolves it from the cached catalog', (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-legacy-1',
+      items: [
+        {
+          'variantId': 'var-20',
+          'sku': 'KUR-20',
+          'name': 'Legacy Kurta',
+          'qty': 1,
+          'unitPricePaisa': 150000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-20';
+
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/auth/pin/verify')) {
+        return http.Response(
+          jsonEncode({'elevation_token': 'rec-token-123'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        // Live catalog search returns the parent product carrying the variant.
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': 'prod-20',
+                'name': 'Legacy Kurta',
+                'taxClass': 'zero',
+                'status': 'active',
+                'variants': [
+                  {'id': 'var-20', 'sku': 'KUR-20', 'pricePaisa': 150000, 'stock': 0},
+                ],
+              },
+            ],
+            'meta': {'total': 1},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.contains('/stock/adjust')) {
+        expect(request.url.path, contains('/products/prod-20/variants/var-20/stock/adjust'));
+        return http.Response(
+          jsonEncode({'success': true, 'new_stock': 1}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(
+          body: DeadLetterResolutionDialog(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Reconcile Stock & Sync (Recommended)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Authorize'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Inventory reconciled'), findsOneWidget);
   });
 }

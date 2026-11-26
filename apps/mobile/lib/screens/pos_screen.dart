@@ -109,6 +109,7 @@ class _PosScreenState extends State<PosScreen> {
     } else {
       if (variant.stock <= 0) return;
       setState(() => _cart.add(CartLine(
+            productId: product.id,
             variantId: variant.id,
             name: product.name,
             sku: variant.sku,
@@ -230,50 +231,43 @@ class _PosScreenState extends State<PosScreen> {
         {'payments': payments},
         extra: {'Idempotency-Key': idem},
       );
-      final order = co['order'] as Map<String, dynamic>;
-      final invoice = co['invoice'] as Map<String, dynamic>;
-      final change = (co['change_due_paisa'] as num).toInt();
-      final totalPaid = (order['totalPaisa'] as num?)?.toInt() ?? _total;
-      if (!mounted) return;
-      setState(() {
-        _cart.clear();
-        _received.clear();
-        _customer.clear();
-        _discount.clear();
-        _discountValue = 0;
-        _cartIdempotencyKey = null;
-        _error = null;
-      });
-      final l10n = AppLocalizations.of(context)!;
-      showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(l10n.saleComplete),
-          content: Text(
-            l10n.saleCompleteBody(
-              order['number'].toString(),
-              invoice['number'].toString(),
-              formatPaisa(totalPaid),
-              formatPaisa(change),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: Text(l10n.newSale),
-            ),
-          ],
-        ),
-      );
+      _showSaleComplete(co as Map<String, dynamic>);
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException) {
+        if (e.code == 'IDEMPOTENCY_KEY_REUSED') {
+          // mob-03 / 0.19: the key was consumed by a checkout whose stored
+          // payload hash differs (e.g. committed before the cartId hash fix).
+          // The probe is hash-agnostic: confirm the sale instead of failing.
+          try {
+            final probe = await api.probeCheckoutIdempotency(idem);
+            if (probe.completed && probe.receipt != null) {
+              _showSaleComplete(probe.receipt!);
+              return;
+            }
+          } catch (_) {
+            // Probe failed; fall through to the error below.
+          }
+        }
         setState(() => _error = e.toString());
       } else {
+        // Network-level failure (timeout / dropped connection): the checkout
+        // may still have committed server-side. Probe before queueing for
+        // offline replay so a committed sale is confirmed, not re-submitted.
+        try {
+          final probe = await api.probeCheckoutIdempotency(idem);
+          if (probe.completed && probe.receipt != null) {
+            _showSaleComplete(probe.receipt!);
+            return;
+          }
+        } catch (_) {
+          // Probe failed: queue the sale for offline replay as before.
+        }
         await pendingSales.enqueue(
           id: idem,
           items: _cart
               .map((l) => {
+                    'productId': l.productId,
                     'variantId': l.variantId,
                     'qty': l.qty,
                     'unitPricePaisa': l.unitPricePaisa,
@@ -311,6 +305,48 @@ class _PosScreenState extends State<PosScreen> {
     } finally {
       setState(() => _busy = false);
     }
+  }
+
+  /// F-38 / NFR-013: reset the cart and show the receipt dialog for a checkout
+  /// result. Shared by the normal success path and the idempotency-recovery
+  /// path (a checkout that committed server-side but lost its response).
+  void _showSaleComplete(Map<String, dynamic> co) {
+    final order = co['order'] as Map<String, dynamic>;
+    final invoice = co['invoice'] as Map<String, dynamic>;
+    final change = (co['change_due_paisa'] as num?)?.toInt() ?? 0;
+    // Compute the fallback total BEFORE the cart is cleared below.
+    final totalPaid = (order['totalPaisa'] as num?)?.toInt() ?? _total;
+    if (!mounted) return;
+    setState(() {
+      _cart.clear();
+      _received.clear();
+      _customer.clear();
+      _discount.clear();
+      _discountValue = 0;
+      _cartIdempotencyKey = null;
+      _error = null;
+    });
+    final l10n = AppLocalizations.of(context)!;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.saleComplete),
+        content: Text(
+          l10n.saleCompleteBody(
+            order['number'].toString(),
+            invoice['number'].toString(),
+            formatPaisa(totalPaid),
+            formatPaisa(change),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(l10n.newSale),
+          ),
+        ],
+      ),
+    );
   }
 
   /// F-17: Prompt for a 4-6 digit Manager PIN (or optional staff phone + OTP).

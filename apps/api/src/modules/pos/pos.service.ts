@@ -379,10 +379,16 @@ export class PosService {
     userId: string,
     redeemPoints = 0
   ): Promise<unknown> {
+    // mob-03 / 0.19: exclude cartId from the hash. Clients rebuild the cart on
+    // every retry (a new cartId per attempt), so a cart-scoped hash can never
+    // match a replay of the same logical sale and forces 409
+    // IDEMPOTENCY_KEY_REUSED. The key itself is unique per sale (client uuid /
+    // queue item id), so hashing the payment/customer payload is a sufficient
+    // reuse guard - mirroring storefront.service.ts which hashes payload
+    // fields only (no volatile server-issued id).
     const requestHash = createHash('sha256')
       .update(
         JSON.stringify({
-          cartId,
           payments: payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa })),
           customerPhone: customerPhone ? normalizePhone(customerPhone) : null,
           redeemPoints

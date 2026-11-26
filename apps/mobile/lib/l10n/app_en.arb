@@ -426,13 +426,20 @@
       "id": {"type": "String"}
     }
   },
-  "inventoryReconciled": "Inventory reconciled. Syncing sale with Manager elevation...",
+  "inventoryReconciled": "Inventory reconciled. Sale synced successfully.",
   "reconciliationFailed": "Reconciliation failed: {error}",
   "@reconciliationFailed": {
     "placeholders": {
       "error": {"type": "String"}
     }
   },
+  "reconcileAdjustmentFailed": "Stock adjustment failed for: {skus}. Sale was not synced.",
+  "@reconcileAdjustmentFailed": {
+    "placeholders": {
+      "skus": {"type": "String"}
+    }
+  },
+  "reconcileStillQueued": "Inventory reconciled, but the device is still offline. The sale will sync automatically when reconnected.",
   "modifyItemsTitle": "Modify Items for Sale",
   "modifyItemsDescription": "Remove or reduce quantity of conflicting items to resolve sync error.",
   "item": "Item",

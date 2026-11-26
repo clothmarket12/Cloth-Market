@@ -664,12 +664,21 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get inventoryReconciled =>
-      'انوینٹری مصالحت ہو گئی۔ سیل مینیجر اجازت کے ساتھ سنک ہو رہی ہے...';
+      'انوینٹری مصالحت ہو گئی اور سیل سنک ہو گئی۔';
 
   @override
   String reconciliationFailed(String error) {
     return 'مصالحت ناکام: $error';
   }
+
+  @override
+  String reconcileAdjustmentFailed(String skus) {
+    return 'سٹاک ایڈجسٹمنٹ ناکام: $skus۔ سیل سنک نہیں ہوا۔';
+  }
+
+  @override
+  String get reconcileStillQueued =>
+      'انوینٹری مصالحت ہو گئی، لیکن ڈیوائس ابھی آف لائن ہے۔ سیل دوبارہ منسلک ہونے پر خودکار سنک ہو جائے گی۔';
 
   @override
   String get modifyItemsTitle => 'سیل کے آئٹمز تبدیل کریں';

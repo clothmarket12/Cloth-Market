@@ -309,6 +309,31 @@ async function main(): Promise<void> {
     );
     check('idempotent replay returns same order', replay.json?.order?.number === orderNumber, replay.json?.order?.number);
 
+    // mob-03 / 0.19: a retry that rebuilds the cart (new cartId) with the same
+    // key must replay the stored receipt instead of 409 IDEMPOTENCY_KEY_REUSED.
+    const cart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    check('replay cart open 201', cart2.status === 201 && !!cart2.json?.id, cart2.status);
+    await api('/pos/carts/' + cart2.json.id + '/items', 'POST', { variantId, qty: 2 });
+    const replayNewCart = await api(
+      '/pos/carts/' + cart2.json.id + '/checkout',
+      'POST',
+      { payments: [{ method: 'cash', amountPaisa: 540000 }] },
+      { 'Idempotency-Key': key }
+    );
+    check(
+      'same key + new cart replays receipt (not 409)',
+      replayNewCart.status === 201 && replayNewCart.json?.order?.number === orderNumber,
+      replayNewCart.status
+    );
+
+    // The read-only probe must report the committed sale.
+    const probe = await api('/pos/checkout/idempotency/' + key, 'GET');
+    check(
+      'idempotency probe reports completed with the receipt',
+      probe.status === 200 && probe.json?.status === 'completed' && probe.json?.receipt?.order?.number === orderNumber,
+      probe.status
+    );
+
     const after = await api('/products?search=' + sku);
     check('stock deducted (10 → 8)', after.json?.data?.[0]?.variants?.[0]?.stock === 8, after.json?.data?.[0]?.variants?.[0]?.stock);
 

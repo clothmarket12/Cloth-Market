@@ -289,6 +289,30 @@ class PendingSalesStore extends ChangeNotifier {
           if (sale.userId != null) extraAuth['X-Dev-User-Id'] = sale.userId!;
         }
         try {
+          // mob-03 / 0.19: the previous attempt may have committed server-side
+          // even though its response never reached this device. Probe the
+          // stored idempotency record BEFORE rebuilding a new cart so a
+          // committed sale is confirmed instead of re-submitted (which used
+          // to fail forever with 409 IDEMPOTENCY_KEY_REUSED).
+          try {
+            final probe = await api.probeCheckoutIdempotency(sale.id, extra: extraAuth);
+            if (probe.completed && probe.receipt != null) {
+              // Already recorded server-side; confirm locally and drop.
+              _items.removeWhere((s) => s.id == sale.id);
+              continue;
+            }
+            if (probe.inProgress) {
+              // Another checkout owns this key right now; retry next cycle.
+              continue;
+            }
+          } on ApiException {
+            // Probe endpoint rejected (old server / auth hiccup): fall through
+            // to the normal attempt below.
+          } catch (_) {
+            // Probe unreachable: the network is down and the normal attempt
+            // below would fail the same way. Keep pending and stop this cycle.
+            break;
+          }
           final cartRes = await api.post(
             '/pos/carts',
             {'device_id': sale.deviceId},
@@ -333,6 +357,20 @@ class PendingSalesStore extends ChangeNotifier {
           );
           _items.removeWhere((s) => s.id == sale.id);
         } on ApiException catch (e) {
+          if (e.code == 'IDEMPOTENCY_KEY_REUSED') {
+            // A replay stored before the cartId hash fix mismatches the new
+            // hash. The probe is hash-agnostic: ask the server whether the
+            // sale actually committed before failing it.
+            try {
+              final probe = await api.probeCheckoutIdempotency(sale.id, extra: extraAuth);
+              if (probe.completed && probe.receipt != null) {
+                _items.removeWhere((s) => s.id == sale.id);
+                continue;
+              }
+            } catch (_) {
+              // Probe failed: fall through and mark failed as before.
+            }
+          }
           // F-04: Preserve failed sale for staff review & resolution instead of dropping it!
           sale.status = 'failed';
           sale.lastError = e.code != null ? '${e.code}: ${e.message}' : e.message;

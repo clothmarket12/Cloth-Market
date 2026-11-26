@@ -665,12 +665,21 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get inventoryReconciled =>
-      'Inventory reconciled. Syncing sale with Manager elevation...';
+      'Inventory reconciled. Sale synced successfully.';
 
   @override
   String reconciliationFailed(String error) {
     return 'Reconciliation failed: $error';
   }
+
+  @override
+  String reconcileAdjustmentFailed(String skus) {
+    return 'Stock adjustment failed for: $skus. Sale was not synced.';
+  }
+
+  @override
+  String get reconcileStillQueued =>
+      'Inventory reconciled, but the device is still offline. The sale will sync automatically when reconnected.';
 
   @override
   String get modifyItemsTitle => 'Modify Items for Sale';

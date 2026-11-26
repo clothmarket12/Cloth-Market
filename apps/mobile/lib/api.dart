@@ -146,6 +146,30 @@ class ApiClient {
     return body;
   }
 
+  /// F-38 / NFR-013 (mob-03 recovery): probe the stored checkout idempotency
+  /// record for [key] before re-submitting a sale whose previous checkout
+  /// response was lost (15s timeout / dropped connection). The endpoint is
+  /// hash-agnostic, so it confirms a committed sale even when the stored
+  /// request hash no longer matches (e.g. replays stored before the cartId
+  /// hash fix). Throws ApiException on HTTP errors and rethrows network
+  /// errors so callers can decide whether to fall through or stop.
+  Future<CheckoutIdempotencyProbe> probeCheckoutIdempotency(
+    String key, {
+    Map<String, String> extra = const {},
+  }) async {
+    final res = await get(
+      '/pos/checkout/idempotency/${Uri.encodeComponent(key)}',
+      extra: extra,
+    );
+    final status = res is Map && res['status'] is String
+        ? res['status'] as String
+        : 'not_found';
+    final receipt = res is Map && res['receipt'] is Map
+        ? Map<String, dynamic>.from(res['receipt'] as Map)
+        : null;
+    return CheckoutIdempotencyProbe(status, receipt);
+  }
+
   Future<String> verifyManagerPin({
     required String phone,
     required String pin,
@@ -341,6 +365,21 @@ class ApiException implements Exception {
   final String? code;
   @override
   String toString() => message;
+}
+
+/// Result of probing a checkout idempotency key
+/// (GET /pos/checkout/idempotency/:key).
+class CheckoutIdempotencyProbe {
+  const CheckoutIdempotencyProbe(this.status, [this.receipt]);
+
+  /// One of 'completed', 'in_progress', 'not_found'.
+  final String status;
+
+  /// The stored checkout result when [status] is 'completed'.
+  final Map<String, dynamic>? receipt;
+
+  bool get completed => status == 'completed';
+  bool get inProgress => status == 'in_progress';
 }
 
 /// Money is integer paisa everywhere; format for display only.

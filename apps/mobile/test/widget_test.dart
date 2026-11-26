@@ -42,6 +42,7 @@ void main() {
 
   test('CartLine applies 17% GST on std taxClass and 0% on textile/zero (F-03)', () {
     final stdLine = CartLine(
+      productId: 'p1',
       variantId: 'v1',
       name: 'P1',
       sku: 'S1',
@@ -50,6 +51,7 @@ void main() {
       taxClass: 'std',
     );
     final zeroLine = CartLine(
+      productId: 'p1',
       variantId: 'v1',
       name: 'P2',
       sku: 'S1',
@@ -63,6 +65,7 @@ void main() {
 
   test('CartLine preserves maxStock and Order parses codFlag (H-14, H-15)', () {
     final line = CartLine(
+      productId: 'p-stock',
       variantId: 'v-stock',
       name: 'Kurta',
       sku: 'KUR-1',

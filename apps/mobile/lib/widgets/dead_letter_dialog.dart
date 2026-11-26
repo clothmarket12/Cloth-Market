@@ -40,6 +40,28 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
     return failedSales.first;
   }
 
+  /// Resolves the parent product id for a sale item so the stock-adjust route
+  /// receives the real product id (mob-02). Items persisted by newer builds
+  /// carry `productId`; legacy queued sales only have `variantId`, so fall
+  /// back to the cached catalog and then to a live SKU search.
+  Future<String?> _resolveProductId(Map<String, dynamic> item, String variantId) async {
+    final persisted = item['productId'] as String?;
+    if (persisted != null && persisted.isNotEmpty) return persisted;
+    final sku = item['sku']?.toString() ?? '';
+    try {
+      var products = await api.loadCachedCatalog(query: sku);
+      if (products.isEmpty) {
+        products = await api.getProducts(search: sku);
+      }
+      for (final product in products) {
+        if (product.variants.any((v) => v.id == variantId)) return product.id;
+      }
+    } catch (_) {
+      // Catalog unreachable; the caller reports this SKU as not adjusted.
+    }
+    return null;
+  }
+
   Future<void> _reconcileStockAndSync(PendingSale sale) async {
     setState(() => _busy = true);
     final l10n = AppLocalizations.of(context)!;
@@ -54,35 +76,65 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
         return;
       }
 
-      // If conflicting SKU or items exist, attempt stock adjustment for each item
-      for (final item in sale.items) {
+      // Reconcile only the SKU that failed the stock check; if it cannot be
+      // parsed from the error, fall back to all items (legacy behaviour).
+      final targets = sale.conflictingSku == null
+          ? sale.items
+          : sale.items.where((i) => i['sku'] == sale.conflictingSku).toList();
+
+      final failedSkus = <String>[];
+      for (final item in targets) {
         final variantId = item['variantId'] as String?;
+        final sku = item['sku']?.toString() ?? variantId ?? '?';
+        if (variantId == null) {
+          failedSkus.add(sku);
+          continue;
+        }
+        final productId = await _resolveProductId(item, variantId);
+        if (productId == null) {
+          failedSkus.add(sku);
+          continue;
+        }
         final qty = ((item['qty'] ?? 1) as num).toInt();
-        if (variantId != null) {
-          try {
-            await api.adjustStock(
-              productId: variantId, // Backend accepts variant lookup
-              variantId: variantId,
-              delta: qty,
-              reason: 'count_adjustment',
-              note: l10n.reconciliationNote(sale.id),
-              allowNegative: true,
-              elevationToken: token,
-            );
-          } catch (_) {
-            // Best effort per variant; syncNow with elevationToken will override
-          }
+        try {
+          final res = await api.adjustStock(
+            productId: productId,
+            variantId: variantId,
+            delta: qty,
+            reason: 'count_adjustment',
+            note: l10n.reconciliationNote(sale.id),
+            allowNegative: true,
+            elevationToken: token,
+          );
+          final success = res is Map && (res['success'] == true || res['new_stock'] != null);
+          if (!success) failedSkus.add(sku);
+        } catch (_) {
+          // Per-variant failure recorded; the sale must not be reported synced.
+          failedSkus.add(sku);
         }
       }
 
-      // Re-queue sale with elevation token
+      if (failedSkus.isNotEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.reconcileAdjustmentFailed(failedSkus.join(', '))),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+
+      // Re-queue the sale with the elevation token and sync it; retrySale
+      // runs syncNow() itself.
       await pendingSales.retrySale(sale.id, elevationToken: token);
 
       if (!mounted) return;
+      final stillQueued = pendingSales.items.any((s) => s.id == sale.id);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(l10n.inventoryReconciled),
-          backgroundColor: Colors.green,
+          content: Text(stillQueued ? l10n.reconcileStillQueued : l10n.inventoryReconciled),
+          backgroundColor: stillQueued ? Colors.orange : Colors.green,
         ),
       );
     } catch (e) {

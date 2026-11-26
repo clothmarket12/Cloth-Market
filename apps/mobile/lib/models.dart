@@ -178,6 +178,7 @@ class ReturnRequest {
 
 class CartLine {
   CartLine({
+    required this.productId,
     required this.variantId,
     required this.name,
     required this.sku,
@@ -187,6 +188,7 @@ class CartLine {
     this.maxStock,
   });
 
+  final String productId;
   final String variantId;
   final String name;
   final String sku;
