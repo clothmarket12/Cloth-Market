@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { HttpException, Injectable, Optional } from '@nestjs/common';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
@@ -66,9 +66,24 @@ export class OrdersService {
     tenantId: string,
     invoiceId: string,
     reason: string,
-    by: string
+    by: string,
+    idempotency?: { key: string; requestHash: string }
   ): Promise<InvoiceRecord> {
     return this.uow.run(async () => {
+      // APIDB-003: claim inside the transaction — a failed void rolls the
+      // claim back so the key stays retry-able, and a concurrent duplicate
+      // blocks on the PK insert and replays the stored result after commit.
+      if (idempotency) {
+        const owned = await this.orders.tryClaimCheckout(tenantId, idempotency.key, idempotency.requestHash);
+        if (!owned) {
+          const replay = await this.orders.getCheckoutReplay(tenantId, idempotency.key, idempotency.requestHash);
+          if (replay) return replay as InvoiceRecord;
+          throw new HttpException(
+            { code: 'VOID_IN_PROGRESS', message: 'A void with this idempotency key is already in progress' },
+            409
+          );
+        }
+      }
       const invoice = await this.orders.voidInvoice(tenantId, invoiceId, reason);
       if (invoice.orderId) {
         const order = await this.orders.findOrder(tenantId, invoice.orderId);
@@ -105,6 +120,9 @@ export class OrdersService {
             reason: 'invoice voided: ' + reason
           });
         }
+      }
+      if (idempotency) {
+        await this.orders.completeCheckout(tenantId, idempotency.key, invoice.number, invoice, idempotency.requestHash);
       }
       return invoice;
     });

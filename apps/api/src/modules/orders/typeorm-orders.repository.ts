@@ -587,22 +587,24 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         if (!itemRows || itemRows.length === 0) {
           throw new Error('LINE_NOT_FOUND');
         }
-        await em.query(
-          `INSERT INTO order_item_returns (order_item_id, tenant_id, returned_qty, updated_at)
-           VALUES ($1, $2, $3, now())
-           ON CONFLICT (order_item_id)
-           DO UPDATE SET returned_qty = order_item_returns.returned_qty + EXCLUDED.returned_qty,
-                         updated_at = now()
-           WHERE order_item_returns.returned_qty + EXCLUDED.returned_qty <=
-                 (SELECT qty FROM order_items WHERE id = order_item_returns.order_item_id)`,
-          [itemRows[0].id, tenantId, item.qty]
-        );
-        await em.query(
-          `UPDATE order_items
-           SET returned_qty = LEAST(qty, COALESCE(returned_qty, 0) + $2)
-           WHERE id = $1`,
-          [itemRows[0].id, item.qty]
-        );
+        // DB-008: single writer — the SQL function validates the bound for
+        // BOTH the INSERT and the UPDATE branch and raises QTY_EXCEEDS
+        // instead of silently doing nothing.
+        try {
+          const returned: { returned_qty: number }[] = await em.query(
+            'SELECT apply_order_item_return($1, $2, $3) AS returned_qty',
+            [itemRows[0].id, tenantId, item.qty]
+          );
+          if (!returned || returned.length === 0) {
+            // Fail closed: the function either returns a row or raises.
+            throw new Error('QTY_EXCEEDS');
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message.includes('QTY_EXCEEDS')) {
+            throw new Error('QTY_EXCEEDS');
+          }
+          throw err;
+        }
       }
     });
   }
@@ -610,6 +612,13 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   async markItemsRestored(tenantId: string, orderId: string): Promise<void> {
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
+      // DB-008: lock the item rows before the full-restore overwrite so a
+      // concurrent apply_order_item_return increment cannot be lost (the
+      // ledger upsert below reads these rows without a lock).
+      await em.query(
+        'SELECT id FROM order_items WHERE order_id = $1 AND tenant_id = $2 FOR UPDATE',
+        [orderId, tenantId]
+      );
       await em.query(
         `INSERT INTO order_item_returns (order_item_id, tenant_id, returned_qty, updated_at)
          SELECT id, tenant_id, qty, now()

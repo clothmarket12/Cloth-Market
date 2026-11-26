@@ -111,25 +111,23 @@ export class ReturnsService {
         );
       }
 
-      // BR-05: bounding ledger — never allow more than the sold quantity back.
-      const ledger: { returned_qty: number }[] = await em.query(
-        `INSERT INTO order_item_returns (order_item_id, tenant_id, returned_qty, updated_at)
-         VALUES ($1, $2, $3, now())
-         ON CONFLICT (order_item_id)
-         DO UPDATE SET returned_qty = order_item_returns.returned_qty + EXCLUDED.returned_qty,
-                       updated_at = now()
-         WHERE order_item_returns.returned_qty + EXCLUDED.returned_qty
-               <= (SELECT qty FROM order_items WHERE id = order_item_returns.order_item_id)
-         RETURNING returned_qty`,
-        [req.item_id, tenantId, req.qty]
-      );
-      if (!ledger[0]) {
-        throw new HttpException({ code: 'QTY_EXCEEDS', message: 'Returned quantity exceeds the sale' }, 400);
+      // DB-008: single writer (apply_order_item_return) for the return
+      // ledger + order_items. The function raises QTY_EXCEEDS on bound
+      // violation for both the INSERT and the UPDATE branch and mirrors the
+      // ledger value onto order_items.returned_qty.
+      let newReturnedQty: number;
+      try {
+        const applied: { returned_qty: number }[] = await em.query(
+          'SELECT apply_order_item_return($1, $2, $3) AS returned_qty',
+          [req.item_id, tenantId, req.qty]
+        );
+        newReturnedQty = Number(applied[0]?.returned_qty ?? 0);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('QTY_EXCEEDS')) {
+          throw new HttpException({ code: 'QTY_EXCEEDS', message: 'Returned quantity exceeds the sale' }, 400);
+        }
+        throw err;
       }
-      await em.query(
-        `UPDATE order_items SET returned_qty = $2 WHERE id = $1 AND tenant_id = $3`,
-        [req.item_id, ledger[0].returned_qty, tenantId]
-      );
 
       // F-08: When all items on a delivered order have been returned, transition the order to 'returned'.
       const remRows: { remaining: string }[] = await em.query(
@@ -236,7 +234,7 @@ export class ReturnsService {
         resource: 'return/' + requestId,
         reason: input.resolution ?? ('restock=' + String(!!input.restock))
       });
-      return { approved: true, returned_qty: ledger[0].returned_qty };
+      return { approved: true, returned_qty: newReturnedQty };
     });
   }
 

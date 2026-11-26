@@ -16,8 +16,13 @@ const POLL_MS = 1500;
 const BATCH_SIZE = 25;
 // Must comfortably exceed the longest single handler attempt (webhook fetch
 // timeout is 10s) so an in-flight event is never re-claimed while the worker
-// is healthy. Matches the claim_batch attempts cap in migration 020.
+// is healthy. Matches the claim_batch attempts cap (attempts < MAX_ATTEMPTS)
+// in migration 033.
 const STALE_AFTER_SECONDS = 300;
+// Since migration 033, `attempts` counts FAILED attempts (incremented by
+// outbox_mark_retry, not by the claim), so a row is claimable at attempts
+// 0..MAX_ATTEMPTS-1 and the give-up predicate in processBatch must compare
+// `event.attempts + 1` (the failure currently being handled) to MAX_ATTEMPTS.
 const MAX_ATTEMPTS = 8;
 const RETRY_BASE_SECONDS = 5;
 const RETRY_MAX_SECONDS = 600;
@@ -117,12 +122,18 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
           await this.dataSource!.query('SELECT outbox_mark_done($1)', [event.id]);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          if (event.attempts >= MAX_ATTEMPTS) {
-            console.error('[outbox] giving up after ' + event.attempts + ' attempts:', event.kind, message);
+          // DB-003: claim returns the PRE-increment attempts (migration 033
+          // counts failed attempts, not claims), so a row claimed at
+          // attempts = 7 is on its 8th and final delivery attempt. Migration
+          // 037 also flips outbox_mark_retry to 'failed' inside one UPDATE
+          // when the increment reaches the cap, so a stale predicate here can
+          // never again strand a row as 'pending' with attempts >= 8.
+          if (event.attempts + 1 >= MAX_ATTEMPTS) {
+            console.error('[outbox] giving up after ' + (event.attempts + 1) + ' attempts:', event.kind, message);
             await this.dataSource!.query('SELECT outbox_mark_failed($1, $2)', [event.id, message]);
           } else {
             const delay = Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (event.attempts - 1));
-            await this.dataSource!.query('SELECT outbox_mark_retry($1, $2)', [event.id, delay]);
+            await this.dataSource!.query('SELECT outbox_mark_retry($1, $2, $3)', [event.id, delay, message]);
           }
         }
       })

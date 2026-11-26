@@ -1,4 +1,4 @@
-import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import {
@@ -55,8 +55,14 @@ interface PaymentLine {
 // Default tax rates in basis points (17% for std, 0% for textile/zero).
 const TAX_RATES_BPS: Record<string, number> = { zero: 0, textile: 0, std: 1700 };
 
+// Same shape check as tenant.middleware.ts: a cartId that cannot be a uuid can
+// never match the pos_carts.uuid column, so reject it as a client error before
+// issuing the query (keeps the 404 the pre-fix memory fallback produced).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class PosService {
+  private readonly logger = new Logger(PosService.name);
   private readonly carts = new Map<string, Cart>();
 
   constructor(
@@ -99,7 +105,7 @@ export class PosService {
   }
 
   private async saveCartToDb(cart: Cart): Promise<void> {
-    if (!this.dataSource?.isInitialized) return;
+    if (!this.dataSource?.isInitialized) return; // no-DB/dev mode: the in-memory Map is the store
     try {
       await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', cart.tenantId]);
@@ -125,28 +131,47 @@ export class PosService {
           ]
         );
       });
-    } catch {
-      // Fallback to in-memory map if DB persistence fails
+    } catch (err) {
+      // APIDB-020: DB persistence is the production default, so a failed save is
+      // an infrastructure error, not a silent success. Remove the memory ghost
+      // (in DB mode the Map is never read back) and surface 503 problem+json so
+      // clients and monitoring see the cart was not persisted.
+      this.carts.delete(cart.id);
+      this.logger.error(
+        `Failed to persist cart ${cart.id} (tenant ${cart.tenantId}): ${err instanceof Error ? err.message : String(err)}`
+      );
+      throw new HttpException(
+        { code: 'CART_STORAGE_UNAVAILABLE', message: 'Cart storage is temporarily unavailable' },
+        503
+      );
     }
   }
 
   private async loadCart(tenantId: string, cartId: string): Promise<Cart> {
     const taxClasses = await this.getTenantTaxClasses(tenantId);
-    // F-049: When DB is initialized, read from pos_carts as the primary source of truth
-    // so multi-replica deployments and transaction rollbacks never read stale in-memory state.
+    // F-049: When DB is initialized, pos_carts is the SOLE source of truth so
+    // multi-replica deployments and transaction rollbacks never read stale
+    // in-memory state. The Map is only consulted in no-DB/dev mode below.
     if (this.dataSource?.isInitialized) {
+      // APIDB-020: a non-uuid cartId can never match the uuid column - reject it
+      // as a client error (the same 404 the pre-fix memory fallback produced)
+      // instead of letting the query throw a raw UUID syntax error.
+      if (!UUID_RE.test(cartId)) {
+        throw new HttpException('CART_NOT_FOUND', 404);
+      }
+      let rows: {
+        id: string;
+        tenant_id: string;
+        device_id: string;
+        status: Cart['status'];
+        lines: CartLine[];
+        customer_phone: string | null;
+        discount: Cart['discount'] | null;
+        created_by: string;
+        created_at: Date;
+      }[];
       try {
-        const rows: {
-          id: string;
-          tenant_id: string;
-          device_id: string;
-          status: Cart['status'];
-          lines: CartLine[];
-          customer_phone: string | null;
-          discount: Cart['discount'] | null;
-          created_by: string;
-          created_at: Date;
-        }[] = await withTx(this.dataSource, async (em) => {
+        rows = await withTx(this.dataSource, async (em) => {
           await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
           return em.query(
             `SELECT id::text AS id, tenant_id::text AS tenant_id, device_id, status, lines, customer_phone, discount, created_by, created_at
@@ -155,25 +180,34 @@ export class PosService {
             [cartId, tenantId]
           );
         });
-        if (rows.length > 0) {
-          const r = rows[0];
-          const loaded: Cart = {
-            id: r.id,
-            tenantId: r.tenant_id,
-            deviceId: r.device_id,
-            status: r.status,
-            lines: Array.isArray(r.lines) ? r.lines : [],
-            customerPhone: r.customer_phone ?? undefined,
-            discount: r.discount ?? undefined,
-            createdBy: r.created_by,
-            createdAt: new Date(r.created_at).toISOString()
-          };
-          this.carts.set(loaded.id, loaded);
-          return this.withComputedTotals(loaded, taxClasses);
-        }
-      } catch {
-        // ignore invalid UUID or DB error and fall back to memory
+      } catch (err) {
+        // APIDB-020: fail closed — a DB read error must never fall back to
+        // memory on a replica that lacks the row (that produced false 404s).
+        this.logger.error(
+          `Failed to load cart ${cartId} (tenant ${tenantId}): ${err instanceof Error ? err.message : String(err)}`
+        );
+        throw new HttpException(
+          { code: 'CART_STORAGE_UNAVAILABLE', message: 'Cart storage is temporarily unavailable' },
+          503
+        );
       }
+      if (rows.length > 0) {
+        const r = rows[0];
+        const loaded: Cart = {
+          id: r.id,
+          tenantId: r.tenant_id,
+          deviceId: r.device_id,
+          status: r.status,
+          lines: Array.isArray(r.lines) ? r.lines : [],
+          customerPhone: r.customer_phone ?? undefined,
+          discount: r.discount ?? undefined,
+          createdBy: r.created_by,
+          createdAt: new Date(r.created_at).toISOString()
+        };
+        this.carts.set(loaded.id, loaded);
+        return this.withComputedTotals(loaded, taxClasses);
+      }
+      throw new HttpException('CART_NOT_FOUND', 404);
     }
     const cached = this.carts.get(cartId);
     if (cached && cached.tenantId === tenantId) {
@@ -775,7 +809,8 @@ export class PosService {
     items: { variantId: string; qty: number; reason?: string }[],
     refundMethod: 'cash' | 'original',
     userId: string,
-    elevationToken?: string
+    elevationToken?: string,
+    idempotencyKey?: string
   ): Promise<{ credit_note: unknown; restored: boolean }> {
     if (!elevationToken) {
       throw new HttpException(
@@ -783,25 +818,62 @@ export class PosService {
         403
       );
     }
-    return this.uow.run(async () => {
-      const invoice = await this.orders.findInvoice(tenantId, invoiceId);
-      if (!invoice || !invoice.orderId) throw new HttpException('INVOICE_NOT_FOUND', 404);
-      if (invoice.voided) throw new HttpException({ code: 'INVOICE_VOIDED', message: 'Cannot return against a voided invoice' }, 409);
-      const order = await this.orders.findOrderForUpdate(tenantId, invoice.orderId);
-      if (!order) throw new HttpException('ORDER_NOT_FOUND', 404);
-
-      // F-021: Aggregate duplicate variantId entries before checking remaining quantities
-      // so split entries in the same request cannot exceed the sold quantity.
-      const mergedMap = new Map<string, { variantId: string; qty: number; reason?: string }>();
-      for (const item of items) {
-        const prev = mergedMap.get(item.variantId);
-        if (prev) {
-          prev.qty += item.qty;
-        } else {
-          mergedMap.set(item.variantId, { ...item });
+    // F-021: Aggregate duplicate variantId entries before checking remaining
+    // quantities so split entries in the same request cannot exceed the sold
+    // quantity.
+    const aggregatedItems = this.aggregateReturnItems(items);
+    // APIDB-003: idempotent returns reuse checkout_idempotency under a distinct
+    // namespace so a return key can never collide with a checkout key.
+    const requestHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          invoiceId,
+          items: aggregatedItems.map((i) => ({ variantId: i.variantId, qty: i.qty, reason: i.reason ?? null })),
+          refundMethod
+        })
+      )
+      .digest('hex');
+    const nsKey = idempotencyKey ? 'return:' + idempotencyKey : undefined;
+    if (nsKey) {
+      // Replay BEFORE the single-use elevation token is consumed: a retry of
+      // an already-completed return gets the stored credit note instead of
+      // 403 PIN_REQUIRED or a duplicate restore.
+      try {
+        const existing = await this.orders.getCheckoutReplay(tenantId, nsKey, requestHash);
+        if (existing) return existing as { credit_note: unknown; restored: boolean };
+      } catch (err) {
+        if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+          throw new HttpException(
+            { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different return payload' },
+            409
+          );
         }
+        throw err;
       }
-      const aggregatedItems = [...mergedMap.values()];
+    }
+
+    try {
+      return await this.uow.run(async () => {
+        if (nsKey) {
+          // Claim first inside the transaction: a failed return rolls the
+          // claim back, so the key stays retry-able, and a concurrent
+          // duplicate blocks on the PK insert and then replays the stored
+          // result once the first commits.
+          const owned = await this.orders.tryClaimCheckout(tenantId, nsKey, requestHash);
+          if (!owned) {
+            const replay = await this.orders.getCheckoutReplay(tenantId, nsKey, requestHash);
+            if (replay) return replay as { credit_note: unknown; restored: boolean };
+            throw new HttpException(
+              { code: 'RETURN_IN_PROGRESS', message: 'A return with this idempotency key is already in progress' },
+              409
+            );
+          }
+        }
+        const invoice = await this.orders.findInvoice(tenantId, invoiceId);
+        if (!invoice || !invoice.orderId) throw new HttpException('INVOICE_NOT_FOUND', 404);
+        if (invoice.voided) throw new HttpException({ code: 'INVOICE_VOIDED', message: 'Cannot return against a voided invoice' }, 409);
+        const order = await this.orders.findOrderForUpdate(tenantId, invoice.orderId);
+        if (!order) throw new HttpException('ORDER_NOT_FOUND', 404);
 
       const allLineDiscountsZero = order.items.every((l) => (l.discountPaisa ?? 0) === 0);
       let totalLineRefundPaisa = 0;
@@ -853,7 +925,17 @@ export class PosService {
       for (const item of aggregatedItems) {
         await this.catalog.adjustStock(tenantId, item.variantId, item.qty, 'return', item.reason ?? 'pos return', userId);
       }
-      await this.orders.restoreOrderItems(tenantId, order.id, aggregatedItems);
+      try {
+        await this.orders.restoreOrderItems(tenantId, order.id, aggregatedItems);
+      } catch (err) {
+        // DB-008 backstop: the repository now fails closed instead of silently
+        // clamping an over-return (race between validation and write). The uow
+        // rollback also reverts the adjustStock calls made above.
+        if (err instanceof Error && err.message === 'QTY_EXCEEDS') {
+          throw new HttpException('RETURN_QTY_EXCEEDED', 409);
+        }
+        throw err;
+      }
       await this.orders.setPaidPaisa(tenantId, order.id, Math.max(0, order.paidPaisa - amountPaisa));
 
       const refreshed = await this.orders.findOrder(tenantId, order.id);
@@ -892,8 +974,38 @@ export class PosService {
         order: order.number,
         amount_paisa: amountPaisa
       });
-      return { credit_note: note, restored: true };
-    });
+      const result = { credit_note: note, restored: true };
+      if (nsKey) {
+        await this.orders.completeCheckout(tenantId, nsKey, note.number, result, requestHash);
+      }
+      return result;
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+        throw new HttpException(
+          { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different return payload' },
+          409
+        );
+      }
+      throw err;
+    }
+  }
+
+  // F-021 / APIDB-003: merge duplicate variantId lines and sort them so the
+  // idempotency request hash and the stock mutation see the same line set.
+  private aggregateReturnItems(
+    items: { variantId: string; qty: number; reason?: string }[]
+  ): { variantId: string; qty: number; reason?: string }[] {
+    const mergedMap = new Map<string, { variantId: string; qty: number; reason?: string }>();
+    for (const item of items) {
+      const prev = mergedMap.get(item.variantId);
+      if (prev) {
+        prev.qty += item.qty;
+      } else {
+        mergedMap.set(item.variantId, { ...item });
+      }
+    }
+    return [...mergedMap.values()].sort((a, b) => (a.variantId < b.variantId ? -1 : 1));
   }
 
   // FR-POS-007 / P4-M01 / F-050: end-of-day POS Z-report with PKT day boundaries,

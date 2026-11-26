@@ -21,6 +21,7 @@ import { parseProvisionedAdminPhones, assertProvisionedPlatformAdmins } from '..
 import { ProblemFilter } from '../src/common/http/problem.filter';
 import { PinService } from '../src/modules/auth/pin.service';
 import { renderTemplate } from '../src/modules/notifications/notifications.service';
+import { OutboxService } from '../src/modules/notifications/outbox.service';
 import {
   checksum,
   CODE128_START_C,
@@ -247,6 +248,93 @@ async function runUnitTests(): Promise<void> {
     await auth.revokeRefreshToken(undefined, 'user-test-1');
     const afterLogout = await auth.rotateRefreshToken(rt);
     assert.equal(afterLogout, null);
+  });
+
+  // 5b. DB-005: OTP rate limit serializes per phone with an advisory lock inside
+  // one transaction, so concurrent requests cannot all pass the read-then-write check.
+  await check('DB-005: enforceRateLimit takes the per-phone advisory lock before any window query', async () => {
+    const txCalls: { sql: string; params: unknown[] }[] = [];
+    const em = {
+      query: async (sql: string, params: unknown[]) => {
+        txCalls.push({ sql, params });
+        if (sql.includes('WITH recent AS')) return [{ status: 'OK' }];
+        return [];
+      }
+    };
+    const stub = {
+      isInitialized: true,
+      query: async () => [],
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
+    };
+    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    await otp.request('03001234567', 'login');
+    assert.equal(txCalls[0].sql.includes('pg_advisory_xact_lock(hashtextextended($1, 0))'), true);
+    assert.deepEqual(txCalls[0].params, ['otp_rate:03001234567']);
+    assert.equal(txCalls[1].sql.includes('DELETE FROM otp_rate_windows'), true);
+    assert.equal(txCalls[2].sql.includes('WITH recent AS'), true);
+    assert.equal(txCalls[3].sql.includes('INSERT INTO otp_rate_windows'), true);
+  });
+
+  await check('DB-005: COOLDOWN_ACTIVE inside the lock transaction throws 429 and inserts nothing', async () => {
+    const sqls: string[] = [];
+    const em = {
+      query: async (sql: string) => {
+        sqls.push(sql);
+        if (sql.includes('WITH recent AS')) return [{ status: 'COOLDOWN_ACTIVE' }];
+        return [];
+      }
+    };
+    const stub = {
+      isInitialized: true,
+      query: async () => [],
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
+    };
+    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    await assert.rejects(
+      () => otp.request('03001234562', 'login'),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 429
+    );
+    assert.equal(sqls.some((s) => s.includes('INSERT INTO otp_rate_windows')), false);
+  });
+
+  await check('DB-005: RATE_LIMITED inside the lock transaction throws 429 and inserts nothing', async () => {
+    const sqls: string[] = [];
+    const em = {
+      query: async (sql: string) => {
+        sqls.push(sql);
+        if (sql.includes('WITH recent AS')) return [{ status: 'RATE_LIMITED' }];
+        return [];
+      }
+    };
+    const stub = {
+      isInitialized: true,
+      query: async () => [],
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
+    };
+    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    await assert.rejects(
+      () => otp.request('03001234563', 'login'),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 429
+    );
+    assert.equal(sqls.some((s) => s.includes('INSERT INTO otp_rate_windows')), false);
+  });
+
+  await check('DB-005: DB failure falls back to the in-memory limiter (cooldown on 2nd request)', async () => {
+    const stub = {
+      isInitialized: true,
+      query: async () => {
+        throw new Error('db down');
+      },
+      transaction: async () => {
+        throw new Error('db down');
+      }
+    };
+    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    await otp.request('03001234564', 'login');
+    await assert.rejects(
+      () => otp.request('03001234564', 'login'),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 429
+    );
   });
 
   // 6. Notification template rendering (E12: bilingual EN/UR catalogue)
@@ -1257,6 +1345,34 @@ async function runUnitTests(): Promise<void> {
       assert.equal(mod.module, DatabaseModule);
       assert.ok(mod.imports && mod.imports.length >= 1);
     });
+  });
+
+  // DB-003: with migration 033 the claim no longer increments attempts, so a
+  // row claimed at attempts = 7 is on its 8th and final delivery attempt and
+  // the give-up predicate must be attempts + 1 >= MAX_ATTEMPTS.
+  await check('outbox worker gives up at attempts + 1 >= MAX_ATTEMPTS (DB-003)', async () => {
+    const queries: Array<{ sql: string; params: unknown[] }> = [];
+    const fakeDs = {
+      query: async (sql: string, params: unknown[] = []) => {
+        queries.push({ sql, params });
+        return [];
+      }
+    } as unknown as DataSource;
+    const svc = new OutboxService(fakeDs);
+    svc.registerHandler('boom', async () => {
+      throw new Error('boom');
+    });
+    await (svc as unknown as { processBatch: (b: unknown[]) => Promise<void> }).processBatch([
+      { id: 'e6', tenant_id: null, kind: 'boom', payload: {}, attempts: 6 },
+      { id: 'e7', tenant_id: null, kind: 'boom', payload: {}, attempts: 7 },
+      { id: 'e8', tenant_id: null, kind: 'boom', payload: {}, attempts: 8 }
+    ]);
+    const mark = (sql: string) => queries.filter((q) => q.sql.includes(sql));
+    assert.equal(mark('outbox_mark_retry').length, 1);
+    assert.deepEqual(mark('outbox_mark_retry')[0].params, ['e6', 160, 'boom']);
+    assert.equal(mark('outbox_mark_failed').length, 2);
+    assert.deepEqual(mark('outbox_mark_failed')[0].params, ['e7', 'boom']);
+    assert.deepEqual(mark('outbox_mark_failed')[1].params, ['e8', 'boom']);
   });
 
   if (failed > 0) {

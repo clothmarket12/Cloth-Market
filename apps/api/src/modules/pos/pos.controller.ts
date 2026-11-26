@@ -116,7 +116,8 @@ export class PosController {
   @Post('returns')
   async returns(
     @Body() dto: ReturnDto,
-    @Headers('x-elevation-token') elevationToken?: string
+    @Headers('x-elevation-token') elevationToken?: string,
+    @Headers('idempotency-key') idempotencyKey?: string
   ) {
     const ctx = requireTenant();
     const result = await this.pos.returnItems(
@@ -125,7 +126,8 @@ export class PosController {
       dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty, reason: i.reason })),
       dto.refundMethod,
       ctx.userId,
-      elevationToken
+      elevationToken,
+      idempotencyKey
     );
     this.audit.record({
       actor: ctx.userId,

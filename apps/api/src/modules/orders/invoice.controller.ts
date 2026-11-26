@@ -14,6 +14,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { PinService } from '../auth/pin.service';
 import { VoidInvoiceDto } from './dto/orders.dto';
+import { createHash } from 'node:crypto';
 import { buildInvoicePdf } from './invoice-pdf';
 import { OrdersRepository } from './orders.repository';
 import { OrdersService } from './orders.service';
@@ -74,7 +75,8 @@ export class InvoiceController {
   async void(
     @Param('invoiceId') invoiceId: string,
     @Body() body: VoidInvoiceDto,
-    @Headers('x-elevation-token') elevationToken?: string
+    @Headers('x-elevation-token') elevationToken?: string,
+    @Headers('idempotency-key') idempotencyKey?: string
   ) {
     const ctx = requireTenant();
     if (!elevationToken) {
@@ -82,6 +84,28 @@ export class InvoiceController {
         { code: 'PIN_REQUIRED', message: 'Staff PIN required to void an invoice', field: 'void' },
         403
       );
+    }
+    // APIDB-003: void idempotency reuses checkout_idempotency under a distinct
+    // namespace. Replay BEFORE consuming the elevation token so a retry of an
+    // already-voided invoice returns the stored voided invoice instead of
+    // 403 PIN_REQUIRED (stale token) or 409 ALREADY_VOIDED.
+    const requestHash = createHash('sha256')
+      .update(JSON.stringify({ invoiceId, reason: body.reason }))
+      .digest('hex');
+    const nsKey = idempotencyKey ? 'void:' + idempotencyKey : undefined;
+    if (nsKey) {
+      try {
+        const replay = await this.orders.getCheckoutReplay(ctx.tenantId, nsKey, requestHash);
+        if (replay) return replay;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+          throw new HttpException(
+            { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different void payload' },
+            409
+          );
+        }
+        throw err;
+      }
     }
     try {
       const existing = await this.orders.findInvoice(ctx.tenantId, invoiceId);
@@ -101,7 +125,13 @@ export class InvoiceController {
         );
       }
 
-      const invoice = await this.ordersService.voidInvoice(ctx.tenantId, existing.id, body.reason, ctx.userId);
+      const invoice = await this.ordersService.voidInvoice(
+        ctx.tenantId,
+        existing.id,
+        body.reason,
+        ctx.userId,
+        nsKey ? { key: nsKey, requestHash } : undefined
+      );
       this.audit.record({
         actor: ctx.userId,
         tenantId: ctx.tenantId,
@@ -116,7 +146,7 @@ export class InvoiceController {
       const status =
         message === 'INVOICE_NOT_FOUND'
           ? 404
-          : message === 'ALREADY_VOIDED' || message === 'CANNOT_VOID_CREDIT_NOTE' || message === 'INVALID_TRANSITION'
+          : message === 'ALREADY_VOIDED' || message === 'CANNOT_VOID_CREDIT_NOTE' || message === 'INVALID_TRANSITION' || message === 'IDEMPOTENCY_KEY_REUSED'
             ? 409
             : 500;
       throw new HttpException(message, status);

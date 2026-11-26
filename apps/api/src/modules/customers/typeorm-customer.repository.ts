@@ -32,6 +32,63 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     };
   }
 
+  // Raw rows from em.query() use snake_case column names and pg returns
+  // bigint as string — map them back to the repository's record shape
+  // (equivalent to toRecord(), which only sees hydrated entities).
+  private rowToRecord(row: {
+    id: string;
+    tenant_id: string;
+    name: string;
+    phone: string;
+    email: string | null;
+    addresses: string[];
+    notes: string | null;
+    total_orders: number;
+    total_spent_paisa: string | number | null;
+    last_order_at: Date | string | null;
+    created_at: Date | string;
+  }): CustomerRecord {
+    return {
+      id: row.id,
+      tenantId: row.tenant_id,
+      name: row.name,
+      phone: row.phone,
+      email: row.email ?? undefined,
+      addresses: row.addresses ?? [],
+      notes: row.notes ?? undefined,
+      totalOrders: Number(row.total_orders),
+      totalSpentPaisa: Number(row.total_spent_paisa ?? 0),
+      lastOrderAt: row.last_order_at ? new Date(row.last_order_at).toISOString() : undefined,
+      createdAt: new Date(row.created_at).toISOString()
+    };
+  }
+
+  // DB-004: rows written before normalization may hold a variant spelling of
+  // the same number ('+92300…' vs '0300…'). Point them at the canonical form
+  // first so the ON CONFLICT (tenant_id, phone) target in upsertByPhone /
+  // updateAddresses sees them (same match predicate the old find queries
+  // used). The NOT EXISTS guard keeps this safe when a canonical twin
+  // already exists: pre-existing duplicate rows are left for the
+  // /customers/merge flow and never crashed on.
+  private async normalizePhoneVariant(
+    em: import('typeorm').EntityManager,
+    tenantId: string,
+    phone: string,
+    rawPhone: string
+  ): Promise<void> {
+    await em.query(
+      `UPDATE customers
+          SET phone = $1
+        WHERE tenant_id = $2
+          AND phone <> $1
+          AND (normalize_pk_phone(phone) = $1 OR phone = $3)
+          AND NOT EXISTS (
+                SELECT 1 FROM customers c2
+                 WHERE c2.tenant_id = $2 AND c2.phone = $1)`,
+      [phone, tenantId, rawPhone]
+    );
+  }
+
   async listCustomers(
     tenantId: string,
     q?: string,
@@ -87,93 +144,60 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     });
   }
 
+  // DB-004: atomic upsert. The schema enforces UNIQUE (tenant_id, phone)
+  // (001_initial_schema.sql), so the old find-then-save create path raced:
+  // two concurrent checkouts for a brand-new phone both miss the SELECT and
+  // the second INSERT aborts the whole checkout transaction with 23505.
+  // A single INSERT .. ON CONFLICT (tenant_id, phone) DO UPDATE makes the
+  // create-or-merge decision atomically.
   async upsertByPhone(tenantId: string, input: CustomerUpsert): Promise<CustomerRecord> {
     const phone = normalizePhone(input.phone);
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      const repo = em.getRepository(CustomerEntity);
-      let customer = await repo
-        .createQueryBuilder('c')
-        .where('c.tenantId = :tenantId', { tenantId })
-        .andWhere('(c.phone = :phone OR c.phone = :rawPhone OR normalize_pk_phone(c.phone) = :phone)', {
-          phone,
-          rawPhone: input.phone
-        })
-        .getOne();
-      if (customer) {
-        customer.phone = phone;
-        if (input.name) customer.name = input.name;
-        if (input.address) {
-          const addresses = [...(customer.addresses ?? [])];
-          if (!addresses.includes(input.address)) addresses.push(input.address);
-          customer.addresses = addresses;
-        }
-        customer.updatedAt = new Date();
-        await repo.save(customer);
-      } else {
-        customer = await repo.save(
-          repo.create({
-            id: randomUUID(),
-            tenantId,
-            userId: null,
-            name: input.name ?? phone,
-            phone,
-            email: null,
-            addresses: input.address ? [input.address] : [],
-            notes: null,
-            totalOrders: 0,
-            totalSpentPaisa: 0,
-            lastOrderAt: null,
-            createdAt: new Date(),
-            updatedAt: new Date()
-          })
-        );
-      }
-      return this.toRecord(customer);
+      // Legacy rows may store a different spelling of the same number; move
+      // them onto the canonical form so the conflict target below sees them.
+      await this.normalizePhoneVariant(em, tenantId, phone, input.phone);
+      const rows: any[] = await em.query(
+        `INSERT INTO customers
+              (id, tenant_id, user_id, name, phone, email, addresses, notes,
+               total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
+         VALUES ($1, $2, NULL, COALESCE(NULLIF($3, ''), $4), $4, NULL,
+                 COALESCE($5::jsonb, '[]'::jsonb), NULL, 0, 0, NULL, now(), now())
+         ON CONFLICT (tenant_id, phone) DO UPDATE SET
+           name = CASE WHEN $3 IS NOT NULL AND $3 <> '' THEN $3 ELSE customers.name END,
+           addresses = CASE
+             WHEN $5::jsonb IS NULL OR customers.addresses @> $5::jsonb THEN customers.addresses
+             ELSE customers.addresses || $5::jsonb
+           END,
+           updated_at = now()
+         RETURNING *`,
+        [randomUUID(), tenantId, input.name ?? null, phone, input.address ? JSON.stringify([input.address]) : null]
+      );
+      return this.rowToRecord(rows[0]);
     });
   }
 
   // FR-STF-006: replace the customer's saved addresses (address book).
+  // DB-004: same atomic upsert as upsertByPhone — a customer can OTP in
+  // before ever ordering, so this path may create the row and used to race
+  // the same UNIQUE (tenant_id, phone) constraint.
   async updateAddresses(tenantId: string, rawPhone: string, addresses: string[]): Promise<CustomerRecord | undefined> {
     const phone = normalizePhone(rawPhone);
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
-      const repo = em.getRepository(CustomerEntity);
-      // (tenant_id, phone) has no unique constraint, so find-then-save.
-      let customer = await repo
-        .createQueryBuilder('c')
-        .where('c.tenantId = :tenantId', { tenantId })
-        .andWhere('(c.phone = :phone OR c.phone = :rawPhone OR normalize_pk_phone(c.phone) = :phone)', {
-          phone,
-          rawPhone
-        })
-        .getOne();
-      if (customer) {
-        customer.phone = phone;
-        customer.addresses = addresses;
-        customer.updatedAt = new Date();
-        await repo.save(customer);
-      } else {
-        // A customer can OTP in before ever ordering — create the row.
-        customer = await repo.save(
-          repo.create({
-            id: randomUUID(),
-            tenantId,
-            userId: null,
-            name: phone,
-            phone,
-            email: null,
-            addresses,
-            notes: null,
-            totalOrders: 0,
-            totalSpentPaisa: 0,
-            lastOrderAt: null,
-            createdAt: new Date(),
-            updatedAt: new Date()
-          })
-        );
-      }
-      return this.toRecord(customer);
+      await this.normalizePhoneVariant(em, tenantId, phone, rawPhone);
+      const rows: any[] = await em.query(
+        `INSERT INTO customers
+              (id, tenant_id, user_id, name, phone, email, addresses, notes,
+               total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
+         VALUES ($1, $2, NULL, $3, $3, NULL, COALESCE($4::jsonb, '[]'::jsonb), NULL, 0, 0, NULL, now(), now())
+         ON CONFLICT (tenant_id, phone) DO UPDATE SET
+           addresses = COALESCE($4::jsonb, customers.addresses),
+           updated_at = now()
+         RETURNING *`,
+        [randomUUID(), tenantId, phone, JSON.stringify(addresses)]
+      );
+      return this.rowToRecord(rows[0]);
     });
   }
 

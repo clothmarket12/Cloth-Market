@@ -2,6 +2,7 @@ import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { createHash, randomInt } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
+import { withTx } from '../../database/tx-context';
 
 interface OtpRecord {
   codeHash: string;
@@ -178,47 +179,57 @@ export class OtpService {
       return;
     }
 
-    // Database atomic cooldown & rate-limit check across replicas (P5-B03 / PR4-01)
+    // Database atomic cooldown & rate-limit check across replicas (P5-B03 / PR4-01).
+    // DB-005: the DELETE / check / INSERT sequence is serialized per phone with a
+    // PostgreSQL advisory lock inside ONE explicit transaction, so N concurrent
+    // requests cannot all read status='OK' before any of them inserts (previously
+    // three independent implicit transactions on pooled connections).
     try {
-      await this.dataSource.query(
-        `DELETE FROM otp_rate_windows WHERE phone = $1 AND requested_at < now() - interval '10 minutes'`,
-        [phone]
-      );
+      await withTx(this.dataSource, async (em) => {
+        // Per-phone lock; the 'otp_rate:' namespace is distinct from the loyalty
+        // ledger lock key (tenantId + ':' + phone) to avoid cross-feature aliasing.
+        await em.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['otp_rate:' + phone]);
 
-      const statusRows: { status: string }[] = await this.dataSource.query(
-        `WITH recent AS (
-           SELECT requested_at
-           FROM otp_rate_windows
-           WHERE phone = $1
-           ORDER BY requested_at DESC
-           LIMIT 1
-         ),
-         window_count AS (
-           SELECT count(*) AS cnt
-           FROM otp_rate_windows
-           WHERE phone = $1 AND requested_at >= now() - interval '10 minutes'
-         )
-         SELECT
-           CASE
-             WHEN (SELECT requested_at FROM recent) > now() - interval '60 seconds' THEN 'COOLDOWN_ACTIVE'
-             WHEN (SELECT cnt FROM window_count) >= 5 THEN 'RATE_LIMITED'
-             ELSE 'OK'
-           END AS status`,
-        [phone]
-      );
+        await em.query(
+          `DELETE FROM otp_rate_windows WHERE phone = $1 AND requested_at < now() - interval '10 minutes'`,
+          [phone]
+        );
 
-      const status = statusRows[0]?.status ?? 'OK';
-      if (status === 'COOLDOWN_ACTIVE') {
-        throw new HttpException('Too many OTP requests; please wait before requesting another code', 429);
-      }
-      if (status === 'RATE_LIMITED') {
-        throw new HttpException('Too many OTP requests; try again later', 429);
-      }
+        const statusRows: { status: string }[] = await em.query(
+          `WITH recent AS (
+             SELECT requested_at
+             FROM otp_rate_windows
+             WHERE phone = $1
+             ORDER BY requested_at DESC
+             LIMIT 1
+           ),
+           window_count AS (
+             SELECT count(*) AS cnt
+             FROM otp_rate_windows
+             WHERE phone = $1 AND requested_at >= now() - interval '10 minutes'
+           )
+           SELECT
+             CASE
+               WHEN (SELECT requested_at FROM recent) > now() - interval '60 seconds' THEN 'COOLDOWN_ACTIVE'
+               WHEN (SELECT cnt FROM window_count) >= 5 THEN 'RATE_LIMITED'
+               ELSE 'OK'
+             END AS status`,
+          [phone]
+        );
 
-      await this.dataSource.query(
-        `INSERT INTO otp_rate_windows (phone, requested_at) VALUES ($1, now())`,
-        [phone]
-      );
+        const status = statusRows[0]?.status ?? 'OK';
+        if (status === 'COOLDOWN_ACTIVE') {
+          throw new HttpException('Too many OTP requests; please wait before requesting another code', 429);
+        }
+        if (status === 'RATE_LIMITED') {
+          throw new HttpException('Too many OTP requests; try again later', 429);
+        }
+
+        await em.query(
+          `INSERT INTO otp_rate_windows (phone, requested_at) VALUES ($1, now())`,
+          [phone]
+        );
+      });
       return;
     } catch (err) {
       if (err instanceof HttpException) throw err;

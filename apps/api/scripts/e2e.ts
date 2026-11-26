@@ -2422,6 +2422,22 @@ async function main(): Promise<void> {
       [p5Otp2.status, p5Otp2.json]
     );
 
+    // DB-005: 8 parallel requests for the SAME phone serialize on the per-phone
+    // advisory lock — exactly one 201, the other seven 429 (cooldown).
+    const p5ConcurrentPhone = '0307' + String(1000000 + Math.floor(Math.random() * 8999999));
+    const concurrentOtp = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        api('/auth/otp/request', 'POST', { phone: p5ConcurrentPhone, purpose: 'login' })
+      )
+    );
+    const concurrentOk = concurrentOtp.filter((r) => r.status === 201).length;
+    const concurrent429 = concurrentOtp.filter((r) => r.status === 429).length;
+    check(
+      'DB-005: 8 parallel OTP requests for one phone yield exactly one 201 and seven 429',
+      concurrentOk === 1 && concurrent429 === 7,
+      { concurrentOk, concurrent429, statuses: concurrentOtp.map((r) => r.status) }
+    );
+
     // P5-B04: Atomic attempt locking (3 wrong codes lock out the challenge)
     const p5WrongPhone = '0308' + String(1000000 + Math.floor(Math.random() * 8999999));
     const p5WrongReq = await api('/auth/otp/request', 'POST', { phone: p5WrongPhone, purpose: 'pos_sensitive' });
@@ -3585,6 +3601,177 @@ async function main(): Promise<void> {
       'ARCH-001: POST /s/demo-shop/checkout on suspended tenant → 404 before any write',
       archCheckout!.status === 404,
       archCheckout!.status
+    );
+  }
+
+  console.log('\n=== 43. DB-003: outbox give-up reaches terminal failed after 8 failures ===');
+  {
+    // Drives claim/retry SQL directly: the live worker's exponential backoff
+    // would take ~20 minutes for 8 attempts. Everything runs inside ONE
+    // transaction that is rolled back, so the live worker never sees the
+    // uncommitted rows, and its FOR UPDATE SKIP LOCKED claim skips any other
+    // row this transaction briefly locks.
+    const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await client.connect();
+    const captured: Record<string, unknown> = {};
+    try {
+      await client.query('BEGIN');
+      const evA = uuid();
+      const evB = uuid();
+      await client.query(
+        `INSERT INTO outbox_events (id, tenant_id, kind, payload, status, attempts, next_attempt_at, created_at, updated_at)
+         VALUES ($1, $2, 'db003-a', '{"test":true}'::jsonb, 'pending', 0, now(), now() - interval '1 day', now()),
+                ($3, $2, 'db003-b', '{"test":true}'::jsonb, 'pending', 0, now(), now() - interval '1 day', now())`,
+        [evA, TENANT, evB]
+      );
+
+      // (a) Worker path with the fixed predicate: claims at attempts 0..7,
+      // mark_retry for the first 7 failures, mark_failed on the 8th.
+      const attemptsSeen: number[] = [];
+      for (let i = 0; i < 8; i++) {
+        const claimed = await client.query(
+          'SELECT id, attempts FROM outbox_claim_batch(25) WHERE id = $1',
+          [evA]
+        );
+        const row = claimed.rows[0];
+        attemptsSeen.push(row ? Number(row.attempts) : -1);
+        if (row) {
+          if (i < 7) {
+            await client.query('SELECT outbox_mark_retry($1, $2, $3)', [evA, 0, 'db003 failure ' + i]);
+          } else {
+            await client.query('SELECT outbox_mark_failed($1, $2)', [evA, 'db003 final failure']);
+          }
+        }
+      }
+      const aAfter = await client.query(
+        'SELECT status, attempts, last_error FROM outbox_events WHERE id = $1',
+        [evA]
+      );
+      const aReclaim = await client.query(
+        'SELECT id FROM outbox_claim_batch(25) WHERE id = $1',
+        [evA]
+      );
+      captured.attemptsSeen = attemptsSeen;
+      captured.aAfter = aAfter.rows[0] ?? null;
+      captured.aReclaimCount = aReclaim.rowCount;
+
+      // (b) SQL safety net: a stale app predicate that ALWAYS retries must
+      // still end terminal — the 8th mark_retry flips to 'failed' instead of
+      // stranding the row as 'pending' with attempts = 8.
+      for (let i = 0; i < 8; i++) {
+        const claimed = await client.query(
+          'SELECT id FROM outbox_claim_batch(25) WHERE id = $1',
+          [evB]
+        );
+        if (claimed.rowCount === 1) {
+          await client.query('SELECT outbox_mark_retry($1, $2, $3)', [evB, 0, 'db003 b failure']);
+        }
+      }
+      const bAfter = await client.query(
+        'SELECT status, attempts, last_error FROM outbox_events WHERE id = $1',
+        [evB]
+      );
+      captured.bAfter = bAfter.rows[0] ?? null;
+    } finally {
+      await client.query('ROLLBACK');
+      await client.end();
+    }
+
+    check(
+      'DB-003: one event is claimed exactly 8 times at attempts 0..7',
+      JSON.stringify(captured.attemptsSeen) === JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7]),
+      captured.attemptsSeen
+    );
+    const a = captured.aAfter as { status?: string; attempts?: number; last_error?: string } | null;
+    check(
+      'DB-003: worker give-up marks the event failed with attempts = 8 and last_error set',
+      a?.status === 'failed' && Number(a.attempts) === 8 && typeof a.last_error === 'string',
+      captured.aAfter
+    );
+    check(
+      'DB-003: a terminal-failed event is never claimable again',
+      captured.aReclaimCount === 0,
+      captured.aReclaimCount
+    );
+    const b = captured.bAfter as { status?: string; attempts?: number; last_error?: string } | null;
+    check(
+      'DB-003: mark_retry itself flips to failed at the cap (no stranded pending row)',
+      b?.status === 'failed' && Number(b.attempts) === 8 && typeof b.last_error === 'string',
+      captured.bAfter
+    );
+  }
+
+  console.log('\n=== 44. DB-004: concurrent customer upsert is atomic ===');
+  {
+    // upsertByPhone create race: two concurrent POS customer attaches for the
+    // same brand-new phone used to find-then-save and 23505 -> 409 on one.
+    const racePhone = '0300' + String(10000000 + Math.floor(Math.random() * 89999999));
+    const c1 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    const c2 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    const [a1, a2] = await Promise.all([
+      api('/pos/carts/' + c1.json?.id + '/customer', 'POST', { phone: racePhone }),
+      api('/pos/carts/' + c2.json?.id + '/customer', 'POST', { phone: racePhone })
+    ]);
+    check(
+      'DB-004: concurrent first-time customer attaches both succeed',
+      a1.status < 300 && a2.status < 300,
+      [a1.status, a2.status]
+    );
+    const raceRows = await pgRows<{ n: number }>(
+      `WITH ctx AS (SELECT set_config('app.tenant_id', $2::text, true))
+       SELECT count(*)::int AS n FROM customers, ctx
+        WHERE tenant_id = $1 AND phone = $3`,
+      [TENANT, TENANT, racePhone]
+    );
+    check('DB-004: exactly one customer row after the race', raceRows[0]?.n === 1, raceRows[0]?.n);
+    const a3 = await api('/pos/carts/' + c1.json?.id + '/customer', 'POST', { phone: racePhone });
+    const raceRows2 = await pgRows<{ n: number }>(
+      `WITH ctx AS (SELECT set_config('app.tenant_id', $2::text, true))
+       SELECT count(*)::int AS n FROM customers, ctx
+        WHERE tenant_id = $1 AND phone = $3`,
+      [TENANT, TENANT, racePhone]
+    );
+    check(
+      'DB-004: sequential re-attach keeps one row (ON CONFLICT DO UPDATE path)',
+      a3.status < 300 && raceRows2[0]?.n === 1,
+      [a3.status, raceRows2[0]?.n]
+    );
+
+    // updateAddresses create race: OTP in before ever ordering (no customer
+    // row yet), then two concurrent address-book PATCHes used to race the
+    // same create path (customerOtpVerify never creates a row).
+    const addrRacePhone = '0300' + String(10000000 + Math.floor(Math.random() * 89999999));
+    const otpR = await api('/storefront/otp/request', 'POST', { slug: 'demo-shop', phone: addrRacePhone });
+    const verifyR = await api('/storefront/otp/verify', 'POST', {
+      slug: 'demo-shop',
+      phone: addrRacePhone,
+      code: otpR.json?.dev_code
+    });
+    check('DB-004: fresh customer OTP verify', verifyR.status === 201 && !!verifyR.json?.access_token, verifyR.status);
+    const authH = { Authorization: 'Bearer ' + verifyR.json?.access_token };
+    const [p1, p2] = await Promise.all([
+      api('/storefront/me/addresses', 'PATCH', { addresses: ['Race Home'] }, authH),
+      api('/storefront/me/addresses', 'PATCH', { addresses: ['Race Office'] }, authH)
+    ]);
+    check(
+      'DB-004: concurrent address-book PATCHes both succeed',
+      p1.status === 200 && p2.status === 200,
+      [p1.status, p2.status]
+    );
+    const addrRaceRows = await pgRows<{ n: number; addresses: string[] }>(
+      `WITH ctx AS (SELECT set_config('app.tenant_id', $2::text, true))
+       SELECT count(*)::int AS n, max(addresses) AS addresses
+         FROM customers, ctx
+        WHERE tenant_id = $1 AND phone = $3`,
+      [DEMO, DEMO, addrRacePhone]
+    );
+    check(
+      'DB-004: one row only; address book holds one of the two concurrent lists',
+      addrRaceRows[0]?.n === 1 &&
+        Array.isArray(addrRaceRows[0]?.addresses) &&
+        addrRaceRows[0]!.addresses.length === 1 &&
+        (addrRaceRows[0]!.addresses[0] === 'Race Home' || addrRaceRows[0]!.addresses[0] === 'Race Office'),
+      [addrRaceRows[0]?.n, addrRaceRows[0]?.addresses]
     );
   }
 
