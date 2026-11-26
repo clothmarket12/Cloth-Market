@@ -262,6 +262,11 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     return order;
   }
 
+  async setLoyaltyRedeemedPaisa(tenantId: string, orderId: string, paisa: number): Promise<void> {
+    const o = this.orders.find((x) => x.id === orderId && x.tenantId === tenantId);
+    if (o) (o as unknown as { loyaltyRedeemedPaisa?: number }).loyaltyRedeemedPaisa = Math.max(0, Math.floor(paisa));
+  }
+
   async setPaidPaisa(tenantId: string, orderId: string, paidPaisa: number): Promise<OrderRecord | undefined> {
     const order = await this.findOrder(tenantId, orderId);
     if (order) order.paidPaisa = paidPaisa;

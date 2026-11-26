@@ -1,5 +1,7 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import { getPktDayRange, toPktDateKey } from '@clothmarket/shared';
+import { withTx } from '../../database/tx-context';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { OrdersRepository } from '../orders/orders.repository';
 import { formatPktYmdHm } from './sales-export';
@@ -7,7 +9,11 @@ import type { SalesReportRow, StatementRow } from './sales-export';
 
 @Injectable()
 export class ReportsService {
-  constructor(private readonly orders: OrdersRepository, private readonly catalog: CatalogRepository) {}
+  constructor(
+    private readonly orders: OrdersRepository,
+    private readonly catalog: CatalogRepository,
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
+  ) {}
 
   private window(from?: string, to?: string): { fromDate: Date; toDate: Date } {
     // F-050: Default 'Today' window aligns to PKT (UTC+05:00) day boundaries instead of server-local TZ.
@@ -212,18 +218,44 @@ export class ReportsService {
   }> {
     const { fromDate, toDate } = this.window(from, to);
     const { orders } = await this.orders.report(tenantId, fromDate, toDate);
-    const rows = orders
-      .filter((o) => o.codFlag && o.status === 'delivered')
+    const codOrders = orders.filter((o) => o.codFlag && o.status === 'delivered');
+    // rpt-01: the amount actually collected at delivery lives on the
+    // shipment row — post-collection refunds decrement orders.paid_paisa,
+    // so deriving collected from paidPaisa inflated 'outstanding'.
+    const shipmentCollected = new Map<string, number>();
+    if (codOrders.length > 0 && this.dataSource) {
+      const shipmentRows: { order_id: string; cod: string | number }[] = await withTx(
+        this.dataSource,
+        async (em: import('typeorm').EntityManager) => {
+          await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+          return em.query(
+            `SELECT order_id::text AS order_id, COALESCE(cod_amount_paisa, 0) AS cod
+               FROM shipments
+              WHERE tenant_id = $1 AND order_id = ANY($2::uuid[])`,
+            [tenantId, codOrders.map((o) => o.id)]
+          );
+        }
+      );
+      for (const r of shipmentRows) {
+        shipmentCollected.set(r.order_id, Number(r.cod));
+      }
+    }
+    const rows = codOrders
       .map((o) => {
-        const collected = Math.max(0, Math.min(o.paidPaisa, o.totalPaisa));
+        const collected = shipmentCollected.has(o.id)
+          ? shipmentCollected.get(o.id)!
+          : Math.max(0, Math.min(o.paidPaisa, o.totalPaisa));
+        // refunds issued after collection: the collected cash was returned.
+        const refunds = Math.max(0, collected - Math.max(0, o.paidPaisa));
         return {
           order_number: o.number,
           source: o.source,
           date: formatPktYmdHm(o.createdAt),
           total_paisa: o.totalPaisa,
           collected_paisa: collected,
+          refunds_paisa: refunds,
           outstanding_paisa: Math.max(0, o.totalPaisa - collected),
-          status: o.paidPaisa >= o.totalPaisa ? ('collected' as const) : ('outstanding' as const)
+          status: (collected >= o.totalPaisa ? 'collected' : 'outstanding') as 'collected' | 'outstanding'
         };
       })
       .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
@@ -231,6 +263,7 @@ export class ReportsService {
       orders: rows.length,
       total_paisa: rows.reduce((s, r) => s + r.total_paisa, 0),
       collected_paisa: rows.reduce((s, r) => s + r.collected_paisa, 0),
+      refunds_paisa: rows.reduce((s, r) => s + r.refunds_paisa, 0),
       outstanding_paisa: rows.reduce((s, r) => s + r.outstanding_paisa, 0)
     };
     return { data: rows, totals };

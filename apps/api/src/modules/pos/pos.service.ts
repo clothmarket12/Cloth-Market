@@ -475,6 +475,9 @@ export class PosService {
 
         let orderDiscountPaisa = discountPaisa;
         let totalPaisa = baseTotalPaisa;
+        // loy-01: the redeemed paisa is persisted on the order so reversal
+        // paths can credit the points back idempotently.
+        let loyaltyRedeemedPaisa = 0;
         if (redeemPoints > 0) {
           if (!phone) {
             throw new HttpException({ code: 'POINTS_NEED_CUSTOMER', message: 'Attach a customer to redeem points' }, 400);
@@ -490,6 +493,7 @@ export class PosService {
             await this.loyalty.redeem(tenantId, phone, effectivePoints, 'redeem_order', cartId);
           }
           const redeemedPaisa = Math.min(baseTotalPaisa, effectivePoints * PAISA_PER_POINT);
+          loyaltyRedeemedPaisa = redeemedPaisa;
           orderDiscountPaisa = discountPaisa + redeemedPaisa;
           totalPaisa = Math.max(0, baseTotalPaisa - redeemedPaisa);
         }
@@ -560,6 +564,9 @@ export class PosService {
           createdBy: userId,
           createdAt: now
         });
+        if (loyaltyRedeemedPaisa > 0) {
+          await this.orders.setLoyaltyRedeemedPaisa(tenantId, order.id, loyaltyRedeemedPaisa);
+        }
 
         const invoice = await this.orders.addInvoice({
           id: randomUUID(),
@@ -957,6 +964,10 @@ export class PosService {
         const points = Math.floor(amountPaisa / EARN_DIVISOR_PAISA);
         if (points > 0) {
           await this.loyalty.clawback(tenantId, custPhone, points, 'pos_return', order.id);
+          const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
+          if (redeemedPaisa > 0) {
+            await this.loyalty.redeemReversal(tenantId, custPhone, Math.floor(redeemedPaisa / PAISA_PER_POINT), order.id);
+          }
         }
       }
 

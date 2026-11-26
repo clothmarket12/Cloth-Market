@@ -42,6 +42,8 @@ export interface OrderRecord {
   /** Unguessable public tracking token (storefront orders). */
   trackingToken?: string | null;
   commissionPaisa?: number;
+  /** loy-01: paisa value of loyalty points redeemed at checkout. */
+  loyaltyRedeemedPaisa?: number;
   createdBy?: string;
   createdAt: string;
 }
@@ -79,6 +81,7 @@ export { ORDER_TRANSITIONS as TRANSITIONS } from '@clothmarket/shared';
 export abstract class OrdersRepository {
   abstract nextNumber(tenantId: string, prefix: string): Promise<string>;
   abstract addOrder(order: OrderRecord): Promise<OrderRecord>;
+  abstract setLoyaltyRedeemedPaisa(tenantId: string, orderId: string, paisa: number): Promise<void>;
   abstract addInvoice(invoice: InvoiceRecord): Promise<InvoiceRecord>;
   abstract addCreditNote(note: CreditNoteRecord): Promise<CreditNoteRecord>;
   abstract listOrders(

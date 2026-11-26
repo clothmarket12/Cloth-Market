@@ -45,6 +45,16 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     return new Map(rows.map((r) => [r.order_item_id, Number(r.returned_qty)]));
   }
 
+  async setLoyaltyRedeemedPaisa(tenantId: string, orderId: string, paisa: number): Promise<void> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await em.query(
+        `UPDATE orders SET loyalty_redeemed_paisa = $1 WHERE id = $2::uuid AND tenant_id = $3`,
+        [Math.max(0, Math.floor(paisa)), orderId, tenantId]
+      );
+    });
+  }
+
   private orderToRecord(o: OrderEntity, returned?: Map<string, number>): OrderRecord {
     return {
       id: o.id,
@@ -79,6 +89,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       timeline: o.timeline ?? [],
       trackingNo: o.trackingNo ?? undefined,
       commissionPaisa: o.commissionPaisa ?? undefined,
+      loyaltyRedeemedPaisa: o.loyaltyRedeemedPaisa ?? 0,
       createdBy: o.createdBy ?? undefined,
       createdAt: o.createdAt.toISOString()
     };

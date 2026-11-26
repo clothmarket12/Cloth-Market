@@ -5,7 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { withTx } from '../../database/tx-context';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
-import { EARN_DIVISOR_PAISA, LoyaltyRepository } from '../loyalty/loyalty.repository';
+import { EARN_DIVISOR_PAISA, LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository } from '../orders/orders.repository';
 
@@ -221,6 +221,19 @@ export class ReturnsService {
             const points = Math.floor(refundAmountPaisa / EARN_DIVISOR_PAISA);
             if (points > 0) {
               await this.loyalty?.clawback(tenantId, req.customer_phone, points, 'return_refund', req.order_id);
+            }
+            // loy-01: credit redeemed points back when the full order is returned.
+            if (isFullOrderReturn) {
+              const order = await this.orders?.findOrder(tenantId, req.order_id);
+              const redeemedPaisa = order?.loyaltyRedeemedPaisa ?? 0;
+              if (redeemedPaisa > 0) {
+                await this.loyalty?.redeemReversal(
+                  tenantId,
+                  req.customer_phone,
+                  Math.floor(redeemedPaisa / PAISA_PER_POINT),
+                  req.order_id
+                );
+              }
             }
           }
         }

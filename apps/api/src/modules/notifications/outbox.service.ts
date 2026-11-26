@@ -145,7 +145,7 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
             console.error('[outbox] giving up after ' + (event.attempts + 1) + ' attempts:', event.kind, message);
             await this.dataSource!.query('SELECT outbox_mark_failed($1, $2)', [event.id, message]);
           } else {
-            const delay = Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (event.attempts - 1));
+            const delay = Math.round(Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (event.attempts - 1)));
             await this.dataSource!.query('SELECT outbox_mark_retry($1, $2, $3)', [event.id, delay, message]);
           }
         }

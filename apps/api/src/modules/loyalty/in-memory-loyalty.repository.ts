@@ -50,6 +50,28 @@ export class InMemoryLoyaltyRepository extends LoyaltyRepository {
     return balanceAfter;
   }
 
+  // loy-01: credit redeemed points back; idempotent per refId.
+  async redeemReversal(tenantId: string, rawPhone: string, points: number, refId: string): Promise<number> {
+    const phone = normalizePhone(rawPhone);
+    if (!Number.isFinite(points) || points <= 0) return this.balance(tenantId, phone);
+    if (this.ledger.some((l) => l.reason === 'redeem_reversal' && l.refId === refId)) {
+      return this.balance(tenantId, phone);
+    }
+    const current = await this.balance(tenantId, phone);
+    const balanceAfter = current + Math.floor(points);
+    this.ledger.push({
+      id: randomUUID(),
+      tenantId,
+      phone,
+      delta: Math.floor(points),
+      reason: 'redeem_reversal',
+      refId,
+      balanceAfter,
+      at: new Date().toISOString()
+    });
+    return balanceAfter;
+  }
+
   async clawback(tenantId: string, rawPhone: string, points: number, reason: string, refId?: string): Promise<number> {
     const phone = normalizePhone(rawPhone);
     const current = await this.balance(tenantId, phone);

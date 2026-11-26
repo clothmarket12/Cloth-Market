@@ -65,6 +65,29 @@ export class TypeOrmLoyaltyRepository extends LoyaltyRepository {
     });
   }
 
+  // loy-01: credit redeemed points back on order reversal. Idempotent per
+  // (reason, ref_id): a repeated reversal call is a no-op.
+  async redeemReversal(tenantId: string, rawPhone: string, points: number, refId: string): Promise<number> {
+    const phone = normalizePhone(rawPhone);
+    if (!Number.isFinite(points) || points <= 0) return 0;
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await em.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [tenantId + ':' + phone]);
+      const existing: { n: string }[] = await em.query(
+        "SELECT count(*)::text AS n FROM loyalty_ledger WHERE tenant_id = $1 AND reason = 'redeem_reversal' AND ref_id = $2",
+        [tenantId, refId]
+      );
+      if (Number(existing[0]?.n ?? 0) > 0) {
+        const rows: { balance: string | null }[] = await em.query(
+          'SELECT COALESCE(SUM(delta), 0)::text AS balance FROM loyalty_ledger WHERE tenant_id = $1 AND (customer_phone = $2 OR customer_phone = $3 OR normalize_pk_phone(customer_phone) = $2)',
+          [tenantId, phone, rawPhone]
+        );
+        return Number(rows[0]?.balance ?? 0);
+      }
+      return this.post(em, tenantId, phone, Math.floor(points), 'redeem_reversal', refId, Number.MIN_SAFE_INTEGER);
+    });
+  }
+
   // P4-H03: Claw back earned loyalty points on order cancellation, invoice void, or refund (floored at 0 balance).
   async clawback(tenantId: string, rawPhone: string, points: number, reason: string, refId?: string): Promise<number> {
     const phone = normalizePhone(rawPhone);

@@ -64,6 +64,10 @@ export class OrderEntity {
   @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
   commissionPaisa!: number | null;
 
+  /** loy-01: paisa value of loyalty points redeemed at checkout. */
+  @Column({ type: 'bigint', default: 0, transformer: bigintNumber })
+  loyaltyRedeemedPaisa!: number;
+
   @Column({ type: 'uuid', nullable: true })
   createdBy!: string | null;
 

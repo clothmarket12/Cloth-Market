@@ -3637,78 +3637,68 @@ async function main(): Promise<void> {
     const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
     await client.connect();
     const captured: Record<string, unknown> = {};
-    try {
+    // NOTE: outbox_claim_batch claims EVERY claimable row in the table, so
+    // each scenario runs in its OWN rolled-back transaction containing only
+    // its own event — otherwise one loop's claim sweeps the other's row into
+    // 'processing' before its mark_retry ever runs.
+    const runScenario = async (kind: string, markFailedOn8: boolean) => {
+      const ev = uuid();
       await client.query('BEGIN');
-      const evA = uuid();
-      const evB = uuid();
-      await client.query(
-        `INSERT INTO outbox_events (id, tenant_id, kind, payload, status, attempts, next_attempt_at, created_at, updated_at)
-         VALUES ($1, $2, 'db003-a', '{"test":true}'::jsonb, 'pending', 0, now(), now() - interval '1 day', now()),
-                ($3, $2, 'db003-b', '{"test":true}'::jsonb, 'pending', 0, now(), now() - interval '1 day', now())`,
-        [evA, TENANT, evB]
-      );
-
-      // (a) Worker path with the fixed predicate: claims at attempts 0..7,
-      // mark_retry for the first 7 failures, mark_failed on the 8th.
-      const attemptsSeen: number[] = [];
-      for (let i = 0; i < 8; i++) {
-        const claimed = await client.query(
-          'SELECT id, attempts FROM outbox_claim_batch(25) WHERE id = $1',
-          [evA]
+      try {
+        await client.query(
+          `INSERT INTO outbox_events (id, tenant_id, kind, payload, status, attempts, next_attempt_at, created_at, updated_at)
+           VALUES ($1, $2, $3, '{"test":true}'::jsonb, 'pending', 0, now(), now() - interval '1 day', now())`,
+          [ev, TENANT, kind]
         );
-        const row = claimed.rows[0];
-        attemptsSeen.push(row ? Number(row.attempts) : -1);
-        if (row) {
-          if (i < 7) {
-            await client.query('SELECT outbox_mark_retry($1, $2, $3)', [evA, 0, 'db003 failure ' + i]);
-          } else {
-            await client.query('SELECT outbox_mark_failed($1, $2)', [evA, 'db003 final failure']);
+        const attemptsSeen: number[] = [];
+        for (let i = 0; i < 8; i++) {
+          const claimed = await client.query(
+            'SELECT id, attempts FROM outbox_claim_batch(25) WHERE id = $1',
+            [ev]
+          );
+          const row = claimed.rows[0];
+          attemptsSeen.push(row ? Number(row.attempts) : -1);
+          if (row) {
+            if (i < 7) {
+              await client.query('SELECT outbox_mark_retry($1, $2, $3)', [ev, 0, 'db003 failure ' + i]);
+            } else if (markFailedOn8) {
+              await client.query('SELECT outbox_mark_failed($1, $2)', [ev, 'db003 final failure']);
+            } else {
+              await client.query('SELECT outbox_mark_retry($1, $2, $3)', [ev, 0, 'db003 failure ' + i]);
+            }
           }
         }
-      }
-      const aAfter = await client.query(
-        'SELECT status, attempts, last_error FROM outbox_events WHERE id = $1',
-        [evA]
-      );
-      const aReclaim = await client.query(
-        'SELECT id FROM outbox_claim_batch(25) WHERE id = $1',
-        [evA]
-      );
-      captured.attemptsSeen = attemptsSeen;
-      captured.aAfter = aAfter.rows[0] ?? null;
-      captured.aReclaimCount = aReclaim.rowCount;
-
-      // (b) SQL safety net: a stale app predicate that ALWAYS retries must
-      // still end terminal — the 8th mark_retry flips to 'failed' instead of
-      // stranding the row as 'pending' with attempts = 8.
-      for (let i = 0; i < 8; i++) {
-        const claimed = await client.query(
-          'SELECT id FROM outbox_claim_batch(25) WHERE id = $1',
-          [evB]
+        const after = await client.query(
+          'SELECT status, attempts, last_error FROM outbox_events WHERE id = $1',
+          [ev]
         );
-        if (claimed.rowCount === 1) {
-          await client.query('SELECT outbox_mark_retry($1, $2, $3)', [evB, 0, 'db003 b failure']);
-        }
+        const reclaim = await client.query(
+          'SELECT id FROM outbox_claim_batch(25) WHERE id = $1',
+          [ev]
+        );
+        return { attemptsSeen, after: after.rows[0] ?? null, reclaimCount: reclaim.rowCount };
+      } finally {
+        await client.query('ROLLBACK');
       }
-      const bAfter = await client.query(
-        'SELECT status, attempts, last_error FROM outbox_events WHERE id = $1',
-        [evB]
-      );
-      captured.bAfter = bAfter.rows[0] ?? null;
-    } finally {
-      await client.query('ROLLBACK');
-      await client.end();
-    }
+    };
+
+    const scnA = await runScenario('notification', true);
+    const scnB = await runScenario('webhook', false);
+    await client.end();
+    captured.attemptsSeen = scnA.attemptsSeen;
+    captured.aAfter = scnA.after;
+    captured.aReclaimCount = scnA.reclaimCount;
+    captured.bAfter = scnB.after;
 
     check(
       'DB-003: one event is claimed exactly 8 times at attempts 0..7',
       JSON.stringify(captured.attemptsSeen) === JSON.stringify([0, 1, 2, 3, 4, 5, 6, 7]),
       captured.attemptsSeen
     );
-    const a = captured.aAfter as { status?: string; attempts?: number; last_error?: string } | null;
+    const aAfterRec = captured.aAfter as { status?: string; attempts?: number; last_error?: string } | null;
     check(
       'DB-003: worker give-up marks the event failed with attempts = 8 and last_error set',
-      a?.status === 'failed' && Number(a.attempts) === 8 && typeof a.last_error === 'string',
+      aAfterRec?.status === 'failed' && Number(aAfterRec.attempts) === 8 && typeof aAfterRec.last_error === 'string',
       captured.aAfter
     );
     check(
@@ -3716,10 +3706,10 @@ async function main(): Promise<void> {
       captured.aReclaimCount === 0,
       captured.aReclaimCount
     );
-    const b = captured.bAfter as { status?: string; attempts?: number; last_error?: string } | null;
+    const bAfterRec = captured.bAfter as { status?: string; attempts?: number; last_error?: string } | null;
     check(
       'DB-003: mark_retry itself flips to failed at the cap (no stranded pending row)',
-      b?.status === 'failed' && Number(b.attempts) === 8 && typeof b.last_error === 'string',
+      bAfterRec?.status === 'failed' && Number(bAfterRec.attempts) === 8 && typeof bAfterRec.last_error === 'string',
       captured.bAfter
     );
   }
@@ -3783,7 +3773,7 @@ async function main(): Promise<void> {
     );
     const addrRaceRows = await pgRows<{ n: number; addresses: string[] }>(
       `WITH ctx AS (SELECT set_config('app.tenant_id', $2::text, true))
-       SELECT count(*)::int AS n, max(addresses) AS addresses
+       SELECT count(*)::int AS n, (array_agg(addresses))[1] AS addresses
          FROM customers, ctx
         WHERE tenant_id = $1 AND phone = $3`,
       [DEMO, DEMO, addrRacePhone]

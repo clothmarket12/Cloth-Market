@@ -51,7 +51,7 @@ BEGIN
   END IF;
 
   INSERT INTO order_item_returns (order_item_id, tenant_id, returned_qty, updated_at)
-  VALUES (p_item, p_tenant, COALESCE(v_returned, 0) + p_qty, now())
+  VALUES (p_item, p_tenant, p_qty, now())
   ON CONFLICT (order_item_id)
   DO UPDATE SET returned_qty = order_item_returns.returned_qty + EXCLUDED.returned_qty,
                 updated_at = now()

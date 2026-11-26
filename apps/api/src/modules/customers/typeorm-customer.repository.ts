@@ -190,12 +190,12 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
         `INSERT INTO customers
               (id, tenant_id, user_id, name, phone, email, addresses, notes,
                total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
-         VALUES ($1, $2, NULL, $3, $3, NULL, COALESCE($4::jsonb, '[]'::jsonb), NULL, 0, 0, NULL, now(), now())
+         VALUES ($1, $2, NULL, $3, $4, NULL, COALESCE($5::jsonb, '[]'::jsonb), NULL, 0, 0, NULL, now(), now())
          ON CONFLICT (tenant_id, phone) DO UPDATE SET
-           addresses = COALESCE($4::jsonb, customers.addresses),
+           addresses = COALESCE($5::jsonb, customers.addresses),
            updated_at = now()
          RETURNING *`,
-        [randomUUID(), tenantId, phone, JSON.stringify(addresses)]
+        [randomUUID(), tenantId, phone, phone, JSON.stringify(addresses)]
       );
       return this.rowToRecord(rows[0]);
     });
