@@ -1127,6 +1127,162 @@ async function runChallengerVerification() {
   });
 
   // =========================================================================
+  // Control 6: ADM-04 platform-admin per-request re-validation
+  // =========================================================================
+  const ADMIN_SUB = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  function makeRes() {
+    const captured: { status?: number; body?: any } = {};
+    const res: any = {
+      status: (s: number) => {
+        captured.status = s;
+        return res;
+      },
+      setHeader: () => res,
+      json: (b: any) => {
+        captured.body = b;
+        return res;
+      }
+    };
+    return { res, captured };
+  }
+  const adminToken = jwt.sign({ sub: ADMIN_SUB, role: 'admin', typ: 'access' });
+  const adminReq = (url: string) => ({ originalUrl: url, headers: { authorization: `Bearer ${adminToken}` } });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  await test('6.1 Admin re-validation: healthy active admin passes', async () => {
+    const fakeDs: any = { query: async () => [{ status: 'active', is_platform_admin: true }] };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    let seenRole: string | undefined;
+    let nextCalls = 0;
+    const { res, captured } = makeRes();
+    mw.use(adminReq('/api/v1/admin/tenants'), res, () => {
+      nextCalls += 1;
+      seenRole = getTenantContext()?.role;
+    });
+    await settle();
+    assert.equal(nextCalls, 1);
+    assert.equal(seenRole, 'admin');
+    assert.equal(captured.status, undefined);
+  });
+
+  await test('6.2 Admin re-validation: blocked admin rejected 403 ADMIN_ACCESS_REVOKED', async () => {
+    const fakeDs: any = { query: async () => [{ status: 'blocked', is_platform_admin: true }] };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    let nextCalls = 0;
+    const { res, captured } = makeRes();
+    mw.use(adminReq('/api/v1/admin/tenants'), res, () => {
+      nextCalls += 1;
+    });
+    await settle();
+    assert.equal(nextCalls, 0);
+    assert.equal(captured.status, 403);
+    assert.equal(captured.body?.code, 'ADMIN_ACCESS_REVOKED');
+  });
+
+  await test('6.3 Admin re-validation: demoted admin rejected 403', async () => {
+    const fakeDs: any = { query: async () => [{ status: 'active', is_platform_admin: false }] };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    let nextCalls = 0;
+    const { res, captured } = makeRes();
+    mw.use(adminReq('/api/v1/admin/tenants'), res, () => {
+      nextCalls += 1;
+    });
+    await settle();
+    assert.equal(nextCalls, 0);
+    assert.equal(captured.status, 403);
+  });
+
+  await test('6.4 Admin re-validation: deleted user rejected 403', async () => {
+    const fakeDs: any = { query: async () => [] };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    let nextCalls = 0;
+    const { res, captured } = makeRes();
+    mw.use(adminReq('/api/v1/admin/tenants'), res, () => {
+      nextCalls += 1;
+    });
+    await settle();
+    assert.equal(nextCalls, 0);
+    assert.equal(captured.status, 403);
+  });
+
+  await test('6.5 Admin re-validation: DB failure fails closed with 503', async () => {
+    const fakeDs: any = { query: async () => { throw new Error('db down'); } };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    let nextCalls = 0;
+    const { res, captured } = makeRes();
+    mw.use(adminReq('/api/v1/admin/tenants'), res, () => {
+      nextCalls += 1;
+    });
+    await settle();
+    assert.equal(nextCalls, 0);
+    assert.equal(captured.status, 503);
+    assert.equal(captured.body?.code, 'ADMIN_CHECK_UNAVAILABLE');
+  });
+
+  await test('6.6 Admin re-validation: healthy result cached (one DB query for two requests)', async () => {
+    let queries = 0;
+    const fakeDs: any = {
+      query: async () => {
+        queries += 1;
+        return [{ status: 'active', is_platform_admin: true }];
+      }
+    };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    for (let i = 0; i < 2; i++) {
+      const { res } = makeRes();
+      let seenRole: string | undefined;
+      mw.use(adminReq('/api/v1/admin/tenants'), res, () => {
+        seenRole = getTenantContext()?.role;
+      });
+      await settle();
+      assert.equal(seenRole, 'admin');
+    }
+    assert.equal(queries, 1);
+  });
+
+  await test('6.7 Admin re-validation: negative result cached (blocked stays blocked)', async () => {
+    let queries = 0;
+    const fakeDs: any = {
+      query: async () => {
+        queries += 1;
+        return [{ status: 'blocked', is_platform_admin: true }];
+      }
+    };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    for (let i = 0; i < 2; i++) {
+      const { res, captured } = makeRes();
+      mw.use(adminReq('/api/v1/admin/tenants'), res, () => {});
+      await settle();
+      assert.equal(captured.status, 403);
+    }
+    assert.equal(queries, 1);
+  });
+
+  await test('6.8 Admin re-validation: non-UUID dev-admin subject passes through', async () => {
+    let queries = 0;
+    const fakeDs: any = {
+      query: async () => {
+        queries += 1;
+        return [];
+      }
+    };
+    const mw = new TenantMiddleware(jwt, fakeDs);
+    const devToken = jwt.sign({ sub: 'admin-1', role: 'admin', typ: 'access' });
+    const { res } = makeRes();
+    let seenRole: string | undefined;
+    mw.use(
+      { originalUrl: '/api/v1/admin/tenants', headers: { authorization: `Bearer ${devToken}` } },
+      res,
+      () => {
+        seenRole = getTenantContext()?.role;
+      }
+    );
+    await settle();
+    assert.equal(seenRole, 'admin');
+    assert.equal(queries, 0);
+  });
+
+  // =========================================================================
   // SUMMARY
   // =========================================================================
   console.log('\n================================================================');

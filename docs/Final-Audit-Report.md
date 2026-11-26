@@ -42,7 +42,7 @@ On 2026-10-02 async delivery moved to a **Postgres-backed outbox worker** (§8, 
 | C-03 | COD orders could be force-delivered without cash | P1 | ✅ | `cod-delivered` requires `codFlag` (`400 NOT_COD_ORDER`); generic status endpoint rejects `to:'delivered'` with 409; `cod_amount_paisa` validated + persisted |
 | SEC-07 | Loyalty redeem balance pre-check raceable | P1 | ✅ | Balance guard moved inside `post()`'s advisory lock (`minBalance` param), not a raceable pre-check |
 | SEC-08 | Public SQL functions not hardened | P1 | ✅ | Migration 018: tenant-status joins, `SET search_path`, REVOKE/GRANT on the three SECURITY DEFINER functions |
-| Admin 2FA | Admin panel relies on dev headers (FR-AUTH-007) | High | ⏳ | `users.totp_secret` column exists; enforcement not yet implemented |
+| Admin 2FA | Admin panel relies on dev headers (FR-AUTH-007) | High | ✅ | Platform-admin tokens are refused without enrolled TOTP (403 TOTP_ENROLL_REQUIRED + scoped enroll token); seed admin removed, out-of-band provisioning with forced enrollment (DB-001/adm-01) |
 
 ### B. Order & money integrity (M-*)
 | ID | Finding | Severity | Status | Fix |
@@ -116,7 +116,7 @@ On 2026-10-02 async delivery moved to a **Postgres-backed outbox worker** (§8, 
 
 | Item | Reference | Notes |
 |------|-----------|-------|
-| Admin 2FA | FR-AUTH-007 | ✅ Shipped: TOTP enforced at login (`TOTP_REQUIRED`/`TOTP_INVALID`), enroll/disable/status/verify endpoints, dashboard Security tab with QR enrollment + login simulation |
+| Admin 2FA | FR-AUTH-007 | ✅ Shipped: TOTP enforced at login (`TOTP_REQUIRED`/`TOTP_INVALID`); platform admins additionally require enrollment before any session token (TOTP_ENROLL_REQUIRED + scoped enroll token), enroll/disable/status/verify endpoints, dashboard Security tab with QR enrollment |
 | Outbox → BullMQ workers | Architecture §4 | ✅ Shipped 2026-10-02 as Postgres-backed outbox (migrations 019–020); Redis/BullMQ remains an optional later replacement behind the same enqueue contract |
 | Redis-backed rate limits | NFR-008 | In-memory limiter fine single-instance; swap at scale (needs Redis) |
 | Payment gateway adapter | Open question 2 | Prepaid intentionally `PREPAID_UNAVAILABLE` |

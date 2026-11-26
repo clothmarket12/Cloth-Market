@@ -64,6 +64,21 @@ async function ensureTenants(): Promise<void> {
     "INSERT INTO tenants (id, slug, name, status) VALUES ($1, $2, 'E2E Test Shop', 'approved'), ($3, $4, 'E2E Other Shop', 'approved') ON CONFLICT (id) DO NOTHING",
     [TENANT, 'e2e-shop', OTHER, 'e2e-other']
   );
+  // DB-001/adm-04: 036 demotes the legacy 023 seed admin (TOTP-less). The E14
+  // self-block check and the admin per-request re-validation need an ACTIVE
+  // platform admin with a TOTP secret (satisfies the 036 CHECK invariant).
+  await client.query(
+    "DELETE FROM users WHERE phone = '+923099999991' AND id <> '00000000-0000-4000-8000-000000000009'"
+  );
+  await client.query(
+    `INSERT INTO users (id, phone, name, status, is_platform_admin, totp_secret)
+     VALUES ('00000000-0000-4000-8000-000000000009', '+923099999991', 'E2E Platform Admin', 'active', true, 'JBSWY3DPEHPK3PXP')
+     ON CONFLICT (id) DO UPDATE
+       SET is_platform_admin = true,
+           status = 'active'::user_status,
+           totp_secret = COALESCE(users.totp_secret, EXCLUDED.totp_secret),
+           updated_at = now()`
+  );
   // The suite creates many products per run; keep the E2E tenant on Pro
   // (limit 10000) so accumulated products never trip F-024's lower caps.
   await client.query(
@@ -3187,7 +3202,7 @@ async function main(): Promise<void> {
     const adminH = adminHeaders();
     const e2eOwnerId = '66666666-6666-4666-8666-666666666666';
     const e2eOwnerPhone = '03011119999';
-    const platformAdminId = '00000000-0000-4000-8000-000000000001';
+    const platformAdminId = '00000000-0000-4000-8000-000000000009';
 
     const list0 = await api('/admin/platform/settings', 'GET', undefined, adminH);
     check('E14 GET /admin/platform/settings → 200 array (may be empty)', list0.status === 200 && Array.isArray(list0.json), list0.status);

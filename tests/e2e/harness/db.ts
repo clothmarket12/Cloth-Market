@@ -226,6 +226,7 @@ export async function createEphemeralDatabase(prefix = 'clothmarket_e2e'): Promi
 
   try {
     await runMigrateSuper(repoRoot, appUrl, superUrl);
+    await provisionE2ePlatformAdmin(superUrl);
   } catch (err) {
     try {
       await dropEphemeralDatabase(dbName, baseSuperUrl);
@@ -245,6 +246,37 @@ export async function createEphemeralDatabase(prefix = 'clothmarket_e2e'): Promi
 /**
  * Terminates connections ONLY to `dbName` and drops the ephemeral database.
  */
+export const E2E_PLATFORM_ADMIN_PHONE = '+923000000000';
+// RFC 6238 test-vector secret so harness TOTP codes are deterministic.
+export const E2E_PLATFORM_ADMIN_TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
+
+/**
+ * DB-001: migrations no longer seed a platform admin. The tier1/tier4 suites
+ * log in as the platform admin via loginAdmin() (harness/auth.ts), so the
+ * ephemeral database provisions that account here - the same out-of-band
+ * flow scripts/admin.ts performs - with a fixed pending TOTP secret. The
+ * first login confirms it (verify gate in auth.controller.ts); the secret
+ * value is unchanged by confirmation, so later logins use the same code.
+ */
+export async function provisionE2ePlatformAdmin(superUrl: string): Promise<void> {
+  await withSuperPool(superUrl, async (pool) => {
+    await pool.query(
+      `INSERT INTO users (id, phone, name, status, is_platform_admin, pending_totp_secret)
+       VALUES (gen_random_uuid(), $1, 'E2E Platform Admin', 'active', true, $2)
+       ON CONFLICT (phone) DO UPDATE
+         SET is_platform_admin = true,
+             status = 'active'::user_status,
+             pending_totp_secret = CASE
+               WHEN users.totp_secret IS NULL AND users.pending_totp_secret IS NULL
+               THEN EXCLUDED.pending_totp_secret
+               ELSE users.pending_totp_secret
+             END,
+             updated_at = now()`,
+      [E2E_PLATFORM_ADMIN_PHONE, E2E_PLATFORM_ADMIN_TOTP_SECRET]
+    );
+  });
+}
+
 export async function dropEphemeralDatabase(dbName: string, baseSuperUrl?: string): Promise<void> {
   if (!EPHEMERAL_DB_NAME_RE.test(dbName)) {
     throw new Error(`Refusing to drop non-ephemeral database: ${dbName}`);

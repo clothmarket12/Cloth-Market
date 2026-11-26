@@ -63,6 +63,11 @@ export class ProblemFilter implements ExceptionFilter {
         if (typeof b.field === 'string') extra.field = b.field;
         if (typeof b.retry_after_seconds === 'number') extra.retry_after_seconds = b.retry_after_seconds;
         if (typeof b.threshold_percent === 'number') extra.threshold_percent = b.threshold_percent;
+        // adm-01: TOTP-enrollment handoff fields must reach the client
+        // (enroll_token is the short-lived totp_enroll JWT, expires_in its
+        // validity in seconds).
+        if (typeof b.enroll_token === 'string') extra.enroll_token = b.enroll_token;
+        if (typeof b.expires_in === 'number') extra.expires_in = b.expires_in;
       }
       if (status >= 500) {
         this.logger.error(`${req.method ?? ''} ${req.originalUrl ?? ''}: ${detail}`);

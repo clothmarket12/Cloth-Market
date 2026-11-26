@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { DataSource } from 'typeorm';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { mkdirSync } from 'node:fs';
 import helmet from 'helmet';
@@ -7,6 +8,7 @@ import { AppModule } from './app.module';
 import { validateRuntimeEnv } from './runtime-env';
 import { ProblemFilter } from './common/http/problem.filter';
 import { resolveListenHost } from './common/http/listen-host';
+import { assertProvisionedPlatformAdmins } from './common/security/platform-admin-assert';
 import { UPLOADS_ROOT } from './common/media/media.config';
 
 async function bootstrap() {
@@ -59,6 +61,13 @@ async function bootstrap() {
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     }
   });
+  // DB-001: in production, refuse to boot while any platform admin exists
+  // that is not explicitly provisioned via PLATFORM_ADMIN_PHONES. Skipped in
+  // dev/test and when the in-memory (no-DataSource) mode is active.
+  const dataSource = app.get(DataSource, { strict: false });
+  if (dataSource) {
+    await assertProvisionedPlatformAdmins(dataSource);
+  }
   // SEC-001: bind 127.0.0.1 by default so a dev API with dev-auth enabled is
   // never reachable from the LAN. Live quick-tunnel demos (ALLOW_TUNNEL_HOSTS
   // set) bind 0.0.0.0 so cloudflared can reach the API; an explicit HOST env

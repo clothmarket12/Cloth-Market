@@ -242,6 +242,30 @@ async function main(): Promise<void> {
          WHERE id = '11111111-1111-4111-8111-111111111111' AND slug = 'demo-shop' AND status <> 'suspended'`,
       );
       console.log('production: suspended demo-shop tenant (seed data kept inert)');
+
+      // DB-001: fail the deploy if any platform admin exists that is not
+      // explicitly provisioned via PLATFORM_ADMIN_PHONES (scripts/admin.ts).
+      const provisionedPhones = (process.env.PLATFORM_ADMIN_PHONES ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const { rows } = await client.query<{ phone: string }>(
+        `WITH provisioned AS (
+           SELECT normalize_pk_phone(x) AS p FROM unnest($1::text[]) AS x
+         )
+         SELECT u.phone
+           FROM users u
+          WHERE u.is_platform_admin
+            AND NOT EXISTS (SELECT 1 FROM provisioned WHERE provisioned.p = normalize_pk_phone(u.phone))`,
+        [provisionedPhones]
+      );
+      if (rows.length > 0) {
+        throw new Error(
+          `Unprovisioned platform admin account(s) present: ${rows.map((r) => r.phone).join(', ')}. ` +
+            `Provision them explicitly via 'pnpm --filter @clothmarket/api admin:provision' ` +
+            `(PLATFORM_ADMIN_PHONES) or demote the account, then re-run migrate.`
+        );
+      }
     }
   } finally {
     await client.end();

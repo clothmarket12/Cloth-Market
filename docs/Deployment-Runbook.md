@@ -22,6 +22,8 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | --- | --- |
 | `NODE_ENV` | `production` rejects weak JWT secrets, disables dev auth, and makes `migrate.ts` suspend the demo tenant |
 | `JWT_SECRET` | ≥32 random chars; startup rejects placeholders (`change-me-*`, `dev-secret-*`, `REPLACE_WITH*` incl. the shipped `.env.example` value) and low-entropy secrets (<8 distinct chars) in production |
+| `JWT_ADMIN_EXPIRES_IN` | Platform-admin access-token TTL; falls back to `JWT_EXPIRES_IN` when unset; production boot rejects garbage values or an admin TTL longer than the regular TTL |
+| `PLATFORM_ADMIN_PHONES` | Comma-separated phone numbers that may hold platform-admin accounts (DB-001); provision with `pnpm --filter @clothmarket/api admin:provision` |
 | `DATABASE_URL` | App role (least privilege; RLS fail-closed) |
 | `PG_SUPER_URL` | Only for `migrate:super`; never used by the runtime |
 | `CORS_ORIGINS` | Exact allowlist of browser origins |
@@ -49,6 +51,14 @@ NODE_ENV=production pnpm migrate:super   # applies 001-034, checksum ledger
 
 - Migrations are immutable once applied (checksum ledger,
   `schema_migrations`). Never edit an applied migration; add a new one.
+  **One-time reconcile for environments that applied the old 023** (which
+  seeded a platform admin): the next `migrate:super` run fails with a
+  checksum-drift error — run `pnpm migrate:super -- --reconcile-checksums`
+  once. Before that reconciled run, provision a replacement platform admin
+  on a different phone:
+  `PLATFORM_ADMIN_PHONES='+923001234567' pnpm --filter @clothmarket/api admin:provision`.
+  036 then demotes the legacy seed (only when it has no TOTP) and enforces
+  TOTP for every platform admin.
 - `002_dev_setup.sql` is never applied by the runner. Demo seed (`003`) IS
   applied (later migrations reference its IDs), but with
   `NODE_ENV=production` the runner suspends the demo tenant so it is not

@@ -1,7 +1,8 @@
 import * as assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { HttpException } from '@nestjs/common';
+import { createHmac } from 'node:crypto';
+import { ArgumentsHost, HttpException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
@@ -13,6 +14,11 @@ import { canCapturePayments, DEV_SANDBOX_GATEWAY } from '../src/common/payments/
 import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.service';
 import { OtpService, ConsoleSmsProvider } from '../src/modules/auth/otp.service';
 import { AuthService } from '../src/modules/auth/auth.service';
+import { AuthController, adminAccessTtl } from '../src/modules/auth/auth.controller';
+import { TotpService } from '../src/modules/auth/totp.service';
+import { parseTtlSeconds } from '../src/runtime-env';
+import { parseProvisionedAdminPhones, assertProvisionedPlatformAdmins } from '../src/common/security/platform-admin-assert';
+import { ProblemFilter } from '../src/common/http/problem.filter';
 import { PinService } from '../src/modules/auth/pin.service';
 import { renderTemplate } from '../src/modules/notifications/notifications.service';
 import {
@@ -928,6 +934,249 @@ async function runUnitTests(): Promise<void> {
     );
     assert.notEqual(r.status, 0);
     assert.match(String(r.stdout ?? '') + String(r.stderr ?? ''), /PG_SUPER_URL/);
+  });
+
+  // 13. DB-001 / adm-01 / adm-04: platform-admin provisioning + TOTP gate + TTL
+  function totpCode(base32Secret: string, stepOffset = 0): string {
+    // Mirrors tests/e2e/harness/auth.ts generateTotp (RFC 6238, HMAC-SHA1).
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    const clean = base32Secret.replace(/=+$/, '').toUpperCase();
+    let bits = 0;
+    let value = 0;
+    const bytes: number[] = [];
+    for (const ch of clean) {
+      const idx = alphabet.indexOf(ch);
+      if (idx < 0) continue;
+      value = (value << 5) | idx;
+      bits += 5;
+      if (bits >= 8) {
+        bytes.push((value >>> (bits - 8)) & 0xff);
+        bits -= 8;
+      }
+    }
+    const counter = Math.floor(Date.now() / 30000) + stepOffset;
+    const buf = Buffer.alloc(8);
+    buf.writeBigUInt64BE(BigInt(counter));
+    const hmac = createHmac('sha1', Buffer.from(bytes)).update(buf).digest();
+    const offset = hmac[hmac.length - 1] & 0x0f;
+    const code = ((hmac[offset] & 0x7f) << 24) | (hmac[offset + 1] << 16) | (hmac[offset + 2] << 8) | hmac[offset + 3];
+    return String(code % 1000000).padStart(6, '0');
+  }
+
+  await check('parseProvisionedAdminPhones splits and normalizes phone lists', () => {
+    assert.deepEqual(
+      parseProvisionedAdminPhones('+92 300-1234567, 03009999999, ,'),
+      ['03001234567', '03009999999']
+    );
+    assert.deepEqual(parseProvisionedAdminPhones(undefined), []);
+  });
+
+  await check('assertProvisionedPlatformAdmins passes when every admin is provisioned', async () => {
+    const ds = { query: async () => [{ phone: '+923001234567' }] };
+    await assertProvisionedPlatformAdmins(ds, {
+      NODE_ENV: 'production',
+      PLATFORM_ADMIN_PHONES: '+923001234567'
+    });
+  });
+
+  await check('assertProvisionedPlatformAdmins throws for unprovisioned admins in production', async () => {
+    const ds = { query: async () => [{ phone: '+923000000000' }] };
+    await assert.rejects(
+      () => assertProvisionedPlatformAdmins(ds, { NODE_ENV: 'production', PLATFORM_ADMIN_PHONES: '+923001234567' }),
+      /not listed in PLATFORM_ADMIN_PHONES/
+    );
+  });
+
+  await check('assertProvisionedPlatformAdmins throws when PLATFORM_ADMIN_PHONES is empty', async () => {
+    const ds = { query: async () => [{ phone: '+923000000000' }] };
+    await assert.rejects(
+      () => assertProvisionedPlatformAdmins(ds, { NODE_ENV: 'production', PLATFORM_ADMIN_PHONES: '' }),
+      /not listed in PLATFORM_ADMIN_PHONES/
+    );
+  });
+
+  await check('assertProvisionedPlatformAdmins is a no-op outside production', async () => {
+    let queried = false;
+    const ds = { query: async () => { queried = true; return []; } };
+    await assertProvisionedPlatformAdmins(ds, { NODE_ENV: 'development' });
+    assert.equal(queried, false);
+  });
+
+  await check('adminAccessTtl falls back to JWT_EXPIRES_IN and normalizes numeric values', () => {
+    assert.equal(adminAccessTtl({}), '12h');
+    assert.equal(adminAccessTtl({ JWT_EXPIRES_IN: '900' }), '900s');
+    assert.equal(adminAccessTtl({ JWT_ADMIN_EXPIRES_IN: '900' }), '900s');
+    assert.equal(adminAccessTtl({ JWT_ADMIN_EXPIRES_IN: '30m', JWT_EXPIRES_IN: '1h' }), '30m');
+    assert.throws(() => adminAccessTtl({ JWT_ADMIN_EXPIRES_IN: 'abc' }));
+  });
+
+  await check('validateRuntimeEnv rejects garbage or oversized admin TTL in production', () => {
+    const base = { NODE_ENV: 'production', JWT_SECRET: 'e3b0c44298fc1c149afbf4c8996fb924' };
+    assert.throws(
+      () => validateRuntimeEnv({ ...base, JWT_EXPIRES_IN: '900', JWT_ADMIN_EXPIRES_IN: 'abc' }),
+      /JWT_ADMIN_EXPIRES_IN must be a duration/
+    );
+    assert.throws(
+      () => validateRuntimeEnv({ ...base, JWT_EXPIRES_IN: '900', JWT_ADMIN_EXPIRES_IN: '1h' }),
+      /must be <= JWT_EXPIRES_IN/
+    );
+    assert.doesNotThrow(() =>
+      validateRuntimeEnv({ ...base, JWT_EXPIRES_IN: '900', JWT_ADMIN_EXPIRES_IN: '900' })
+    );
+    assert.equal(parseTtlSeconds('900'), 900);
+    assert.equal(parseTtlSeconds('15m'), 900);
+    assert.equal(parseTtlSeconds('abc'), null);
+  });
+
+  const ADMIN_ID = '00000000-0000-4000-8000-000000000099';
+
+  await check('ADM-01: admin without TOTP gets 403 TOTP_ENROLL_REQUIRED; enroll token scoped to 2fa endpoints', async () => {
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    let consumed = false;
+    const fakeOtp = {
+      peekVerify: async () => true,
+      consume: async () => { consumed = true; },
+      request: async () => ({ expiresIn: 300 })
+    };
+    const auth = new AuthService() as any;
+    auth.resolveIdentity = async () => ({
+      userId: ADMIN_ID, phone: '+923000000000', name: 'Admin', email: null, locale: 'en',
+      role: 'admin', isPlatformAdmin: true, memberships: []
+    });
+    auth.getPlatformAdminTotpState = async () => ({ active: null, pending: null });
+    auth.getPlatformAdminFlag = async () => true;
+    auth.setTotpSecret = async () => {};
+    auth.getPendingOrActiveTotpSecret = async () => null;
+    const controller = new AuthController(
+      fakeOtp as any, jwt, { record: () => undefined } as any, auth, {} as any, new TotpService()
+    );
+    let enrollToken = '';
+    await assert.rejects(
+      () => controller.verify({ phone: '+923000000000', purpose: 'login', code: '123456' } as any),
+      (err: unknown) => {
+        if (!(err instanceof HttpException)) return false;
+        const body = err.getResponse() as Record<string, unknown>;
+        enrollToken = String(body.enroll_token ?? '');
+        return err.getStatus() === 403 &&
+          body.code === 'TOTP_ENROLL_REQUIRED' &&
+          enrollToken.length > 20 &&
+          body.expires_in === 900;
+      }
+    );
+    assert.equal(consumed, true, 'OTP consumed before the gate (existing ordering)');
+    // Enroll token accepted on enrollment endpoints...
+    const enrollRes = await controller.enroll2fa({ phone: '+923000000000' } as any, 'Bearer ' + enrollToken);
+    assert.equal(typeof enrollRes.secret, 'string');
+    // Accepted by 2fa/verify (fails later on the missing secret, NOT on the
+    // token scope): the enroll token passed the default-deny gate.
+    await assert.rejects(
+      () => controller.verify2fa({ phone: '+923000000000', code: '000000' } as any, 'Bearer ' + enrollToken),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 404
+    );
+    // ...and rejected everywhere else.
+    await assert.rejects(
+      () => controller.pinSet({ pin: '1234' } as any, 'Bearer ' + enrollToken),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 403
+    );
+    await assert.rejects(
+      () => controller.disable2fa({ code: '123456' } as any, 'Bearer ' + enrollToken),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 403
+    );
+    await assert.rejects(
+      () => controller.logout({ refresh_token: 'x' } as any, 'Bearer ' + enrollToken),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 403
+    );
+  });
+
+  await check('ADM-01: provisioned admin with pending secret confirms enrollment at first login', async () => {
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    let consumed = false;
+    const fakeOtp = {
+      peekVerify: async () => true,
+      consume: async () => { consumed = true; },
+      request: async () => ({ expiresIn: 300 })
+    };
+    const auth = new AuthService() as any;
+    auth.resolveIdentity = async () => ({
+      userId: ADMIN_ID, phone: '+923000000000', name: 'Admin', email: null, locale: 'en',
+      role: 'admin', isPlatformAdmin: true, memberships: []
+    });
+    auth.getPlatformAdminTotpState = async () => {
+      const st = (await (auth as AuthService).getTotpStatus('+923000000000'));
+      return { active: st.enabled ? 'JBSWY3DPEHPK3PXP' : null, pending: st.pending ? 'JBSWY3DPEHPK3PXP' : null };
+    };
+    auth.issueRefreshToken = async () => 'rt';
+    const controller = new AuthController(
+      fakeOtp as any, jwt, { record: () => undefined } as any, auth, {} as any, new TotpService()
+    );
+    await auth.setTotpSecret('+923000000000', 'JBSWY3DPEHPK3PXP'); // pending until confirmed
+    await assert.rejects(
+      () => controller.verify({ phone: '+923000000000', purpose: 'login', code: '123456' } as any),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 401
+    );
+    const res = await controller.verify({
+      phone: '+923000000000', purpose: 'login', code: '123456', totp: totpCode('JBSWY3DPEHPK3PXP')
+    } as any);
+    assert.equal((res.user as { is_platform_admin: boolean }).is_platform_admin, true);
+    const status = await (auth as AuthService).getTotpStatus('+923000000000');
+    assert.deepEqual(status, { enabled: true, pending: false });
+  });
+
+  await check('ADM-01: ProblemFilter preserves enroll_token and expires_in end-to-end', () => {
+    const filter = new ProblemFilter();
+    let responseBody: unknown;
+    const res = {
+      status: () => res,
+      setHeader: () => res,
+      json: (b: unknown) => {
+        responseBody = b;
+        return res;
+      }
+    };
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => res,
+        getRequest: () => ({ method: 'POST', originalUrl: '/api/v1/auth/otp/verify' })
+      })
+    } as unknown as ArgumentsHost;
+    filter.catch(
+      new HttpException(
+        {
+          code: 'TOTP_ENROLL_REQUIRED',
+          message: 'Platform admin must enroll TOTP before sign in',
+          enroll_token: 'totp-enroll-jwt',
+          expires_in: 900
+        },
+        403
+      ),
+      host
+    );
+    const body = responseBody as Record<string, unknown>;
+    assert.equal(body.code, 'TOTP_ENROLL_REQUIRED');
+    assert.equal(body.enroll_token, 'totp-enroll-jwt');
+    assert.equal(body.expires_in, 900);
+  });
+
+  await check('ADM-01: refresh refuses platform-admin tokens once TOTP is removed and revokes sessions', async () => {
+    const auth = new AuthService() as any;
+    const revoked: (string | undefined)[] = [];
+    auth.rotateRefreshToken = async () => ({
+      identity: {
+        userId: ADMIN_ID, phone: '+923000000000', name: 'Admin', email: null, locale: 'en',
+        role: 'admin', isPlatformAdmin: true, memberships: []
+      },
+      refreshToken: 'rotated'
+    });
+    auth.revokeRefreshToken = async (_raw?: string, userId?: string) => { revoked.push(userId); };
+    const controller = new AuthController(
+      {} as any, new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' }),
+      { record: () => undefined } as any, auth, {} as any, new TotpService()
+    );
+    await assert.rejects(
+      () => controller.refresh({ refresh_token: 'x' } as any),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 403
+    );
+    assert.deepEqual(revoked, [ADMIN_ID]);
   });
 
   // 12. Fail-closed DATABASE_URL boot (DEV-002)

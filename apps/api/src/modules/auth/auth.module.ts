@@ -8,6 +8,6 @@ import { TotpService } from './totp.service';
 @Module({
   controllers: [AuthController],
   providers: [OtpService, ConsoleSmsProvider, AuthService, PinService, TotpService],
-  exports: [PinService, OtpService]
+  exports: [PinService, OtpService, AuthService]
 })
 export class AuthModule {}

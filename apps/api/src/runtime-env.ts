@@ -8,6 +8,17 @@
 const PLACEHOLDER_SECRET_RE = /^replace[ _-]?with/i;
 const MIN_DISTINCT_SECRET_CHARS = 8;
 
+const TTL_RE = /^\s*(\d+)\s*(s|m|h|d)?\s*$/i;
+
+// Repo convention (app.module.ts): bare digits mean SECONDS ('900' -> '900s'),
+// not milliseconds. Returns null for anything else (e.g. 'abc', '1 week').
+export function parseTtlSeconds(raw: string): number | null {
+  const m = TTL_RE.exec(raw);
+  if (!m) return null;
+  const mult = ({ s: 1, m: 60, h: 3600, d: 86400 } as Record<string, number>)[(m[2] ?? 's').toLowerCase()] ?? 1;
+  return Number(m[1]) * mult;
+}
+
 export function validateRuntimeEnv(env: NodeJS.ProcessEnv = process.env): void {
   const mode = env.NODE_ENV ?? 'production';
   if (mode !== 'development' && mode !== 'test') {
@@ -28,6 +39,22 @@ export function validateRuntimeEnv(env: NodeJS.ProcessEnv = process.env): void {
     }
     if (env.DEV_AUTH_ENABLED === 'true') {
       throw new Error('DEV_AUTH_ENABLED cannot be enabled when NODE_ENV is not development');
+    }
+    // adm-04: admin access tokens must not outlive regular tokens; reject
+    // garbage TTL values at boot instead of failing at jwt.sign time.
+    const regularTtl = parseTtlSeconds(env.JWT_EXPIRES_IN ?? '12h');
+    if (regularTtl === null) {
+      throw new Error('JWT_EXPIRES_IN must be a duration like 900, 15m or 1h');
+    }
+    const adminTtlRaw = env.JWT_ADMIN_EXPIRES_IN;
+    if (adminTtlRaw !== undefined && adminTtlRaw.trim() !== '') {
+      const adminTtl = parseTtlSeconds(adminTtlRaw);
+      if (adminTtl === null) {
+        throw new Error('JWT_ADMIN_EXPIRES_IN must be a duration like 900, 15m or 1h');
+      }
+      if (adminTtl > regularTtl) {
+        throw new Error('JWT_ADMIN_EXPIRES_IN must be <= JWT_EXPIRES_IN (adm-04)');
+      }
     }
   }
 }

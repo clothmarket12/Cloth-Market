@@ -96,4 +96,54 @@ describe('web-admin App', () => {
       expect(statusCalls.length).toBe(1);
     });
   });
+
+  it('ADM-01: enrolls TOTP when sign-in returns TOTP_ENROLL_REQUIRED', async () => {
+    localStorage.clear();
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/auth/otp/verify')) {
+        return jsonResponse(403, {
+          code: 'TOTP_ENROLL_REQUIRED',
+          message: 'Platform admin must enroll TOTP before sign in',
+          enroll_token: 'enroll-jwt-token',
+          expires_in: 900
+        });
+      }
+      if (url.includes('/auth/2fa/enroll')) {
+        return jsonResponse(201, { secret: 'JBSWY3DPEHPK3PXP', otpauth_url: 'otpauth://totp/ClothMarket:test?secret=JBSWY3DPEHPK3PXP' });
+      }
+      if (url.includes('/auth/2fa/verify')) {
+        return jsonResponse(200, { valid: true });
+      }
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+
+    render(<App />);
+
+    // Open the login card, fill the form and trigger sign-in.
+    fireEvent.click(await screen.findByRole('button', { name: /Sign in \(JWT/ }));
+    fireEvent.change(screen.getByPlaceholderText('Admin phone'), { target: { value: '03009999999' } });
+    fireEvent.change(screen.getByPlaceholderText('6-digit OTP'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify & Sign In' }));
+
+    // The enrollment panel appears with the enroll-token-driven secret.
+    expect(await screen.findByText('Enroll TOTP (required for platform admin)')).toBeTruthy();
+    expect(await screen.findByText('JBSWY3DPEHPK3PXP')).toBeTruthy();
+
+    // Confirm with a 6-digit code → /auth/2fa/verify with the enroll token.
+    const codeInput = screen.getByPlaceholderText('6-digit authenticator code');
+    fireEvent.change(codeInput, { target: { value: '654321' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm enrollment' }));
+
+    await waitFor(() => {
+      const enrollCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/2fa/enroll'));
+      const verifyCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/2fa/verify'));
+      expect(enrollCalls.length).toBe(1);
+      expect(verifyCalls.length).toBe(1);
+    });
+    // The panel closes after confirmation.
+    await waitFor(() => {
+      expect(screen.queryByText('Enroll TOTP (required for platform admin)')).toBeNull();
+    });
+  });
 });

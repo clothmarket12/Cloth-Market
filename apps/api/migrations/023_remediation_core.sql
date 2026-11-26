@@ -24,19 +24,11 @@ UPDATE users
 SET manager_pin_hash = encode(digest('cm_pin_v1:1234', 'sha256'), 'hex')
 WHERE manager_pin_hash IS NULL;
 
--- Ensure a seeded platform admin user exists for OTP/JWT admin login
-INSERT INTO users (id, phone, name, status, is_platform_admin, manager_pin_hash)
-VALUES (
-  '00000000-0000-4000-8000-000000000001',
-  '+923000000000',
-  'Platform Admin',
-  'active',
-  true,
-  encode(digest('cm_pin_v1:1234', 'sha256'), 'hex')
-)
-ON CONFLICT (phone) DO UPDATE
-SET is_platform_admin = true,
-    manager_pin_hash = COALESCE(users.manager_pin_hash, EXCLUDED.manager_pin_hash);
+-- DB-001: no seeded platform admin. Platform admins are provisioned
+-- out-of-band with forced TOTP enrollment via scripts/admin.ts
+-- (PLATFORM_ADMIN_PHONES). 036_admin_provisioning.sql neutralizes any
+-- legacy seed row (only when it has no active totp_secret) and enforces
+-- the platform-admin TOTP invariant.
 
 -- Ensure demo-shop and e2e-shop have initial owner role assignments
 INSERT INTO users (id, phone, name, status, manager_pin_hash)

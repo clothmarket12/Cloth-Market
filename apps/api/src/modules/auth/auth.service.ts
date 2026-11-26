@@ -605,6 +605,46 @@ export class AuthService {
     return rows[0]?.secret ?? mem?.pending ?? mem?.active ?? null;
   }
 
+  // ADM-01 / DB-001: single-shot gate state for platform-admin token
+  // issuance. Fails closed via totpLookup (503 outside development) because
+  // it is a security decision; development keeps the in-memory fallback.
+  async getPlatformAdminTotpState(rawPhone: string): Promise<{ active: string | null; pending: string | null }> {
+    const phone = normalizePhone(rawPhone);
+    const mem = this.inMemoryTotp.get(phone);
+    const rows = await this.totpLookup<{ active: string | null; pending: string | null }[]>(
+      `SELECT totp_secret AS active, pending_totp_secret AS pending
+         FROM users
+        WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1
+        ORDER BY created_at ASC
+        LIMIT 1`,
+      [phone],
+      'platform admin totp gate lookup failed',
+      []
+    );
+    return {
+      active: rows[0]?.active ?? mem?.active ?? null,
+      pending: rows[0]?.pending ?? mem?.pending ?? null
+    };
+  }
+
+  // ADM-01: is the account a platform admin? Used by /auth/2fa/disable to
+  // return a clean 403 (PLATFORM_ADMIN_TOTP_REQUIRED) instead of letting the
+  // 036 CHECK constraint surface as a raw 500. Fail-closed via totpLookup.
+  async getPlatformAdminFlag(rawPhone: string): Promise<boolean> {
+    const phone = normalizePhone(rawPhone);
+    const rows = await this.totpLookup<{ is_platform_admin: boolean }[]>(
+      `SELECT COALESCE(is_platform_admin, false) AS is_platform_admin
+         FROM users
+        WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1
+        ORDER BY created_at ASC
+        LIMIT 1`,
+      [phone],
+      'platform admin flag lookup failed',
+      []
+    );
+    return Boolean(rows[0]?.is_platform_admin);
+  }
+
   async setTotpSecret(rawPhone: string, secret: string | null): Promise<void> {
     const phone = normalizePhone(rawPhone);
     const prev = this.inMemoryTotp.get(phone) ?? { active: null, pending: null };

@@ -48,6 +48,10 @@ export class TenantMiddleware implements NestMiddleware {
       } catch {
         throw new UnauthorizedException('Invalid or expired token');
       }
+      // ADM-01: TOTP-enrollment tokens are only valid on /auth/2fa endpoints.
+      if (payload.typ === 'totp_enroll' || payload.scope === 'totp_enroll') {
+        throw new ForbiddenException('TOTP enrollment tokens are only valid on /auth/2fa endpoints');
+      }
       if (
         (payload.role === 'admin' ||
           (payload.is_platform_admin === true && path.startsWith('/api/v1/admin'))) &&
@@ -131,7 +135,20 @@ export class TenantMiddleware implements NestMiddleware {
 
     const fallback: TenantContext = { tenantId: '', userId: '', role: 'customer', scoped: false };
     const resolved = ctx ?? fallback;
-    if (!resolved.tenantId || resolved.role === 'admin' || !this.dataSource) {
+    if (!this.dataSource) {
+      // Unit tests and in-memory runs construct the middleware without a
+      // DataSource; no DB check can run.
+      runWithTenant(resolved, next);
+      return;
+    }
+    if (resolved.role === 'admin') {
+      // adm-04: platform-admin sessions are re-validated against the users
+      // table (status + is_platform_admin) on every request, so a blocked
+      // or demoted admin loses access immediately instead of after JWT expiry.
+      void this.enforceAdminStatus(resolved, req, res, next);
+      return;
+    }
+    if (!resolved.tenantId) {
       runWithTenant(resolved, next);
       return;
     }
@@ -205,6 +222,52 @@ export class TenantMiddleware implements NestMiddleware {
       console.error('[tenant] status check failed:', err instanceof Error ? err.message : String(err));
       // F-013: Fail closed across ALL HTTP methods when tenant status cannot be verified.
       this.sendProblem(res, 503, 'TENANT_CHECK_UNAVAILABLE', 'Unable to verify tenant status', path);
+      return;
+    }
+    runWithTenant(ctx, next);
+  }
+
+  private readonly adminStatusCache = new Map<string, { ok: boolean; at: number }>();
+  private static readonly ADMIN_STATUS_CACHE_TTL_MS = 30_000;
+
+  // adm-04: per-request DB re-validation of platform-admin JWTs. Non-UUID
+  // subjects are dev-auth identities (X-Dev-User-Id, already gated by
+  // DEV_ADMIN_TOKEN) and skip the DB check. Results are cached briefly so
+  // the /admin surface pays at most one users PK lookup per admin per 30s.
+  private async enforceAdminStatus(ctx: TenantContext, req: any, res: any, next: () => void): Promise<void> {
+    const path: string = (req?.originalUrl ?? req?.url ?? '').split('?')[0];
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ctx.userId);
+    if (!isUuid) {
+      runWithTenant(ctx, next);
+      return;
+    }
+    const now = Date.now();
+    const cached = this.adminStatusCache.get(ctx.userId);
+    if (cached && now - cached.at < TenantMiddleware.ADMIN_STATUS_CACHE_TTL_MS) {
+      if (!cached.ok) {
+        this.sendProblem(res, 403, 'ADMIN_ACCESS_REVOKED', 'Admin access has been revoked', path);
+        return;
+      }
+      runWithTenant(ctx, next);
+      return;
+    }
+    try {
+      const rows: { status: string; is_platform_admin: boolean }[] = await this.dataSource!.query(
+        `SELECT COALESCE(status::text, 'active') AS status,
+                COALESCE(is_platform_admin, false) AS is_platform_admin
+           FROM users WHERE id = $1::uuid`,
+        [ctx.userId]
+      );
+      const u = rows?.[0];
+      const ok = !!u && u.status !== 'blocked' && u.is_platform_admin === true;
+      this.adminStatusCache.set(ctx.userId, { ok, at: now });
+      if (!ok) {
+        this.sendProblem(res, 403, 'ADMIN_ACCESS_REVOKED', 'Admin access has been revoked', path);
+        return;
+      }
+    } catch (err) {
+      console.error('[tenant] admin status check failed:', err instanceof Error ? err.message : String(err));
+      this.sendProblem(res, 503, 'ADMIN_CHECK_UNAVAILABLE', 'Unable to verify admin status', path);
       return;
     }
     runWithTenant(ctx, next);

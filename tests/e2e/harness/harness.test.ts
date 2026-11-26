@@ -407,6 +407,7 @@ describe('Admin login caching, pre-auth adminClient, and storefront OTP purpose 
 
   it('caches loginAdmin per baseUrl, supports forceFresh, and lets createApprovedShop reuse adminClient', async () => {
     const otpRequestPhones: string[] = [];
+    const verifyTotpValues: string[] = [];
     const approvedIds: string[] = [];
 
     stubServer = http.createServer((req, res) => {
@@ -427,6 +428,7 @@ describe('Admin login caching, pre-auth adminClient, and storefront OTP purpose 
         if (req.url === '/api/v1/auth/otp/verify') {
           const phone = String(parsed.phone);
           const isAdmin = phone === '+923000000000';
+          if (typeof parsed.totp === 'string') verifyTotpValues.push(parsed.totp);
           res.statusCode = 201;
           res.end(
             JSON.stringify({
@@ -503,6 +505,10 @@ describe('Admin login caching, pre-auth adminClient, and storefront OTP purpose 
     assert.deepEqual(approvedIds, ['shop-uuid-1']);
     // Admin OTP count stayed at 2 (no extra admin OTP request for createApprovedShop)
     assert.equal(otpRequestPhones.filter((p) => p === '+923000000000').length, 2);
+    // DB-001: the default platform-admin login now sends a 6-digit TOTP
+    // (first + forceFresh logins).
+    assert.equal(verifyTotpValues.length, 2);
+    assert.ok(verifyTotpValues.every((c) => /^\d{6}$/.test(c)));
 
     const customer = await loginCustomerStorefront(client, {
       slug: shop.slug,

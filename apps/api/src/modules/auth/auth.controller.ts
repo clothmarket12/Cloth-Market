@@ -19,6 +19,22 @@ import { OtpService } from './otp.service';
 import { PinService } from './pin.service';
 import { TotpService } from './totp.service';
 
+// adm-04: platform-admin access tokens use JWT_ADMIN_EXPIRES_IN; when unset
+// it falls back to the regular JWT_EXPIRES_IN, so the admin TTL is always
+// <= the regular TTL by construction. Exported for unit tests.
+export function adminAccessTtl(env: NodeJS.ProcessEnv = process.env): string {
+  const normalize = (raw: string): string => {
+    const v = raw.trim();
+    // jsonwebtoken/ms treat bare digits as milliseconds - normalize numeric
+    // values to seconds, mirroring app.module.ts JWT_EXPIRES_IN handling.
+    if (/^\d+$/.test(v)) return v + 's';
+    if (/^\d+\s*(s|m|h|d)$/i.test(v)) return v;
+    throw new Error('Invalid TTL value: ' + raw + ' (expected e.g. 900, 15m or 1h)');
+  };
+  const raw = env.JWT_ADMIN_EXPIRES_IN;
+  return raw && raw.trim() !== '' ? normalize(raw) : normalize(env.JWT_EXPIRES_IN ?? '12h');
+}
+
 @Controller('auth')
 export class AuthController {
   constructor(
@@ -29,6 +45,12 @@ export class AuthController {
     private readonly pin: PinService,
     private readonly totp: TotpService
   ) {}
+
+  private signAccessToken(payload: Record<string, unknown>, isPlatformAdmin: boolean): string {
+    if (!isPlatformAdmin) return this.jwt.sign(payload);
+    // StringValue brand: same cast pattern as app.module.ts JwtModule.register.
+    return this.jwt.sign(payload, { expiresIn: adminAccessTtl() as unknown as number });
+  }
 
   @Post('otp/request')
   request(@Body() dto: OtpRequestDto) {
@@ -75,6 +97,55 @@ export class AuthController {
       preferredTenantId: dto.tenant_id
     });
 
+    // ADM-01 / DB-001: a platform admin must have TOTP enrolled before ANY
+    // session token is issued. Runs AFTER resolveIdentity (so the row's
+    // is_platform_admin flag is known) and immediately before token signing;
+    // it performs its own DB checks and does not reorder the flows above.
+    // NOTE: the login OTP was already consumed at this point (existing
+    // ordering), so after enrolling the admin requests a fresh OTP.
+    if (identity.isPlatformAdmin) {
+      const gate = await this.auth.getPlatformAdminTotpState(identity.phone);
+      if (!gate.active && !gate.pending) {
+        // No secret at all: refuse the token and hand back a short-lived
+        // enrollment token usable ONLY on /auth/2fa/enroll|status|verify.
+        const enrollToken = this.jwt.sign(
+          { sub: identity.userId, phone: identity.phone, typ: 'totp_enroll', scope: 'totp_enroll' },
+          { expiresIn: '900s' }
+        );
+        this.audit.record({
+          actor: identity.userId,
+          tenantId: null,
+          action: 'auth.otp.verify',
+          resource: 'user/' + identity.userId,
+          reason: 'totp_enroll_required'
+        });
+        throw new HttpException(
+          {
+            code: 'TOTP_ENROLL_REQUIRED',
+            message: 'Platform admin must enroll TOTP before sign in',
+            enroll_token: enrollToken,
+            expires_in: 900
+          },
+          403
+        );
+      }
+      if (!gate.active && gate.pending) {
+        // Out-of-band provisioning (scripts/admin.ts) issues a pending
+        // secret: the first login proves it and confirms the enrollment.
+        if (!dto.totp) {
+          throw new HttpException({ code: 'TOTP_REQUIRED', message: 'Two-factor code required' }, 401);
+        }
+        const totpRes = this.totp.verifyWithStep(gate.pending, dto.totp);
+        if (!totpRes.valid || totpRes.step === undefined) {
+          throw new HttpException({ code: 'TOTP_INVALID', message: 'Invalid two-factor code' }, 401);
+        }
+        if (!(await this.auth.checkAndRecordTotpStep(identity.phone, totpRes.step))) {
+          throw new HttpException({ code: 'TOTP_REPLAYED', message: 'Two-factor code already used; wait for next code' }, 401);
+        }
+        await this.auth.confirmTotpSecret(identity.phone);
+      }
+    }
+
     const payload: Record<string, unknown> = {
       sub: identity.userId,
       phone: identity.phone,
@@ -84,7 +155,7 @@ export class AuthController {
     if (identity.tenantId) payload.tenant_id = identity.tenantId;
     if (identity.isPlatformAdmin) payload.is_platform_admin = true;
 
-    const accessToken = this.jwt.sign(payload);
+    const accessToken = this.signAccessToken(payload, identity.isPlatformAdmin);
     const refreshToken = await this.auth.issueRefreshToken(
       identity.userId,
       identity.phone,
@@ -124,6 +195,27 @@ export class AuthController {
       throw new HttpException({ code: 'REFRESH_INVALID', message: 'Invalid or expired refresh token' }, 401);
     }
     const { identity, refreshToken } = rotated;
+    // ADM-01: rotation must not keep minting platform-admin tokens after
+    // TOTP was removed. getTotpSecret fails closed (503) outside development.
+    if (identity.isPlatformAdmin) {
+      const totp = await this.auth.getTotpSecret(identity.phone);
+      if (!totp) {
+        await this.auth.revokeRefreshToken(undefined, identity.userId);
+        const enrollToken = this.jwt.sign(
+          { sub: identity.userId, phone: identity.phone, typ: 'totp_enroll', scope: 'totp_enroll' },
+          { expiresIn: '900s' }
+        );
+        throw new HttpException(
+          {
+            code: 'TOTP_ENROLL_REQUIRED',
+            message: 'Platform admin must re-enroll TOTP before sign in',
+            enroll_token: enrollToken,
+            expires_in: 900
+          },
+          403
+        );
+      }
+    }
     const payload: Record<string, unknown> = {
       sub: identity.userId,
       phone: identity.phone,
@@ -133,7 +225,7 @@ export class AuthController {
     if (identity.tenantId) payload.tenant_id = identity.tenantId;
     if (identity.isPlatformAdmin) payload.is_platform_admin = true;
 
-    const accessToken = this.jwt.sign(payload);
+    const accessToken = this.signAccessToken(payload, identity.isPlatformAdmin);
     return {
       access_token: accessToken,
       refresh_token: refreshToken,
@@ -155,11 +247,20 @@ export class AuthController {
   async logout(@Body() dto: LogoutDto, @Headers('authorization') authorization?: string) {
     let userId: string | undefined;
     if (authorization?.startsWith('Bearer ')) {
+      let payload: Record<string, unknown> | undefined;
       try {
-        const payload = this.jwt.verify(authorization.slice(7)) as Record<string, unknown>;
-        userId = typeof payload.sub === 'string' ? payload.sub : undefined;
+        payload = this.jwt.verify(authorization.slice(7)) as Record<string, unknown>;
       } catch {
         // ignore expired access token on logout
+      }
+      if (payload) {
+        if (payload.typ === 'totp_enroll' || payload.scope === 'totp_enroll') {
+          throw new HttpException(
+            { code: 'TOKEN_SCOPE_INVALID', message: 'TOTP enrollment tokens cannot revoke sessions' },
+            403
+          );
+        }
+        userId = typeof payload.sub === 'string' ? payload.sub : undefined;
       }
     }
     await this.auth.revokeRefreshToken(dto?.refresh_token, userId);
@@ -258,7 +359,7 @@ export class AuthController {
   // FR-AUTH-007: TOTP enrollment — returns the base32 secret + otpauth URL.
   @Post('2fa/enroll')
   async enroll2fa(@Body() dto: TwoFaEnrollDto, @Headers('authorization') authorization?: string) {
-    const phone = this.resolvePhone(dto.phone, authorization);
+    const phone = this.resolvePhone(dto.phone, authorization, true);
     const secret = this.totp.generateSecret();
     await this.auth.setTotpSecret(phone, secret);
     this.audit.record({ actor: phone, tenantId: null, action: 'auth.2fa.enroll', resource: 'user', reason: 'totp' });
@@ -269,6 +370,14 @@ export class AuthController {
   @Post('2fa/disable')
   async disable2fa(@Body() dto: TwoFaDisableDto, @Headers('authorization') authorization?: string) {
     const phone = this.resolvePhone(dto.phone, authorization);
+    // ADM-01: a platform admin can never remove their own TOTP (the 036
+    // CHECK would reject it anyway); return a clean 403 instead of a 500.
+    if (await this.auth.getPlatformAdminFlag(phone)) {
+      throw new HttpException(
+        { code: 'PLATFORM_ADMIN_TOTP_REQUIRED', message: 'Platform admins must keep two-factor authentication enabled' },
+        403
+      );
+    }
     const secret = await this.auth.getTotpSecret(phone);
     if (!secret) {
       throw new HttpException({ code: 'TOTP_NOT_ENABLED', message: 'Two-factor authentication is not enabled' }, 404);
@@ -284,7 +393,7 @@ export class AuthController {
   // FR-AUTH-007: whether the caller has TOTP enrolled (dashboard security UI).
   @Get('2fa/status')
   async twoFaStatus(@Query('phone') phone?: string, @Headers('authorization') authorization?: string) {
-    const resolved = this.resolvePhone(phone, authorization);
+    const resolved = this.resolvePhone(phone, authorization, true);
     const status = await this.auth.getTotpStatus(resolved);
     return { enabled: status.enabled, pending: status.pending };
   }
@@ -292,7 +401,7 @@ export class AuthController {
   // FR-AUTH-007: verify a TOTP code (and confirm any pending enrollment).
   @Post('2fa/verify')
   async verify2fa(@Body() dto: TwoFaVerifyDto, @Headers('authorization') authorization?: string) {
-    const phone = this.resolvePhone(dto.phone, authorization);
+    const phone = this.resolvePhone(dto.phone, authorization, true);
     const secret = await this.auth.getPendingOrActiveTotpSecret(phone);
     if (!secret) {
       throw new HttpException({ code: 'TOTP_NOT_ENABLED', message: 'Two-factor authentication is not enabled' }, 404);
@@ -308,7 +417,8 @@ export class AuthController {
     bodyPhone: string | undefined,
     bodyTenantId: string | undefined,
     authorization: string | undefined,
-    devRole?: string
+    devRole?: string,
+    allowTotpEnroll = false
   ): { phone: string; tenantId?: string; role?: string; scoped?: boolean; customer?: boolean } {
     if (authorization?.startsWith('Bearer ')) {
       let payload: Record<string, unknown>;
@@ -321,6 +431,16 @@ export class AuthController {
       if (payload.elev === true || payload.typ === 'elevation') {
         throw new HttpException(
           { code: 'TOKEN_SCOPE_INVALID', message: 'Elevation tokens cannot be used as session access tokens' },
+          403
+        );
+      }
+      // ADM-01: TOTP-enrollment tokens are accepted ONLY by the endpoints
+      // that explicitly opt in (2fa/enroll, 2fa/status, 2fa/verify). Every
+      // other endpoint that resolves a caller rejects them here (default-deny
+      // by the token's typ/scope purpose claims - not per-endpoint deny lists).
+      if ((payload.typ === 'totp_enroll' || payload.scope === 'totp_enroll') && !allowTotpEnroll) {
+        throw new HttpException(
+          { code: 'TOKEN_SCOPE_INVALID', message: 'TOTP enrollment tokens are only valid on /auth/2fa enrollment endpoints' },
           403
         );
       }
@@ -360,8 +480,8 @@ export class AuthController {
     };
   }
 
-  private resolvePhone(bodyPhone: string | undefined, authorization: string | undefined): string {
-    const caller = this.resolveIdentityFromCaller(bodyPhone, undefined, authorization);
+  private resolvePhone(bodyPhone: string | undefined, authorization: string | undefined, allowTotpEnroll = false): string {
+    const caller = this.resolveIdentityFromCaller(bodyPhone, undefined, authorization, undefined, allowTotpEnroll);
     // P4-H02: Storefront customer JWTs and read-only support session JWTs must not access staff 2FA/PIN endpoints.
     if (caller.customer === true || caller.scoped === true || getTenantContext()?.scoped === true) {
       throw new HttpException(

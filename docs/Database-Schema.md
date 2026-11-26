@@ -106,7 +106,9 @@ TypeORM entity mapping (when entities are written): snake_case naming strategy, 
 
 ### TOTP 2FA (FR-AUTH-007)
 
-`users.totp_secret` stores the base32 TOTP secret (RFC 6238, HMAC-SHA1, 30 s step, ±1 window). Enrollment (`POST /auth/2fa/enroll`) sets it; a non-null secret turns on the second factor at OTP login (`POST /auth/otp/verify` requires the `totp` field; `401 TOTP_REQUIRED`/`TOTP_INVALID`). `POST /auth/2fa/disable` clears it after proving the current code.
+`users.totp_secret` stores the confirmed (active) base32 TOTP secret (RFC 6238, HMAC-SHA1, 30 s step, ±1 window); `users.pending_totp_secret` holds a secret issued but not yet confirmed at first login. Enrollment (`POST /auth/2fa/enroll`) sets a pending secret; a non-null secret turns on the second factor at OTP login (`POST /auth/otp/verify` requires the `totp` field; `401 TOTP_REQUIRED`/`TOTP_INVALID`). `POST /auth/2fa/disable` clears it after proving the current code — except for platform admins, who get a clean `403 PLATFORM_ADMIN_TOTP_REQUIRED` (migration 036 adds `users_platform_admin_requires_totp`, a CHECK requiring an active or pending secret for every platform admin).
+
+Platform admins (DB-001 / adm-01): no seeded admin exists; provision out-of-band with `pnpm --filter @clothmarket/api admin:provision` (`PLATFORM_ADMIN_PHONES`), which writes a pending secret. `POST /auth/otp/verify` and `POST /auth/refresh` refuse platform-admin tokens until a secret exists (`403 TOTP_ENROLL_REQUIRED` carrying a 900s `totp_enroll` JWT usable only on `/auth/2fa/enroll|status|verify`); a pending secret is confirmed by the first successful login.
 
 ## 10. Next Schema Steps
 

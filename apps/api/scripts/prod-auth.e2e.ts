@@ -159,6 +159,139 @@ async function main(): Promise<void> {
     });
     const refJson = await refRes.json().catch(() => ({}));
     check('refresh 200/201 and new access token', (refRes.status === 200 || refRes.status === 201) && typeof refJson.access_token === 'string', refRes.status);
+
+    // 7. DB-001 / adm-01: forced TOTP enrollment for platform admins.
+    if (SUPER_URL) {
+      const ADMIN_PHONE = process.env.PROD_ADMIN_PHONE ?? '+923000000099';
+      const ADMIN_SECRET = 'JBSWY3DPEHPK3PXP';
+      const totpCode = (stepOffset = 0): string => {
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+        const clean = ADMIN_SECRET.replace(/=+$/, '');
+        let bits = 0;
+        let value = 0;
+        const bytes: number[] = [];
+        for (const ch of clean.toUpperCase()) {
+          const idx = alphabet.indexOf(ch);
+          if (idx < 0) continue;
+          value = (value << 5) | idx;
+          bits += 5;
+          if (bits >= 8) {
+            bytes.push((value >>> (bits - 8)) & 0xff);
+            bits -= 8;
+          }
+        }
+        const counter = Math.floor(Date.now() / 30000) + stepOffset;
+        const buf = Buffer.alloc(8);
+        buf.writeBigUInt64BE(BigInt(counter));
+        const hmac = createHash('sha1').update(Buffer.from(bytes)).update(buf).digest();
+        const offset = hmac[hmac.length - 1] & 0x0f;
+        const num = ((hmac[offset] & 0x7f) << 24) | (hmac[offset + 1] << 16) | (hmac[offset + 2] << 8) | hmac[offset + 3];
+        return String(num % 1000000).padStart(6, '0');
+      };
+      const seedChallenge = async (): Promise<void> => {
+        const c = new Client({ connectionString: SUPER_URL });
+        await c.connect();
+        try {
+          await c.query(
+            `INSERT INTO otp_challenges (phone, purpose, code_hash, expires_at, attempts, created_at)
+             VALUES ($1, 'login', $2, now() + interval '5 minutes', 0, now())
+             ON CONFLICT (phone, purpose) DO UPDATE
+               SET code_hash = EXCLUDED.code_hash,
+                   expires_at = EXCLUDED.expires_at,
+                   attempts = 0,
+                   created_at = now()`,
+            [normalizePhone(ADMIN_PHONE), hashOtpCode('654321')]
+          );
+        } finally {
+          await c.end();
+        }
+      };
+      const superDb = new Client({ connectionString: SUPER_URL });
+      await superDb.connect();
+      try {
+        await superDb.query(
+          "UPDATE users SET is_platform_admin = false, status = 'blocked' WHERE phone = $1 OR normalize_pk_phone(phone) = $1",
+          [ADMIN_PHONE]
+        );
+        await superDb.query(
+          `INSERT INTO users (id, phone, name, status, is_platform_admin, pending_totp_secret)
+           VALUES (gen_random_uuid(), $1, 'ProdAuth Admin', 'active', true, $2)
+           ON CONFLICT (phone) DO UPDATE
+             SET is_platform_admin = true,
+                 status = 'active'::user_status,
+                 pending_totp_secret = CASE
+                   WHEN users.totp_secret IS NULL AND users.pending_totp_secret IS NULL
+                   THEN EXCLUDED.pending_totp_secret
+                   ELSE users.pending_totp_secret
+                 END,
+                 totp_last_step = NULL`,
+          [ADMIN_PHONE, ADMIN_SECRET]
+        );
+        await superDb.query('DELETE FROM otp_challenges WHERE phone = $1 OR normalize_pk_phone(phone) = $1', [ADMIN_PHONE]);
+
+        await fetch(BASE + '/auth/otp/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: ADMIN_PHONE, purpose: 'login' })
+        });
+
+        // (c) pending secret + no TOTP code → 401 TOTP_REQUIRED (fresh challenge).
+        await seedChallenge();
+        let v = await fetch(BASE + '/auth/otp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: ADMIN_PHONE, purpose: 'login', code: '654321' })
+        });
+        let vj = await v.json().catch(() => ({}));
+        check('admin pending-enroll: verify without TOTP → 401 TOTP_REQUIRED', v.status === 401 && vj.code === 'TOTP_REQUIRED', [v.status, vj.code]);
+
+        // (d) wrong TOTP → 401 TOTP_INVALID (fresh challenge).
+        await seedChallenge();
+        v = await fetch(BASE + '/auth/otp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: ADMIN_PHONE, purpose: 'login', code: '654321', totp: '000000' })
+        });
+        vj = await v.json().catch(() => ({}));
+        check('admin pending-enroll: wrong TOTP → 401 TOTP_INVALID', v.status === 401 && vj.code === 'TOTP_INVALID', [v.status, vj.code]);
+
+        // (e) valid TOTP → 201 and enrollment confirmed (fresh challenge).
+        await seedChallenge();
+        v = await fetch(BASE + '/auth/otp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: ADMIN_PHONE, purpose: 'login', code: '654321', totp: totpCode() })
+        });
+        vj = await v.json().catch(() => ({}));
+        check(
+          'admin first login with valid TOTP → 201 + platform admin claims',
+          (v.status === 200 || v.status === 201) && vj.user?.is_platform_admin === true && vj.user?.role === 'admin',
+          [v.status, vj.user]
+        );
+
+        // (f) the pending secret was confirmed into an active one.
+        const rows = await superDb.query(
+          `SELECT (totp_secret IS NOT NULL AND pending_totp_secret IS NULL) AS confirmed FROM users WHERE phone = $1 OR normalize_pk_phone(phone) = $1`,
+          [ADMIN_PHONE]
+        );
+        check('admin first login confirmed the pending TOTP enrollment', rows.rows[0]?.confirmed === true, rows.rows[0]);
+
+        // (h) cleanup: demote and revoke this script's admin.
+        await superDb.query(
+          'UPDATE users SET is_platform_admin = false WHERE phone = $1 OR normalize_pk_phone(phone) = $1',
+          [ADMIN_PHONE]
+        );
+        await superDb.query(
+          `UPDATE refresh_sessions rs SET revoked_at = now()
+            FROM users u WHERE u.phone = $1 AND rs.user_id = u.id AND rs.revoked_at IS NULL`,
+          [ADMIN_PHONE]
+        );
+      } finally {
+        await superDb.end();
+      }
+    } else {
+      console.log('  · adm-01 enrollment section skipped (PG_SUPER_URL required)');
+    }
   } finally {
     await app.close();
   }

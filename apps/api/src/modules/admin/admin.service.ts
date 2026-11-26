@@ -6,6 +6,7 @@ import { normalizePhone } from '@clothmarket/shared';
 import { BillingRepository } from '../billing/billing.repository';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { ShippingRepository } from '../shipping/shipping.repository';
+import { AuthService } from '../auth/auth.service';
 import { buildOnboardingSummary, OnboardingSummary } from './onboarding.util';
 import { maskSecretValue } from './settings.util';
 
@@ -43,6 +44,7 @@ export class AdminService {
     private readonly jwt: JwtService,
     private readonly shipping: ShippingRepository,
     private readonly catalog: CatalogRepository,
+    private readonly auth: AuthService,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
@@ -727,6 +729,12 @@ export class AdminService {
     const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
     if (!rows?.[0]) {
       throw new HttpException({ code: 'USER_NOT_FOUND', message: 'User not found' }, 404);
+    }
+    if (status === 'blocked') {
+      // adm-04: revoke every refresh session for this user (mirrors
+      // AuthService.setUserStatus at auth.service.ts:420-447) so a blocked
+      // admin cannot mint new access tokens via /auth/refresh.
+      await this.auth.revokeRefreshToken(undefined, userId);
     }
     const user = await this.getUserById(userId);
     if (!user) throw new HttpException({ code: 'USER_NOT_FOUND', message: 'User not found' }, 404);

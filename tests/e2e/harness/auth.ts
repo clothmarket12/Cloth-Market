@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import type { ApiClient } from './api-client.ts';
-import { clearOtpRateLimits, getTenantStatus, seedOtpChallenge } from './db.ts';
+import { clearOtpRateLimits, getTenantStatus, seedOtpChallenge, E2E_PLATFORM_ADMIN_PHONE, E2E_PLATFORM_ADMIN_TOTP_SECRET } from './db.ts';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -121,11 +121,24 @@ export async function loginOtp(client: ApiClient, opts: LoginOtpOptions): Promis
     verifyBody.tenant_id = opts.tenantId;
   }
 
-  const verifyRes = await client.post<{
+  type VerifyResponse = {
     access_token: string;
     refresh_token: string;
     user: AuthUser;
-  }>('/auth/otp/verify', verifyBody);
+    code?: string;
+  };
+  let verifyRes = await client.post<VerifyResponse>('/auth/otp/verify', verifyBody);
+  if (verifyRes.status === 401 && verifyRes.data?.code === 'TOTP_REPLAYED' && opts.totpSecret) {
+    // The shared e2e platform admin logs in from several spec files against
+    // one API process. Wait for the next 30s TOTP step so the code is not a
+    // replay of the previous login (F-084). The OTP challenge is still
+    // valid - replay rejection happens before consumption. Single-shot: if
+    // this retry also fails, the assert below reports it clearly.
+    const msToNextStep = 30_000 - (Date.now() % 30_000);
+    await new Promise((resolve) => setTimeout(resolve, msToNextStep));
+    verifyBody.totp = generateTotp(opts.totpSecret);
+    verifyRes = await client.post<VerifyResponse>('/auth/otp/verify', verifyBody);
+  }
 
   assert.equal(
     verifyRes.status,
@@ -169,7 +182,7 @@ export async function loginAdmin(
   client: ApiClient,
   opts: LoginAdminOptions = {}
 ): Promise<LoginResult> {
-  const phone = opts.phone ?? '+923000000000';
+  const phone = opts.phone ?? E2E_PLATFORM_ADMIN_PHONE;
   const cacheKey = `${client.baseUrl}|${phone}`;
 
   if (!opts.forceFresh) {
@@ -185,7 +198,9 @@ export async function loginAdmin(
   const result = await loginOtp(client, {
     phone,
     purpose: 'login',
-    totpSecret: opts.totpSecret,
+    totpSecret:
+      opts.totpSecret ??
+      (phone === E2E_PLATFORM_ADMIN_PHONE ? E2E_PLATFORM_ADMIN_TOTP_SECRET : undefined),
     superUrl: opts.superUrl,
     clearRateLimit: Boolean(opts.superUrl && opts.clearRateLimit !== false)
   });

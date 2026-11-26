@@ -115,7 +115,7 @@ Inter-module communication is via in-process domain events; anything that must s
 
 ## 9. Security Architecture
 
-- **AuthN:** phone OTP and password flows; short-lived access JWTs + refresh rotation; device session listing; admin TOTP 2FA (FR-AUTH-001/002/007).
+- **AuthN:** phone OTP and password flows; short-lived access JWTs + refresh rotation; device session listing; TOTP 2FA mandatory for platform admins, enforced at token issuance and rotation (FR-AUTH-001/002/007, adm-01).
 - **AuthZ:** RBAC middleware evaluating role + tenant scope + staff permission set per request; PIN-verified elevation tokens for sensitive POS operations (BR-10, FR-AUTH-005).
 - **Isolation enforcement chain** (see §5) is covered by an automated cross-tenant test suite in CI — a failed isolation test blocks release (NFR-014).
 - **Audit:** append-only table (the app role has no UPDATE/DELETE grants on it), 2-year retention, admin export (BR-03, NFR-019).

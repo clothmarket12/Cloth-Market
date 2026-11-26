@@ -202,10 +202,12 @@ interface PlatformSetting {
   preview: string;
 }
 
-async function api(path: string, method = 'GET', body?: unknown): Promise<unknown> {
+async function api(path: string, method = 'GET', body?: unknown, token?: string): Promise<unknown> {
   const res = await fetch(API + path, {
     method,
-    headers: buildAdminHeaders(),
+    headers: token
+      ? { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
+      : buildAdminHeaders(),
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const json = await res.json();
@@ -237,6 +239,10 @@ export default function App() {
   const [loginPhone, setLoginPhone] = useState('03009999999');
   const [loginOtp, setLoginOtp] = useState('');
   const [loginTotp, setLoginTotp] = useState('');
+  // ADM-01: first-sign-in TOTP enrollment for platform admins.
+  const [totpEnroll, setTotpEnroll] = useState<{ token: string; phone: string; secret?: string; otpauthUrl?: string } | null>(null);
+  const [enrollCode, setEnrollCode] = useState('');
+  const [enrollMsg, setEnrollMsg] = useState('');
   const [devOtpHint, setDevOtpHint] = useState('');
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [usersMeta, setUsersMeta] = useState<AdminUsersMeta>({ page: 1, page_size: 20, total: 0 });
@@ -592,6 +598,7 @@ export default function App() {
 
   const verifyAdminOtp = async () => {
     setError('');
+    setEnrollMsg('');
     try {
       const r = (await api('/auth/otp/verify', 'POST', {
         phone: loginPhone,
@@ -608,7 +615,54 @@ export default function App() {
         await refresh();
       }
     } catch (e) {
+      // ADM-01: platform admins must enroll TOTP before the first full
+      // sign-in. The 403 body carries enroll_token + expires_in (preserved
+      // by the API ProblemFilter). The login OTP was consumed, so the flow
+      // asks for a fresh OTP after enrollment completes.
+      let code = '';
+      let enrollToken = '';
+      try {
+        const body = JSON.parse(e instanceof Error ? e.message : String(e)) as { code?: string; enroll_token?: string };
+        code = body.code ?? '';
+        enrollToken = body.enroll_token ?? '';
+      } catch {
+        /* not a JSON API error */
+      }
+      if (code === 'TOTP_ENROLL_REQUIRED' && enrollToken) {
+        setTotpEnroll({ token: enrollToken, phone: loginPhone });
+        void startAdminEnroll(enrollToken);
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    }
+  };
+
+  const startAdminEnroll = async (token: string) => {
+    setEnrollMsg('');
+    try {
+      const r = (await api('/auth/2fa/enroll', 'POST', { phone: loginPhone }, token)) as {
+        secret: string;
+        otpauth_url: string;
+      };
+      setTotpEnroll((s) => (s ? { ...s, secret: r.secret, otpauthUrl: r.otpauth_url } : s));
+      setEnrollMsg('Add this secret to your authenticator app, then confirm the 6-digit code below.');
+    } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const confirmAdminEnroll = async () => {
+    if (!totpEnroll) return;
+    setEnrollMsg('');
+    try {
+      await api('/auth/2fa/verify', 'POST', { phone: totpEnroll.phone, code: enrollCode }, totpEnroll.token);
+      setTotpEnroll(null);
+      setEnrollCode('');
+      setLoginOtp('');
+      setLoginTotp('');
+      setEnrollMsg('TOTP enrolled. Request a fresh OTP and sign in with your OTP + TOTP code.');
+    } catch (e) {
+      setEnrollMsg(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -674,10 +728,33 @@ export default function App() {
               <input placeholder="Admin phone" value={loginPhone} onChange={(e) => setLoginPhone(e.target.value)} />
               <button className="btn small" onClick={() => void requestAdminOtp()}>Request OTP</button>
               <input placeholder="6-digit OTP" value={loginOtp} onChange={(e) => setLoginOtp(e.target.value)} />
-              <input placeholder="TOTP 2FA code (if enrolled)" value={loginTotp} onChange={(e) => setLoginTotp(e.target.value)} />
+              <input placeholder="TOTP 2FA code" value={loginTotp} onChange={(e) => setLoginTotp(e.target.value)} />
               <button className="btn small" disabled={!loginOtp} onClick={() => void verifyAdminOtp()}>Verify & Sign In</button>
             </div>
             {devOtpHint && <p className="small muted">Dev OTP code: <code>{devOtpHint}</code></p>}
+            {totpEnroll && (
+              <div className="card" style={{ marginTop: 12, marginBottom: 0 }}>
+                <h4>Enroll TOTP (required for platform admin)</h4>
+                {totpEnroll.secret && (
+                  <>
+                    <p className="small muted">Add this secret to your authenticator app:</p>
+                    <p className="small"><code>{totpEnroll.secret}</code></p>
+                    <p className="small muted" style={{ wordBreak: 'break-all' }}><code>{totpEnroll.otpauthUrl}</code></p>
+                    <div className="search-row" style={{ marginTop: 8 }}>
+                      <input
+                        placeholder="6-digit authenticator code"
+                        value={enrollCode}
+                        onChange={(e) => setEnrollCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      />
+                      <button className="btn small" disabled={enrollCode.length !== 6} onClick={() => void confirmAdminEnroll()}>
+                        Confirm enrollment
+                      </button>
+                    </div>
+                  </>
+                )}
+                {enrollMsg && <p className="small muted">{enrollMsg}</p>}
+              </div>
+            )}
           </div>
         )}
         {session && (
