@@ -5,6 +5,10 @@
 //   pnpm --filter @clothmarket/api migrate:super                          # all pending migrations (013+ superuser)
 //   pnpm --filter @clothmarket/api migrate:super-only                     # super migrations (013+)
 //   pnpm --filter @clothmarket/api migrate:super -- --reconcile-checksums # update drifted checksums then apply
+//
+// DB-013: --super/--super-only REFUSE to run without PG_SUPER_URL (no
+// DATABASE_URL fallback), and every non-dev .sql file must be recorded in
+// schema_migrations by the end of a run or the run exits non-zero.
 
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
@@ -19,9 +23,36 @@ const SUPER = process.argv.includes('--super') || process.argv.includes('--super
 const SUPER_ONLY = process.argv.includes('--super-only');
 const RECONCILE_CHECKSUMS = process.argv.includes('--reconcile-checksums');
 
-function isSuperMigration(file: string): boolean {
+export function isSuperMigration(file: string): boolean {
   const prefix = parseInt(file.slice(0, 3), 10);
   return Number.isFinite(prefix) && prefix >= 13;
+}
+
+export function missingFromLedger(
+  allFiles: string[],
+  appliedVersions: string[]
+): { super: string[]; regular: string[] } {
+  const applied = new Set(appliedVersions);
+  const missing = allFiles.filter((f) => f !== '002_dev_setup.sql' && !applied.has(f));
+  return {
+    super: missing.filter(isSuperMigration),
+    regular: missing.filter((f) => !isSuperMigration(f))
+  };
+}
+
+export function resolveConnectionString(env: NodeJS.ProcessEnv, superMode: boolean): string {
+  if (superMode && !env.PG_SUPER_URL) {
+    throw new Error(
+      'migrate:super requires PG_SUPER_URL; refusing to fall back to DATABASE_URL ' +
+        '(013+ REVOKE/GRANT statements would run as the app role). ' +
+        'Set PG_SUPER_URL in .env or the environment, then re-run.'
+    );
+  }
+  return (
+    (superMode ? env.PG_SUPER_URL : undefined) ??
+    env.DATABASE_URL ??
+    'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket'
+  );
 }
 
 function sha256(content: string): string {
@@ -146,10 +177,7 @@ async function main(): Promise<void> {
     return !isSuperMigration(f);
   });
 
-  const connectionString =
-    (SUPER ? process.env.PG_SUPER_URL : undefined) ??
-    process.env.DATABASE_URL ??
-    'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket';
+  const connectionString = resolveConnectionString(process.env, SUPER);
   const client = new Client({ connectionString });
   await client.connect();
   try {
@@ -178,6 +206,32 @@ async function main(): Promise<void> {
       }
     }
 
+    // DB-013: a 'successful' run must not leave any non-dev migration
+    // unapplied (e.g. plain `migrate` on a fresh DB skipping 013+).
+    const ledger = await client.query<{ version: string }>('SELECT version FROM schema_migrations');
+    const missing = missingFromLedger(
+      allFiles,
+      ledger.rows.map((r) => r.version)
+    );
+    if (missing.super.length > 0 || missing.regular.length > 0) {
+      if (missing.super.length > 0) {
+        console.error(
+          'FAILED: super migrations not in the ledger: ' +
+            missing.super.join(', ') +
+            ' (re-run with: pnpm --filter @clothmarket/api migrate:super)'
+        );
+      }
+      if (missing.regular.length > 0) {
+        console.error(
+          'FAILED: regular migrations not in the ledger: ' +
+            missing.regular.join(', ') +
+            ' (re-run with: pnpm --filter @clothmarket/api migrate)'
+        );
+      }
+      process.exitCode = 1;
+      throw new Error('migration ledger incomplete — refusing to report a successful run');
+    }
+
     // Audit (QA/release-readiness): demo seed data is structurally required by
     // later migrations (007/008/023 reference the demo tenant), so it cannot be
     // skipped. In production mode, neutralize the demo tenant's live exposure:
@@ -194,7 +248,11 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
-  console.error(err);
-  process.exit(1);
-});
+// DB-013: only run the CLI when executed directly, so test scripts can import
+// the exported helpers without triggering a migration run.
+if (require.main === module) {
+  main().catch((err: unknown) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

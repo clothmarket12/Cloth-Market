@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import NotificationBell from './components/NotificationBell';
 import PlanPill from './components/PlanPill';
-import { setAuthToken } from './lib/api';
+import { isSessionValid, logoutSession, refreshAccessToken, setAuthToken } from './lib/api';
 import { useI18n } from './lib/i18n';
 import CatalogScreen from './screens/CatalogScreen';
+import LoginScreen from './screens/LoginScreen';
 import CustomersScreen from './screens/CustomersScreen';
 import OrdersScreen from './screens/OrdersScreen';
 import PosScreen from './screens/PosScreen';
@@ -16,16 +17,37 @@ export default function App() {
   const { t, lang, setLang } = useI18n();
   const [tab, setTab] = useState<'pos' | 'catalog' | 'customers' | 'today' | 'orders' | 'shipping' | 'returns' | 'security'>('today');
   const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
-  const [supportActive, setSupportActive] = useState(() => {
+  const [supportActive, setSupportActive] = useState(false);
+  const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
+
+  useEffect(() => {
+    // dash-01: the shell is gated on a valid session. A valid (unexpired) JWT
+    // goes straight in; an expired access token is transparently exchanged via
+    // POST /auth/refresh; otherwise the login screen is shown. Read-only
+    // support sessions (support_token param) are admitted on token validity.
+    let cancelled = false;
     const params = new URLSearchParams(window.location.search);
     const supportToken = params.get('support_token');
     if (supportToken) {
       setAuthToken(supportToken);
+      setSupportActive(true);
       window.history.replaceState({}, '', window.location.pathname);
-      return true;
     }
-    return Boolean(localStorage.getItem('cm-dashboard-token'));
-  });
+    void (async () => {
+      if (isSessionValid()) {
+        if (!cancelled) setSession('authed');
+        return;
+      }
+      if (await refreshAccessToken()) {
+        if (!cancelled) setSession('authed');
+        return;
+      }
+      if (!cancelled) setSession('anon');
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -33,10 +55,27 @@ export default function App() {
   }, [dark]);
 
   const exitSupportSession = () => {
-    setAuthToken(null);
+    void logoutSession();
     setSupportActive(false);
     window.location.reload();
   };
+
+  const signOut = () => {
+    void logoutSession();
+    window.location.reload();
+  };
+
+  if (session === 'loading') {
+    return (
+      <div className="shell">
+        <main className="content">{t('common.loading')}</main>
+      </div>
+    );
+  }
+
+  if (session === 'anon') {
+    return <LoginScreen onAuthed={() => setSession('authed')} />;
+  }
 
   return (
     <div className="shell">
@@ -75,10 +114,15 @@ export default function App() {
             {dark ? t('nav.lightMode') : t('nav.darkMode')}
           </button>
           <NotificationBell />
-          <div className="notice warn">
-            <span>⚠</span>
-            <span className="small"><b>{supportActive ? t('app.supportSession') : t('app.demoMode')}</b><br/>{supportActive ? t('app.readOnlyJwt') : t('app.devIdentity')}</span>
-          </div>
+          {supportActive && (
+            <div className="notice warn">
+              <span>⚠</span>
+              <span className="small"><b>{t('app.supportSession')}</b><br/>{t('app.readOnlyJwt')}</span>
+            </div>
+          )}
+          <button className="side-link" onClick={signOut}>
+            {t('app.signOut')}
+          </button>
           <div className="row2 side-user">
             <span className="avatar">A</span>
             <span><b className="side-name">{t('app.ownerName')}</b><span className="small">{t('app.demoShopName')}</span></span>

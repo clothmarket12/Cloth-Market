@@ -1,6 +1,6 @@
 import * as assert from 'node:assert/strict';
 import { JwtService } from '@nestjs/jwt';
-import { HttpException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, HttpException, UnauthorizedException } from '@nestjs/common';
 import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
 import { validateRuntimeEnv } from '../src/runtime-env';
 import { isPrivateOrReservedAddr, WebhooksService } from '../src/modules/integrations/webhooks.service';
@@ -1018,6 +1018,71 @@ async function runChallengerVerification() {
     assert.ok(presigned.publicUrl.includes(`tenants/${tenantA}/products/`));
     assert.equal(presigned.headers['Content-Type'], 'image/jpeg');
     assert.equal(presigned.expiresIn, 900);
+  });
+
+  // 5.4b DEV-017: local media upload fails closed outside development
+  await test('5.4b DEV-017: saveLocalMedia rejects with 503 in production without opt-in flag', async () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.LOCAL_MEDIA_UPLOAD_ENABLED;
+      const svc = new CatalogService();
+      await assert.rejects(
+        svc.saveLocalMedia(tenantA, { buffer: Buffer.from('x'), mimetype: 'image/png', size: 1 }),
+        (err: unknown) => {
+          assert.ok(err instanceof HttpException);
+          assert.equal(err.getStatus(), 503);
+          assert.equal((err.getResponse() as { code?: string })?.code, 'LOCAL_MEDIA_DISABLED');
+          return true;
+        }
+      );
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
+  // 5.4c DEV-017: staging is also non-dev; the explicit flag opts back in
+  await test('5.4c DEV-017: staging rejected (503) and LOCAL_MEDIA_UPLOAD_ENABLED=true opts back in', async () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'staging';
+      delete process.env.LOCAL_MEDIA_UPLOAD_ENABLED;
+      const svc = new CatalogService();
+      await assert.rejects(
+        () => svc.saveLocalMedia(tenantA, { buffer: Buffer.from('x'), mimetype: 'image/png', size: 1 }),
+        (err: unknown) => err instanceof HttpException && err.getStatus() === 503
+      );
+
+      process.env.LOCAL_MEDIA_UPLOAD_ENABLED = 'true';
+      // With the flag the guard passes: the same call now fails input
+      // validation (missing file) instead of 503, proving the 503 came from
+      // the guard. No file is written to disk by these tests.
+      await assert.rejects(
+        () => svc.saveLocalMedia(tenantA, undefined),
+        (err: unknown) => err instanceof BadRequestException
+      );
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
+  // 5.4d DEV-017: development and test keep local upload enabled by default
+  await test('5.4d DEV-017: development and test keep local upload enabled without the flag', async () => {
+    const prevEnv = { ...process.env };
+    try {
+      const svc = new CatalogService();
+      for (const env of ['development', 'test']) {
+        process.env.NODE_ENV = env;
+        delete process.env.LOCAL_MEDIA_UPLOAD_ENABLED;
+        // Guard passes: failure is input validation (missing file), not 503.
+        await assert.rejects(
+          () => svc.saveLocalMedia(tenantA, undefined),
+          (err: unknown) => err instanceof BadRequestException
+        );
+      }
+    } finally {
+      process.env = prevEnv;
+    }
   });
 
   // 5.5 Rate Limit Middleware Route Tiering & Eviction (P5-B02 / PR4-01)

@@ -191,12 +191,19 @@ export default function AccountForm() {
                 <Link
                   className="btn small ghost"
                   href={
-                    '/track?number=' +
-                    encodeURIComponent(o.number) +
-                    '&phone=' +
-                    encodeURIComponent(me.profile.phone) +
-                    '&slug=' +
-                    encodeURIComponent(slug)
+                    o.tracking_token
+                      ? '/track?t=' +
+                        encodeURIComponent(o.tracking_token) +
+                        '&phone=' +
+                        encodeURIComponent(me.profile.phone) +
+                        '&slug=' +
+                        encodeURIComponent(slug)
+                      : '/track?number=' +
+                        encodeURIComponent(o.number) +
+                        '&phone=' +
+                        encodeURIComponent(me.profile.phone) +
+                        '&slug=' +
+                        encodeURIComponent(slug)
                   }
                 >
                   {t('account.trackReturn')}

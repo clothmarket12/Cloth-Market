@@ -144,6 +144,22 @@ export class CatalogService {
     tenantId: string,
     file?: { buffer?: Buffer; mimetype?: string; size?: number }
   ): Promise<LocalMediaUploadResult> {
+    // DEV-017: local-disk media is a dev-only convenience. Outside
+    // development/test this fails closed with 503 — mirroring the presigned
+    // route's production guard — unless the operator explicitly opts back in
+    // with LOCAL_MEDIA_UPLOAD_ENABLED=true (single-node deployments that
+    // accept ephemeral, non-backed-up media).
+    const isDevOrTest = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+    if (!isDevOrTest && process.env.LOCAL_MEDIA_UPLOAD_ENABLED !== 'true') {
+      throw new HttpException(
+        {
+          code: 'LOCAL_MEDIA_DISABLED',
+          message:
+            'Local media upload is disabled outside development: use the presigned S3 flow or set LOCAL_MEDIA_UPLOAD_ENABLED=true'
+        },
+        503
+      );
+    }
     if (!file || !Buffer.isBuffer(file.buffer) || file.buffer.length === 0) {
       throw new BadRequestException('Multipart file field "file" is required');
     }

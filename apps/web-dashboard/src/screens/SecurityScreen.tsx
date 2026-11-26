@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { api, setAuthToken } from '../lib/api';
+import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
 // FR-AUTH-007: shop security settings — TOTP 2FA enrollment (QR display),
-// confirmation of a freshly scanned code, disable, and a login simulation
-// that demonstrates the enforced second factor at login time.
+// confirmation of a freshly scanned code, and disable. Sign-in now lives on
+// the dedicated LoginScreen (dash-01).
 export default function SecurityScreen() {
   const { t } = useI18n();
   const [phone, setPhone] = useState('03007778888');
@@ -21,12 +21,6 @@ export default function SecurityScreen() {
 
   const [disableCode, setDisableCode] = useState('');
   const [disableResult, setDisableResult] = useState('');
-
-  const [devCode, setDevCode] = useState('');
-  const [loginOtp, setLoginOtp] = useState('');
-  const [loginTotp, setLoginTotp] = useState('');
-  const [loginResult, setLoginResult] = useState('');
-  const [loginOk, setLoginOk] = useState(false);
 
   // F-17: Static 4-6 digit Manager PIN
   const [managerPin, setManagerPin] = useState('');
@@ -109,33 +103,6 @@ export default function SecurityScreen() {
       await loadStatus();
     } catch (e) {
       setDisableResult(t('security.disableFailed', { error: errText(e, 'error') }));
-    }
-  };
-
-  const requestOtp = async () => {
-    setLoginResult('');
-    setDevCode('');
-    try {
-      const res = await api<{ devCode?: string }>('/auth/otp/request', 'POST', { phone, purpose: 'login' });
-      setDevCode(res.devCode ?? '');
-    } catch (e) {
-      setLoginResult(t('security.otpFailed', { error: errText(e, 'error') }));
-      setLoginOk(false);
-    }
-  };
-
-  const testLogin = async () => {
-    setLoginResult('');
-    try {
-      const body: Record<string, string> = { phone, purpose: 'login', code: loginOtp };
-      if (loginTotp) body.totp = loginTotp;
-      const res = await api<{ access_token: string }>('/auth/otp/verify', 'POST', body);
-      setAuthToken(res.access_token);
-      setLoginResult(t('security.loginOk', { prefix: res.access_token.slice(0, 24) }));
-      setLoginOk(true);
-    } catch (e) {
-      setLoginResult(t('security.loginRejected', { error: errText(e, 'error') }));
-      setLoginOk(false);
     }
   };
 
@@ -238,23 +205,6 @@ export default function SecurityScreen() {
           {disableResult && <p className="muted" style={{ marginTop: 8 }}>{disableResult}</p>}
         </div>
       )}
-
-      <div className="card">
-        <strong>{t('security.loginSimulation')}</strong>
-        <p className="muted" style={{ marginTop: 4 }}>
-          {t('security.loginSimDesc')}
-        </p>
-        <div className="search-row" style={{ marginTop: 8 }}>
-          <button className="btn" onClick={() => void requestOtp()}>{t('security.requestOtp')}</button>
-          {devCode && <span className="badge">{t('security.devCode', { code: devCode })}</span>}
-        </div>
-        <div className="search-row" style={{ marginTop: 8 }}>
-          <input value={loginOtp} onChange={(e) => setLoginOtp(e.target.value)} placeholder={t('security.otpPlaceholder')} maxLength={6} />
-          <input value={loginTotp} onChange={(e) => setLoginTotp(e.target.value)} placeholder={t('security.totpPlaceholder')} maxLength={6} />
-          <button className="btn" onClick={() => void testLogin()}>{t('security.verifyLogin')}</button>
-        </div>
-        {loginResult && <p className={loginOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{loginResult}</p>}
-      </div>
 
       <div className="card" style={{ marginTop: 14 }}>
         <strong>{t('security.managerPin')}</strong>

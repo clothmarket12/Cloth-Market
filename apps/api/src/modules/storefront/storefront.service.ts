@@ -58,34 +58,38 @@ export class StorefrontService {
   ) {}
 
   private async resolveShop(slug: string): Promise<ShopInfo> {
-    if (this.dataSource) {
-      const rows: {
-        id: string;
-        slug: string;
-        name: string;
-        settings: { city?: string; description?: string; categories?: string[]; delivery_note?: string } | null;
-        tax_classes: TaxClassConfig[] | null;
-      }[] = await this.dataSource.query(
-        "SELECT id::text AS id, slug, name, settings, tax_classes FROM tenants WHERE slug = $1 AND status = 'approved' AND deleted_at IS NULL",
-        [slug]
-      );
-      if (rows.length > 0) {
-        const s = rows[0].settings ?? {};
-        return {
-          tenantId: rows[0].id,
-          slug: rows[0].slug,
-          name: rows[0].name,
-          city: s.city,
-          description: s.description,
-          categories: s.categories ?? [],
-          deliveryNote: s.delivery_note,
-          taxClasses: Array.isArray(rows[0].tax_classes) ? rows[0].tax_classes : undefined
-        };
-      }
+    // ARCH-001: the dev fixture is reachable ONLY when no database is
+    // configured. With a DataSource, a missing/non-approved row is a hard
+    // 404, so a suspended or deleted tenant (e.g. demo-shop suspended by the
+    // production migrate.ts step or by admin action) can never fall back to
+    // the fixture.
+    if (!this.dataSource) {
+      const shop = SHOPS.find((s) => s.slug === slug);
+      if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+      return shop;
     }
-    const shop = SHOPS.find((s) => s.slug === slug);
-    if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
-    return shop;
+    const rows: {
+      id: string;
+      slug: string;
+      name: string;
+      settings: { city?: string; description?: string; categories?: string[]; delivery_note?: string } | null;
+      tax_classes: TaxClassConfig[] | null;
+    }[] = await this.dataSource.query(
+      "SELECT id::text AS id, slug, name, settings, tax_classes FROM tenants WHERE slug = $1 AND status = 'approved' AND deleted_at IS NULL",
+      [slug]
+    );
+    if (rows.length === 0) throw new HttpException('SHOP_NOT_FOUND', 404);
+    const s = rows[0].settings ?? {};
+    return {
+      tenantId: rows[0].id,
+      slug: rows[0].slug,
+      name: rows[0].name,
+      city: s.city,
+      description: s.description,
+      categories: s.categories ?? [],
+      deliveryNote: s.delivery_note,
+      taxClasses: Array.isArray(rows[0].tax_classes) ? rows[0].tax_classes : undefined
+    };
   }
 
   private async assertTenantActive(tenantId: string): Promise<void> {
@@ -111,6 +115,7 @@ export class StorefrontService {
   // F-01: Do not leak internal `tenantId` UUID on the public GET /s/:slug response.
   async shopInfo(slug: string): Promise<unknown> {
     const { tenantId, taxClasses, ...publicShop } = await this.resolveShop(slug);
+    await this.assertTenantActive(tenantId);
     const [featuredRes, dbCategories] = await Promise.all([
       this.catalog.listProducts(tenantId, { status: 'active', page: 1, pageSize: 6 }),
       this.catalog.listCategories(tenantId).catch(() => [])
@@ -127,6 +132,7 @@ export class StorefrontService {
   // FR-STF-002 / F-47 / F-048: public catalog with search and category filters; only active products are visible.
   async products(slug: string, filters: { search?: string; category?: string; page?: string; page_size?: string }): Promise<unknown> {
     const shop = await this.resolveShop(slug);
+    await this.assertTenantActive(shop.tenantId);
     const rawSize = Number(filters.page_size);
     const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
     const rawPage = Number(filters.page);
@@ -147,6 +153,7 @@ export class StorefrontService {
   // P4-M04: Fetch a single active product on a shop so deep links (?product=<id>) always resolve even beyond page 1.
   async product(slug: string, productId: string): Promise<unknown> {
     const shop = await this.resolveShop(slug);
+    await this.assertTenantActive(shop.tenantId);
     const p = await this.catalog.findProduct(shop.tenantId, productId);
     if (!p || p.status !== 'active') throw new HttpException('PRODUCT_NOT_FOUND', 404);
     return p;
@@ -165,6 +172,7 @@ export class StorefrontService {
     idempotencyKey?: string
   ): Promise<unknown> {
     const shop = await this.resolveShop(slug);
+    await this.assertTenantActive(shop.tenantId);
 
     if (input.payment === 'prepaid') {
       // SEC-002: no server-to-server gateway verification adapter exists yet.
@@ -731,10 +739,13 @@ export class StorefrontService {
         cod_flag: boolean;
         created_at: string;
         customer_name: string | null;
+        // F-035-TOKEN / SEC-008: lets the account page link to /track?t=<token>.
+        // NULL for legacy POS orders (migration 035 backfills storefront only).
+        tracking_token: string | null;
         timeline: { status: string; at: string; by?: string }[] | null;
       }[] = await em.query(
         `SELECT number, status, total_paisa, cod_flag, created_at::text AS created_at,
-                customer_snapshot->>'name' AS customer_name, timeline
+                customer_snapshot->>'name' AS customer_name, tracking_token, timeline
            FROM orders
           WHERE tenant_id = $1
             AND (customer_snapshot->>'phone' = $2 OR normalize_pk_phone(customer_snapshot->>'phone') = normalize_pk_phone($2))

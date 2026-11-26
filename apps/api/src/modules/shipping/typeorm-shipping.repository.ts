@@ -228,7 +228,18 @@ export class TypeOrmShippingRepository extends ShippingRepository {
   }
 
   async verifyPickupCode(tenantId: string, orderId: string, code: string): Promise<ShipmentRecord> {
-    return withTx(this.dataSource, async (em) => {
+    // DB-002: the failed-attempt counter must survive the throw. The decision
+    // is made inside a transaction (row lock), but the penalty UPDATE runs
+    // AFTER the transaction commits, as an atomic increment on its own
+    // connection — so a wrong guess can never be rolled back and the 4-digit
+    // code accumulates lockout pressure (same pattern as the OTP counter).
+    type Decision =
+      | { kind: 'match'; record: ShipmentRecord }
+      | { kind: 'invalid' }
+      | { kind: 'locked'; shipmentId: string }
+      | { kind: 'mismatch'; shipmentId: string };
+
+    const decision: Decision = await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       const rows: { id: string; pickup_code: string | null; pickup_attempts: number }[] = await em.query(
         'SELECT id::text AS id, pickup_code, COALESCE(pickup_attempts, 0) AS pickup_attempts FROM shipments WHERE tenant_id = $1 AND order_id = $2 ORDER BY created_at DESC LIMIT 1 FOR UPDATE',
@@ -236,22 +247,13 @@ export class TypeOrmShippingRepository extends ShippingRepository {
       );
       const row = rows[0];
       if (!row || !row.pickup_code) {
-        throw new Error('INVALID_PICKUP_CODE');
+        return { kind: 'invalid' };
       }
       if (Number(row.pickup_attempts) >= 5) {
-        await em.query(
-          'UPDATE shipments SET pickup_code = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2',
-          [row.id, tenantId]
-        );
-        throw new Error('PICKUP_CODE_LOCKED');
+        return { kind: 'locked', shipmentId: row.id };
       }
       if (row.pickup_code !== code.trim()) {
-        const nextAttempts = Number(row.pickup_attempts) + 1;
-        await em.query(
-          'UPDATE shipments SET pickup_attempts = $1, pickup_code = CASE WHEN $1 >= 5 THEN NULL ELSE pickup_code END, updated_at = now() WHERE id = $2 AND tenant_id = $3',
-          [nextAttempts, row.id, tenantId]
-        );
-        throw new Error(nextAttempts >= 5 ? 'PICKUP_CODE_LOCKED' : 'INVALID_PICKUP_CODE');
+        return { kind: 'mismatch', shipmentId: row.id };
       }
       const repo = em.getRepository(ShipmentEntity);
       await em.query(
@@ -259,7 +261,36 @@ export class TypeOrmShippingRepository extends ShippingRepository {
         [row.id, tenantId]
       );
       const saved = await repo.findOne({ where: { id: row.id } });
-      return this.shipmentToRecord(saved!);
+      return { kind: 'match', record: this.shipmentToRecord(saved!) };
     });
+
+    if (decision.kind === 'match') return decision.record;
+
+    if (decision.kind === 'mismatch') {
+      await this.dataSource.query(
+        `UPDATE shipments
+            SET pickup_attempts = pickup_attempts + 1,
+                pickup_code = CASE WHEN pickup_attempts + 1 >= 5 THEN NULL ELSE pickup_code END,
+                updated_at = now()
+          WHERE id = $1 AND tenant_id = $2`,
+        [decision.shipmentId, tenantId]
+      );
+      const after: { n: number }[] = await this.dataSource.query(
+        'SELECT COALESCE(pickup_attempts, 0) AS n FROM shipments WHERE id = $1 AND tenant_id = $2',
+        [decision.shipmentId, tenantId]
+      );
+      throw new Error(Number(after[0]?.n ?? 1) >= 5 ? 'PICKUP_CODE_LOCKED' : 'INVALID_PICKUP_CODE');
+    }
+
+    if (decision.kind === 'locked') {
+      // Previously this null-out was rolled back with the throwing transaction.
+      await this.dataSource.query(
+        'UPDATE shipments SET pickup_code = NULL, updated_at = now() WHERE id = $1 AND tenant_id = $2',
+        [decision.shipmentId, tenantId]
+      );
+      throw new Error('PICKUP_CODE_LOCKED');
+    }
+
+    throw new Error('INVALID_PICKUP_CODE');
   }
 }

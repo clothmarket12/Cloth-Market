@@ -30,12 +30,15 @@ export class RateLimitMiddleware implements NestMiddleware {
     }
 
     // P5-B02 / PR4-01 / F-009: Route tiering
-    // Strict tier for sensitive auth, registration, OTP, checkout, returns, and void routes
+    // Strict tier for sensitive auth, registration, OTP, checkout, returns, void
+    // routes, and public order tracking (SEC-008: order numbers are per-tenant
+    // sequences, so the number+phone lookup is enumerable).
     const isStrict =
       path.includes('/auth/') ||
       path.includes('/storefront/otp/') ||
       path.includes('/storefront/disputes') ||
       path.includes('/storefront/reports') ||
+      path.includes('/track/') ||
       path.endsWith('/shops/register') ||
       (path.endsWith('/returns') && req?.method === 'POST') ||
       path.includes('/pos/checkout') ||

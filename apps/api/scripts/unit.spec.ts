@@ -38,6 +38,9 @@ import { OrdersRepository } from '../src/modules/orders/orders.repository';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { maskSecretValue, PLATFORM_SETTING_KEY_RE, isValidSettingKey } from '../src/modules/admin/settings.util';
 import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { isSuperMigration, missingFromLedger, resolveConnectionString } from './migrate';
 
 // DEV-001: read the JWT_SECRET placeholder shipped in the repo-root .env.example so the
 // startup guard is always tested against the current template value.
@@ -869,6 +872,62 @@ async function runUnitTests(): Promise<void> {
     } finally {
       process.env.NODE_ENV = prev;
     }
+  });
+
+  // 12b. Migration runner guards (audit DB-013)
+  await check('migrate: isSuperMigration splits at 013', () => {
+    assert.equal(isSuperMigration('012_checkout_idempotency.sql'), false);
+    assert.equal(isSuperMigration('013_least_privilege_grants.sql'), true);
+    assert.equal(isSuperMigration('030_reports.sql'), true);
+    assert.equal(isSuperMigration('002_dev_setup.sql'), false);
+    assert.equal(isSuperMigration('README.txt'), false);
+  });
+
+  await check('migrate: missingFromLedger skips dev seed and splits classes', () => {
+    const all = [
+      '001_initial_schema.sql',
+      '002_dev_setup.sql',
+      '012_checkout_idempotency.sql',
+      '013_least_privilege_grants.sql'
+    ];
+    const m1 = missingFromLedger(all, ['001_initial_schema.sql', '012_checkout_idempotency.sql']);
+    assert.deepEqual(m1, { super: ['013_least_privilege_grants.sql'], regular: [] });
+    const m2 = missingFromLedger(all, []);
+    assert.deepEqual(m2.regular, ['001_initial_schema.sql', '012_checkout_idempotency.sql']);
+    assert.equal(m2.regular.includes('002_dev_setup.sql'), false);
+    assert.deepEqual(missingFromLedger(all, all), { super: [], regular: [] });
+  });
+
+  await check('migrate: resolveConnectionString refuses --super without PG_SUPER_URL', () => {
+    assert.throws(
+      () => resolveConnectionString({ DATABASE_URL: 'postgres://app' }, true),
+      /PG_SUPER_URL/
+    );
+    assert.equal(
+      resolveConnectionString({ PG_SUPER_URL: 'postgres://super', DATABASE_URL: 'postgres://app' }, true),
+      'postgres://super'
+    );
+    assert.equal(resolveConnectionString({ DATABASE_URL: 'postgres://app' }, false), 'postgres://app');
+    assert.equal(
+      resolveConnectionString({}, false),
+      'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket'
+    );
+  });
+
+  await check('migrate: CLI exits non-zero for --super without PG_SUPER_URL (no DB needed)', () => {
+    const tsNodeBin = join(__dirname, '..', 'node_modules', 'ts-node', 'dist', 'bin.js');
+    const r = spawnSync(
+      process.execPath,
+      [tsNodeBin, join(__dirname, 'migrate.ts'), '--super'],
+      {
+        cwd: join(__dirname, '..'),
+        env: { ...process.env, DATABASE_URL: 'postgres://ignored', PG_SUPER_URL: '' },
+        encoding: 'utf8',
+        timeout: 30000
+      }
+    );
+    assert.notEqual(r.status, 0);
+    assert.match(String(r.stdout ?? '') + String(r.stderr ?? ''), /PG_SUPER_URL/);
   });
 
   // 12. Fail-closed DATABASE_URL boot (DEV-002)

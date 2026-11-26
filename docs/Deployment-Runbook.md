@@ -27,6 +27,7 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | `CORS_ORIGINS` | Exact allowlist of browser origins |
 | `TRUST_PROXY` | Set behind a TLS-terminating proxy so client IP rate limits resolve |
 | `S3_*` | Production requires full S3 config for media uploads |
+| `LOCAL_MEDIA_UPLOAD_ENABLED` | Local-disk upload (`POST /catalog/media/upload`) is rejected with 503 outside development/test unless set to `true` |
 | `SMS_GATEWAY_URL` / `NOTIFY_GATEWAY_URL` | Notification delivery; OTP SMS is a console-only seam (see Release Notes) |
 | `DEV_AUTH_ENABLED` | Must be `false` (default) in production; an `admin-*` dev identity also requires `DEV_ADMIN_TOKEN` |
 | `HOST` | Bind address (default `127.0.0.1`; auto `0.0.0.0` when `ALLOW_TUNNEL_HOSTS` is set; set explicitly for reverse-proxy/container deploys) |

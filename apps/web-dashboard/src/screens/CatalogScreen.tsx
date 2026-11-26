@@ -146,9 +146,10 @@ export default function CatalogScreen() {
     setBusy(true);
     setError('');
     try {
-      // Keep auth/dev-identity headers but drop Content-Type so the browser
-      // sets the multipart/form-data boundary itself.
-      const headers = { ...getAuthHeaders(), 'X-Dev-Tenant-Id': getActiveTenantId() };
+      // Keep auth headers but drop Content-Type so the browser sets the
+      // multipart/form-data boundary itself. Tenant comes from the JWT, not a
+      // dev header (dash-01).
+      const headers = getAuthHeaders();
       delete headers['Content-Type'];
       const form = new FormData();
       form.append('file', file);

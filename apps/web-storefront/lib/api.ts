@@ -151,6 +151,7 @@ export interface AccountOrder {
   cod_flag: boolean;
   created_at: string;
   customer_name: string;
+  tracking_token: string | null;
   timeline: { status: string; at: string }[];
 }
 

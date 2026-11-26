@@ -9,32 +9,28 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: base, lastModified: new Date(), changeFrequency: 'daily', priority: 1.0 },
     { url: `${base}/track`, lastModified: new Date(), changeFrequency: 'monthly', priority: 0.5 }
   ];
+  // ARCH-001: fail closed. The shop list comes from marketplace_shops(),
+  // which only returns approved, non-deleted tenants. When it cannot be
+  // fetched or is empty, emit only the static pages — never a hardcoded shop
+  // URL (the old /s/demo-shop entry reached search engines even after
+  // production migrations suspend demo-shop).
   try {
     const res = await fetch(API_BASE + '/marketplace/shops', { cache: 'no-store' });
-    if (res.ok) {
-      const shops: unknown = await res.json();
-      if (Array.isArray(shops) && shops.length > 0) {
-        for (const s of shops as { slug?: string }[]) {
-          if (s.slug) {
-            entries.push({
-              url: `${base}/s/${encodeURIComponent(s.slug)}`,
-              lastModified: new Date(),
-              changeFrequency: 'daily',
-              priority: 0.9
-            });
-          }
-        }
-        return entries;
+    if (!res.ok) return entries;
+    const shops: unknown = await res.json();
+    if (!Array.isArray(shops)) return entries;
+    for (const s of shops as { slug?: string }[]) {
+      if (s.slug) {
+        entries.push({
+          url: `${base}/s/${encodeURIComponent(s.slug)}`,
+          lastModified: new Date(),
+          changeFrequency: 'daily',
+          priority: 0.9
+        });
       }
     }
   } catch {
-    // Fallback when API is unreachable during build
+    // API unreachable during build: static pages only (fail closed).
   }
-  entries.push({
-    url: `${base}/s/demo-shop`,
-    lastModified: new Date(),
-    changeFrequency: 'daily',
-    priority: 0.9
-  });
   return entries;
 }

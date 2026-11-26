@@ -44,6 +44,17 @@ async function pg(sql: string, params: unknown[] = []): Promise<void> {
   }
 }
 
+async function pgRows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
+  const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+  await client.connect();
+  try {
+    const res = await client.query<T>(sql, params);
+    return res.rows;
+  } finally {
+    await client.end();
+  }
+}
+
 // Onboarding creates the tenants row before catalog/order writes can
 // reference it (FK); the suite seeds its own test tenants directly.
 async function ensureTenants(): Promise<void> {
@@ -2139,6 +2150,18 @@ async function main(): Promise<void> {
       badVerify.status === 400 && badVerify.json?.code === 'INVALID_PICKUP_CODE',
       [badVerify.status, badVerify.json]
     );
+    // DB-002: the failed-attempt counter must persist (committed outside the
+    // rolled-back transaction), otherwise the 4-digit code is brute-forceable
+    // with no accumulating penalty.
+    const p3Attempts = await pgRows<{ pickup_attempts: number }>(
+      'SELECT COALESCE(pickup_attempts, 0) AS pickup_attempts FROM shipments WHERE order_id = $1 AND tenant_id = $2',
+      [p3PickupOrdId, TENANT]
+    );
+    check(
+      'DB-002: failed pickup attempt counter persisted after wrong code',
+      Number(p3Attempts[0]?.pickup_attempts ?? 0) >= 1,
+      p3Attempts[0]?.pickup_attempts
+    );
     const goodVerify = await api('/orders/' + p3PickupOrdId + '/pickup-code', 'POST', {
       code: issuedPickup.json?.code
     });
@@ -3482,6 +3505,46 @@ async function main(): Promise<void> {
       'E8 /reports/cod bad format → 400 VALIDATION_ERROR',
       codBad.status === 400 && codBad.json?.code === 'VALIDATION_ERROR',
       [codBad.status, codBad.json]
+    );
+  }
+
+  console.log('\n=== 42. ARCH-001: suspended shop must not fall back to the dev fixture ===');
+  {
+    await pg('UPDATE tenants SET status = $1 WHERE id = $2', ['suspended', DEMO]);
+    let archShop: Response;
+    let archProducts: Response;
+    let archCheckout: Response;
+    try {
+      archShop = await fetch(BASE + '/s/demo-shop');
+      archProducts = await fetch(BASE + '/s/demo-shop/products');
+      archCheckout = await fetch(BASE + '/s/demo-shop/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer: { name: 'T', phone: '03009994444' },
+          payment: 'cod',
+          items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }]
+        })
+      });
+    } finally {
+      // Restore even if a fetch throws so the suite stays re-runnable
+      // (section 10 asserts the shop directory lists demo-shop).
+      await pg('UPDATE tenants SET status = $1 WHERE id = $2', ['approved', DEMO]);
+    }
+    check(
+      'ARCH-001: GET /s/demo-shop on suspended tenant → 404 (no fixture fallback)',
+      archShop!.status === 404,
+      archShop!.status
+    );
+    check(
+      'ARCH-001: GET /s/demo-shop/products on suspended tenant → 404',
+      archProducts!.status === 404,
+      archProducts!.status
+    );
+    check(
+      'ARCH-001: POST /s/demo-shop/checkout on suspended tenant → 404 before any write',
+      archCheckout!.status === 404,
+      archCheckout!.status
     );
   }
 
