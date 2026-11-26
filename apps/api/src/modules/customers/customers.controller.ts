@@ -5,7 +5,7 @@ import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { CustomerRepository } from './customer.repository';
 
-class MergeDto {
+export class MergeDto {
   @IsString()
   @IsNotEmpty()
   keep_id!: string;

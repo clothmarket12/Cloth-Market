@@ -1,0 +1,279 @@
+// APIDB-002 contract test — every documented example must be postable.
+//
+// Layer 1 (HTTP): extracts the worked examples from docs/API-Spec.md and
+// posts them verbatim against the live API on a fresh tenant per run.
+// Layer 2 (DTO): for every POST/PATCH request body in docs/openapi.yaml,
+// builds a body containing every documented property and validates it
+// against the matching DTO with the same options as the server's
+// ValidationPipe when FORBID_NON_WHITELISTED=true — any documented field
+// the API would drop or reject fails CI.
+//
+//   pnpm --filter @clothmarket/api test:contract
+//   (requires the API running; CI sets FORBID_NON_WHITELISTED=true)
+
+import * as assert from 'node:assert/strict';
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { Client } from 'pg';
+import { config as loadEnv } from 'dotenv';
+import { load } from 'js-yaml';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
+
+import { CreateProductDto, UpdateProductDto, AdjustStockDto } from '../src/modules/catalog/dto/catalog.dto';
+import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, ReturnDto } from '../src/modules/pos/dto/pos.dto';
+import { OtpRequestDto, OtpVerifyDto, PinVerifyDto, TwoFaEnrollDto, TwoFaDisableDto, TwoFaVerifyDto } from '../src/modules/auth/dto/otp.dto';
+import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
+import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
+import { StorefrontCheckoutDto, ReturnCreateDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontAddressesDto } from '../src/modules/storefront/dto/storefront.dto';
+import { ZoneDto, FulfillDto, CodDeliveredDto } from '../src/modules/shipping/shipping.controller';
+import { MergeDto } from '../src/modules/customers/customers.controller';
+import { SupportSessionDto, SuspendShopDto } from '../src/modules/admin/admin.controller';
+
+loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
+
+const BASE = process.env.E2E_BASE ?? 'http://localhost:3000/api/v1';
+const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket';
+const SUPER_URL = process.env.PG_SUPER_URL;
+const DOCS_DIR = join(__dirname, '..', '..', '..', 'docs');
+const PRO_PLAN = '10000000-0000-4000-8000-000000000004';
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) {
+    passed += 1;
+    console.log('  [PASS] ' + name);
+  } else {
+    failed += 1;
+    console.error('  [FAIL] ' + name + (detail !== undefined ? ' — ' + JSON.stringify(detail).slice(0, 300) : ''));
+  }
+}
+
+async function pg(sql: string, params: unknown[] = []): Promise<void> {
+  const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query(sql, params);
+  } finally {
+    await client.end();
+  }
+}
+
+async function api(
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; json: any }> {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  const text = await res.text();
+  let json: any = text;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* non-JSON */
+  }
+  return { status: res.status, json };
+}
+
+// Fresh tenant per run so the worked examples' fixed SKUs stay idempotent.
+async function seedTenant(): Promise<{ tenantId: string; headers: Record<string, string> }> {
+  const tenantId = crypto.randomUUID();
+  const slug = 'contract-' + tenantId.slice(0, 8);
+  await pg(
+    "INSERT INTO tenants (id, slug, name, status) VALUES ($1, $2, 'Contract Test Shop', 'approved')",
+    [tenantId, slug]
+  );
+  await pg(
+    `INSERT INTO subscriptions (tenant_id, plan_id, cycle, status, current_period_end)
+     SELECT $1, $2, 'monthly', 'active', now() + interval '1 year'`,
+    [tenantId, PRO_PLAN]
+  );
+  return { tenantId, headers: { 'X-Dev-Tenant-Id': tenantId, 'X-Dev-User-Id': 'contract-owner' } };
+}
+
+// Extract the 4-space-indented JSON code blocks from a worked-example section.
+function extractExample(md: string, heading: string): { request: any; response?: any } {
+  const section = md.split('### ' + heading)[1];
+  if (!section) throw new Error('Example section not found in docs/API-Spec.md: ' + heading);
+  const part = section.split(/\n### /)[0];
+  const blocks = [...part.matchAll(/\n    (\{[\s\S]*?\n    \})/g)].map((m) => JSON.parse(m[1]));
+  if (blocks.length < 1) throw new Error('No JSON request block found in example: ' + heading);
+  return { request: blocks[0], response: blocks[1] };
+}
+
+async function layer1WorkedExamples(): Promise<void> {
+  console.log('--- Layer 1: worked examples posted verbatim over HTTP ---');
+  const md = fs.readFileSync(join(DOCS_DIR, 'API-Spec.md'), 'utf8');
+  const { headers } = await seedTenant();
+
+  // Example B — create product with variants.
+  const exB = extractExample(md, 'Example B — Create product with variants (FR-CAT-003)');
+  const b = await api('/products', 'POST', exB.request, headers);
+  check('Example B: POST /products returns 201', b.status === 201, b.json);
+  check(
+    'Example B: response contains variants with ids',
+    b.status === 201 && Array.isArray(b.json?.variants) && b.json.variants.length === 3,
+    b.json
+  );
+
+  // Example A — POS checkout. Seed one zero-tax variant priced exactly at the
+  // example's payment total (558000) so the verbatim payments balance.
+  const seed = await api(
+    '/products',
+    'POST',
+    {
+      name: 'Contract Checkout Seed ' + Date.now(),
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: 'CONTRACT-CHK-' + Date.now(), pricePaisa: 558000, stock: 5 }]
+    },
+    headers
+  );
+  const variantId = seed.json?.variants?.[0]?.id ?? '';
+  const cart = await api('/pos/carts', 'POST', { device_id: 'contract-dev' }, headers);
+  await api('/pos/carts/' + cart.json.id + '/items', 'POST', { variantId, qty: 1 }, headers);
+  const exA = extractExample(md, 'Example A — POS checkout (FR-POS-003/005, BR-04)');
+  // The doc's cart id is illustrative; the BODY is posted verbatim.
+  const a = await api('/pos/carts/' + cart.json.id + '/checkout', 'POST', exA.request, {
+    ...headers,
+    'Idempotency-Key': crypto.randomUUID()
+  });
+  check('Example A: POST /pos/carts/{id}/checkout returns 201', a.status === 201, a.json);
+  check('Example A: change_due_paisa is 0 as documented', a.status === 201 && a.json?.change_due_paisa === 0, a.json);
+}
+
+// --- Layer 2: every documented request body must validate against its DTO ---
+
+const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }> = {
+  'POST /auth/otp/request': { dto: OtpRequestDto },
+  'POST /auth/otp/verify': { dto: OtpVerifyDto },
+  'POST /auth/login': { skip: 'documented endpoint does not exist (auth is OTP-based; separate endpoint-drift finding)' },
+  'POST /auth/pin/verify': { dto: PinVerifyDto },
+  'POST /auth/2fa/enroll': { dto: TwoFaEnrollDto },
+  'POST /auth/2fa/disable': { dto: TwoFaDisableDto },
+  'POST /auth/2fa/verify': { dto: TwoFaVerifyDto },
+  'POST /products': { dto: CreateProductDto },
+  'PATCH /products/{productId}': { dto: UpdateProductDto },
+  'POST /products/{productId}/variants/{variantId}/stock/adjust': { dto: AdjustStockDto },
+  'POST /labels/print': { skip: 'documented endpoint does not exist (real endpoint: POST /labels/batch {codes, format}); separate endpoint-drift finding' },
+  'POST /pos/carts': { dto: OpenCartDto },
+  'POST /pos/carts/{cartId}/items': { dto: AddItemDto },
+  'POST /pos/carts/{cartId}/discount': { dto: DiscountDto },
+  'POST /pos/carts/{cartId}/customer': { dto: CustomerDto },
+  // customer is an unvalidated passthrough object on CheckoutDto (no
+  // @ValidateNested), so it is stripped before the DTO validation.
+  'POST /pos/carts/{cartId}/checkout': { dto: CheckoutDto, strip: ['customer'] },
+  'POST /pos/returns': { dto: ReturnDto },
+  'POST /orders/{orderId}/status': { dto: OrderStatusDto },
+  'POST /orders/{orderId}/fulfill': { dto: FulfillDto },
+  'POST /orders/{orderId}/cod-delivered': { dto: CodDeliveredDto },
+  'POST /invoices/{invoiceId}/void': { dto: VoidInvoiceDto },
+  'POST /shipping/zones': { dto: ZoneDto },
+  'POST /customers/merge': { dto: MergeDto },
+  'POST /s/{slug}/checkout': { dto: StorefrontCheckoutDto },
+  'POST /returns': { dto: ReturnCreateDto },
+  'POST /returns/{id}/approve': { dto: ApproveReturnDto },
+  'POST /returns/{id}/reject': { dto: RejectReturnDto },
+  'POST /storefront/otp/request': { dto: StorefrontOtpRequestDto },
+  'POST /storefront/otp/verify': { dto: StorefrontOtpVerifyDto },
+  'PATCH /storefront/me/addresses': { dto: StorefrontAddressesDto },
+  'POST /admin/shops/{shopId}/support-session': { dto: SupportSessionDto },
+  'POST /admin/shops/{shopId}/suspend': { dto: SuspendShopDto }
+};
+
+// Realistic values for decorator-constrained fields (everything else is
+// derived from the schema: enum first value, integer 1, string 'test',
+// string+format:uuid a fixed UUID, array [one item]).
+const VALUE_OVERRIDES: Record<string, unknown> = {
+  phone: '03001234567',
+  pin: '1234',
+  code: '123456',
+  totp: '123456',
+  images: ['https://cdn.clothmarket.test/i/test.jpg']
+};
+
+function valueFor(spec: any, prop: string, refs: any): unknown {
+  if (spec.example !== undefined) return spec.example;
+  if (spec.enum) return spec.enum[0];
+  if (spec.$ref) return valueFor(refs[spec.$ref.replace('#/components/schemas/', '')] ?? {}, prop, refs);
+  if (VALUE_OVERRIDES[prop] !== undefined) return VALUE_OVERRIDES[prop];
+  switch (spec.type) {
+    case 'integer':
+      return 1;
+    case 'number':
+      return 1;
+    case 'boolean':
+      return true;
+    case 'array':
+      return [valueFor(spec.items ?? {}, prop, refs)];
+    case 'object':
+      return buildBody(spec, refs);
+    default:
+      return spec.format === 'uuid' ? '00000000-0000-4000-8000-000000000000' : 'test';
+  }
+}
+
+function buildBody(schema: any, refs: any): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const [name, spec] of Object.entries((schema.properties ?? {}) as Record<string, any>)) {
+    body[name] = valueFor(spec, name, refs);
+  }
+  return body;
+}
+
+async function layer2OpenapiSchemas(): Promise<void> {
+  console.log('--- Layer 2: every documented request body validates against its DTO ---');
+  const doc: any = load(fs.readFileSync(join(DOCS_DIR, 'openapi.yaml'), 'utf8'));
+  const schemas = doc.components?.schemas ?? {};
+  for (const [pathKey, methods] of Object.entries(doc.paths ?? {}) as [string, any][]) {
+    for (const method of ['post', 'patch']) {
+      const op = methods?.[method];
+      if (!op?.requestBody?.content?.['application/json']?.schema) continue;
+      const key = method.toUpperCase() + ' ' + pathKey;
+      const entry = DTO_BY_PATH[key];
+      check('Layer 2: ' + key + ' is in the DTO mapping table (or skipped)', !!entry, undefined);
+      if (!entry || entry.skip) {
+        if (entry?.skip) console.log('  [SKIP] ' + key + ' — ' + entry.skip);
+        continue;
+      }
+      const schema = op.requestBody.content['application/json'].schema;
+      const body = buildBody(schema, schemas);
+      for (const field of entry.strip ?? []) delete body[field];
+      const instance = plainToInstance(entry.dto, body);
+      const errors = await validate(instance, {
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        forbidUnknownValues: true
+      });
+      check(
+        'Layer 2: ' + key + ' body validates with forbidNonWhitelisted',
+        errors.length === 0,
+        errors.map((e) => ({ property: e.property, constraints: e.constraints }))
+      );
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  console.log('================================================================');
+  console.log('API DOC CONTRACT SUITE (APIDB-002)');
+  console.log('================================================================\n');
+  if (process.env.FORBID_NON_WHITELISTED !== 'true') {
+    console.log('  [WARN] FORBID_NON_WHITELISTED is not set — Layer 1 cannot prove the');
+    console.log('         server rejects unknown fields. CI sets it; keep it on locally too.\n');
+  }
+  await layer1WorkedExamples();
+  await layer2OpenapiSchemas();
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exitCode = failed > 0 ? 1 : 0;
+}
+
+void main();

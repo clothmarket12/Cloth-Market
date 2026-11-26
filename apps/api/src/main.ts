@@ -45,7 +45,18 @@ async function bootstrap() {
       else cb(null, false);
     }
   });
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  // APIDB-002: CI runs the API with FORBID_NON_WHITELISTED=true so any body
+  // field that is not in the DTO (e.g. a snake_case field from a stale doc
+  // example) is rejected with 400 VALIDATION_ERROR instead of being dropped
+  // silently by whitelist. Production behavior is unchanged until the flag
+  // is enabled there deliberately.
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: process.env.FORBID_NON_WHITELISTED === 'true'
+    })
+  );
   // RFC 7807 problem+json for every error (API-Spec.md section 1).
   app.useGlobalFilters(new ProblemFilter());
   // Cycle-4 reliability: run Nest lifecycle hooks so the outbox worker can

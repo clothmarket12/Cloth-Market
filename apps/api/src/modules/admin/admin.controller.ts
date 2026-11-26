@@ -6,13 +6,13 @@ import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { getTenantContext, requireTenant } from '../../common/tenant/tenant-context';
 import { AdminService } from './admin.service';
 
-class SupportSessionDto {
+export class SupportSessionDto {
   @IsString()
   @IsNotEmpty()
   reason!: string;
 }
 
-class SuspendShopDto {
+export class SuspendShopDto {
   @IsOptional()
   @IsString()
   reason?: string;

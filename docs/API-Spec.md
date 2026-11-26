@@ -59,13 +59,13 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | Endpoint | Notes |
 | --- | --- |
 | POST /pos/carts | { device_id } → cart (multiple open carts per device) |
-| POST /pos/carts/{id}/items | { barcode? sku? variant_id, qty } — scan or search path |
+| POST /pos/carts/{id}/items | { barcode? sku? variantId, qty } — scan or search path |
 | PATCH /pos/carts/{id}/items/{itemId} | qty, unit_price override (X-Pos-Elevation), discount |
 | POST /pos/carts/{id}/discount | { type: percent|amount, value } — elevation header if above threshold (FR-POS-002) |
 | POST /pos/carts/{id}/customer | { phone } — attaches or quick-creates customer (FR-CRM-003) |
 | POST /pos/carts/{id}/hold | hold cart; POST /pos/carts/{id}/resume restores |
 | POST /pos/carts/{id}/checkout | full payload in example A; returns order, invoice, receipt_url, change_due_paisa |
-| POST /pos/returns | { invoice_id, items: [{ variant_id, qty, reason }], refund_method: cash|original } → credit_note (FR-POS-006) |
+| POST /pos/returns | { invoiceId, items: [{ variantId, qty, reason }], refundMethod: cash|original } → credit_note (FR-POS-006) |
 | GET /pos/z-report?from&to&staff_id | shift summary (FR-POS-007) |
 
 ## 6. Orders, Invoices, Shipping (FR-ORD-*, FR-INV-*, FR-SHP-*)
@@ -74,13 +74,13 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | --- | --- |
 | GET /orders?status&from&to&payment_method&source&q | q = order number, customer phone, SKU |
 | GET /orders/{id} | full order + timeline |
-| POST /orders/{id}/status | { to: confirmed|processing|shipped|delivered|cancelled, tracking_no?, cod_collected_paisa?, reason? } — validated against BR-11 |
+| POST /orders/{id}/status | { to: confirmed|processing|shipped|delivered|cancelled, tracking_no?, reason? } — validated against BR-11 |
 | GET /orders/{id}/invoice | PDF (or thermal format via ?format=thermal) |
 | POST /invoices/{id}/void | { reason } + elevation header (FR-INV-004) |
 | GET /invoices?from&to&customer&staff | invoice history |
 | GET /credit-notes?from&to | credit note list (FR-INV-003) |
 | GET /shipping/zones | shop delivery zones; POST/PATCH to manage (FR-SHP-001) |
-| POST /orders/{id}/fulfill | { courier: manual|self|courier_name, tracking_no, notes } → marks shipped (FR-SHP-002) |
+| POST /orders/{id}/fulfill | { courier?, tracking_no } → marks shipped (FR-SHP-002) |
 | POST /orders/{id}/cod-delivered | { cod_amount_paisa } → delivered + COD reconciliation (FR-SHP-003) |
 | POST /orders/{id}/pickup-code | issue/verify pickup OTP (FR-SHP-004) |
 
@@ -94,7 +94,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | GET /s/{slug} | public shop + categories + featured (FR-STF-001) |
 | GET /s/{slug}/products?category&size&color&price_min&price_max&q&sort | public catalog (FR-STF-002) |
 | GET /s/{slug}/products/{id} | public product detail |
-| POST /s/{slug}/checkout | { customer: {name, phone, address} | customer_token, zone_id, payment: cod|prepaid, Idempotency-Key } → order + invoice + tracking_token + track_url (FR-STF-004) |
+| POST /s/{slug}/checkout | { customer: {name, phone, address} | customer_token, zone_id?, payment: cod|prepaid, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + tracking_token + track_url (FR-STF-004) |
 | GET /track/{orderNumber}?phone=&slug= | public order status timeline (FR-STF-005); strict rate tier — prefer /track/by-token/{token} |
 | GET /track/by-token/{token} | public order status timeline by unguessable per-order token — no phone/number in the URL (F-035-TOKEN) |
 
@@ -141,8 +141,7 @@ Request:
     {
       "customer": { "phone": "03001234567" },
       "payments": [
-        { "method": "cash", "amount_paisa": 300000 },
-        { "method": "card", "amount_paisa": 258000, "gateway_ref": "tx_abc" }
+        { "method": "cash", "amountPaisa": 558000 }
       ]
     }
 
@@ -151,12 +150,12 @@ Response 201:
     {
       "order": {
         "id": "ord_7c1d", "number": "ORD-2025-000123", "status": "confirmed",
-        "total_paisa": 558000, "paid_paisa": 558000,
+        "totalPaisa": 558000, "paidPaisa": 558000,
         "source": "pos", "timeline": [ { "status": "confirmed", "at": "..." } ]
       },
       "invoice": {
-        "number": "INV-2025-000457", "tax_breakdown": [ { "tax_class": "std", "rate_bps": 1700, "amount_paisa": 94860 } ],
-        "receipt_url": "https://cdn.clothmarket.pk/i/.../receipt.pdf"
+        "number": "INV-2025-000457", "taxBreakdown": [ { "taxClass": "std", "rateBps": 1700, "amountPaisa": 94860 } ],
+        "pdfUrl": null
       },
       "change_due_paisa": 0
     }
@@ -166,13 +165,13 @@ Response 201:
     POST /products
 
     {
-      "name": "Embroidered Kameez", "category_id": "cat_kameez", "brand": "Kashmir",
-      "tax_class": "textile", "status": "draft",
-      "images": [ "upload_id_1", "upload_id_2" ],
+      "name": "Embroidered Kameez", "brand": "Kashmir",
+      "taxClass": "textile", "status": "draft",
+      "images": [ "https://cdn.clothmarket.pk/i/upload_id_1.jpg", "https://cdn.clothmarket.pk/i/upload_id_2.webp" ],
       "variants": [
-        { "size": "M", "color": "Red",  "sku": "KAM-M-RED",  "price_paisa": 250000, "stock": 12 },
-        { "size": "L", "color": "Red",  "sku": "KAM-L-RED",  "price_paisa": 250000, "stock": 5 },
-        { "size": "M", "color": "Blue", "sku": "KAM-M-BLUE", "price_paisa": 260000, "stock": 0 }
+        { "size": "M", "color": "Red",  "sku": "KAM-M-RED",  "pricePaisa": 250000, "stock": 12 },
+        { "size": "L", "color": "Red",  "sku": "KAM-L-RED",  "pricePaisa": 250000, "stock": 5 },
+        { "size": "M", "color": "Blue", "sku": "KAM-M-BLUE", "pricePaisa": 260000, "stock": 0 }
       ]
     }
 
@@ -209,6 +208,6 @@ Response 201: product object with generated variant IDs and auto-assigned intern
 | PaymentStatus | pending, paid, failed, refunded, partially_refunded |
 | TaxClass | platform + per-shop configurable (e.g., zero, textile, std) with rate_bps |
 | FulfillmentStatus | unfulfilled, packed, shipped, delivered, picked_up, returned |
-| Variant | id, sku, barcode, size, color, price_paisa, compare_at_paisa, stock, low_stock_threshold |
+| Variant | id, sku, barcode, size, color, pricePaisa, compareAtPaisa, stock, lowStockThreshold |
 | Order | id, number, source, status, totals (subtotal/discount/tax/shipping), customer snapshot, items[], timeline[], tracking_token (storefront) |
-| Invoice | id, number, type (sale|credit|subscription), totals, tax_breakdown[], pdf_url |
+| Invoice | id, number, type (sale|credit|subscription), totals, taxBreakdown[], pdfUrl |

@@ -262,7 +262,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/ProductInput" }
+            schema: { $ref: "#/components/schemas/ProductUpdateInput" }
       responses:
         "200":
           description: Updated
@@ -392,7 +392,7 @@ paths:
               properties:
                 barcode: { type: string }
                 sku: { type: string }
-                variant_id: { type: string }
+                variantId: { type: string }
                 qty: { type: integer, minimum: 1 }
       responses:
         "200":
@@ -491,19 +491,19 @@ paths:
           application/json:
             schema:
               type: object
-              required: [invoice_id, items, refund_method]
+              required: [invoiceId, items, refundMethod]
               properties:
-                invoice_id: { type: string }
+                invoiceId: { type: string }
                 items:
                   type: array
                   items:
                     type: object
-                    required: [variant_id, qty]
+                    required: [variantId, qty]
                     properties:
-                      variant_id: { type: string }
+                      variantId: { type: string }
                       qty: { type: integer, minimum: 1 }
                       reason: { type: string }
-                refund_method: { type: string, enum: [cash, original] }
+                refundMethod: { type: string, enum: [cash, original] }
       responses:
         "201":
           description: Credit note issued
@@ -575,7 +575,6 @@ paths:
               properties:
                 to: { $ref: "#/components/schemas/OrderStatus" }
                 tracking_no: { type: string }
-                cod_collected_paisa: { type: integer }
                 reason: { type: string }
       responses:
         "200":
@@ -613,11 +612,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [courier, tracking_no]
+              required: [tracking_no]
               properties:
                 courier: { type: string, enum: [manual, self, tcs, leopard, blueex] }
+                carrier: { type: string }
                 tracking_no: { type: string }
-                notes: { type: string }
       responses:
         "200":
           description: Marked shipped
@@ -704,7 +703,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/ShippingZone" }
+            schema: { $ref: "#/components/schemas/ZoneInput" }
       responses:
         "201":
           description: Zone saved
@@ -796,7 +795,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [customer, zone_id, payment]
+              required: [customer, payment, items]
               properties:
                 customer:
                   type: object
@@ -807,6 +806,16 @@ paths:
                     address: { type: string }
                 zone_id: { type: string }
                 payment: { type: string, enum: [cod, prepaid] }
+                gateway_ref: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [variantId, qty]
+                    properties:
+                      variantId: { type: string, format: uuid }
+                      qty: { type: integer, minimum: 1 }
       responses:
         "201":
           description: Order placed
@@ -844,7 +853,7 @@ paths:
                       properties:
                         status: { type: string }
                         at: { type: string, format: date-time }
-                  tracking_no: { type: string, nullable: true }
+                  trackingNo: { type: string, nullable: true }
                   items:
                     type: array
                     description: Per-line return state (FR-ORD-008)
@@ -1313,10 +1322,10 @@ components:
         barcode: { type: string }
         size: { type: string }
         color: { type: string }
-        price_paisa: { type: integer }
-        compare_at_paisa: { type: integer, nullable: true }
+        pricePaisa: { type: integer }
+        compareAtPaisa: { type: integer, nullable: true }
         stock: { type: integer }
-        low_stock_threshold: { type: integer }
+        lowStockThreshold: { type: integer }
     Product:
       type: object
       properties:
@@ -1324,8 +1333,8 @@ components:
         name: { type: string }
         description: { type: string }
         brand: { type: string, nullable: true }
-        category_id: { type: string }
-        tax_class: { type: string }
+        categoryId: { type: string }
+        taxClass: { type: string }
         status: { type: string, enum: [draft, active, archived] }
         images: { type: array, items: { type: string } }
         variants:
@@ -1333,28 +1342,38 @@ components:
           items: { $ref: "#/components/schemas/Variant" }
     VariantInput:
       type: object
-      required: [sku, price_paisa, stock]
+      required: [sku, pricePaisa]
       properties:
         sku: { type: string }
         size: { type: string }
         color: { type: string }
-        price_paisa: { type: integer }
-        compare_at_paisa: { type: integer }
+        pricePaisa: { type: integer }
+        compareAtPaisa: { type: integer }
         stock: { type: integer }
     ProductInput:
       type: object
-      required: [name, category_id, tax_class]
+      required: [name]
       properties:
         name: { type: string }
         description: { type: string }
         brand: { type: string }
-        category_id: { type: string }
-        tax_class: { type: string }
+        categoryId: { type: string }
+        taxClass: { type: string }
         status: { type: string, enum: [draft, active, archived], default: draft }
         images: { type: array, items: { type: string } }
         variants:
           type: array
           items: { $ref: "#/components/schemas/VariantInput" }
+    ProductUpdateInput:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        brand: { type: string }
+        categoryId: { type: string }
+        taxClass: { type: string }
+        status: { type: string, enum: [draft, active, archived] }
+        images: { type: array, items: { type: string } }
     PageMeta:
       type: object
       properties:
@@ -1372,33 +1391,33 @@ components:
       type: object
       properties:
         id: { type: string }
-        variant_id: { type: string }
+        variantId: { type: string }
         name: { type: string }
         sku: { type: string }
         qty: { type: integer }
-        unit_price_paisa: { type: integer }
-        discount_paisa: { type: integer }
-        line_total_paisa: { type: integer }
+        unitPricePaisa: { type: integer }
+        discountPaisa: { type: integer }
+        totalPaisa: { type: integer }
     Cart:
       type: object
       properties:
         id: { type: string }
-        device_id: { type: string }
+        deviceId: { type: string }
         status: { type: string, enum: [open, held, completed, expired] }
         items:
           type: array
           items: { $ref: "#/components/schemas/CartItem" }
-        customer_phone: { type: string, nullable: true }
-        subtotal_paisa: { type: integer }
-        discount_paisa: { type: integer }
-        total_paisa: { type: integer }
+        customerPhone: { type: string, nullable: true }
+        subtotalPaisa: { type: integer }
+        discountPaisa: { type: integer }
+        totalPaisa: { type: integer }
     PaymentInput:
       type: object
-      required: [method, amount_paisa]
+      required: [method, amountPaisa]
       properties:
         method: { type: string, enum: [cash, card, jazzcash, easypaisa] }
-        amount_paisa: { type: integer }
-        gateway_ref: { type: string }
+        amountPaisa: { type: integer }
+        gatewayRef: { type: string }
     CheckoutRequest:
       type: object
       required: [payments]
@@ -1415,18 +1434,18 @@ components:
       properties:
         order: { $ref: "#/components/schemas/Order" }
         invoice: { $ref: "#/components/schemas/Invoice" }
-        receipt_url: { type: string }
+        receipt_url: { type: string, nullable: true }
         change_due_paisa: { type: integer }
     OrderItem:
       type: object
       properties:
-        variant_id: { type: string }
+        variantId: { type: string }
         name: { type: string }
         sku: { type: string }
         qty: { type: integer }
-        unit_price_paisa: { type: integer }
-        discount_paisa: { type: integer }
-        tax_paisa: { type: integer }
+        unitPricePaisa: { type: integer }
+        discountPaisa: { type: integer }
+        taxPaisa: { type: integer }
         status: { type: string, enum: [reserved, deducted, restored, refunded] }
     OrderStatus:
       type: string
@@ -1438,15 +1457,22 @@ components:
         number: { type: string, example: "ORD-2025-000123" }
         source: { type: string, enum: [pos, storefront, marketplace] }
         status: { $ref: "#/components/schemas/OrderStatus" }
-        subtotal_paisa: { type: integer }
-        discount_paisa: { type: integer }
-        tax_paisa: { type: integer }
-        shipping_paisa: { type: integer }
-        total_paisa: { type: integer }
-        paid_paisa: { type: integer }
-        payment_method: { type: string, enum: [cash, card, jazzcash, easypaisa, split, cod, prepaid] }
-        cod_flag: { type: boolean }
-        customer_snapshot:
+        subtotalPaisa: { type: integer }
+        discountPaisa: { type: integer }
+        taxPaisa: { type: integer }
+        shippingPaisa: { type: integer }
+        totalPaisa: { type: integer }
+        paidPaisa: { type: integer }
+        payments:
+          type: array
+          items:
+            type: object
+            properties:
+              method: { type: string, enum: [cash, card, jazzcash, easypaisa, split, cod, prepaid] }
+              amountPaisa: { type: integer }
+              gatewayRef: { type: string }
+        codFlag: { type: boolean }
+        customerSnapshot:
           type: object
           properties:
             name: { type: string }
@@ -1463,7 +1489,7 @@ components:
               status: { type: string }
               at: { type: string, format: date-time }
               by: { type: string }
-        tracking_no: { type: string, nullable: true }
+        trackingNo: { type: string, nullable: true }
         commission_paisa: { type: integer, nullable: true }
     PageOfOrders:
       type: object
@@ -1478,26 +1504,26 @@ components:
         id: { type: string }
         number: { type: string, example: "INV-2025-000457" }
         type: { type: string, enum: [sale, credit, subscription] }
-        order_id: { type: string, nullable: true }
-        total_paisa: { type: integer }
-        tax_breakdown:
+        orderId: { type: string, nullable: true }
+        totalPaisa: { type: integer }
+        taxBreakdown:
           type: array
           items:
             type: object
             properties:
-              tax_class: { type: string }
-              rate_bps: { type: integer }
-              amount_paisa: { type: integer }
-        pdf_url: { type: string }
+              taxClass: { type: string }
+              rateBps: { type: integer }
+              amountPaisa: { type: integer }
+        pdfUrl: { type: string, nullable: true }
         voided: { type: boolean }
     CreditNote:
       type: object
       properties:
         id: { type: string }
         number: { type: string, example: "CN-2025-000012" }
-        invoice_number: { type: string }
-        amount_paisa: { type: integer }
-        refund_method: { type: string, enum: [cash, original] }
+        invoiceNumber: { type: string }
+        amountPaisa: { type: integer }
+        refundMethod: { type: string, enum: [cash, original] }
     ZReport:
       type: object
       properties:
@@ -1512,15 +1538,25 @@ components:
         payment_mix:
           type: object
           additionalProperties: { type: integer }
+    ZoneInput:
+      type: object
+      required: [city, areas, charge_paisa, delivery_days]
+      properties:
+        city: { type: string }
+        areas: { type: array, items: { type: string } }
+        charge_paisa: { type: integer }
+        free_above_paisa: { type: integer }
+        delivery_days: { type: integer }
+        active: { type: boolean }
     ShippingZone:
       type: object
       properties:
         id: { type: string }
         city: { type: string }
         areas: { type: array, items: { type: string } }
-        charge_paisa: { type: integer }
-        free_above_paisa: { type: integer, nullable: true }
-        delivery_days: { type: integer }
+        chargePaisa: { type: integer }
+        freeAbovePaisa: { type: integer, nullable: true }
+        deliveryDays: { type: integer }
         active: { type: boolean }
     Customer:
       type: object

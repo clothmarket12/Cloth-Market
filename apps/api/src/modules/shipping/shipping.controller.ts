@@ -6,7 +6,7 @@ import { requireTenant } from '../../common/tenant/tenant-context';
 import { ShippingRepository } from './shipping.repository';
 import { ShippingService } from './shipping.service';
 
-class ZoneDto {
+export class ZoneDto {
   @IsString()
   @IsNotEmpty()
   city!: string;
@@ -63,7 +63,7 @@ class UpdateZoneDto {
   active?: boolean;
 }
 
-class FulfillDto {
+export class FulfillDto {
   @IsOptional()
   @IsString()
   courier?: string;
@@ -77,7 +77,7 @@ class FulfillDto {
   tracking_no!: string;
 }
 
-class CodDeliveredDto {
+export class CodDeliveredDto {
   @IsOptional()
   @IsInt()
   @Min(0)
