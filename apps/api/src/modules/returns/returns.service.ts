@@ -5,7 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { withTx } from '../../database/tx-context';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
-import { EARN_DIVISOR_PAISA, LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
+import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository } from '../orders/orders.repository';
 
@@ -218,7 +218,8 @@ export class ReturnsService {
           if (req.customer_phone) {
             const isFullOrderReturn = Number(remRows[0]?.remaining ?? 1) <= 0;
             await this.customers?.reverseOnRefund(tenantId, req.customer_phone, refundAmountPaisa, isFullOrderReturn);
-            const points = Math.floor(refundAmountPaisa / EARN_DIVISOR_PAISA);
+            const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+            const points = Math.floor(refundAmountPaisa / loyaltyCfg.earnDivisorPaisa);
             if (points > 0) {
               await this.loyalty?.clawback(tenantId, req.customer_phone, points, 'return_refund', req.order_id);
             }
@@ -230,7 +231,7 @@ export class ReturnsService {
                 await this.loyalty?.redeemReversal(
                   tenantId,
                   req.customer_phone,
-                  Math.floor(redeemedPaisa / PAISA_PER_POINT),
+                  Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint),
                   req.order_id
                 );
               }

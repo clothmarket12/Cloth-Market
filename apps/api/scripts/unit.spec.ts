@@ -12,6 +12,8 @@ import { DatabaseModule } from '../src/database/database.module';
 import { resolveListenHost } from '../src/common/http/listen-host';
 import { canCapturePayments, DEV_SANDBOX_GATEWAY } from '../src/common/payments/gateway-verification';
 import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.service';
+import { InMemoryLoyaltyRepository } from '../src/modules/loyalty/in-memory-loyalty.repository';
+import { DEFAULT_LOYALTY_CONFIG, parseLoyaltyConfig } from '../src/modules/loyalty/loyalty.repository';
 import { OtpService } from '../src/modules/auth/otp.service';
 import { SmsGatewayService } from '../src/modules/notifications/sms-gateway.service';
 import { AuthService } from '../src/modules/auth/auth.service';
@@ -44,6 +46,7 @@ import {
 import { ReportsService } from '../src/modules/reports/reports.service';
 import { OrdersRepository } from '../src/modules/orders/orders.repository';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
+import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
 import { maskSecretValue, PLATFORM_SETTING_KEY_RE, isValidSettingKey } from '../src/modules/admin/settings.util';
 import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
 import { join } from 'node:path';
@@ -963,6 +966,35 @@ async function runUnitTests(): Promise<void> {
     assert.ok(csv.endsWith('\r\n'));
   });
 
+  await check('catalog day-2 (APIDB-018): in-memory add-variant auto-barcode + append-only ledger', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const tenant = '00000000-0000-4000-8000-00000000c2d2';
+    const seeded = await repo.listProducts(tenant, {});
+    const product = seeded.data[0];
+    const before = product.variants.length;
+    const sku = 'UNIT-ADD-' + Date.now();
+    const added = await repo.createVariant(tenant, product.id, { sku, size: 'L', pricePaisa: 100, stock: 3 });
+    assert.ok(added, 'variant created');
+    assert.equal(added!.barcode, sku, 'barcode auto-assigns to SKU');
+    assert.equal((await repo.findProduct(tenant, product.id))!.variants.length, before + 1, 'product gains the variant');
+    assert.equal(
+      await repo.createVariant(tenant, '11111111-2222-4333-8444-555555555555', { sku: 'GHOST', pricePaisa: 1 }),
+      undefined,
+      'unknown product returns undefined'
+    );
+    await repo.adjustStock(tenant, added!.id, 5, 'received', 'unit', 'staff-1');
+    const ledger = await repo.listStockMovements(tenant, { variant: added!.id, page: 1, pageSize: 10 });
+    assert.equal(ledger.total, 1);
+    assert.equal(ledger.data[0].delta, 5);
+    assert.equal(ledger.data[0].reason, 'received');
+    assert.equal(ledger.data[0].sku, sku);
+    assert.equal(ledger.data[0].productName, product.name);
+    const future = await repo.listStockMovements(tenant, { variant: added!.id, from: '2030-01-01T00:00:00Z' });
+    assert.equal(future.total, 0, 'from-in-future excludes the movement');
+    const ghost = await repo.listStockMovements(tenant, { variant: '11111111-2222-4333-8444-555555555555' });
+    assert.equal(ghost.total, 0, 'unknown variant filter returns empty');
+  });
+
   await check('buildStatementsPdf: %PDF- header, %%EOF footer, title, headers, formatPaisa totals row', () => {
     const pdf = buildStatementsPdf(stmtRows, '2026-11-24', '2026-11-24').toString('latin1');
     assert.ok(pdf.startsWith('%PDF-'));
@@ -1697,6 +1729,105 @@ async function runUnitTests(): Promise<void> {
     assert.equal(mark('outbox_mark_failed').length, 2);
     assert.deepEqual(mark('outbox_mark_failed')[0].params, ['e7', 'boom']);
     assert.deepEqual(mark('outbox_mark_failed')[1].params, ['e8', 'boom']);
+  });
+
+  // loy-02: per-tenant loyalty config (rates, enabled, expiry).
+  await check('loy-02: parseLoyaltyConfig defaults, partial merge, and validation', () => {
+    const D = DEFAULT_LOYALTY_CONFIG;
+    assert.deepEqual(parseLoyaltyConfig(undefined), D);
+    assert.deepEqual(parseLoyaltyConfig(null), D);
+    const partial = parseLoyaltyConfig({ earnDivisorPaisa: 500 });
+    assert.equal(partial.earnDivisorPaisa, 500);
+    assert.equal(partial.enabled, true);
+    assert.equal(partial.paisaPerPoint, 100);
+    assert.equal(partial.expiryDays, null);
+    assert.throws(() => parseLoyaltyConfig('x'), /must be an object/);
+    assert.throws(() => parseLoyaltyConfig([]), /must be an object/);
+    assert.throws(() => parseLoyaltyConfig({ enabled: 1 }), /enabled must be a boolean/);
+    assert.throws(() => parseLoyaltyConfig({ earnDivisorPaisa: 0 }), /earnDivisorPaisa/);
+    assert.throws(() => parseLoyaltyConfig({ earnDivisorPaisa: -1 }), /earnDivisorPaisa/);
+    assert.throws(() => parseLoyaltyConfig({ earnDivisorPaisa: 1.5 }), /earnDivisorPaisa/);
+    assert.throws(() => parseLoyaltyConfig({ earnDivisorPaisa: 1000001 }), /earnDivisorPaisa/);
+    assert.throws(() => parseLoyaltyConfig({ paisaPerPoint: 0 }), /paisaPerPoint/);
+    assert.throws(() => parseLoyaltyConfig({ paisaPerPoint: 1.5 }), /paisaPerPoint/);
+    assert.throws(() => parseLoyaltyConfig({ paisaPerPoint: 1000001 }), /paisaPerPoint/);
+    assert.throws(() => parseLoyaltyConfig({ expiryDays: 0 }), /expiryDays/);
+    assert.throws(() => parseLoyaltyConfig({ expiryDays: -3 }), /expiryDays/);
+    assert.throws(() => parseLoyaltyConfig({ expiryDays: 1.5 }), /expiryDays/);
+    assert.throws(() => parseLoyaltyConfig({ expiryDays: 3651 }), /expiryDays/);
+    assert.equal(parseLoyaltyConfig({ expiryDays: null }).expiryDays, null);
+    assert.equal(parseLoyaltyConfig({ expiryDays: 3650 }).expiryDays, 3650);
+  });
+
+  await check('loy-02: InMemoryLoyaltyRepository expiry, FIFO, disabled gate, and reversal semantics', async () => {
+    const TENANT = '00000000-0000-4000-8000-00000000c2d3';
+    let now = Date.parse('2026-01-01T00:00:00Z');
+    const repo = new InMemoryLoyaltyRepository(() => now);
+
+    // (a) default config: earn stamps remaining, never expires
+    await repo.earn(TENANT, '03009999001', 10, 'earn_order');
+    assert.equal(await repo.balance(TENANT, '03009999001'), 10);
+    const h0 = await repo.history(TENANT, '03009999001');
+    assert.equal(h0[0].remaining, 10);
+    assert.equal(h0[0].expiresAt, undefined);
+
+    // (b) expiryDays=2: balance drops to 0 after clock advance without any write
+    const t2 = '00000000-0000-4000-8000-00000000c2d4';
+    repo.setConfig(t2, { ...DEFAULT_LOYALTY_CONFIG, expiryDays: 2 });
+    await repo.earn(t2, '03009999002', 10, 'earn_order');
+    assert.equal(await repo.balance(t2, '03009999002'), 10);
+    now += 3 * 86_400_000;
+    assert.equal(await repo.balance(t2, '03009999002'), 0, 'expiry-aware read without a write');
+    await repo.earn(t2, '03009999002', 5, 'earn_order');
+    assert.equal(await repo.balance(t2, '03009999002'), 5);
+
+    // (c) FIFO: earn batch 2 ten days later so its expiry differs; redeeming
+    // consumes batch 1 first and redeemed points are never double-expired.
+    const t3 = '00000000-0000-4000-8000-00000000c2d5';
+    const start = Date.parse('2026-06-01T00:00:00Z');
+    now = start;
+    repo.setConfig(t3, { ...DEFAULT_LOYALTY_CONFIG, expiryDays: 30 });
+    await repo.earn(t3, '03009999003', 10, 'earn_order');
+    now = start + 10 * 86_400_000;
+    await repo.earn(t3, '03009999003', 10, 'earn_order');
+    assert.equal(await repo.redeem(t3, '03009999003', 15, 'redeem_order'), 5);
+    const h3 = await repo.history(t3, '03009999003');
+    const earns3 = h3.filter((e) => e.reason === 'earn_order');
+    assert.equal(earns3[1].remaining, 0, 'first batch fully consumed');
+    assert.equal(earns3[0].remaining, 5, 'second batch partially consumed');
+    now = start + 31 * 86_400_000;
+    assert.equal(await repo.balance(t3, '03009999003'), 5, 'batch 1 expired with remaining 0; batch 2 live');
+    now = start + 41 * 86_400_000;
+    assert.equal(await repo.balance(t3, '03009999003'), 0, 'batch 2 expires on its own day');
+
+    // (d) clawback consumes FIFO
+    const t4 = '00000000-0000-4000-8000-00000000c2d6';
+    now = start;
+    repo.setConfig(t4, { ...DEFAULT_LOYALTY_CONFIG, expiryDays: 1 });
+    await repo.earn(t4, '03009999004', 10, 'earn_order');
+    await repo.clawback(t4, '03009999004', 6, 'pos_return');
+    assert.equal(await repo.balance(t4, '03009999004'), 4);
+    now = start + 2 * 86_400_000;
+    assert.equal(await repo.balance(t4, '03009999004'), 0, 'remaining 4 expired');
+
+    // (e) disabled: earn no-op, redeem rejected
+    const t5 = '00000000-0000-4000-8000-00000000c2d7';
+    repo.setConfig(t5, { ...DEFAULT_LOYALTY_CONFIG, enabled: false });
+    now = start;
+    await repo.earn(t5, '03009999005', 10, 'earn_order');
+    assert.equal(await repo.balance(t5, '03009999005'), 0, 'earn is a no-op while disabled');
+    await assert.rejects(() => repo.redeem(t5, '03009999005', 1, 'redeem_order'), /LOYALTY_DISABLED/);
+
+    // (f) reversal credits never expire
+    const t6 = '00000000-0000-4000-8000-00000000c2d8';
+    now = start;
+    repo.setConfig(t6, { ...DEFAULT_LOYALTY_CONFIG, expiryDays: 1 });
+    await repo.earn(t6, '03009999006', 10, 'earn_order');
+    await repo.redeem(t6, '03009999006', 4, 'redeem_order');
+    await repo.redeemReversal(t6, '03009999006', 4, 'ord-1');
+    assert.equal(await repo.balance(t6, '03009999006'), 10);
+    now = start + 2 * 86_400_000;
+    assert.equal(await repo.balance(t6, '03009999006'), 4, 'reversal credit (4) never expires');
   });
 
   if (failed > 0) {

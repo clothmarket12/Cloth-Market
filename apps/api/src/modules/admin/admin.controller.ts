@@ -547,6 +547,10 @@ class UpdateShopSettingsDto {
   @IsOptional()
   tax_classes?: unknown;
 
+  // loy-02: per-tenant loyalty economics; validated in updateShopSettings.
+  @IsOptional()
+  loyalty_config?: unknown;
+
   @IsOptional()
   @IsObject()
   extra?: Record<string, unknown>;
@@ -584,6 +588,7 @@ export class ShopSettingsController {
     if (dto.return_policy !== undefined) patch.return_policy = dto.return_policy;
     if (dto.invoice_prefix !== undefined) patch.invoice_prefix = dto.invoice_prefix;
     if (dto.tax_classes !== undefined) patch.tax_classes = dto.tax_classes;
+    if (dto.loyalty_config !== undefined) patch.loyalty_config = dto.loyalty_config;
     const updated = await this.admin.updateShopSettings(ctx.tenantId, patch);
     this.audit.record({
       actor: ctx.userId,

@@ -39,11 +39,13 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /products | create with nested variants (example B) |
 | GET /products/{id} | product + variants + stock |
 | PATCH /products/{id} | edit fields; status transitions |
-| POST /products/{id}/variants | add variant row |
+| POST /products/{id}/variants | add variant row (VariantInput; barcode defaults to SKU) |
 | PATCH /products/{id}/variants/{variantId} | price, barcode, threshold |
 | POST /products/{id}/variants/{variantId}/stock/adjust | { delta, reason: received|damaged|count_adjustment, note } → stock ledger row |
-| GET /stock-movements?variant&from&to | ledger view (append-only) |
-| POST /products/import | CSV upload → background job → per-row error report (FR-CAT-007) |
+| GET /stock-movements?variant&from&to&page&page_size | ledger view (append-only, newest first) → { data, meta } |
+
+> Product CSV import (FR-CAT-007) is **deferred**: it is not part of the v1 internal API.
+> CSV *export* ships today (reports + dashboard); an import endpoint will be specified when it is built.
 
 ## 4. Barcodes & Labels (FR-BAR-001…006)
 

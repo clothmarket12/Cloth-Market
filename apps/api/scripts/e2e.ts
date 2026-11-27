@@ -303,6 +303,63 @@ async function main(): Promise<void> {
     check('own barcode lookup works', ownLookup.status === 200 && ownLookup.json?.variant?.sku === sku);
   }
 
+  console.log('\n=== 2b. Catalog day-2: add-variant + stock ledger (APIDB-018) ===');
+  let addedVariantId = '';
+  {
+    const added = await api('/products/' + productId + '/variants', 'POST', {
+      sku: sku + '-L',
+      size: 'L',
+      color: 'Green',
+      pricePaisa: 320000,
+      stock: 4,
+      lowStockThreshold: 2
+    });
+    check('add-variant 201', added.status === 201, added.status);
+    check('barcode auto-assigns to SKU', added.json?.barcode === sku + '-L', added.json?.barcode);
+    addedVariantId = added.json?.id ?? '';
+
+    const dup = await api('/products/' + productId + '/variants', 'POST', { sku: sku + '-L', pricePaisa: 100 });
+    check('duplicate SKU rejected 409 DUPLICATE_RESOURCE', dup.status === 409 && dup.json?.code === 'DUPLICATE_RESOURCE', [dup.status, dup.json?.code]);
+
+    const crossTenant = await api('/products/' + productId + '/variants', 'POST', { sku: sku + '-X', pricePaisa: 100 }, { 'X-Dev-Tenant-Id': OTHER });
+    check('cross-tenant add-variant fails closed (403/404)', crossTenant.status === 403 || crossTenant.status === 404, crossTenant.status);
+    const ghostLookup = await api('/barcodes/lookup?code=' + sku + '-X');
+    check('cross-tenant variant was not created', ghostLookup.status === 404, ghostLookup.status);
+
+    const ghost = await api('/products/' + uuid() + '/variants', 'POST', { sku: sku + '-X', pricePaisa: 100 });
+    check('add-variant to missing product 404', ghost.status === 404, ghost.status);
+
+    const bad = await api('/products/' + productId + '/variants', 'POST', { sku: sku + '-Y', pricePaisa: -5 });
+    check('negative price rejected 400 VALIDATION_ERROR', bad.status === 400 && bad.json?.code === 'VALIDATION_ERROR', [bad.status, bad.json?.code]);
+
+    const detail = await api('/products/' + productId);
+    check('product detail shows the new variant', (detail.json?.variants ?? []).some((v: { sku?: string }) => v.sku === sku + '-L'), detail.json?.variants);
+    const lookup = await api('/barcodes/lookup?code=' + sku + '-L');
+    check('auto barcode lookup works', lookup.status === 200 && lookup.json?.variant?.sku === sku + '-L', lookup.status);
+
+    await api('/products/' + productId + '/variants/' + addedVariantId + '/stock/adjust', 'POST', {
+      delta: 5,
+      reason: 'received',
+      note: '2.13 ledger check'
+    });
+    const ledger = await api('/stock-movements?variant=' + addedVariantId + '&page_size=10');
+    check(
+      'ledger lists the received movement newest-first',
+      ledger.status === 200 && ledger.json?.data?.[0]?.delta === 5 && ledger.json?.data?.[0]?.reason === 'received' && ledger.json?.data?.[0]?.sku === sku + '-L',
+      [ledger.status, ledger.json?.data?.[0]]
+    );
+    check('ledger meta.total >= 1', typeof ledger.json?.meta?.total === 'number' && ledger.json.meta.total >= 1, ledger.json?.meta);
+
+    const future = await api('/stock-movements?variant=' + addedVariantId + '&from=2030-01-01T00:00:00Z');
+    check('from-in-the-future returns empty data', future.status === 200 && Array.isArray(future.json?.data) && future.json.data.length === 0, future.json?.data);
+
+    const otherLedger = await api('/stock-movements?variant=' + addedVariantId, 'GET', undefined, { 'X-Dev-Tenant-Id': OTHER });
+    check('cross-tenant ledger read returns empty (RLS)', otherLedger.status === 200 && otherLedger.json?.data?.length === 0, otherLedger.json?.data);
+
+    const badDate = await api('/stock-movements?from=not-a-date');
+    check('malformed from rejected 400 VALIDATION_ERROR', badDate.status === 400 && badDate.json?.code === 'VALIDATION_ERROR', [badDate.status, badDate.json?.code]);
+  }
+
   console.log('\n=== 3. POS checkout (atomic + idempotent) ===');
   let orderId = '';
   let invoiceId = '';
@@ -373,7 +430,18 @@ async function main(): Promise<void> {
     );
 
     const after = await api('/products?search=' + sku);
-    check('stock deducted (10 → 8)', after.json?.data?.[0]?.variants?.[0]?.stock === 8, after.json?.data?.[0]?.variants?.[0]?.stock);
+    // APIDB-018: pin by SKU (section 2b added a second variant to the same
+    // product; variants[0] order is not guaranteed across joins).
+    check('stock deducted (10 → 8)', (after.json?.data?.[0]?.variants ?? []).find((v: { sku?: string }) => v.sku === sku)?.stock === 8, after.json?.data?.[0]?.variants);
+
+    // APIDB-018: the checkout's stock decrement must appear in the ledger read.
+    const saleLedger = await api('/stock-movements?variant=' + variantId + '&page_size=5');
+    check(
+      'ledger shows the checkout sale movement (delta -2)',
+      Array.isArray(saleLedger.json?.data) &&
+        saleLedger.json.data.some((m: { reason?: string; delta?: number }) => m.reason === 'sale' && m.delta === -2),
+      saleLedger.json?.data
+    );
 
     // BR-10: discounts above the threshold require a PIN-verified elevation
     // token issued by /auth/pin/verify (OTP purpose pos_sensitive).
@@ -606,6 +674,59 @@ async function main(): Promise<void> {
       redeem_points: 999999
     }, { 'Idempotency-Key': uuid() });
     check('overspend points rejected 409', over.status === 409, over.status);
+  }
+
+  console.log('\n=== 11b. loy-02: per-tenant loyalty config (rates, enabled, expiry) ===');
+  {
+    // loy-02: all calls use api() default headers (TENANT) so config writes,
+    // checkouts, and reads agree on the same tenant. A fresh phone keeps the
+    // new assertions independent of the existing balance arithmetic.
+    const loyPhone = '03009990007';
+    const cfg0 = await api('/loyalty?phone=' + loyPhone);
+    check('GET /loyalty exposes default config', cfg0.status === 200 && cfg0.json?.config?.enabled === true && cfg0.json?.config?.earnDivisorPaisa === 10000 && cfg0.json?.config?.paisaPerPoint === 100 && cfg0.json?.config?.expiryDays === null, cfg0.json?.config);
+
+    const badCfg = await api('/shop/settings', 'PATCH', { loyalty_config: { earnDivisorPaisa: 0 } });
+    check('invalid loyalty_config rejected 400 INVALID_LOYALTY_CONFIG', badCfg.status === 400 && badCfg.json?.code === 'INVALID_LOYALTY_CONFIG', [badCfg.status, badCfg.json?.code]);
+
+    const setCfg = await api('/shop/settings', 'PATCH', { loyalty_config: { enabled: true, earnDivisorPaisa: 20000, paisaPerPoint: 50, expiryDays: 7 } });
+    check('PATCH loyalty_config 200 and echoed', setCfg.status === 200 && setCfg.json?.loyalty_config?.earnDivisorPaisa === 20000 && setCfg.json?.loyalty_config?.paisaPerPoint === 50, setCfg.json?.loyalty_config);
+
+    // earn at the new rate: 300000 paisa / 20000 = 15 points
+    const lcart3 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02' });
+    const lcart3Id = lcart3.json?.id ?? '';
+    await api('/pos/carts/' + lcart3Id + '/items', 'POST', { variantId, qty: 1 });
+    await api('/pos/carts/' + lcart3Id + '/customer', 'POST', { phone: loyPhone });
+    const co3 = await api('/pos/carts/' + lcart3Id + '/checkout', 'POST', { payments: [{ method: 'cash', amountPaisa: 300000 }] }, { 'Idempotency-Key': uuid() });
+    const bal3 = await api('/loyalty?phone=' + loyPhone);
+    check('earn at configured divisor (300000/20000 = 15)', co3.status === 201 && bal3.json?.balance === 15, bal3.json?.balance);
+
+    // redeem value at the new rate: 1 point = 50 paisa
+    const lcart4 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02b' });
+    const lcart4Id = lcart4.json?.id ?? '';
+    await api('/pos/carts/' + lcart4Id + '/items', 'POST', { variantId, qty: 1 });
+    await api('/pos/carts/' + lcart4Id + '/customer', 'POST', { phone: loyPhone });
+    const co4 = await api('/pos/carts/' + lcart4Id + '/checkout', 'POST', { payments: [{ method: 'cash', amountPaisa: 299500 }], redeem_points: 10 }, { 'Idempotency-Key': uuid() });
+    check('redeem 10 points at 50 paisa each → total 299500', co4.status === 201 && co4.json?.order?.totalPaisa === 299500, co4.json?.order?.totalPaisa);
+
+    // expiry: time-shift the newest earn rows into the past and confirm the
+    // live balance drops (expiry-aware SQL on live Postgres)
+    await pg("UPDATE loyalty_ledger SET expires_at = now() - interval '1 day' WHERE tenant_id = $1::uuid AND customer_phone = $2 AND reason = 'earn_order'", [TENANT, loyPhone]);
+    const balExp = await api('/loyalty?phone=' + loyPhone);
+    check('expired earn rows stop counting toward balance (0)', balExp.status === 200 && balExp.json?.balance === 0, balExp.json?.balance);
+
+    // disabled program: redeem rejected, earn no-op
+    const offCfg = await api('/shop/settings', 'PATCH', { loyalty_config: { enabled: false, earnDivisorPaisa: 10000, paisaPerPoint: 100, expiryDays: null } });
+    check('loyalty disabled via config', offCfg.status === 200 && offCfg.json?.loyalty_config?.enabled === false, offCfg.json?.loyalty_config);
+    const lcart5 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02c' });
+    const lcart5Id = lcart5.json?.id ?? '';
+    await api('/pos/carts/' + lcart5Id + '/items', 'POST', { variantId, qty: 1 });
+    await api('/pos/carts/' + lcart5Id + '/customer', 'POST', { phone: loyPhone });
+    const co5 = await api('/pos/carts/' + lcart5Id + '/checkout', 'POST', { payments: [{ method: 'cash', amountPaisa: 300000 }], redeem_points: 1 }, { 'Idempotency-Key': uuid() });
+    check('redeem rejected while loyalty disabled (400 LOYALTY_DISABLED)', co5.status === 400 && co5.json?.code === 'LOYALTY_DISABLED', [co5.status, co5.json?.code]);
+
+    // restore defaults so later sections keep their assumptions
+    const restore = await api('/shop/settings', 'PATCH', { loyalty_config: { enabled: true, earnDivisorPaisa: 10000, paisaPerPoint: 100, expiryDays: null } });
+    check('loyalty config restored to defaults', restore.status === 200 && restore.json?.loyalty_config?.enabled === true && restore.json?.loyalty_config?.earnDivisorPaisa === 10000, restore.json?.loyalty_config);
   }
 
   console.log('\n=== 12. Public API keys + signed webhooks (P2) ===');

@@ -269,6 +269,45 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Product" }
+  /products/{productId}/variants:
+    post:
+      tags: [Catalog]
+      summary: Add a variant row to an existing product (barcode defaults to SKU)
+      parameters:
+        - { $ref: "#/components/parameters/ProductId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VariantInput" }
+      responses:
+        "201":
+          description: Created variant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Variant" }
+        "404":
+          description: Product not found
+        "409":
+          description: Duplicate SKU or barcode (DUPLICATE_RESOURCE)
+  /stock-movements:
+    get:
+      tags: [Catalog]
+      summary: Append-only stock ledger, newest first
+      parameters:
+        - { name: variant, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        "200":
+          description: Ledger page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PageOfStockMovements" }
+        "400":
+          description: Malformed from/to timestamp
   /products/{productId}/variants/{variantId}/stock/adjust:
     post:
       tags: [Catalog]
@@ -1350,6 +1389,8 @@ components:
         pricePaisa: { type: integer }
         compareAtPaisa: { type: integer }
         stock: { type: integer }
+        lowStockThreshold: { type: integer }
+        barcode: { type: string }
     ProductInput:
       type: object
       required: [name]
@@ -1386,6 +1427,27 @@ components:
         data:
           type: array
           items: { $ref: "#/components/schemas/Product" }
+        meta: { $ref: "#/components/schemas/PageMeta" }
+    StockMovement:
+      type: object
+      properties:
+        id: { type: string }
+        variantId: { type: string }
+        sku: { type: string }
+        productName: { type: string }
+        delta: { type: integer }
+        reason: { type: string, enum: [received, damaged, count_adjustment, sale, return] }
+        refType: { type: string, nullable: true }
+        refId: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+        staffId: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    PageOfStockMovements:
+      type: object
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/StockMovement" }
         meta: { $ref: "#/components/schemas/PageMeta" }
     CartItem:
       type: object

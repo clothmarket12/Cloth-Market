@@ -89,6 +89,28 @@ export interface VariantLookup {
   variant: VariantRecord;
 }
 
+export interface StockMovementRecord {
+  id: string;
+  variantId: string;
+  sku: string;
+  productName: string;
+  delta: number;
+  reason: string;
+  refType: string | null;
+  refId: string | null;
+  note: string | null;
+  staffId: string | null;
+  createdAt: string;
+}
+
+export interface StockMovementFilters {
+  variant?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
 export interface LowStockRecord {
   sku: string;
   stock: number;
@@ -111,6 +133,11 @@ export abstract class CatalogRepository {
     variantId: string,
     input: UpdateVariantRecord
   ): Promise<VariantRecord | undefined>;
+  abstract createVariant(tenantId: string, productId: string, input: VariantInputRecord): Promise<VariantRecord | undefined>;
+  abstract listStockMovements(
+    tenantId: string,
+    filters: StockMovementFilters
+  ): Promise<{ data: StockMovementRecord[]; total: number }>;
   abstract listCategories(tenantId: string): Promise<CategoryRecord[]>;
   abstract createCategory(tenantId: string, input: { name: string; parentId?: string; sortOrder?: number }): Promise<CategoryRecord>;
   abstract updateCategory(

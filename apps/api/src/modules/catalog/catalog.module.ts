@@ -4,7 +4,7 @@ import { AuthModule } from '../auth/auth.module';
 import { BillingModule } from '../billing/billing.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { BarcodeController } from './barcode.controller';
-import { CatalogController, CatalogMediaController, CategoriesController } from './catalog.controller';
+import { CatalogController, CatalogMediaController, CategoriesController, StockMovementsController } from './catalog.controller';
 import { CatalogRepository } from './catalog.repository';
 import { CatalogService } from './catalog.service';
 import { LabelsController } from './labels.controller';
@@ -25,7 +25,7 @@ const dbEnabled = !!process.env.DATABASE_URL;
   imports: dbEnabled
     ? [TypeOrmModule.forFeature([ProductEntity, VariantEntity, BarcodeEntity, StockMovementEntity]), NotificationsModule, AuthModule, BillingModule]
     : [NotificationsModule, AuthModule, BillingModule],
-  controllers: [CatalogController, CategoriesController, BarcodeController, LabelsController, CatalogMediaController],
+  controllers: [CatalogController, CategoriesController, BarcodeController, LabelsController, CatalogMediaController, StockMovementsController],
   providers: [
     CatalogService,
     LabelService,

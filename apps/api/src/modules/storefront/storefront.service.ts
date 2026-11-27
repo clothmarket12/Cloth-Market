@@ -10,7 +10,7 @@ import { OtpService } from '../auth/otp.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
-import { EARN_DIVISOR_PAISA, LoyaltyRepository } from '../loyalty/loyalty.repository';
+import { LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrderLineRecord, OrdersRepository } from '../orders/orders.repository';
 import { ShippingRepository } from '../shipping/shipping.repository';
@@ -336,7 +336,8 @@ export class StorefrontService {
         // F-27: Only award loyalty points immediately on prepaid orders; COD orders
         // earn points when payment is collected at delivery (ShippingService.codDelivered).
         if (!isCod) {
-          const earned = Math.floor(totalPaisa / EARN_DIVISOR_PAISA);
+          const loyaltyCfg = await this.loyalty.getConfig(shop.tenantId);
+          const earned = loyaltyCfg.enabled ? Math.floor(totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(shop.tenantId, normalizedPhone, earned, 'earn_order', undefined);
           }

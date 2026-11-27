@@ -2,7 +2,7 @@ import { HttpException, Injectable, Optional } from '@nestjs/common';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
-import { EARN_DIVISOR_PAISA, LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
+import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { InvoiceRecord, OrderRecord, OrdersRepository } from './orders.repository';
 
 // Order orchestration that must be atomic across modules.
@@ -50,12 +50,13 @@ export class OrdersService {
         const unrefundedPaisa = Math.max(0, order.paidPaisa);
         await this.customers?.reverseOnRefund(tenantId, phone, unrefundedPaisa, true);
         if (unrefundedPaisa > 0) {
-          const points = Math.floor(unrefundedPaisa / EARN_DIVISOR_PAISA);
+          const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+          const points = Math.floor(unrefundedPaisa / loyaltyCfg.earnDivisorPaisa);
           if (points > 0) {
             await this.loyalty?.clawback(tenantId, phone, points, 'order_cancelled', order.id);
             const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
             if (redeemedPaisa > 0) {
-              await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / PAISA_PER_POINT), order.id);
+              await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
             }
           }
         }
@@ -114,12 +115,13 @@ export class OrdersService {
           const phone = order.customerSnapshot?.phone;
           if (phone) {
             await this.customers?.reverseOnRefund(tenantId, phone, priorPaidPaisa, true);
-            const points = Math.floor(priorPaidPaisa / EARN_DIVISOR_PAISA);
+            const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+            const points = Math.floor(priorPaidPaisa / loyaltyCfg.earnDivisorPaisa);
             if (points > 0) {
               await this.loyalty?.clawback(tenantId, phone, points, 'invoice_voided', order.id);
               const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
               if (redeemedPaisa > 0) {
-                await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / PAISA_PER_POINT), order.id);
+                await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
               }
             }
           }

@@ -7,8 +7,11 @@ import {
   LowStockRecord,
   ProductFilters,
   ProductRecord,
+  StockMovementFilters,
+  StockMovementRecord,
   UpdateProductRecord,
   UpdateVariantRecord,
+  VariantInputRecord,
   VariantRecord
 } from './catalog.repository';
 
@@ -52,6 +55,7 @@ function seedProducts(tenantId: string): ProductRecord[] {
 export class InMemoryCatalogRepository extends CatalogRepository {
   private readonly productsByTenant = new Map<string, ProductRecord[]>();
   private readonly categoriesByTenant = new Map<string, CategoryRecord[]>();
+  private readonly movementsByTenant = new Map<string, StockMovementRecord[]>();
 
   private products(tenantId: string): ProductRecord[] {
     let list = this.productsByTenant.get(tenantId);
@@ -180,6 +184,47 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     return v;
   }
 
+  // APIDB-018 (Phase 2 item 2.13): add a variant row to an existing product.
+  async createVariant(tenantId: string, productId: string, input: VariantInputRecord): Promise<VariantRecord | undefined> {
+    const product = this.products(tenantId).find((p) => p.id === productId);
+    if (!product) return undefined;
+    const variant: VariantRecord = {
+      id: randomUUID(),
+      sku: input.sku,
+      size: input.size,
+      color: input.color,
+      pricePaisa: input.pricePaisa,
+      compareAtPaisa: input.compareAtPaisa,
+      stock: input.stock ?? 0,
+      lowStockThreshold: input.lowStockThreshold ?? 0,
+      barcode: input.barcode ?? input.sku
+    };
+    product.variants.push(variant);
+    product.updatedAt = new Date().toISOString();
+    return variant;
+  }
+
+  // APIDB-018 (Phase 2 item 2.13): append-only ledger read, newest first.
+  async listStockMovements(
+    tenantId: string,
+    filters: StockMovementFilters
+  ): Promise<{ data: StockMovementRecord[]; total: number }> {
+    let data = this.movementsByTenant.get(tenantId) ?? [];
+    if (filters.variant) data = data.filter((m) => m.variantId === filters.variant);
+    const fromMs = filters.from !== undefined ? Date.parse(filters.from) : Number.NaN;
+    const toMs = filters.to !== undefined ? Date.parse(filters.to) : Number.NaN;
+    if (!Number.isNaN(fromMs)) data = data.filter((m) => Date.parse(m.createdAt) >= fromMs);
+    if (!Number.isNaN(toMs)) data = data.filter((m) => Date.parse(m.createdAt) <= toMs);
+    data = data.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const total = data.length;
+    if (filters.page && filters.pageSize) {
+      const size = Math.min(filters.pageSize, 100);
+      const page = Math.max(filters.page, 1);
+      data = data.slice((page - 1) * size, page * size);
+    }
+    return { data, total };
+  }
+
   async listCategories(tenantId: string): Promise<CategoryRecord[]> {
     return this.categoriesByTenant.get(tenantId) ?? [];
   }
@@ -279,6 +324,22 @@ export class InMemoryCatalogRepository extends CatalogRepository {
       throw new Error('STOCK_INSUFFICIENT');
     }
     variant.stock += delta;
+    // APIDB-018 (Phase 2 item 2.13): record the movement for the ledger read.
+    const list = this.movementsByTenant.get(tenantId) ?? [];
+    list.push({
+      id: randomUUID(),
+      variantId,
+      sku: variant.sku,
+      productName: found.product.name,
+      delta,
+      reason: _reason,
+      refType: null,
+      refId: null,
+      note: _note ?? null,
+      staffId: _staffId,
+      createdAt: new Date().toISOString()
+    });
+    this.movementsByTenant.set(tenantId, list);
     return variant;
   }
 }

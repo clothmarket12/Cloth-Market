@@ -50,6 +50,9 @@ export class VariantInputDto {
 
   @IsOptional()
   @IsString()
+  // APIDB-018: barcodes.code is varchar(64); without this a >64-char barcode
+  // raises 22001 which the problem filter does not map (500 instead of 400).
+  @MaxLength(64)
   barcode?: string;
 }
 

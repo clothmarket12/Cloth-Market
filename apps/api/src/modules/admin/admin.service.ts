@@ -9,6 +9,7 @@ import { ShippingRepository } from '../shipping/shipping.repository';
 import { AuthService } from '../auth/auth.service';
 import { buildOnboardingSummary, OnboardingSummary } from './onboarding.util';
 import { maskSecretValue } from './settings.util';
+import { DEFAULT_LOYALTY_CONFIG, LoyaltyConfig, parseLoyaltyConfig } from '../loyalty/loyalty.repository';
 
 export interface AdminShopRecord {
   id: string;
@@ -467,7 +468,8 @@ export class AdminService {
         status: shop.status,
         settings: { city: shop.city },
         tax_classes: [],
-        invoice_prefix: 'INV'
+        invoice_prefix: 'INV',
+        loyalty_config: DEFAULT_LOYALTY_CONFIG
       };
     }
     const rows: {
@@ -478,16 +480,17 @@ export class AdminService {
       settings: Record<string, unknown>;
       tax_classes: unknown;
       invoice_prefix: string;
+      loyalty_config: unknown;
     }[] = await this.dataSource.query(
-      'SELECT id::text AS id, slug, name, status::text AS status, settings, tax_classes, invoice_prefix FROM tenants WHERE id = $1 AND deleted_at IS NULL',
+      'SELECT id::text AS id, slug, name, status::text AS status, settings, tax_classes, invoice_prefix, loyalty_config FROM tenants WHERE id = $1 AND deleted_at IS NULL',
       [tenantId]
     );
     if (!rows[0]) throw new HttpException('SHOP_NOT_FOUND', 404);
-    return rows[0];
+    return { ...rows[0], loyalty_config: parseLoyaltyConfig(rows[0].loyalty_config) };
   }
 
   async updateShopSettings(tenantId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const { name, tax_classes, invoice_prefix, ...rawSettingsPatch } = patch;
+    const { name, tax_classes, invoice_prefix, loyalty_config, ...rawSettingsPatch } = patch;
     // F-025: Strip privileged internal fields and validate URLs, invoice_prefix, and tax_classes.
     const FORBIDDEN_KEYS = new Set(['suspended_reason', 'status', 'deleted_at', 'plan_id', '__proto__', 'constructor']);
     const settingsPatch: Record<string, unknown> = {};
@@ -539,6 +542,20 @@ export class AdminService {
         );
       }
     }
+    // loy-02: per-tenant loyalty economics (rates, enabled, expiry). Replaces
+    // the whole stored object; parseLoyaltyConfig fills missing keys with
+    // defaults, so clients must send the complete desired config.
+    let cleanLoyaltyConfig: LoyaltyConfig | null = null;
+    if (loyalty_config !== undefined && loyalty_config !== null) {
+      try {
+        cleanLoyaltyConfig = parseLoyaltyConfig(loyalty_config);
+      } catch (err) {
+        throw new HttpException(
+          { code: 'INVALID_LOYALTY_CONFIG', message: err instanceof Error ? err.message : 'invalid loyalty_config' },
+          400
+        );
+      }
+    }
     if (!this.dataSource) {
       const shop = this.fallbackShops.find((s) => s.tenantId === tenantId);
       if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
@@ -551,21 +568,25 @@ export class AdminService {
         status: shop.status,
         settings: { city: shop.city, ...settingsPatch },
         tax_classes: tax_classes ?? [],
-        invoice_prefix: cleanInvoicePrefix ?? 'INV'
+        invoice_prefix: cleanInvoicePrefix ?? 'INV',
+        // loy-02: validated but not persisted — the no-DB fallback only
+        // persists name/city today.
+        loyalty_config: cleanLoyaltyConfig ?? DEFAULT_LOYALTY_CONFIG
       };
     }
     const rows: { shop: Record<string, unknown> }[] = await this.dataSource.query(
-      'SELECT update_shop_settings($1::uuid, $2, $3::jsonb, $4::jsonb, $5) AS shop',
+      'SELECT update_shop_settings($1::uuid, $2, $3::jsonb, $4::jsonb, $5, $6::jsonb) AS shop',
       [
         tenantId,
         typeof name === 'string' ? name.trim() : null,
         JSON.stringify(settingsPatch),
         tax_classes !== undefined ? JSON.stringify(tax_classes) : null,
-        cleanInvoicePrefix
+        cleanInvoicePrefix,
+        cleanLoyaltyConfig ? JSON.stringify(cleanLoyaltyConfig) : null
       ]
     );
     if (!rows[0]?.shop) throw new HttpException('SHOP_NOT_FOUND', 404);
-    return rows[0].shop;
+    return { ...rows[0].shop, loyalty_config: parseLoyaltyConfig(rows[0].shop.loyalty_config) };
   }
 
   // E3 onboarding checklist: read-only rollup of the four setup steps.

@@ -37,7 +37,7 @@
 - **CM-022** (Must, M): As an owner, I want stock adjustments with reasons and an immutable movement ledger. — FR-CAT-004
 - **CM-023** (Must, S): As an owner, I want low-stock alerts per threshold. — FR-CAT-005, BR-08
 - **CM-024** (Must, S): As an owner, I want search by name/SKU/barcode plus bulk actions. — FR-CAT-006
-- **CM-025** (Should, M): As an owner, I want CSV import/export with an error report. — FR-CAT-007
+- **CM-025** (Should, M): As an owner, I want CSV import/export with an error report. — FR-CAT-007 (import deferred: removed from the v1 internal API spec, audit APIDB-018; CSV export ships today)
 
 ### E5 · Barcodes & Labels
 - **CM-026** (Must, M): As staff, I want camera/HID scanning to find the exact variant instantly. — FR-BAR-001, NFR-001

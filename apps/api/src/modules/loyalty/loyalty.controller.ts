@@ -12,10 +12,13 @@ export class LoyaltyController {
     const ctx = requireTenant();
     if (!phone) throw new HttpException('phone query param is required', 400);
     const normalized = normalizePhone(phone);
-    const [balance, history] = await Promise.all([
+    // loy-02: expose the tenant's loyalty economics so UIs can show rates,
+    // disable the redeem control, and display the expiry policy.
+    const [balance, history, config] = await Promise.all([
       this.loyalty.balance(ctx.tenantId, normalized),
-      this.loyalty.history(ctx.tenantId, normalized)
+      this.loyalty.history(ctx.tenantId, normalized),
+      this.loyalty.getConfig(ctx.tenantId)
     ]);
-    return { phone: normalized, balance, history };
+    return { phone: normalized, balance, history, config };
   }
 }

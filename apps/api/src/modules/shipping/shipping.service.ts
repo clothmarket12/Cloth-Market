@@ -4,7 +4,7 @@ import { UnitOfWork } from '../../database/unit-of-work';
 import { BillingRepository } from '../billing/billing.repository';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
-import { EARN_DIVISOR_PAISA, LoyaltyRepository } from '../loyalty/loyalty.repository';
+import { LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository, TRANSITIONS } from '../orders/orders.repository';
 import { ShippingRepository } from './shipping.repository';
@@ -230,7 +230,8 @@ export class ShippingService {
         // F-017 / F-27: Record COD customer spend and award loyalty points once payment is collected.
         if (phone && existing.codFlag && codAmountPaisa > 0) {
           await this.customers?.addSpendOnCollection?.(tenantId, phone, codAmountPaisa);
-          const earned = Math.floor(codAmountPaisa / EARN_DIVISOR_PAISA);
+          const loyaltyCfg = await this.loyalty.getConfig(tenantId);
+          const earned = loyaltyCfg.enabled ? Math.floor(codAmountPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(tenantId, phone, earned, 'earn_order', order.id);
           }
@@ -353,7 +354,8 @@ export class ShippingService {
         const phone = order.customerSnapshot?.phone;
         if (phone && existing.codFlag && existing.totalPaisa > 0) {
           await this.customers?.addSpendOnCollection?.(tenantId, phone, existing.totalPaisa);
-          const earned = Math.floor(existing.totalPaisa / EARN_DIVISOR_PAISA);
+          const loyaltyCfg = await this.loyalty.getConfig(tenantId);
+          const earned = loyaltyCfg.enabled ? Math.floor(existing.totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(tenantId, phone, earned, 'earn_order', order.id);
           }

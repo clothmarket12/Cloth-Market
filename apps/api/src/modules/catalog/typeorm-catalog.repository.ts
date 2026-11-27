@@ -23,8 +23,11 @@ import {
   LowStockRecord,
   ProductFilters,
   ProductRecord,
+  StockMovementFilters,
+  StockMovementRecord,
   UpdateProductRecord,
   UpdateVariantRecord,
+  VariantInputRecord,
   VariantRecord
 } from './catalog.repository';
 
@@ -317,6 +320,121 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     });
     const found = await this.findVariant(tenantId, variantId);
     return found?.variant;
+  }
+
+  // APIDB-018 (Phase 2 item 2.13): add a variant row to an existing product.
+  // Barcode auto-assigns to the SKU (same rule as createProduct). Duplicate SKU
+  // or barcode fails closed on the 001 unique indexes (23505 → 409
+  // DUPLICATE_RESOURCE via the problem filter).
+  async createVariant(tenantId: string, productId: string, input: VariantInputRecord): Promise<VariantRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const product = await em.getRepository(ProductEntity).findOne({ where: { id: productId, tenantId } });
+      if (!product) return undefined;
+      const now = new Date();
+      const variant = em.create(VariantEntity, {
+        id: randomUUID(),
+        tenantId,
+        productId,
+        sku: input.sku,
+        size: input.size ?? null,
+        color: input.color ?? null,
+        pricePaisa: input.pricePaisa,
+        compareAtPaisa: input.compareAtPaisa ?? null,
+        stock: input.stock ?? 0,
+        lowStockThreshold: input.lowStockThreshold ?? 0,
+        createdAt: now,
+        updatedAt: now
+      });
+      await em.save(variant);
+      const code = input.barcode ?? input.sku;
+      await em.save(
+        em.create(BarcodeEntity, {
+          id: randomUUID(),
+          tenantId,
+          variantId: variant.id,
+          code,
+          type: detectBarcodeType(code),
+          isActive: true,
+          createdAt: now
+        })
+      );
+      return {
+        id: variant.id,
+        sku: variant.sku,
+        size: variant.size ?? undefined,
+        color: variant.color ?? undefined,
+        pricePaisa: variant.pricePaisa,
+        compareAtPaisa: variant.compareAtPaisa ?? undefined,
+        stock: variant.stock,
+        lowStockThreshold: variant.lowStockThreshold,
+        barcode: code
+      };
+    });
+  }
+
+  // APIDB-018 (Phase 2 item 2.13): append-only ledger read, newest first.
+  // Variant-scoped reads use stock_movements_variant_idx; tenant-scoped reads
+  // use the 045 stock_movements_tenant_created_idx.
+  async listStockMovements(
+    tenantId: string,
+    filters: StockMovementFilters
+  ): Promise<{ data: StockMovementRecord[]; total: number }> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const qb = em
+        .getRepository(StockMovementEntity)
+        .createQueryBuilder('m')
+        .leftJoin(VariantEntity, 'v', 'v.id = m.variantId')
+        .leftJoin(ProductEntity, 'p', 'p.id = v.productId')
+        .addSelect(['v.sku', 'p.name'])
+        .where('m.tenantId = :tenantId', { tenantId })
+        .orderBy('m.createdAt', 'DESC');
+      if (filters.variant && UUID_RE.test(filters.variant)) {
+        qb.andWhere('m.variantId = :variant', { variant: filters.variant });
+      }
+      if (filters.from && !Number.isNaN(Date.parse(filters.from))) {
+        qb.andWhere('m.createdAt >= :from', { from: new Date(filters.from) });
+      }
+      if (filters.to && !Number.isNaN(Date.parse(filters.to))) {
+        qb.andWhere('m.createdAt <= :to', { to: new Date(filters.to) });
+      }
+      const total = await qb.getCount();
+      if (filters.page && filters.pageSize) {
+        const size = Math.min(Math.max(Math.floor(filters.pageSize), 1), 100);
+        const page = Math.max(Math.floor(filters.page), 1);
+        qb.skip((page - 1) * size).take(size);
+      }
+      const rows = await qb.getRawMany<{
+        m_id: string;
+        m_variant_id: string;
+        m_delta: number | string;
+        m_reason: string;
+        m_ref_type: string | null;
+        m_ref_id: string | null;
+        m_note: string | null;
+        m_staff_id: string | null;
+        m_created_at: Date | string;
+        v_sku: string | null;
+        p_name: string | null;
+      }>();
+      return {
+        data: rows.map((r) => ({
+          id: r.m_id,
+          variantId: r.m_variant_id,
+          sku: r.v_sku ?? '',
+          productName: r.p_name ?? '',
+          delta: Number(r.m_delta),
+          reason: r.m_reason,
+          refType: r.m_ref_type ?? null,
+          refId: r.m_ref_id ?? null,
+          note: r.m_note ?? null,
+          staffId: r.m_staff_id ?? null,
+          createdAt: (r.m_created_at instanceof Date ? r.m_created_at : new Date(r.m_created_at)).toISOString()
+        })),
+        total
+      };
+    });
   }
 
   // F-11: Categories CRUD backed by the categories table.

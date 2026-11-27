@@ -22,7 +22,7 @@ import { load } from 'js-yaml';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { CreateProductDto, UpdateProductDto, AdjustStockDto } from '../src/modules/catalog/dto/catalog.dto';
+import { CreateProductDto, UpdateProductDto, AdjustStockDto, VariantInputDto } from '../src/modules/catalog/dto/catalog.dto';
 import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, QuoteDto, ReturnDto } from '../src/modules/pos/dto/pos.dto';
 import { OtpRequestDto, OtpVerifyDto, PinVerifyDto, TwoFaEnrollDto, TwoFaDisableDto, TwoFaVerifyDto } from '../src/modules/auth/dto/otp.dto';
 import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
@@ -163,6 +163,7 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /auth/2fa/verify': { dto: TwoFaVerifyDto },
   'POST /products': { dto: CreateProductDto },
   'PATCH /products/{productId}': { dto: UpdateProductDto },
+  'POST /products/{productId}/variants': { dto: VariantInputDto },
   'POST /products/{productId}/variants/{variantId}/stock/adjust': { dto: AdjustStockDto },
   'POST /labels/print': { skip: 'documented endpoint does not exist (real endpoint: POST /labels/batch {codes, format}); separate endpoint-drift finding' },
   'POST /pos/carts': { dto: OpenCartDto },

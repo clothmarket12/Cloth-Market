@@ -14,7 +14,7 @@ import { PinService } from '../auth/pin.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
-import { EARN_DIVISOR_PAISA, LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
+import { LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository } from '../orders/orders.repository';
 import { SingleCheckoutDto } from './dto/pos.dto';
@@ -413,7 +413,15 @@ export class PosService {
     tenantId: string,
     items: { variantId: string; qty: number }[],
     discount?: { type: 'percent' | 'amount'; value: number }
-  ): Promise<{ subtotalPaisa: number; discountPaisa: number; taxPaisa: number; totalPaisa: number }> {
+  ): Promise<{
+    subtotalPaisa: number;
+    discountPaisa: number;
+    taxPaisa: number;
+    totalPaisa: number;
+    // loy-02: loyalty economics so clients (mobile dead-letter flow) can
+    // preview earn/redeem without a second request.
+    loyalty: { enabled: boolean; earnDivisorPaisa: number; paisaPerPoint: number };
+  }> {
     if (items.length === 0) throw new HttpException('CART_EMPTY', 400);
     if (discount && discount.type === 'percent' && discount.value > 100) {
       throw new HttpException('DISCOUNT_TOO_LARGE', 400);
@@ -457,11 +465,17 @@ export class PosService {
       },
       taxClasses
     );
+    const loyaltyCfg = await this.loyalty.getConfig(tenantId);
     return {
       subtotalPaisa: t.subtotalPaisa,
       discountPaisa: t.discountPaisa,
       taxPaisa: t.taxPaisa,
-      totalPaisa: t.totalPaisa
+      totalPaisa: t.totalPaisa,
+      loyalty: {
+        enabled: loyaltyCfg.enabled,
+        earnDivisorPaisa: loyaltyCfg.earnDivisorPaisa,
+        paisaPerPoint: loyaltyCfg.paisaPerPoint
+      }
     };
   }
 
@@ -537,10 +551,15 @@ export class PosService {
 
         let orderDiscountPaisa = discountPaisa;
         let totalPaisa = baseTotalPaisa;
+        // loy-02: per-tenant loyalty economics from tenants.loyalty_config.
+        const loyaltyCfg = await this.loyalty.getConfig(tenantId);
         // loy-01: the redeemed paisa is persisted on the order so reversal
         // paths can credit the points back idempotently.
         let loyaltyRedeemedPaisa = 0;
         if (redeemPoints > 0) {
+          if (!loyaltyCfg.enabled) {
+            throw new HttpException({ code: 'LOYALTY_DISABLED', message: 'Loyalty program is disabled for this shop' }, 400);
+          }
           if (!phone) {
             throw new HttpException({ code: 'POINTS_NEED_CUSTOMER', message: 'Attach a customer to redeem points' }, 400);
           }
@@ -549,12 +568,12 @@ export class PosService {
             throw new Error('INSUFFICIENT_POINTS');
           }
           // F-005: Cap redeemed points to the order total so excess points are never burned.
-          const maxNeededPoints = Math.ceil(baseTotalPaisa / PAISA_PER_POINT);
+          const maxNeededPoints = Math.ceil(baseTotalPaisa / loyaltyCfg.paisaPerPoint);
           const effectivePoints = Math.min(redeemPoints, maxNeededPoints);
           if (effectivePoints > 0) {
             await this.loyalty.redeem(tenantId, phone, effectivePoints, 'redeem_order', cartId);
           }
-          const redeemedPaisa = Math.min(baseTotalPaisa, effectivePoints * PAISA_PER_POINT);
+          const redeemedPaisa = Math.min(baseTotalPaisa, effectivePoints * loyaltyCfg.paisaPerPoint);
           loyaltyRedeemedPaisa = redeemedPaisa;
           orderDiscountPaisa = discountPaisa + redeemedPaisa;
           totalPaisa = Math.max(0, baseTotalPaisa - redeemedPaisa);
@@ -648,7 +667,7 @@ export class PosService {
         if (phone) {
           await this.customers.upsertByPhone(tenantId, { phone });
           await this.customers.touchOnOrder(tenantId, phone, totalPaisa);
-          const earned = Math.floor(totalPaisa / EARN_DIVISOR_PAISA);
+          const earned = loyaltyCfg.enabled ? Math.floor(totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(tenantId, phone, earned, 'earn_order', cartId);
           }
@@ -1020,15 +1039,18 @@ export class PosService {
       }
 
       // P4-H03 / F-021: Reverse customer spend and claw back loyalty points proportionally on partial and full returns.
+      // loy-02: clawback/reversal keep running even when the program is
+      // disabled — they are corrections of previously earned/redeemed points.
       const custPhone = order.customerSnapshot?.phone;
       if (custPhone && amountPaisa > 0) {
         await this.customers.reverseOnRefund(tenantId, custPhone, amountPaisa, isFullReturn);
-        const points = Math.floor(amountPaisa / EARN_DIVISOR_PAISA);
+        const loyaltyCfg = await this.loyalty.getConfig(tenantId);
+        const points = Math.floor(amountPaisa / loyaltyCfg.earnDivisorPaisa);
         if (points > 0) {
           await this.loyalty.clawback(tenantId, custPhone, points, 'pos_return', order.id);
           const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
           if (redeemedPaisa > 0) {
-            await this.loyalty.redeemReversal(tenantId, custPhone, Math.floor(redeemedPaisa / PAISA_PER_POINT), order.id);
+            await this.loyalty.redeemReversal(tenantId, custPhone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
           }
         }
       }

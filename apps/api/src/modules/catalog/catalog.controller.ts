@@ -33,7 +33,8 @@ import {
   PresignedMediaUrlDto,
   UpdateCategoryDto,
   UpdateProductDto,
-  UpdateVariantDto
+  UpdateVariantDto,
+  VariantInputDto
 } from './dto/catalog.dto';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -175,6 +176,23 @@ export class CatalogController {
       after: { ...dto }
     });
     return updated;
+  }
+
+  // APIDB-018 (Phase 2 item 2.13): add a variant row to an existing product.
+  @Post(':productId/variants')
+  @UseGuards(OwnerGuard)
+  async addVariant(@Param('productId') productId: string, @Body() dto: VariantInputDto) {
+    const ctx = requireTenant();
+    const variant = await this.repo.createVariant(ctx.tenantId, productId, { ...dto });
+    if (!variant) throw new NotFoundException('Product not found');
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'variant.create',
+      resource: 'variant/' + variant.id,
+      after: { sku: variant.sku, pricePaisa: variant.pricePaisa }
+    });
+    return variant;
   }
 
   @Post(':productId/variants/:variantId/stock/adjust')
@@ -341,6 +359,44 @@ export class CatalogMediaController {
       storageKey: saved.storageKey,
       contentType: saved.contentType,
       sizeBytes: saved.sizeBytes
+    };
+  }
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+// APIDB-018 (Phase 2 item 2.13): append-only stock ledger read (API-Spec §3).
+// Reads stay guard-free like GET /products and GET /barcodes/lookup — any
+// tenant-authenticated role; writes keep OwnerGuard.
+@Controller('stock-movements')
+export class StockMovementsController {
+  constructor(private readonly repo: CatalogRepository) {}
+
+  @Get()
+  async list(
+    @Query('variant') variant?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string
+  ) {
+    const ctx = requireTenant();
+    for (const [name, value] of [['from', from], ['to', to]] as const) {
+      if (value !== undefined && !(ISO_DATE_RE.test(value) && !Number.isNaN(Date.parse(value)))) {
+        throw new HttpException(
+          { code: 'VALIDATION_ERROR', message: name + ' must be an ISO 8601 date or timestamp', field: name },
+          400
+        );
+      }
+    }
+    const rawSize = Number(pageSize);
+    const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
+    const rawPage = Number(page);
+    const p = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
+    const result = await this.repo.listStockMovements(ctx.tenantId, { variant, from, to, page: p, pageSize: size });
+    return {
+      data: result.data,
+      meta: { page: p, page_size: size, total: result.total }
     };
   }
 }
