@@ -4092,6 +4092,106 @@ async function main(): Promise<void> {
     check('cus-01: POS attach reactivates archived customer', listReact.json?.meta?.total === 1, [listReact.status, listReact.json]);
   }
 
+  console.log('\n=== 45. Order detail + search + date filters (dash-10) ===');
+  {
+    const listRes = await api('/orders?page=1&page_size=5');
+    const first = listRes.json?.data?.[0];
+    if (!first) {
+      check(
+        'dash-10: GET /orders returned at least one order',
+        false,
+        JSON.stringify({ status: listRes.status, body: listRes.json })
+      );
+    } else {
+      const detailRes = await api('/orders/' + first.id);
+      const d = detailRes.json;
+      check(
+        'dash-10: GET /orders/:id returns customer, items, payments and timeline',
+        detailRes.status === 200 &&
+          typeof d?.customerSnapshot === 'object' &&
+          Array.isArray(d?.items) &&
+          Array.isArray(d?.payments) &&
+          Array.isArray(d?.timeline) &&
+          d?.timeline.length > 0,
+        [detailRes.status, Array.isArray(d?.items), Array.isArray(d?.payments), Array.isArray(d?.timeline)]
+      );
+
+      const qRes = await api('/orders?q=' + encodeURIComponent(first.number));
+      check(
+        'dash-10: GET /orders?q= finds by order number',
+        qRes.status === 200 &&
+          Array.isArray(qRes.json?.data) &&
+          qRes.json.data.some((o: { id: string }) => o.id === first.id),
+        qRes.status
+      );
+
+      const phone = typeof d?.customerSnapshot?.phone === 'string' ? d.customerSnapshot.phone : '';
+      if (phone) {
+        const phoneRes = await api('/orders?q=' + encodeURIComponent(phone));
+        check(
+          'dash-10: GET /orders?q= finds by customer phone',
+          phoneRes.status === 200 && Array.isArray(phoneRes.json?.data) && phoneRes.json.data.length > 0,
+          phoneRes.status
+        );
+      }
+
+      // dash-10 review fix: assert an INCLUSION outcome, not just a numeric
+      // meta.total (a broken from-filter would otherwise pass vacuously).
+      // Boundaries are UTC-anchored (controller + repositories), and orders
+      // created during this run fall inside the full range.
+      const wideRes = await api('/orders?from=2000-01-01&to=2099-12-31&page_size=100');
+      check(
+        'dash-10: full-range date filter keeps every order (inclusive bounds)',
+        wideRes.status === 200 &&
+          typeof wideRes.json?.meta?.total === 'number' &&
+          wideRes.json.meta.total > 0 &&
+          wideRes.json.meta.total === listRes.json?.meta?.total,
+        [wideRes.status, wideRes.json?.meta?.total, listRes.json?.meta?.total]
+      );
+
+      const today = new Date().toISOString().slice(0, 10);
+      const fromRes = await api('/orders?from=' + today + '&to=' + today);
+      check(
+        'dash-10: accepts valid from/to (UTC day window)',
+        fromRes.status === 200 &&
+          Array.isArray(fromRes.json?.data) &&
+          typeof fromRes.json?.meta?.total === 'number',
+        fromRes.status
+      );
+
+      const pastRes = await api('/orders?to=2000-01-01');
+      check(
+        'dash-10: date filter excludes everything before 2000',
+        pastRes.status === 200 && pastRes.json?.meta?.total === 0,
+        [pastRes.status, pastRes.json?.meta?.total]
+      );
+
+      const badDate = await api('/orders?from=not-a-date');
+      check('dash-10: malformed from date is rejected 400', badDate.status === 400, badDate.status);
+
+      const impossibleDate = await api('/orders?from=2026-02-31');
+      check(
+        'dash-10: impossible calendar date (Feb 31) is rejected 400',
+        impossibleDate.status === 400,
+        impossibleDate.status
+      );
+
+      const invertedRange = await api('/orders?from=2026-12-01&to=2026-01-01');
+      check(
+        'dash-10: from after to is rejected 400',
+        invertedRange.status === 400,
+        invertedRange.status
+      );
+
+      const invRes = await api('/orders/' + first.id + '/invoice');
+      check(
+        'dash-10: GET /orders/:id/invoice returns the invoice (or clean 404)',
+        invRes.status === 200 ? typeof invRes.json?.number === 'string' : invRes.status === 404,
+        invRes.status
+      );
+    }
+  }
+
   console.log('\n========================================');
   console.log('RESULTS: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;

@@ -86,7 +86,15 @@ export abstract class OrdersRepository {
   abstract addCreditNote(note: CreditNoteRecord): Promise<CreditNoteRecord>;
   abstract listOrders(
     tenantId: string,
-    filters: { status?: string; q?: string; page?: number; pageSize?: number }
+    filters: {
+      status?: string;
+      q?: string;
+      /** dash-10: inclusive day filters, YYYY-MM-DD, UTC-anchored boundaries (validated by the controller). */
+      from?: string;
+      to?: string;
+      page?: number;
+      pageSize?: number;
+    }
   ): Promise<{ data: OrderRecord[]; total: number }>;
   abstract findOrder(tenantId: string, orderId: string): Promise<OrderRecord | undefined>;
   abstract findOrderForUpdate(tenantId: string, orderId: string): Promise<OrderRecord | undefined>;

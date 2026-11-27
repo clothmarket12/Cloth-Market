@@ -36,10 +36,42 @@ export class OrdersController {
   async list(
     @Query('status') status?: string,
     @Query('q') q?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
     @Query('page') page?: string,
     @Query('page_size') pageSize?: string
   ) {
     const ctx = requireTenant();
+    // dash-10: inclusive date filters, YYYY-MM-DD, UTC-anchored calendar days
+    // (no shop timezone exists; the repositories anchor boundaries at UTC
+    // midnight — review fix: Date.parse alone rolls over impossible dates
+    // like 2026-02-31, so components are round-trip validated).
+    for (const [name, value] of [['from', from], ['to', to]] as const) {
+      if (value === undefined || value === '') continue;
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+      let ok = false;
+      if (m) {
+        const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+        ok =
+          dt.getUTCFullYear() === Number(m[1]) &&
+          dt.getUTCMonth() === Number(m[2]) - 1 &&
+          dt.getUTCDate() === Number(m[3]);
+      }
+      if (!ok) {
+        throw new HttpException(
+          { code: 'VALIDATION_ERROR', message: name + ' must be a valid YYYY-MM-DD date' },
+          400
+        );
+      }
+    }
+    // dash-10: a from-after-to window can never match anything — reject it
+    // loudly instead of returning a silently empty list.
+    if (from && to && from > to) {
+      throw new HttpException(
+        { code: 'VALIDATION_ERROR', message: 'from must not be after to' },
+        400
+      );
+    }
     const rawPage = Number(page);
     const p = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);
     const rawSize = Number(pageSize);
@@ -47,6 +79,8 @@ export class OrdersController {
     const result = await this.orders.listOrders(ctx.tenantId, {
       status,
       q,
+      from,
+      to,
       page: p,
       pageSize: size
     });

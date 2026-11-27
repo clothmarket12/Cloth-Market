@@ -282,7 +282,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
 
   async listOrders(
     tenantId: string,
-    filters: { status?: string; q?: string; page?: number; pageSize?: number }
+    filters: { status?: string; q?: string; from?: string; to?: string; page?: number; pageSize?: number }
   ): Promise<{ data: OrderRecord[]; total: number }> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -299,6 +299,11 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       if (filters.q) {
         countQb.andWhere(searchClause, { q: '%' + filters.q + '%' });
       }
+      // dash-10: UTC-anchored inclusive calendar-day boundaries (from 00:00Z,
+      // to 23:59:59.999Z — the controller validates the YYYY-MM-DD shape; no
+      // shop timezone exists, so the contract is explicitly UTC).
+      if (filters.from) countQb.andWhere('o.createdAt >= :fromDate', { fromDate: new Date(filters.from + 'T00:00:00.000Z') });
+      if (filters.to) countQb.andWhere('o.createdAt <= :toDate', { toDate: new Date(filters.to + 'T23:59:59.999Z') });
       const total = await countQb.getCount();
 
       // F-49: Use EXISTS subquery for SKU filter instead of filtering the joined alias `i`,
@@ -316,6 +321,8 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       if (filters.q) {
         qb.andWhere(searchClause, { q: '%' + filters.q + '%' });
       }
+      if (filters.from) qb.andWhere('o.createdAt >= :fromDate', { fromDate: new Date(filters.from + 'T00:00:00.000Z') });
+      if (filters.to) qb.andWhere('o.createdAt <= :toDate', { toDate: new Date(filters.to + 'T23:59:59.999Z') });
       const rows = await qb.getMany();
       const returned = await this.returnedQtyMap(em, rows.flatMap((o) => o.items ?? []));
       return { data: rows.map((o) => this.orderToRecord(o, returned)), total };

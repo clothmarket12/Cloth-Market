@@ -38,7 +38,7 @@ describe('web-admin App', () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/admin/shops')) return jsonResponse(200, []);
-      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
       if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
       if (url.includes('/admin/outbox')) {
         return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
@@ -72,7 +72,7 @@ describe('web-admin App', () => {
       }
       if (url.includes('/admin/users/u-1/status')) return jsonResponse(200, { ok: true });
       if (url.includes('/admin/shops')) return jsonResponse(200, []);
-      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
       if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
@@ -152,7 +152,7 @@ describe('web-admin App', () => {
       const url = String(input);
       if (url.includes('/admin/billing/run-dunning')) return jsonResponse(201, { dunning: 2, suspended: 1 });
       if (url.includes('/admin/shops')) return jsonResponse(200, []);
-      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
       if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
@@ -190,7 +190,7 @@ describe('web-admin App', () => {
         return jsonResponse(201, { id: 'sub-1', status: 'cancelled', cancelReason: 'Unpaid for 30 days' });
       }
       if (url.includes('/admin/shops')) return jsonResponse(200, [shopWithSub]);
-      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
       if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
@@ -232,7 +232,7 @@ describe('web-admin App', () => {
           }
         ]);
       }
-      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
       if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url);
@@ -242,5 +242,177 @@ describe('web-admin App', () => {
     fireEvent.click(await screen.findByText('💳 Billing'));
     // No jest-dom matchers in this suite — assert the disabled attribute.
     expect((await screen.findByRole('button', { name: 'Cancel subscription' })).hasAttribute('disabled')).toBe(true);
+  });
+
+  // adm-10: admin plan CRUD (POST/PATCH /admin/plans + inactive-plan visibility).
+  const plansFixture = [
+    { id: 'p-1', name: 'Starter', monthlyPricePaisa: 99900, yearlyPricePaisa: 999000, commissionBps: 500, commissionCapPaisa: 50000, limits: { products: 500, staff: 5 }, active: true },
+    { id: 'p-2', name: 'Legacy', monthlyPricePaisa: 49900, yearlyPricePaisa: 499000, commissionBps: 0, commissionCapPaisa: null, limits: { products: 50, staff: 1 }, active: false }
+  ];
+
+  const billingMock = (overrides?: (input: RequestInfo | URL, init?: RequestInit) => Response | null) =>
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const hit = overrides?.(input, init);
+      if (hit) return hit;
+      if (url.includes('/admin/plans')) return jsonResponse(200, plansFixture);
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+
+  it('adm-10: Billing lists inactive plans from /admin/plans and counts only active ones', async () => {
+    billingMock();
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    // Inactive plan is now visible with its badge.
+    expect(await screen.findByText('Legacy')).toBeTruthy();
+    expect(screen.getByText('inactive')).toBeTruthy();
+    // KPI counts are per-status, not the row count.
+    expect(screen.getByText('Plans active').parentElement?.textContent).toMatch(/^Plans active1$/);
+    expect(screen.getByText('Plans inactive').parentElement?.textContent).toMatch(/^Plans inactive1$/);
+    // The console fetches the admin catalogue; the public one is never hit.
+    // Precise discriminator: '/api/v1/plans' is not a substring of
+    // '/api/v1/admin/plans' (the API base is http://localhost:3000/api/v1).
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/admin/plans'))).toBe(true);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/api/v1/plans'))).toBe(false);
+  });
+
+  it('adm-10: creates a plan through the form with rupee-to-paisa conversion', async () => {
+    billingMock((input, init) => {
+      const u = String(input);
+      if (u.includes('/admin/plans') && init?.method === 'GET') return jsonResponse(200, []);
+      if (u.includes('/admin/plans') && init?.method === 'POST') return jsonResponse(201, { id: 'p-new', name: 'Premium' });
+      return null;
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    fireEvent.click(await screen.findByRole('button', { name: 'New plan' }));
+    fireEvent.change(screen.getByLabelText('Plan name'), { target: { value: 'Premium' } });
+    fireEvent.change(screen.getByLabelText('Monthly (Rs)'), { target: { value: '999.50' } });
+    fireEvent.change(screen.getByLabelText('Yearly (Rs)'), { target: { value: '9999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(
+        (c) => String(c[0]).includes('/admin/plans') && (c[1] as RequestInit).method === 'POST'
+      );
+      expect(posts.length).toBe(1);
+      expect(JSON.parse(String((posts[0][1] as RequestInit).body))).toEqual({
+        name: 'Premium',
+        monthly_price_paisa: 99950,
+        yearly_price_paisa: 999900,
+        commission_bps: 0,
+        commission_cap_paisa: null,
+        limits: { products: 500, staff: 5 },
+        active: true
+      });
+    });
+    // Post-save refresh refetches the admin catalogue.
+    await waitFor(() => {
+      const gets = fetchMock.mock.calls.filter(
+        (c) => String(c[0]).includes('/admin/plans') && ((c[1] as RequestInit | undefined)?.method ?? 'GET') === 'GET'
+      );
+      expect(gets.length).toBeGreaterThanOrEqual(2);
+    });
+  });
+
+  it('adm-10: edits a plan through the form (PATCH preserves limits)', async () => {
+    billingMock();
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    expect(await screen.findByText('Starter')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Edit plan');
+    fireEvent.change(screen.getByLabelText('Monthly (Rs)'), { target: { value: '1200' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      const patches = fetchMock.mock.calls.filter(
+        (c) => String(c[0]).includes('/admin/plans/p-1') && (c[1] as RequestInit).method === 'PATCH'
+      );
+      expect(patches.length).toBe(1);
+      const body = JSON.parse(String((patches[0][1] as RequestInit).body)) as Record<string, unknown>;
+      expect(body.monthly_price_paisa).toBe(120000);
+      expect(body.limits).toEqual({ products: 500, staff: 5 });
+      expect(body.commission_cap_paisa).toBe(50000);
+      expect(body.active).toBe(true);
+    });
+  });
+
+  it('adm-10: deactivates a plan through the in-app confirm modal', async () => {
+    billingMock();
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    expect(await screen.findByText('Starter')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Deactivate' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(dialog.textContent).toContain('Deactivate "Starter"'));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => {
+      const patches = fetchMock.mock.calls.filter(
+        (c) => String(c[0]).includes('/admin/plans/p-1') && (c[1] as RequestInit).method === 'PATCH'
+      );
+      expect(patches.length).toBe(1);
+      expect(JSON.parse(String((patches[0][1] as RequestInit).body))).toEqual({ active: false });
+    });
+  });
+
+  it('adm-10: blank required fields are rejected before any request (no silent zeros)', async () => {
+    billingMock((input, init) => {
+      const u = String(input);
+      if (u.includes('/admin/plans') && init?.method === 'GET') return jsonResponse(200, []);
+      if (u.includes('/admin/plans') && init?.method === 'POST') return jsonResponse(201, { id: 'p-x' });
+      return null;
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    fireEvent.click(await screen.findByRole('button', { name: 'New plan' }));
+    // Monthly (Rs) blank → must reject before any POST.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Monthly price is required.');
+    // Commission (%) cleared → must reject too (Number('') === 0 trap).
+    fireEvent.change(screen.getByLabelText('Monthly (Rs)'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Yearly (Rs)'), { target: { value: '1000' } });
+    fireEvent.change(screen.getByLabelText('Commission (%)'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert').textContent).toContain('Commission is required.');
+    const posts = fetchMock.mock.calls.filter(
+      (c) => String(c[0]).includes('/admin/plans') && (c[1] as RequestInit).method === 'POST'
+    );
+    expect(posts.length).toBe(0);
+  });
+
+  it('adm-10: server error keeps the modal open with the message (no lost input)', async () => {
+    billingMock((input, init) => {
+      const u = String(input);
+      if (u.includes('/admin/plans') && init?.method === 'GET') return jsonResponse(200, []);
+      if (u.includes('/admin/plans') && init?.method === 'POST') {
+        return jsonResponse(400, { code: 'VALIDATION_ERROR', message: 'name is required' });
+      }
+      return null;
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    fireEvent.click(await screen.findByRole('button', { name: 'New plan' }));
+    // Client-side validation passes (valid inputs); the SERVER rejects with
+    // a 400, so the modal must stay open showing the server message.
+    fireEvent.change(screen.getByLabelText('Plan name'), { target: { value: 'Premium' } });
+    fireEvent.change(screen.getByLabelText('Monthly (Rs)'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Yearly (Rs)'), { target: { value: '1000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // Modal stays open with the server message; exactly one POST (no
+    // post-failure refresh).
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    const posts = fetchMock.mock.calls.filter(
+      (c) => String(c[0]).includes('/admin/plans') && (c[1] as RequestInit).method === 'POST'
+    );
+    expect(posts.length).toBe(1);
+    const gets = fetchMock.mock.calls.filter(
+      (c) => String(c[0]).includes('/admin/plans') && ((c[1] as RequestInit | undefined)?.method ?? 'GET') === 'GET'
+    );
+    expect(gets.length).toBe(1); // only the initial refresh() fetch
   });
 });

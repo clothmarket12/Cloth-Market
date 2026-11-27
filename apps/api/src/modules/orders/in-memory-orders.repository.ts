@@ -44,15 +44,29 @@ export class InMemoryOrdersRepository extends OrdersRepository {
 
   async listOrders(
     tenantId: string,
-    filters: { status?: string; q?: string; page?: number; pageSize?: number }
+    filters: { status?: string; q?: string; from?: string; to?: string; page?: number; pageSize?: number }
   ): Promise<{ data: OrderRecord[]; total: number }> {
     let list = this.orders.filter((o) => o.tenantId === tenantId);
     if (filters.status) list = list.filter((o) => o.status === filters.status);
     if (filters.q) {
       const q = filters.q.toLowerCase();
+      // dash-10: phone-search parity with the TypeORM searchClause.
       list = list.filter(
-        (o) => o.number.toLowerCase().includes(q) || o.items.some((i) => i.sku.toLowerCase().includes(q))
+        (o) =>
+          o.number.toLowerCase().includes(q) ||
+          (o.customerSnapshot?.phone ?? '').toLowerCase().includes(q) ||
+          o.items.some((i) => i.sku.toLowerCase().includes(q))
       );
+    }
+    // dash-10: UTC-anchored inclusive day filters (mirrors the TypeORM
+    // repository; the controller validates the YYYY-MM-DD shape).
+    if (filters.from) {
+      const fromMs = new Date(filters.from + 'T00:00:00.000Z').getTime();
+      if (!Number.isNaN(fromMs)) list = list.filter((o) => new Date(o.createdAt).getTime() >= fromMs);
+    }
+    if (filters.to) {
+      const toMs = new Date(filters.to + 'T23:59:59.999Z').getTime();
+      if (!Number.isNaN(toMs)) list = list.filter((o) => new Date(o.createdAt).getTime() <= toMs);
     }
     list = [...list].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
     const total = list.length;

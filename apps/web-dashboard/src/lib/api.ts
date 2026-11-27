@@ -133,7 +133,11 @@ export function getAuthHeaders(): Record<string, string> {
       return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
     }
   }
-  return HEADERS;
+  // dash-10 review fix: dev identity headers only ever leave DEV builds —
+  // production builds without a JWT send Content-Type only (and the 401 →
+  // refresh → replay recovery in callers handles the rest).
+  const dev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true;
+  return dev ? HEADERS : { 'Content-Type': 'application/json' };
 }
 
 export interface Variant {
@@ -211,6 +215,23 @@ export interface OrderLookup {
   paidPaisa: number;
   payments: { method: string; amountPaisa: number }[];
   items: OrderLineLookup[];
+}
+
+// dash-10: shape of GET /orders/:orderId (the list endpoint serializes the
+// same OrderRecord per row, but the drawer re-reads by id so it shows
+// post-void/return state). payments override adds the gatewayRef the API
+// returns (typeorm orderToRecord maps it).
+export interface OrderDetail extends OrderLookup {
+  source: string;
+  customerSnapshot?: { name?: string; phone?: string; address?: string };
+  taxPaisa: number;
+  shippingPaisa: number;
+  codFlag: boolean;
+  loyaltyRedeemedPaisa?: number;
+  trackingNo?: string;
+  payments: { method: string; amountPaisa: number; gatewayRef?: string }[];
+  timeline: { status: string; at: string; by?: string }[];
+  createdAt: string;
 }
 export function formatPaisa(paisa: number): string {
   return 'Rs ' + (paisa / 100).toLocaleString('en-PK', { minimumFractionDigits: 2 });

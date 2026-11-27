@@ -1,0 +1,180 @@
+// dash-10: order detail drawer + search/date filters.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../../lib/i18n';
+import OrdersScreen from '../OrdersScreen';
+
+const ORDER_ID = 'ord-1';
+const ORDER = {
+  id: ORDER_ID,
+  number: 'ORD-2026-000123',
+  status: 'processing',
+  totalPaisa: 340000,
+  paidPaisa: 0,
+  codFlag: true,
+  source: 'storefront',
+  createdAt: '2026-11-27T08:00:00.000Z'
+};
+const DETAIL = {
+  ...ORDER,
+  customerSnapshot: { name: 'Ayesha', phone: '03001234567', address: 'House 12, Lahore' },
+  subtotalPaisa: 300000,
+  discountPaisa: 0,
+  taxPaisa: 20000,
+  shippingPaisa: 20000,
+  payments: [{ method: 'cash', amountPaisa: 0 }],
+  items: [
+    {
+      variantId: 'v1',
+      name: 'Embroidered Kurta',
+      sku: 'KURTA-001',
+      qty: 2,
+      unitPricePaisa: 150000,
+      discountPaisa: 0,
+      taxPaisa: 20000,
+      status: 'reserved',
+      returnedQty: 0
+    }
+  ],
+  timeline: [
+    { status: 'pending', at: '2026-11-27T08:00:00.000Z', by: 'customer' },
+    { status: 'confirmed', at: '2026-11-27T08:05:00.000Z', by: 'owner-1' }
+  ],
+  trackingNo: 'TCS-9876'
+};
+const INVOICE = {
+  id: 'inv-1',
+  orderId: ORDER_ID,
+  type: 'sale',
+  number: 'INV-2026-000099',
+  totalPaisa: 340000,
+  voided: false,
+  createdAt: '2026-11-27T08:00:00.000Z'
+};
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('open', vi.fn(() => ({ location: { href: '' }, closed: false })));
+  // jsdom has no createObjectURL/revokeObjectURL — add them to the real URL class.
+  Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:mock'), revokeObjectURL: vi.fn() });
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  fetchMock.mockReset();
+});
+
+function mockFetchRoutes(): void {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/orders/' + ORDER_ID + '/invoice')) return jsonResponse(200, INVOICE);
+    if (url.includes('/orders/' + ORDER_ID)) return jsonResponse(200, DETAIL);
+    if (url.includes('/orders?')) return jsonResponse(200, { data: [ORDER], meta: { total: 1 } });
+    if (url.includes('/pdf')) {
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' }
+      });
+    }
+    return jsonResponse(200, {});
+  });
+}
+
+function renderScreen(): void {
+  render(
+    <I18nProvider>
+      <OrdersScreen />
+    </I18nProvider>
+  );
+}
+
+describe('OrdersScreen (dash-10)', () => {
+  it('lists orders and opens the detail drawer on View', async () => {
+    mockFetchRoutes();
+    renderScreen();
+    expect(await screen.findByText('ORD-2026-000123')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    expect(await screen.findByText('Ayesha')).toBeTruthy();
+    expect(screen.getByText('03001234567')).toBeTruthy();
+    expect(screen.getByText('House 12, Lahore')).toBeTruthy();
+    expect(screen.getByText('Embroidered Kurta')).toBeTruthy();
+    expect(screen.getByText('TCS-9876')).toBeTruthy();
+    expect(screen.getByText('cash')).toBeTruthy();
+    // dash-10: scope to the drawer — the status-filter <select> behind it
+    // also renders a 'Pending' <option>, so an unscoped query is ambiguous.
+    expect(within(screen.getByRole('dialog')).getByText('Pending', { exact: false })).toBeTruthy(); // timeline
+  });
+
+  it('re-reads the order by id when the drawer opens', async () => {
+    mockFetchRoutes();
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(calls.some((u) => u.endsWith('/orders/' + ORDER_ID))).toBe(true);
+    });
+  });
+
+  it('prints the invoice via the authenticated blob endpoint', async () => {
+    mockFetchRoutes();
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    const printBtn = await screen.findByRole('button', { name: 'Print invoice' });
+    // dash-10 review fix: the invoice lookup also fires when the drawer
+    // opens — count PDF calls from BEFORE the click so the assertion pins
+    // the print action itself, not the drawer-open lookup.
+    const pdfCallsBefore = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/pdf')).length;
+    expect(pdfCallsBefore).toBe(0);
+    fireEvent.click(printBtn);
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(calls.some((u) => u.includes('/invoices/INV-2026-000099/pdf?format=a4'))).toBe(true);
+    });
+  });
+
+  it('applies search and date filters to the list query', async () => {
+    mockFetchRoutes();
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    const search = screen.getByPlaceholderText('Order number, phone or SKU…');
+    fireEvent.change(search, { target: { value: '03001234567' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-11-01' } });
+    fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-11-30' } });
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+      const list = urls.filter((u) => u.includes('/orders?'));
+      // dash-10 review fix: the LAST request must carry ALL THREE params
+      // together — asserting "each param in some request" would pass even if
+      // a later change dropped the others.
+      const last = list[list.length - 1];
+      expect(last).toContain('q=03001234567');
+      expect(last).toContain('from=2026-11-01');
+      expect(last).toContain('to=2026-11-30');
+    });
+  });
+
+  it('shows load errors inline and closes the drawer', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/orders/' + ORDER_ID)) return jsonResponse(404, { message: 'Order not found' });
+      return jsonResponse(200, { data: [ORDER], meta: { total: 1 } });
+    });
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    expect(await screen.findByText('Order not found')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByText('Order not found')).toBeNull());
+  });
+});

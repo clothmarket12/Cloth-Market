@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from './i18n';
 import { ErrorBoundary } from './ErrorBoundary';
 
-function Bomb() {
+// TS2786 guard: a component that throws must return `never` (never is
+// assignable to ReactNode, void is not).
+function Bomb(): never {
   throw new Error('kaboom');
 }
 

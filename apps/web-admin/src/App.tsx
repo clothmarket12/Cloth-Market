@@ -59,6 +59,10 @@ interface Plan {
   monthlyPricePaisa: number;
   yearlyPricePaisa: number;
   commissionBps: number;
+  // adm-10: what GET /admin/plans returns (listAllPlans maps
+  // commission_cap_paisa and limits jsonb).
+  commissionCapPaisa: number | null;
+  limits: Record<string, number>;
   active: boolean;
 }
 
@@ -137,6 +141,185 @@ function PromptModal(props: {
           </button>
           <button type="submit" className="btn small">
             OK
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// adm-10: create/edit form for the admin plan catalogue (POST/PATCH /admin/plans).
+// Inputs are rupees and percent; the request body carries paisa and basis
+// points so it satisfies AdminPlanDto exactly. onSave returns an error string
+// on failure (modal stays open) or null on success (App closes it).
+// Review folds: blank price/limit inputs are rejected (Number('') === 0 must
+// never silently create a 0-paisa plan or 0-limits). In no-database dev mode
+// the toggle does not persist (in-memory catalogue stays active-only) — the
+// server-side listAllPlans is DB-backed in all real deployments.
+function PlanFormModal(props: {
+  plan: Plan | null;
+  onSave: (body: Record<string, unknown>) => Promise<string | null>;
+  onCancel: () => void;
+}) {
+  const init = props.plan;
+  const [name, setName] = useState(init?.name ?? '');
+  const [monthlyRs, setMonthlyRs] = useState(init ? String(init.monthlyPricePaisa / 100) : '');
+  const [yearlyRs, setYearlyRs] = useState(init ? String(init.yearlyPricePaisa / 100) : '');
+  const [commissionPct, setCommissionPct] = useState(init ? String(init.commissionBps / 100) : '0');
+  const [capRs, setCapRs] = useState(
+    init && init.commissionCapPaisa != null ? String(init.commissionCapPaisa / 100) : ''
+  );
+  const [products, setProducts] = useState(String(init?.limits?.products ?? 500));
+  const [staff, setStaff] = useState(String(init?.limits?.staff ?? 5));
+  const [active, setActive] = useState(init?.active ?? true);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // dash-10 review fix: Escape dismisses the modal (a11y parity with the
+  // other dialogs).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') props.onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [props.onCancel]);
+
+  const submit = async () => {
+    const trimmed = name.trim();
+    if (monthlyRs.trim() === '') {
+      setFormError('Monthly price is required.');
+      return;
+    }
+    if (yearlyRs.trim() === '') {
+      setFormError('Yearly price is required.');
+      return;
+    }
+    if (products.trim() === '') {
+      setFormError('Product limit is required.');
+      return;
+    }
+    if (staff.trim() === '') {
+      setFormError('Staff limit is required.');
+      return;
+    }
+    // dash-10 review fix: Number('') === 0 — a cleared commission field must
+    // never silently zero an existing plan's commission_bps.
+    if (commissionPct.trim() === '') {
+      setFormError('Commission is required.');
+      return;
+    }
+    const monthly = Number(monthlyRs);
+    const yearly = Number(yearlyRs);
+    const commission = Number(commissionPct);
+    const cap = capRs.trim() === '' ? null : Number(capRs);
+    const productLimit = Number(products);
+    const staffLimit = Number(staff);
+    if (!trimmed) {
+      setFormError('Plan name is required.');
+      return;
+    }
+    if (!Number.isFinite(monthly) || monthly < 0) {
+      setFormError('Monthly price must be a non-negative number.');
+      return;
+    }
+    if (!Number.isFinite(yearly) || yearly < 0) {
+      setFormError('Yearly price must be a non-negative number.');
+      return;
+    }
+    if (!Number.isFinite(commission) || commission < 0 || commission > 100) {
+      setFormError('Commission must be between 0 and 100%.');
+      return;
+    }
+    if (cap !== null && (!Number.isFinite(cap) || cap < 0)) {
+      setFormError('Commission cap must be empty or a non-negative number.');
+      return;
+    }
+    if (!Number.isInteger(productLimit) || productLimit < 0) {
+      setFormError('Product limit must be a whole number 0 or more.');
+      return;
+    }
+    if (!Number.isInteger(staffLimit) || staffLimit < 0) {
+      setFormError('Staff limit must be a whole number 0 or more.');
+      return;
+    }
+    setFormError('');
+    setSaving(true);
+    const err = await props.onSave({
+      name: trimmed,
+      monthly_price_paisa: Math.round(monthly * 100),
+      yearly_price_paisa: Math.round(yearly * 100),
+      commission_bps: Math.round(commission * 100),
+      commission_cap_paisa: cap === null ? null : Math.round(cap * 100),
+      // PATCH replaces the limits jsonb wholesale (COALESCE on the column), so
+      // spread the existing object to preserve keys the form does not show.
+      limits: { ...(init?.limits ?? {}), products: productLimit, staff: staffLimit },
+      active
+    });
+    if (err) {
+      setFormError(err);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
+      <form
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="plan-modal-title"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <h3 id="plan-modal-title">{init ? 'Edit plan' : 'New plan'}</h3>
+        <div className="row2">
+          <label>
+            Plan name
+            <input value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          </label>
+          <label>
+            Monthly (Rs)
+            <input inputMode="decimal" value={monthlyRs} onChange={(e) => setMonthlyRs(e.target.value)} />
+          </label>
+        </div>
+        <div className="row2">
+          <label>
+            Yearly (Rs)
+            <input inputMode="decimal" value={yearlyRs} onChange={(e) => setYearlyRs(e.target.value)} />
+          </label>
+          <label>
+            Commission (%)
+            <input inputMode="decimal" value={commissionPct} onChange={(e) => setCommissionPct(e.target.value)} />
+          </label>
+        </div>
+        <div className="row2">
+          <label>
+            Commission cap (Rs, optional)
+            <input inputMode="decimal" value={capRs} onChange={(e) => setCapRs(e.target.value)} />
+          </label>
+          <label>
+            Product limit
+            <input inputMode="numeric" value={products} onChange={(e) => setProducts(e.target.value)} />
+          </label>
+          <label>
+            Staff limit
+            <input inputMode="numeric" value={staff} onChange={(e) => setStaff(e.target.value)} />
+          </label>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          Active (visible in the public catalogue)
+        </label>
+        {formError && <p className="error" role="alert">{formError}</p>}
+        <div className="modal-actions">
+          <button type="button" className="btn small ghost" onClick={props.onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="btn small" disabled={saving}>
+            {saving ? 'Saving…' : 'Save'}
           </button>
         </div>
       </form>
@@ -283,6 +466,8 @@ export default function App() {
     defaultValue: string;
     resolve: (value: string | null) => void;
   } | null>(null);
+  // adm-10: plan CRUD editor modal (null plan = create).
+  const [planEditor, setPlanEditor] = useState<{ plan: Plan | null } | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -311,7 +496,9 @@ export default function App() {
   const refresh = useCallback(async () => {
     try {
       setShops((await api('/admin/shops')) as Shop[]);
-      setPlans((await api('/plans')) as Plan[]);
+      // adm-10: the ADMIN catalogue — inactive plans are visible and
+      // editable; the public /plans stays active-only for subscribers.
+      setPlans((await api('/admin/plans')) as Plan[]);
       setAudit((await api('/admin/audit-log')) as AuditEntry[]);
       setError('');
     } catch (e) {
@@ -545,11 +732,13 @@ export default function App() {
   };
 
   const subscribe = async (id: string) => {
-    const name = await askPrompt('Plan name:', plans[0]?.name ?? '');
+    // adm-10: the admin catalogue includes inactive plans; default to the
+    // first ACTIVE one and require activeness for the selection.
+    const name = await askPrompt('Plan name:', plans.find((p) => p.active)?.name ?? '');
     if (!name) return;
-    const plan = plans.find((p) => p.name === name);
+    const plan = plans.find((p) => p.name === name && p.active);
     if (!plan) {
-      setError('Unknown plan: ' + name);
+      setError('Unknown or inactive plan: ' + name);
       return;
     }
     const cycle = await askPrompt('Cycle (monthly / yearly):', 'monthly');
@@ -567,6 +756,37 @@ export default function App() {
   const verifySubscription = async (id: string) => {
     try {
       await api('/admin/shops/' + id + '/subscription/verify', 'POST');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // adm-10: create/update a plan; the modal stays open on failure and shows
+  // the server's ApiError message (RFC 7807 body already surfaced by api()).
+  const savePlan = async (plan: Plan | null, body: Record<string, unknown>): Promise<string | null> => {
+    try {
+      // dash-10 review fix: ids are UUIDs from the API, but encode them like
+      // every other path segment (defense-in-depth against URL injection).
+      if (plan) await api('/admin/plans/' + encodeURIComponent(plan.id), 'PATCH', body);
+      else await api('/admin/plans', 'POST', body);
+      setPlanEditor(null);
+      await refresh();
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+
+  const togglePlanActive = async (p: Plan) => {
+    const ok = await askConfirm(
+      p.active
+        ? `Deactivate "${p.name}"? It disappears from the public catalogue and cannot be chosen for new subscriptions.`
+        : `Reactivate "${p.name}"? It becomes available for new subscriptions.`
+    );
+    if (!ok) return;
+    try {
+      await api('/admin/plans/' + encodeURIComponent(p.id), 'PATCH', { active: !p.active });
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -849,13 +1069,17 @@ export default function App() {
         <>
           <div className="kpis">
             <div className="kpi-card"><span className="label">Plans active</span><span className="num">{plans.filter((p) => p.active).length}</span></div>
+            <div className="kpi-card"><span className="label">Plans inactive</span><span className={'num' + (plans.some((p) => !p.active) ? ' warn' : '')}>{plans.filter((p) => !p.active).length}</span></div>
             <div className="kpi-card"><span className="label">Subscribed shops</span><span className="num">{shops.filter((s) => s.planName && s.planName !== 'None').length}</span></div>
             <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">Rs {Math.round(mrr / 100)}</span></div>
           </div>
-          <h2>Plans</h2>
+          <div className="row2" style={{ marginBottom: 10 }}>
+            <h2 style={{ margin: 0 }}>Plans</h2>
+            <button className="btn small" onClick={() => setPlanEditor({ plan: null })}>New plan</button>
+          </div>
           <table>
             <thead>
-              <tr><th>Plan</th><th>Monthly</th><th>Yearly</th><th>Commission</th><th>Status</th></tr>
+              <tr><th>Plan</th><th>Monthly</th><th>Yearly</th><th>Commission</th><th>Limits</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody>
               {plans.map((p) => (
@@ -864,7 +1088,12 @@ export default function App() {
                   <td>Rs {p.monthlyPricePaisa / 100}</td>
                   <td>Rs {p.yearlyPricePaisa / 100}</td>
                   <td>{(p.commissionBps / 100).toFixed(2)}%</td>
+                  <td className="small">{p.limits?.products ?? 0} products / {p.limits?.staff ?? 0} staff</td>
                   <td><span className={'badge ' + (p.active ? 'ok' : 'warn')}>{p.active ? 'active' : 'inactive'}</span></td>
+                  <td>
+                    <button className="btn small ghost" onClick={() => setPlanEditor({ plan: p })}>Edit</button>
+                    <button className="btn small ghost" onClick={() => void togglePlanActive(p)}>{p.active ? 'Deactivate' : 'Activate'}</button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1369,6 +1598,13 @@ export default function App() {
             setPromptReq(null);
             r(null);
           }}
+        />
+      )}
+      {planEditor && (
+        <PlanFormModal
+          plan={planEditor.plan}
+          onSave={(body) => savePlan(planEditor.plan, body)}
+          onCancel={() => setPlanEditor(null)}
         />
       )}
     </>

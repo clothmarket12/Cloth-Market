@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import OrderDetailDrawer from '../components/OrderDetailDrawer';
 import { api, formatPaisa } from '../lib/api';
 import type { Order } from '../lib/api';
 import { Ltr } from '../lib/bidi';
@@ -11,21 +12,48 @@ export default function OrdersScreen() {
   const { t } = useI18n();
   const [orders, setOrders] = useState<Order[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
+  // dash-10: applied list filters. Search applies on submit (Enter/button);
+  // date filters apply immediately, mirroring the status select. The effect
+  // refires on any filters object change, so repeat clicks on Search still
+  // refetch (no stale-closure hand-rolled fetch).
+  const [filters, setFilters] = useState({ q: '', from: '', to: '' });
+  const [qInput, setQInput] = useState('');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState('');
+  const [detailId, setDetailId] = useState<string | null>(null);
   const pageSize = 20;
+  // dash-10 review fix: sequence guard — the last request ISSUED wins, so an
+  // older slow response can never overwrite a newer filter result (or a late
+  // rejection set the error banner after a newer success).
+  const reqId = useRef(0);
+  // dash-10 review fix: focus return for the drawer (the View button that
+  // opened it gets focus back on close).
+  const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const refresh = useCallback(() => {
+    const id = ++reqId.current;
     const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     if (statusFilter) qs.set('status', statusFilter);
+    if (filters.q) qs.set('q', filters.q);
+    if (filters.from) qs.set('from', filters.from);
+    if (filters.to) qs.set('to', filters.to);
     api<{ data: Order[]; meta?: { total: number } }>('/orders?' + qs.toString())
       .then((r) => {
+        if (id !== reqId.current) return;
         setOrders(r.data);
         setTotal(r.meta?.total ?? r.data.length);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, [page, statusFilter]);
+      .catch((e: unknown) => {
+        if (id !== reqId.current) return;
+        setError(e instanceof Error ? e.message : String(e));
+      });
+  }, [page, statusFilter, filters]);
+
+  const applySearch = () => {
+    setPage(1);
+    setFilters((f) => ({ ...f, q: qInput.trim() }));
+  };
 
   useEffect(() => refresh(), [refresh]);
 
@@ -113,6 +141,31 @@ export default function OrdersScreen() {
     <div>
       <h2>{t('orders.title')}</h2>
       <div className="search-row" style={{ marginBottom: 12 }}>
+        <input
+          type="text"
+          aria-label={t('orders.search')}
+          placeholder={t('orders.searchPlaceholder')}
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') applySearch(); }}
+        />
+        <button className="btn small" onClick={applySearch}>{t('orders.search')}</button>
+        <label>
+          {t('orders.fromDate')}
+          <input
+            type="date"
+            value={filters.from}
+            onChange={(e) => { setPage(1); setFilters((f) => ({ ...f, from: e.target.value })); }}
+          />
+        </label>
+        <label>
+          {t('orders.toDate')}
+          <input
+            type="date"
+            value={filters.to}
+            onChange={(e) => { setPage(1); setFilters((f) => ({ ...f, to: e.target.value })); }}
+          />
+        </label>
         <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
           <option value="">{t('common.allStatuses')}</option>
           <option value="pending">{t('status.pending')}</option>
@@ -139,6 +192,18 @@ export default function OrdersScreen() {
               <td><Ltr>{formatPaisa(o.totalPaisa)}</Ltr></td>
               <td><Ltr>{formatPaisa(o.paidPaisa)}</Ltr></td>
               <td>
+                <button
+                  className="btn small ghost"
+                  ref={o.id === detailId ? detailTriggerRef : undefined}
+                  onClick={(e) => {
+                    // dash-10 review fix: capture the trigger so focus returns
+                    // here when the drawer closes.
+                    detailTriggerRef.current = e.currentTarget;
+                    setDetailId(o.id);
+                  }}
+                >
+                  {t('orders.view')}
+                </button>{' '}
                 {(DIRECT_ORDER_TRANSITIONS[o.status] ?? []).map((to) => (
                   <button key={to} className="btn small" onClick={() => void act(o.id, to)}>{statusLabel(to)}</button>
                 ))}
@@ -166,6 +231,18 @@ export default function OrdersScreen() {
         <span className="muted">{t('orders.pageInfo', { page: String(page), pages: String(totalPages), total: String(total) })}</span>
         <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>{t('common.next')}</button>
       </div>
+      {detailId && (
+        <OrderDetailDrawer
+          orderId={detailId}
+          statusLabel={statusLabel}
+          onClose={() => {
+            setDetailId(null);
+            // dash-10 review fix: return focus to the View button that opened
+            // the drawer.
+            requestAnimationFrame(() => detailTriggerRef.current?.focus());
+          }}
+        />
+      )}
     </div>
   );
 }

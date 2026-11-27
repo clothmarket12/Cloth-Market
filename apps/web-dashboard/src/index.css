@@ -257,7 +257,7 @@ html[dir='rtl'] .onboard-arrow { transform: scaleX(-1); }
 .pos-layout { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; }
 @media (max-width: 900px) { .pos-layout { grid-template-columns: 1fr; } }
 
-.search-row { display: flex; gap: 8px; }
+.search-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .search-row input { flex: 1; }
 .row2 { display: flex; gap: 8px; align-items: center; }
 
@@ -440,3 +440,59 @@ html[lang='ur'] h1, html[lang='ur'] h2, html[lang='ur'] h3, html[lang='ur'] h4 {
 .label-preview .error { margin: 0; text-align: center; }
 .label-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .label-actions .stepper { flex: 1; min-width: 170px; }
+/* ---------- Order detail drawer (dash-10) ---------- */
+.search-row input[type='date'] { width: 150px; flex: none; }
+.drawer-backdrop {
+  position: fixed; inset: 0; z-index: 70;
+  background: rgba(22, 31, 43, 0.45);
+}
+.drawer {
+  position: fixed; top: 0; bottom: 0; inset-inline-end: 0; z-index: 71;
+  width: min(600px, 100%);
+  background: var(--surface); color: var(--ink);
+  border-inline-start: 1px solid var(--line);
+  box-shadow: var(--shadow-md);
+  display: flex; flex-direction: column;
+}
+.drawer-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 14px 18px; border-bottom: 1px solid var(--line);
+}
+.drawer-title { font-family: var(--font-display); font-weight: 700; font-size: 16px; }
+.drawer-close {
+  background: transparent; border: none; cursor: pointer; color: var(--muted);
+  font-size: 20px; line-height: 1; padding: 4px 9px; border-radius: 8px;
+}
+.drawer-close:hover { background: var(--surface-2); color: var(--ink); }
+.drawer-body {
+  padding: 16px 18px 28px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.drawer-section h4 {
+  margin: 0 0 8px; font-family: var(--font-ui); font-size: 11.5px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+}
+.drawer .kv {
+  display: grid; grid-template-columns: 110px 1fr; gap: 5px 12px;
+  font-size: 13.5px; align-items: baseline;
+}
+.drawer .kv .k { color: var(--muted); }
+.drawer .kv .v { font-weight: 600; }
+.tl { list-style: none; margin: 0; padding: 0; }
+.tl li {
+  position: relative; padding: 7px 0 7px 18px; border-inline-start: 2px solid var(--line);
+  margin-inline-start: 6px; font-weight: 600; font-size: 13.5px;
+}
+.tl li::before {
+  content: ''; position: absolute; inset-inline-start: -7px; top: 13px;
+  width: 11px; height: 11px; border-radius: 50%; background: var(--primary);
+  border: 2px solid var(--surface);
+}
+.tl-time { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.tl-by { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.drawer table { border: none; border-radius: 0; }
+.drawer table th, .drawer table td { padding: 8px 10px; font-size: 12.5px; }
+/* dash-10 review fix: visible focus for the drawer's interactive elements. */
+.drawer-close:focus-visible, .drawer button:focus-visible, .drawer a:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: 2px;
+}

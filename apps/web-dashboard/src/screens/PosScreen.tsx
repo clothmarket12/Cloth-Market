@@ -46,6 +46,9 @@ export default function PosScreen() {
   const [voidReason, setVoidReason] = useState('');
   const [returnInvoiceNo, setReturnInvoiceNo] = useState('');
   const [returnLookup, setReturnLookup] = useState<{ invoice: InvoiceLookup; order: OrderLookup } | null>(null);
+  // dash-05: derived on lookup — the posReturn button disables and the banner
+  // explains when every line is already fully returned.
+  const [returnNotEligible, setReturnNotEligible] = useState(false);
   const [returnLineQtys, setReturnLineQtys] = useState<Record<string, string>>({});
   const [returnReason, setReturnReason] = useState('');
   const [refundMethod, setRefundMethod] = useState<'cash' | 'original'>('cash');
@@ -156,9 +159,13 @@ export default function PosScreen() {
       setReturnLookup({ invoice, order });
       setReturnLineQtys(Object.fromEntries(order.items.map((l) => [l.variantId, '0'])));
       setReturnIdemKey('');
+      // dash-05: ineligible when every line is already fully returned
+      // (the posReturn button disables and the banner explains why).
+      setReturnNotEligible(order.items.every((l) => l.qty - (l.returnedQty ?? 0) <= 0));
     } catch (e) {
       setReturnLookup(null);
       setReturnLineQtys({});
+      setReturnNotEligible(false);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLookupBusy(false);
