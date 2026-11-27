@@ -1,0 +1,87 @@
+// dash-03: api() session lifecycle — refresh-on-401 replay, expiry signal,
+// revocation 403s, and the guards that keep ordinary errors inline.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock);
+  localStorage.clear();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  fetchMock.mockReset();
+  localStorage.clear();
+});
+
+describe('api() session lifecycle (dash-03)', () => {
+  it('replays a 401 request once after a successful refresh', async () => {
+    vi.resetModules();
+    const { api, saveSession } = await import('./api');
+    saveSession('old-token', 'rt-1');
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { code: 'TOKEN_EXPIRED', message: 'Invalid or expired token' }))
+      .mockResolvedValueOnce(jsonResponse(200, { access_token: 'new-token', refresh_token: 'rt-2' }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    expect(await api<{ ok: boolean }>('/orders')).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/auth/refresh');
+    expect(localStorage.getItem('cm-dashboard-token')).toBe('new-token');
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-2');
+  });
+
+  it('notifies session expiry once and clears tokens when refresh is rejected', async () => {
+    vi.resetModules();
+    const { api, saveSession, onSessionExpired } = await import('./api');
+    saveSession('old-token', 'rt-revoked');
+    const listener = vi.fn();
+    onSessionExpired(listener);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { code: 'TOKEN_EXPIRED' }))
+      .mockResolvedValueOnce(jsonResponse(401, { code: 'REFRESH_INVALID' }));
+    await expect(api('/orders')).rejects.toMatchObject({ status: 401, code: 'TOKEN_EXPIRED' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('cm-dashboard-token')).toBeNull();
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBeNull();
+  });
+
+  it('treats revocation 403 codes as session-fatal', async () => {
+    vi.resetModules();
+    const { api, saveSession, onSessionExpired } = await import('./api');
+    saveSession('tok', 'rt');
+    const listener = vi.fn();
+    onSessionExpired(listener);
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(403, { code: 'MEMBERSHIP_REVOKED', message: 'Staff membership is no longer active' }))
+      .mockResolvedValueOnce(jsonResponse(401, { code: 'REFRESH_INVALID' }));
+    await expect(api('/orders')).rejects.toMatchObject({ status: 403, code: 'MEMBERSHIP_REVOKED' });
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves ordinary permission 403s inline (no expiry)', async () => {
+    vi.resetModules();
+    const { api, saveSession, onSessionExpired } = await import('./api');
+    saveSession('tok', 'rt');
+    const listener = vi.fn();
+    onSessionExpired(listener);
+    fetchMock.mockResolvedValueOnce(jsonResponse(403, { code: 'ROLE_FORBIDDEN', message: 'Only owners can do that' }));
+    await expect(api('/products')).rejects.toMatchObject({ status: 403, code: 'ROLE_FORBIDDEN' });
+    expect(listener).not.toHaveBeenCalled();
+    expect(localStorage.getItem('cm-dashboard-token')).toBe('tok');
+  });
+
+  it('does not treat /auth/* 401s as session-fatal (login errors stay inline)', async () => {
+    vi.resetModules();
+    const { api, onSessionExpired } = await import('./api');
+    const listener = vi.fn();
+    onSessionExpired(listener);
+    fetchMock.mockResolvedValueOnce(jsonResponse(401, { code: 'PIN_INVALID', message: 'Invalid or expired code' }));
+    await expect(api('/auth/otp/verify')).rejects.toMatchObject({ status: 401 });
+    expect(listener).not.toHaveBeenCalled();
+  });
+});

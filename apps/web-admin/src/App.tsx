@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  ADMIN_TOKEN_KEY,
+  API,
+  ApiError,
+  buildAdminHeaders,
+  fetchWithRefresh,
+  logoutAdminSession,
+  saveAdminSession,
+  setSessionExpiredHandler
+} from './lib/session';
 
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-const API = metaEnv.VITE_API_URL ?? 'http://localhost:3000/api/v1';
 const DASHBOARD_URL = (metaEnv.VITE_DASHBOARD_URL ?? 'http://localhost:3003').replace(/\/$/, '');
-
-function buildAdminHeaders(): Record<string, string> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('cm-admin-token') : null;
-  if (token) {
-    return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
-  }
-  return { 'Content-Type': 'application/json', 'X-Dev-User-Id': 'admin-1' };
-}
 
 interface Shop {
   id: string;
@@ -203,15 +204,23 @@ interface PlatformSetting {
 }
 
 async function api(path: string, method = 'GET', body?: unknown, token?: string): Promise<unknown> {
-  const res = await fetch(API + path, {
-    method,
-    headers: token
-      ? { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
-      : buildAdminHeaders(),
-    body: body === undefined ? undefined : JSON.stringify(body)
-  });
+  // adm-03: only requests that carried the stored admin JWT may trigger a
+  // refresh; /auth/* endpoints and explicit-token flows (TOTP enroll) never do.
+  const usedStoredToken =
+    token === undefined && Boolean(typeof window !== 'undefined' && localStorage.getItem(ADMIN_TOKEN_KEY));
+  const res = await fetchWithRefresh(
+    path,
+    {
+      method,
+      headers: token
+        ? { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }
+        : buildAdminHeaders(),
+      body: body === undefined ? undefined : JSON.stringify(body)
+    },
+    usedStoredToken && !path.startsWith('/auth/')
+  );
   const json = await res.json();
-  if (!res.ok) throw new Error(JSON.stringify(json));
+  if (!res.ok) throw new ApiError(res.status, json);
   return json;
 }
 
@@ -276,6 +285,17 @@ export default function App() {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     localStorage.setItem('cm-theme', dark ? 'dark' : 'light');
   }, [dark]);
+
+  // adm-03: an unrecoverable 401 (refresh rejected) re-auths — the shell
+  // flips back to the login card instead of a dead 15-minute session.
+  useEffect(() => {
+    setSessionExpiredHandler(() => {
+      setHasToken(false);
+      setShowLogin(true);
+      setError('Your session expired — please sign in again.');
+    });
+    return () => setSessionExpiredHandler(null);
+  }, []);
 
   // Promise-based confirm/prompt backed by the in-app modals above.
   const askConfirm = useCallback((message: string) => {
@@ -605,10 +625,12 @@ export default function App() {
         purpose: 'login',
         code: loginOtp,
         totp: loginTotp.trim() || undefined
-      })) as { accessToken?: string; access_token?: string };
+      })) as { accessToken?: string; access_token?: string; refreshToken?: string; refresh_token?: string };
       const tok = r.accessToken ?? r.access_token;
       if (tok) {
-        localStorage.setItem('cm-admin-token', tok);
+        // adm-03: persist the rotating refresh token too, so the 15-minute
+        // admin TTL no longer forces a full re-login every quarter hour.
+        saveAdminSession(tok, r.refreshToken ?? r.refresh_token ?? null);
         setHasToken(true);
         setShowLogin(false);
         setDevOtpHint('');
@@ -621,12 +643,12 @@ export default function App() {
       // asks for a fresh OTP after enrollment completes.
       let code = '';
       let enrollToken = '';
-      try {
-        const body = JSON.parse(e instanceof Error ? e.message : String(e)) as { code?: string; enroll_token?: string };
-        code = body.code ?? '';
-        enrollToken = body.enroll_token ?? '';
-      } catch {
-        /* not a JSON API error */
+      if (e instanceof ApiError) {
+        code = e.code ?? '';
+        enrollToken =
+          e.body && typeof e.body === 'object' && typeof (e.body as Record<string, unknown>).enroll_token === 'string'
+            ? String((e.body as Record<string, unknown>).enroll_token)
+            : '';
       }
       if (code === 'TOTP_ENROLL_REQUIRED' && enrollToken) {
         setTotpEnroll({ token: enrollToken, phone: loginPhone });
@@ -667,7 +689,9 @@ export default function App() {
   };
 
   const logoutAdmin = () => {
-    localStorage.removeItem('cm-admin-token');
+    // adm-03: revoke the refresh token server-side (best effort) and clear
+    // both tokens so the next boot lands on the login screen.
+    void logoutAdminSession();
     setHasToken(false);
     void refresh();
   };

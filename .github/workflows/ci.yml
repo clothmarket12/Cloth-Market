@@ -99,7 +99,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
-      - name: Apply all migrations (001-034)
+      - name: Apply all migrations (version-agnostic)
+        working-directory: apps/api
+        run: npx ts-node scripts/migrate.ts --super
+      - name: Re-run migrations (qa-17 idempotence gate)
         working-directory: apps/api
         run: npx ts-node scripts/migrate.ts --super
       - name: Run e2e, contract, challenger, and financial suites

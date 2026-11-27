@@ -52,6 +52,8 @@ export function saveSession(accessToken: string, refreshToken: string | null): v
   localStorage.setItem('cm-dashboard-token', accessToken);
   if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
   else localStorage.removeItem(REFRESH_KEY);
+  // dash-03: saving a new session re-arms the once-per-expiry notification.
+  expiryNotified = false;
 }
 
 export function clearSession(): void {
@@ -177,19 +179,76 @@ export function formatPaisa(paisa: number): string {
   return 'Rs ' + (paisa / 100).toLocaleString('en-PK', { minimumFractionDigits: 2 });
 }
 
+// dash-03: session-fatal problem codes for the shared helper. Any 401 counts;
+// among 403s only revocation/block codes do — ordinary permission 403s (e.g.
+// SUPPORT_SESSION_READ_ONLY on a read-only support session) stay inline errors.
+const SESSION_FATAL_CODES = new Set(['MEMBERSHIP_REVOKED', 'USER_BLOCKED', 'ADMIN_ACCESS_REVOKED']);
+
+function isSessionFatal(path: string, status: number, code: string | undefined): boolean {
+  if (path.startsWith('/auth/')) return false; // login-screen errors surface inline
+  if (status === 401) return true;
+  return status === 403 && typeof code === 'string' && SESSION_FATAL_CODES.has(code);
+}
+
+function apiError(res: Response, json: unknown): Error & { code?: string; status: number } {
+  const message = typeof json === 'object' && json !== null && 'message' in json ? String((json as { message: unknown }).message) : JSON.stringify(json);
+  const err = new Error(message) as Error & { code?: string; status: number };
+  err.status = res.status;
+  if (typeof json === 'object' && json !== null && 'code' in json) err.code = String((json as { code: unknown }).code);
+  return err;
+}
+
+// dash-03: session-expiry signal. api() fires it once per expiry; App.tsx
+// subscribes and flips the shell back to the LoginScreen.
+let expiryNotified = false;
+const sessionExpiredListeners = new Set<() => void>();
+
+/** Subscribe to the "session cannot be recovered" event; returns an unsubscribe fn. */
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+/** Clear local tokens and notify subscribers exactly once per expiry. */
+export function notifySessionExpired(): void {
+  clearSession();
+  if (expiryNotified) return;
+  expiryNotified = true;
+  for (const listener of [...sessionExpiredListeners]) {
+    try {
+      listener();
+    } catch {
+      // a subscriber crash must not break the failing request
+    }
+  }
+}
+
 export async function api<T = unknown>(path: string, method = 'GET', body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
-  const res = await fetch(API + path, {
-    method,
-    headers: { ...getAuthHeaders(), ...extraHeaders },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  });
+  const attempt = () =>
+    fetch(API + path, {
+      method,
+      headers: { ...getAuthHeaders(), ...extraHeaders },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+
+  const res = await attempt();
   const json = await res.json();
   if (!res.ok) {
-    const message = typeof json === 'object' && json !== null && 'message' in json ? String((json as { message: unknown }).message) : JSON.stringify(json);
-    const err = new Error(message) as Error & { code?: string; status?: number };
-    err.status = res.status;
-    if (typeof json === 'object' && json !== null && 'code' in json) err.code = String((json as { code: unknown }).code);
-    throw err;
+    const code = typeof json === 'object' && json !== null && 'code' in json ? String((json as { code: unknown }).code) : undefined;
+    // dash-03: recover once — exchange the refresh token, replay the request
+    // with the fresh access token, and only then treat 401/revocation as fatal.
+    if (isSessionFatal(path, res.status, code) && (await refreshAccessToken())) {
+      const retry = await attempt();
+      const retryJson = await retry.json();
+      if (retry.ok) return retryJson as T;
+      const retryCode = typeof retryJson === 'object' && retryJson !== null && 'code' in retryJson ? String((retryJson as { code: unknown }).code) : undefined;
+      if (isSessionFatal(path, retry.status, retryCode)) notifySessionExpired();
+      throw apiError(retry, retryJson);
+    }
+    if (isSessionFatal(path, res.status, code)) notifySessionExpired();
+    throw apiError(res, json);
   }
   return json as T;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import NotificationBell from './components/NotificationBell';
 import PlanPill from './components/PlanPill';
-import { isSessionValid, logoutSession, refreshAccessToken, setAuthToken } from './lib/api';
+import { isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken } from './lib/api';
 import { useI18n } from './lib/i18n';
 import CatalogScreen from './screens/CatalogScreen';
 import LoginScreen from './screens/LoginScreen';
@@ -19,6 +19,7 @@ export default function App() {
   const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
   const [supportActive, setSupportActive] = useState(false);
   const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
+  const [reauthNotice, setReauthNotice] = useState(false);
 
   useEffect(() => {
     // dash-01: the shell is gated on a valid session. A valid (unexpired) JWT
@@ -49,6 +50,15 @@ export default function App() {
     };
   }, []);
 
+  // dash-03: any in-flight request whose session cannot be recovered (a 401
+  // after a failed refresh, or a revocation/block 403) lands back on the login
+  // screen with a one-time notice instead of a dead shell.
+  useEffect(() => onSessionExpired(() => {
+    setSupportActive(false);
+    setReauthNotice(true);
+    setSession('anon');
+  }), []);
+
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     localStorage.setItem('cm-theme', dark ? 'dark' : 'light');
@@ -74,7 +84,12 @@ export default function App() {
   }
 
   if (session === 'anon') {
-    return <LoginScreen onAuthed={() => setSession('authed')} />;
+    return (
+      <LoginScreen
+        onAuthed={() => setSession('authed')}
+        notice={reauthNotice ? t('login.sessionExpired') : undefined}
+      />
+    );
   }
 
   return (

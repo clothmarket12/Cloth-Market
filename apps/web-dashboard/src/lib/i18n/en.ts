@@ -27,6 +27,10 @@ export const en = {
   'app.supportSession': 'Support session',
   'app.readOnlyJwt': 'Read-only JWT active',
   'app.signOut': 'Sign out',
+  'app.errorTitle': 'Something went wrong',
+  'app.errorHint': 'An unexpected error occurred while rendering this screen.',
+  'app.errorReload': 'Reload',
+  'app.errorSignOut': 'Sign out',
 
   /* ---------- Login (dash-01) ---------- */
   'login.title': 'Sign in to your shop',
@@ -42,6 +46,7 @@ export const en = {
   'login.devCode': 'dev code: {code}',
   'login.otpFailed': 'Could not send code',
   'login.signInFailed': 'Sign in failed',
+  'login.sessionExpired': 'Your session expired or was revoked. Please sign in again.',
   'app.supportBanner': '🔒 Viewing shop via a read-only Support Session token (mutations are blocked).',
   'app.exitSupportSession': 'Exit support session',
 

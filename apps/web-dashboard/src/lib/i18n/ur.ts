@@ -28,6 +28,10 @@ const urStrings = {
   'app.supportSession': 'سپورٹ سیشن',
   'app.readOnlyJwt': 'ریڈ اونلی جے ڈبلیو ٹی فعال',
   'app.signOut': 'سائن آؤٹ',
+  'app.errorTitle': 'کچھ غلط ہو گیا',
+  'app.errorHint': 'یہ سکرین دکھاتے وقت غیر متوقع خرابی پیش آئی۔',
+  'app.errorReload': 'دوبارہ لوڈ کریں',
+  'app.errorSignOut': 'سائن آؤٹ',
 
   /* ---------- Login (dash-01) ---------- */
   'login.title': 'اپنی دکان میں سائن اِن کریں',
@@ -43,6 +47,7 @@ const urStrings = {
   'login.devCode': 'ڈیو کوڈ: {code}',
   'login.otpFailed': 'کوڈ نہیں بھیج سکے',
   'login.signInFailed': 'سائن اِن ناکام',
+  'login.sessionExpired': 'آپ کا سیشن ختم یا منسوخ ہو گیا ہے۔ دوبارہ سائن اِن کریں۔',
   'app.supportBanner': '🔒 دکان صرف پڑھنے والے سپورٹ سیشن ٹوکن کے ذریعے دیکھی جا رہی ہے (تبدیلیاں بلاک ہیں)۔',
   'app.exitSupportSession': 'سپورٹ سیشن سے نکلیں',
 

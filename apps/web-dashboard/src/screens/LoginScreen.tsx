@@ -5,7 +5,7 @@ import { useI18n } from '../lib/i18n';
 // dash-01: the real sign-in screen, rendered outside the owner shell.
 // OTP (+TOTP when 2FA is enrolled) is exchanged for an access+refresh pair via
 // POST /auth/otp/verify; the session is persisted and the app flips to the shell.
-export default function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
+export default function LoginScreen({ onAuthed, notice }: { onAuthed: () => void; notice?: string }) {
   const { t } = useI18n();
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
@@ -72,6 +72,11 @@ export default function LoginScreen({ onAuthed }: { onAuthed: () => void }) {
         <p className="muted" style={{ marginTop: 4 }}>
           {t('login.subtitle')}
         </p>
+        {notice && (
+          <p className="error" style={{ marginTop: 8 }}>
+            {notice}
+          </p>
+        )}
         <div className="form" style={{ marginTop: 12 }}>
           <label>
             {t('security.accountPhone')}

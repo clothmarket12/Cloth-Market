@@ -1,0 +1,141 @@
+// adm-03: platform-admin session lifecycle for the web-admin console.
+// Persists the rotating refresh token, retries an expired access token exactly
+// once through POST /auth/refresh (single-flight), and hands the UI an
+// explicit re-auth signal when the refresh fails. Mirrors the house pattern in
+// apps/web-dashboard/src/lib/api.ts but for the admin token pair (no tenant
+// claim on platform-admin JWTs).
+const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+export const API = metaEnv.VITE_API_URL ?? 'http://localhost:3000/api/v1';
+
+export const ADMIN_TOKEN_KEY = 'cm-admin-token';
+export const ADMIN_REFRESH_KEY = 'cm-admin-refresh';
+
+// adm-03: API errors expose the RFC 7807 problem body (status + code +
+// message) instead of the old stringified JSON blob, so call sites can show
+// the human message and branch on the machine code.
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string | undefined;
+  readonly body: unknown;
+  constructor(status: number, body: unknown) {
+    const b = body && typeof body === 'object' ? (body as Record<string, unknown>) : null;
+    super(b && typeof b.message === 'string' ? (b.message as string) : 'HTTP ' + status);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = b && typeof b.code === 'string' ? (b.code as string) : undefined;
+    this.body = body;
+  }
+}
+
+export function buildAdminHeaders(): Record<string, string> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
+  if (token) {
+    return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+  }
+  return { 'Content-Type': 'application/json', 'X-Dev-User-Id': 'admin-1' };
+}
+
+export function getStoredAdminRefresh(): string | null {
+  return typeof window !== 'undefined' ? localStorage.getItem(ADMIN_REFRESH_KEY) : null;
+}
+
+export function saveAdminSession(accessToken: string, refreshToken: string | null): void {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(ADMIN_TOKEN_KEY, accessToken);
+  if (refreshToken) localStorage.setItem(ADMIN_REFRESH_KEY, refreshToken);
+  else localStorage.removeItem(ADMIN_REFRESH_KEY);
+}
+
+export function clearAdminSession(): void {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(ADMIN_TOKEN_KEY);
+  localStorage.removeItem(ADMIN_REFRESH_KEY);
+}
+
+let sessionExpiredHandler: (() => void) | null = null;
+/** adm-03: the App registers a handler that re-auths (clears state -> login). */
+export function setSessionExpiredHandler(handler: (() => void) | null): void {
+  sessionExpiredHandler = handler;
+}
+
+function notifySessionExpired(): void {
+  clearAdminSession();
+  if (sessionExpiredHandler) {
+    try {
+      sessionExpiredHandler();
+    } catch {
+      /* UI handler must not break the failing request */
+    }
+  }
+}
+
+// The server rotates refresh tokens (each exchange revokes the old one), so
+// concurrent 401s must share ONE in-flight POST /auth/refresh.
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function refreshAccessToken(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const refreshToken = getStoredAdminRefresh();
+        if (!refreshToken) return false;
+        const res = await fetch(API + '/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken })
+        });
+        if (!res.ok) return false;
+        const json = (await res.json()) as { access_token?: string; refresh_token?: string };
+        if (typeof json.access_token !== 'string') return false;
+        saveAdminSession(
+          json.access_token,
+          typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+export async function logoutAdminSession(): Promise<void> {
+  try {
+    const accessToken = typeof window !== 'undefined' ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
+    const refreshToken = getStoredAdminRefresh();
+    if (accessToken) {
+      await fetch(API + '/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+        body: JSON.stringify({ refresh_token: refreshToken ?? '' })
+      });
+    }
+  } catch {
+    /* best effort */
+  }
+  clearAdminSession();
+}
+
+/** adm-03: fetch with exactly one refresh-and-replay on an expired session. */
+export async function fetchWithRefresh(
+  path: string,
+  init: RequestInit,
+  allowRefresh: boolean
+): Promise<Response> {
+  const attempt = (overrides?: RequestInit) => fetch(API + path, overrides ?? init);
+  const res = await attempt();
+  if (!res.ok && res.status === 401 && allowRefresh && (await refreshAccessToken())) {
+    // Rebuild headers with the fresh token for the replay.
+    const headers = new Headers(init.headers ?? {});
+    const token = typeof window !== 'undefined' ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
+    if (token) headers.set('Authorization', 'Bearer ' + token);
+    const retry = await attempt({ ...init, headers });
+    if (retry.status === 401) notifySessionExpired();
+    return retry;
+  }
+  if (res.status === 401 && allowRefresh) notifySessionExpired();
+  return res;
+}
