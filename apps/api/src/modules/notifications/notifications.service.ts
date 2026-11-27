@@ -2,6 +2,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
 import { OutboxService, type OutboxEvent } from './outbox.service';
+import { SmsGatewayService } from './sms-gateway.service';
 
 export interface NotificationInput {
   tenantId: string | null;
@@ -102,7 +103,8 @@ export class NotificationService {
 
   constructor(
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
-    private readonly outbox?: OutboxService
+    private readonly outbox?: OutboxService,
+    private readonly smsGateway?: SmsGatewayService
   ) {
     this.outbox?.registerHandler('notification', (event) => this.processOutboxEvent(event));
   }
@@ -111,10 +113,26 @@ export class NotificationService {
   // structured error logging, and resilient fallback handling.
   private async dispatch(input: NotificationInput, body: string): Promise<{ status: 'sent' | 'failed'; error?: string }> {
     const startedAt = Date.now();
-    const gatewayUrl =
-      input.channel === 'sms'
-        ? (process.env.SMS_GATEWAY_URL || process.env.SMS_API_URL || process.env.SMS_WEBHOOK_URL)
-        : (process.env.NOTIFY_GATEWAY_URL || process.env.GATEWAY_URL);
+
+    // SEC-011: SMS goes through the single SmsGatewayService adapter shared
+    // with OtpService — one gateway contract, one configuration source of
+    // truth. Failures return 'failed' so the outbox retries and the admin
+    // outbox view surfaces the truth instead of a fake 'sent'. The adapter
+    // already logs GATEWAY_BOUNDARY_ERROR, so no double logging here.
+    if (input.channel === 'sms') {
+      try {
+        await (this.smsGateway ?? new SmsGatewayService()).send(input.recipient, body, {
+          payload: input.payload
+        });
+        return { status: 'sent' };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return { status: 'failed', error: message };
+      }
+    }
+
+    // Non-SMS channels keep the existing external-gateway / console fallback.
+    const gatewayUrl = process.env.NOTIFY_GATEWAY_URL || process.env.GATEWAY_URL;
 
     // If an external gateway endpoint is configured, invoke it with 5000ms timeout
     if (gatewayUrl && typeof fetch === 'function') {

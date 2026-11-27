@@ -3,6 +3,7 @@ import { createHash, randomInt } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { withTx } from '../../database/tx-context';
+import { SmsGatewayService, type SmsSender } from '../notifications/sms-gateway.service';
 
 interface OtpRecord {
   codeHash: string;
@@ -15,24 +16,18 @@ function hashOtpCode(code: string): string {
   return createHash('sha256').update('cm_otp_v1:' + code).digest('hex');
 }
 
-// Adapter seam for the real SMS provider (FR-NTF-001). The console provider is
-// for development only.
-@Injectable()
-export class ConsoleSmsProvider {
-  async send(phone: string, message: string): Promise<void> {
-    if (process.env.NODE_ENV === 'development') {
-      console.log('[DEV SMS] to ' + phone + ': ' + message);
-    }
-  }
-}
+// SEC-011: the console SMS seam moved into SmsGatewayService (its dev/test
+// fallback). See modules/notifications/sms-gateway.service.ts.
 
 @Injectable()
 export class OtpService {
   private readonly store = new Map<string, OtpRecord>();
   private readonly requestTimes = new Map<string, number[]>();
+  /** Exact requested_at of the newest rate-window row this service inserted, for rollback. */
+  private readonly insertedWindowTimes = new Map<string, string>();
 
   constructor(
-    private readonly sms: ConsoleSmsProvider,
+    @Inject(SmsGatewayService) private readonly sms: SmsSender,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
@@ -68,10 +63,30 @@ export class OtpService {
       }
     }
 
+    // SEC-011: fail loud — an OTP that was never delivered must not return the
+    // success-shaped { expiresIn: 300 }. Roll the challenge (and the rate-limit
+    // slot it consumed) back so the user can retry immediately, then surface a
+    // 502 so callers (staff invite, storefront login, mobile) know the SMS did
+    // not go out.
     try {
       await this.sms.send(phone, 'Your ClothMarket verification code is ' + code);
-    } catch {
-      // non-fatal
+    } catch (err) {
+      await this.rollbackChallenge(phone, purpose);
+      const reason = err instanceof Error ? err.message : String(err);
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          type: 'OTP_SMS_SEND_FAILED',
+          phone,
+          purpose,
+          error: reason,
+          timestamp: new Date().toISOString()
+        })
+      );
+      throw new HttpException(
+        { code: 'SMS_SEND_FAILED', message: 'Could not deliver the verification code; please try again' },
+        502
+      );
     }
     const result: { expiresIn: number; devCode?: string } = { expiresIn: 300 };
     // F-01: devCode is strictly restricted to development mode with DEV_AUTH_ENABLED=true.
@@ -152,6 +167,42 @@ export class OtpService {
     }
   }
 
+  /**
+   * SEC-011: a failed SMS send must not leave a verifiable challenge behind
+   * (a delivered-but-ACK-lost code is removed too; the user simply retries)
+   * and must not burn a rate-limit slot for an outage the shop caused.
+   *
+   * The rate-window rollback deletes by the exact requested_at this request
+   * inserted (captured via RETURNING). In the DB-failure fallback path
+   * (enforceRateLimit swallowed the DB error and used the in-memory limiter),
+   * no DB row exists for this request, so the captured-timestamp delete
+   * removes nothing and the max(requested_at) fallback is NOT used — deleting
+   * a previous request's row would free a slot this request never consumed.
+   */
+  private async rollbackChallenge(phone: string, purpose: string): Promise<void> {
+    this.store.delete(phone + ':' + purpose);
+    const times = this.requestTimes.get(phone);
+    if (times && times.length > 0) times.pop();
+    if (this.dataSource?.isInitialized) {
+      try {
+        await this.dataSource.query(
+          `DELETE FROM otp_challenges WHERE phone = $1 AND purpose = $2`,
+          [phone, purpose]
+        );
+        const exact = this.insertedWindowTimes.get(phone);
+        if (exact) {
+          await this.dataSource.query(
+            `DELETE FROM otp_rate_windows WHERE phone = $1 AND requested_at = $2::timestamptz`,
+            [phone, exact]
+          );
+          this.insertedWindowTimes.delete(phone);
+        }
+      } catch {
+        // best-effort cleanup; the challenge expires on its own in 5 minutes
+      }
+    }
+  }
+
   async verify(rawPhone: string, purpose: string, code: string): Promise<boolean> {
     const ok = await this.peekVerify(rawPhone, purpose, code);
     if (!ok) return false;
@@ -225,10 +276,14 @@ export class OtpService {
           throw new HttpException('Too many OTP requests; try again later', 429);
         }
 
-        await em.query(
-          `INSERT INTO otp_rate_windows (phone, requested_at) VALUES ($1, now())`,
+        // SEC-011: RETURNING requested_at lets rollbackChallenge free exactly
+        // this request's slot on a failed SMS send (no collateral delete).
+        const inserted: { requested_at: Date | string }[] = await em.query(
+          `INSERT INTO otp_rate_windows (phone, requested_at) VALUES ($1, now()) RETURNING requested_at`,
           [phone]
         );
+        const ts = inserted?.[0]?.requested_at;
+        this.insertedWindowTimes.set(phone, ts instanceof Date ? ts.toISOString() : String(ts));
       });
       return;
     } catch (err) {

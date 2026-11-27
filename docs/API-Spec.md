@@ -20,7 +20,7 @@
 
 | Endpoint | Purpose |
 | --- | --- |
-| POST /auth/otp/request | { phone, purpose: login|reset|staff_invite } → { expires_in } |
+| POST /auth/otp/request | { phone, purpose: login|reset|staff_invite } → { expires_in }; 502 SMS_SEND_FAILED when the SMS gateway cannot deliver the code |
 | POST /auth/otp/verify | { phone, code, session_token } → { access_token, refresh_token, user } |
 | POST /auth/login | { email, password } → tokens |
 | POST /auth/refresh | { refresh_token } → new tokens |

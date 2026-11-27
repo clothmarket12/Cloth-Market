@@ -50,7 +50,7 @@ export class ShippingService {
     return new HttpException(message, status);
   }
 
-  // PR4-02 / P5-B06: Courier gateway booking with AbortSignal.timeout(5000), structured logging, and fallback
+  // PR4-02 / P5-B06: Courier gateway booking with AbortSignal.timeout(5000), structured logging, and fail-closed fallback
   async bookCourier(params: {
     tenantId: string;
     orderId: string;
@@ -83,7 +83,7 @@ export class ShippingService {
           const data = (await res.json()) as { trackingNo?: string };
           return {
             booked: true,
-            courierTrackingNo: data.trackingNo || params.trackingNo || 'CM-TRK-' + Date.now(),
+            courierTrackingNo: data.trackingNo || params.trackingNo || '',
             gateway: params.courier
           };
         }
@@ -99,57 +99,21 @@ export class ShippingService {
       }
     }
 
-    // Resilient fallback to manual tracking number
+    // shp-02: fail closed — return the merchant-supplied tracking number (or '')
+    // instead of fabricating a 'TRK-' number. FulfillDto.tracking_no is @IsNotEmpty(),
+    // so the persisted shipment always carries the real number.
     return {
       booked: false,
-      courierTrackingNo: params.trackingNo || 'TRK-' + Date.now(),
+      courierTrackingNo: params.trackingNo || '',
       gateway: 'manual_fallback'
     };
   }
 
-  // PR4-02 / P5-B06: Courier tracking query with AbortSignal.timeout(5000) boundary
-  async trackShipment(trackingNo: string, courier = 'default'): Promise<{
-    trackingNo: string;
-    courier: string;
-    status: string;
-    events: Array<{ timestamp: string; status: string; location: string }>;
-  }> {
-    const courierGatewayUrl = process.env.COURIER_TRACKING_URL;
-    const startedAt = Date.now();
-
-    if (courierGatewayUrl && typeof fetch === 'function') {
-      try {
-        const res = await fetch(`${courierGatewayUrl}?tracking_no=${encodeURIComponent(trackingNo)}`, {
-          signal: AbortSignal.timeout(5000)
-        });
-        if (res.ok) {
-          return (await res.json()) as any;
-        }
-      } catch (err: any) {
-        const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-        this.logCourierError({
-          gateway: courier,
-          orderId: trackingNo,
-          durationMs: Date.now() - startedAt,
-          transient: true,
-          error: isTimeout ? 'Courier tracking timed out after 5000ms' : (err?.message || String(err))
-        });
-      }
-    }
-
-    return {
-      trackingNo,
-      courier,
-      status: 'in_transit',
-      events: [
-        {
-          timestamp: new Date().toISOString(),
-          status: 'Shipment handed over to courier',
-          location: 'Hub'
-        }
-      ]
-    };
-  }
+  // shp-02: trackShipment (the only consumer of COURIER_TRACKING_URL) is
+  // deleted — its fabricated 'in_transit' fallback events were dead code that
+  // synthesized tracking data. FR-SHP-005/006 remain future work; a real
+  // endpoint must return an explicit 'tracking_unavailable' state and never
+  // synthesize events.
 
   private logCourierError(details: {
     gateway: string;

@@ -5,9 +5,11 @@
 - **Cash & COD only.** No live payment gateway is wired. POS `method: card |
   jazzcash | easypaisa` are treated as *recorded* payments (adapter seam ready;
   provider contract is SRS open question #2).
-- **OTP SMS delivery is a console-only adapter seam.** The `ConsoleSmsProvider`
-  logs codes in development; a real SMS provider must be wired before going
-  live with production OTP login.
+- **OTP SMS goes through the HTTP gateway adapter** (`SMS_GATEWAY_URL`, aliases
+  `SMS_API_URL`/`SMS_WEBHOOK_URL`, optional `SMS_API_KEY` bearer). Development
+  and test fall back to console logging; production refuses to boot without a
+  gateway (`SMS_REQUIRED=false` opts out) and OTP requests fail with 502
+  `SMS_SEND_FAILED` when delivery fails instead of silently dropping codes.
 - Demo seed data is structural to the migration set; in production mode the
   migration runner suspends the demo tenant so it is never live-exposed.
 - Storefront renders client-side (per-shop SSR/ISR is deferred).

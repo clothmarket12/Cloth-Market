@@ -12,7 +12,8 @@ import { DatabaseModule } from '../src/database/database.module';
 import { resolveListenHost } from '../src/common/http/listen-host';
 import { canCapturePayments, DEV_SANDBOX_GATEWAY } from '../src/common/payments/gateway-verification';
 import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.service';
-import { OtpService, ConsoleSmsProvider } from '../src/modules/auth/otp.service';
+import { OtpService } from '../src/modules/auth/otp.service';
+import { SmsGatewayService } from '../src/modules/notifications/sms-gateway.service';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { AuthController, adminAccessTtl } from '../src/modules/auth/auth.controller';
 import { TotpService } from '../src/modules/auth/totp.service';
@@ -121,6 +122,10 @@ async function runUnitTests(): Promise<void> {
     const prevNodeEnv = process.env.NODE_ENV;
     const prevSecret = process.env.JWT_SECRET;
     const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    const prevSms = process.env.SMS_GATEWAY_URL;
+    const prevSmsApi = process.env.SMS_API_URL;
+    const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
+    const prevSmsRequired = process.env.SMS_REQUIRED;
     try {
       process.env.NODE_ENV = 'production';
       process.env.DEV_AUTH_ENABLED = 'false';
@@ -154,11 +159,21 @@ async function runUnitTests(): Promise<void> {
       assert.throws(() => validateRuntimeEnv(), /DEV_AUTH_ENABLED/);
 
       process.env.DEV_AUTH_ENABLED = 'false';
+      // SEC-011: production boot also requires an SMS gateway URL.
+      process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
       assert.doesNotThrow(() => validateRuntimeEnv());
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
       process.env.JWT_SECRET = prevSecret;
       process.env.DEV_AUTH_ENABLED = prevDevAuth;
+      if (prevSms === undefined) delete process.env.SMS_GATEWAY_URL;
+      else process.env.SMS_GATEWAY_URL = prevSms;
+      if (prevSmsApi === undefined) delete process.env.SMS_API_URL;
+      else process.env.SMS_API_URL = prevSmsApi;
+      if (prevSmsWebhook === undefined) delete process.env.SMS_WEBHOOK_URL;
+      else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
+      if (prevSmsRequired === undefined) delete process.env.SMS_REQUIRED;
+      else process.env.SMS_REQUIRED = prevSmsRequired;
     }
   });
 
@@ -168,12 +183,17 @@ async function runUnitTests(): Promise<void> {
     const prevNodeEnv = process.env.NODE_ENV;
     const prevSecret = process.env.JWT_SECRET;
     const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    const prevSms = process.env.SMS_GATEWAY_URL;
+    const prevSmsApi = process.env.SMS_API_URL;
+    const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
+    const prevSmsRequired = process.env.SMS_REQUIRED;
     try {
       delete process.env.NODE_ENV;
       process.env.DEV_AUTH_ENABLED = 'false';
       process.env.JWT_SECRET = 'short-secret';
       assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
       process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
+      process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
       assert.doesNotThrow(() => validateRuntimeEnv());
     } finally {
       if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -182,6 +202,14 @@ async function runUnitTests(): Promise<void> {
       else process.env.JWT_SECRET = prevSecret;
       if (prevDevAuth === undefined) delete process.env.DEV_AUTH_ENABLED;
       else process.env.DEV_AUTH_ENABLED = prevDevAuth;
+      if (prevSms === undefined) delete process.env.SMS_GATEWAY_URL;
+      else process.env.SMS_GATEWAY_URL = prevSms;
+      if (prevSmsApi === undefined) delete process.env.SMS_API_URL;
+      else process.env.SMS_API_URL = prevSmsApi;
+      if (prevSmsWebhook === undefined) delete process.env.SMS_WEBHOOK_URL;
+      else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
+      if (prevSmsRequired === undefined) delete process.env.SMS_REQUIRED;
+      else process.env.SMS_REQUIRED = prevSmsRequired;
     }
   });
 
@@ -202,6 +230,182 @@ async function runUnitTests(): Promise<void> {
       if (prevDevAuth === undefined) delete process.env.DEV_AUTH_ENABLED;
       else process.env.DEV_AUTH_ENABLED = prevDevAuth;
     }
+  });
+
+  // 3c. SEC-011: SMS gateway boot check and fail-loud OTP delivery
+  await check('SEC-011: validateRuntimeEnv rejects production boot without an SMS gateway URL; alias and opt-out accepted', () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.JWT_SECRET;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    const prevSms = process.env.SMS_GATEWAY_URL;
+    const prevSmsApi = process.env.SMS_API_URL;
+    const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
+    const prevSmsRequired = process.env.SMS_REQUIRED;
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
+      process.env.DEV_AUTH_ENABLED = 'false';
+      delete process.env.SMS_GATEWAY_URL;
+      delete process.env.SMS_API_URL;
+      delete process.env.SMS_WEBHOOK_URL;
+      delete process.env.SMS_REQUIRED;
+      assert.throws(() => validateRuntimeEnv(), /SMS_GATEWAY_URL/);
+      // The legacy alias satisfies the same check.
+      process.env.SMS_API_URL = 'https://sms.example.test/send';
+      assert.doesNotThrow(() => validateRuntimeEnv());
+      // SMS_REQUIRED=false is the explicit PIN-only opt-out.
+      delete process.env.SMS_API_URL;
+      process.env.SMS_REQUIRED = 'false';
+      assert.doesNotThrow(() => validateRuntimeEnv());
+      // Non-'false' values do NOT opt out.
+      process.env.SMS_REQUIRED = 'true';
+      assert.throws(() => validateRuntimeEnv(), /SMS_GATEWAY_URL/);
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      if (prevDevAuth === undefined) delete process.env.DEV_AUTH_ENABLED;
+      else process.env.DEV_AUTH_ENABLED = prevDevAuth;
+      if (prevSms === undefined) delete process.env.SMS_GATEWAY_URL;
+      else process.env.SMS_GATEWAY_URL = prevSms;
+      if (prevSmsApi === undefined) delete process.env.SMS_API_URL;
+      else process.env.SMS_API_URL = prevSmsApi;
+      if (prevSmsWebhook === undefined) delete process.env.SMS_WEBHOOK_URL;
+      else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
+      if (prevSmsRequired === undefined) delete process.env.SMS_REQUIRED;
+      else process.env.SMS_REQUIRED = prevSmsRequired;
+    }
+  });
+
+  await check('SEC-011: SmsGatewayService.send resolves via console fallback in test mode without a gateway URL', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSms = process.env.SMS_GATEWAY_URL;
+    const prevSmsApi = process.env.SMS_API_URL;
+    const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
+    try {
+      process.env.NODE_ENV = 'test';
+      delete process.env.SMS_GATEWAY_URL;
+      delete process.env.SMS_API_URL;
+      delete process.env.SMS_WEBHOOK_URL;
+      const svc = new SmsGatewayService();
+      await svc.send('03001234567', 'test code 123456');
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSms === undefined) delete process.env.SMS_GATEWAY_URL;
+      else process.env.SMS_GATEWAY_URL = prevSms;
+      if (prevSmsApi === undefined) delete process.env.SMS_API_URL;
+      else process.env.SMS_API_URL = prevSmsApi;
+      if (prevSmsWebhook === undefined) delete process.env.SMS_WEBHOOK_URL;
+      else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
+    }
+  });
+
+  await check('SEC-011: SmsGatewayService.send throws SMS_GATEWAY_URL not configured in production', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSms = process.env.SMS_GATEWAY_URL;
+    const prevSmsApi = process.env.SMS_API_URL;
+    const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.SMS_GATEWAY_URL;
+      delete process.env.SMS_API_URL;
+      delete process.env.SMS_WEBHOOK_URL;
+      const svc = new SmsGatewayService();
+      await assert.rejects(() => svc.send('03001234567', 'test'), /SMS_GATEWAY_URL not configured/);
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSms === undefined) delete process.env.SMS_GATEWAY_URL;
+      else process.env.SMS_GATEWAY_URL = prevSms;
+      if (prevSmsApi === undefined) delete process.env.SMS_API_URL;
+      else process.env.SMS_API_URL = prevSmsApi;
+      if (prevSmsWebhook === undefined) delete process.env.SMS_WEBHOOK_URL;
+      else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
+    }
+  });
+
+  await check('SEC-011: SmsGatewayService.send POSTs the {channel,recipient,message,payload} envelope with Bearer key and throws on HTTP 502', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSms = process.env.SMS_GATEWAY_URL;
+    const prevSmsApi = process.env.SMS_API_URL;
+    const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
+    const prevSmsKey = process.env.SMS_API_KEY;
+    const prevFetch = globalThis.fetch;
+    let capturedBody: Record<string, unknown> | undefined;
+    let capturedHeaders: Record<string, string> | undefined;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.SMS_API_URL;
+      delete process.env.SMS_WEBHOOK_URL;
+      process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
+      process.env.SMS_API_KEY = 'k-test-123';
+      globalThis.fetch = (async (_url: unknown, init?: { headers?: Record<string, string>; body?: string }) => {
+        capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+        capturedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        return { ok: false, status: 502, statusText: 'Bad Gateway' } as Response;
+      }) as unknown as typeof fetch;
+      const svc = new SmsGatewayService();
+      await assert.rejects(
+        () => svc.send('03001234567', 'Your code is 123456', { payload: { orderId: 'o1' } }),
+        /SMS gateway HTTP 502/
+      );
+      assert.equal(capturedBody?.channel, 'sms');
+      assert.equal(capturedBody?.recipient, '03001234567');
+      assert.equal(capturedBody?.message, 'Your code is 123456');
+      assert.deepEqual(capturedBody?.payload, { orderId: 'o1' });
+      assert.equal(capturedHeaders?.Authorization, 'Bearer k-test-123');
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSms === undefined) delete process.env.SMS_GATEWAY_URL;
+      else process.env.SMS_GATEWAY_URL = prevSms;
+      if (prevSmsApi === undefined) delete process.env.SMS_API_URL;
+      else process.env.SMS_API_URL = prevSmsApi;
+      if (prevSmsWebhook === undefined) delete process.env.SMS_WEBHOOK_URL;
+      else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
+      if (prevSmsKey === undefined) delete process.env.SMS_API_KEY;
+      else process.env.SMS_API_KEY = prevSmsKey;
+    }
+  });
+
+  await check('SEC-011: OtpService.request fails loud — 502 SMS_SEND_FAILED with challenge and rate window rolled back', async () => {
+    const sqls: string[] = [];
+    const em = {
+      query: async (sql: string) => {
+        sqls.push(sql);
+        // SEC-011: the rate-window INSERT returns the inserted timestamp so
+        // rollbackChallenge can delete exactly this request's row.
+        if (sql.includes('RETURNING requested_at')) return [{ requested_at: new Date().toISOString() }];
+        return [];
+      }
+    };
+    const stub = {
+      isInitialized: true,
+      query: async (sql: string) => void sqls.push(sql),
+      // SEC-011: withTx calls dataSource.transaction; the cb receives the em.
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
+    };
+    const otp = new OtpService(
+      {
+        send: async () => {
+          throw new Error('SMS gateway HTTP 502');
+        }
+      },
+      stub as unknown as DataSource
+    );
+    await assert.rejects(
+      () => otp.request('03001234599', 'login'),
+      (err: unknown) =>
+        err instanceof HttpException &&
+        err.getStatus() === 502 &&
+        (err.getResponse() as { code?: string }).code === 'SMS_SEND_FAILED'
+    );
+    assert.equal(sqls.some((s) => s.includes('DELETE FROM otp_challenges')), true);
+    assert.equal(sqls.some((s) => s.includes('DELETE FROM otp_rate_windows')), true);
+    assert.equal(sqls.some((s) => s.includes('requested_at = $2::timestamptz')), true);
   });
 
   // 3b. Host binding policy (SEC-001)
@@ -231,7 +435,8 @@ async function runUnitTests(): Promise<void> {
   // 5. Static 4-6 digit Manager PIN & Single-Use Elevation Token (F-17, F-18)
   await check('PinService verifies 4-6 digit Manager PIN and enforces single-use elevation tokens', async () => {
     const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
-    const otp = new OtpService(new ConsoleSmsProvider());
+    // SEC-011: env-independent resolving stub (never depends on NODE_ENV).
+    const otp = new OtpService({ send: async () => {} });
     const auth = new AuthService();
     const pin = new PinService(otp, jwt, auth);
 
@@ -278,7 +483,7 @@ async function runUnitTests(): Promise<void> {
       query: async () => [],
       transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
     };
-    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    const otp = new OtpService({ send: async () => {} }, stub as unknown as DataSource);
     await otp.request('03001234567', 'login');
     assert.equal(txCalls[0].sql.includes('pg_advisory_xact_lock(hashtextextended($1, 0))'), true);
     assert.deepEqual(txCalls[0].params, ['otp_rate:03001234567']);
@@ -301,7 +506,7 @@ async function runUnitTests(): Promise<void> {
       query: async () => [],
       transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
     };
-    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    const otp = new OtpService({ send: async () => {} }, stub as unknown as DataSource);
     await assert.rejects(
       () => otp.request('03001234562', 'login'),
       (err: unknown) => err instanceof HttpException && err.getStatus() === 429
@@ -323,7 +528,7 @@ async function runUnitTests(): Promise<void> {
       query: async () => [],
       transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
     };
-    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    const otp = new OtpService({ send: async () => {} }, stub as unknown as DataSource);
     await assert.rejects(
       () => otp.request('03001234563', 'login'),
       (err: unknown) => err instanceof HttpException && err.getStatus() === 429
@@ -341,7 +546,7 @@ async function runUnitTests(): Promise<void> {
         throw new Error('db down');
       }
     };
-    const otp = new OtpService(new ConsoleSmsProvider(), stub as unknown as DataSource);
+    const otp = new OtpService({ send: async () => {} }, stub as unknown as DataSource);
     await otp.request('03001234564', 'login');
     await assert.rejects(
       () => otp.request('03001234564', 'login'),
@@ -1131,7 +1336,13 @@ async function runUnitTests(): Promise<void> {
   });
 
   await check('validateRuntimeEnv rejects garbage or oversized admin TTL in production', () => {
-    const base = { NODE_ENV: 'production', JWT_SECRET: 'e3b0c44298fc1c149afbf4c8996fb924' };
+    // SEC-011: base must carry a gateway URL so the SMS boot check passes and
+    // the TTL assertions below reach their target errors.
+    const base = {
+      NODE_ENV: 'production',
+      JWT_SECRET: 'e3b0c44298fc1c149afbf4c8996fb924',
+      SMS_GATEWAY_URL: 'https://sms.example.test/send'
+    };
     assert.throws(
       () => validateRuntimeEnv({ ...base, JWT_EXPIRES_IN: '900', JWT_ADMIN_EXPIRES_IN: 'abc' }),
       /JWT_ADMIN_EXPIRES_IN must be a duration/

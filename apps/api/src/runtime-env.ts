@@ -19,6 +19,14 @@ export function parseTtlSeconds(raw: string): number | null {
   return Number(m[1]) * mult;
 }
 
+// SEC-011: single source of truth for the SMS gateway URL (SMS_GATEWAY_URL,
+// with SMS_API_URL / SMS_WEBHOOK_URL as legacy aliases read by the old
+// notification dispatch). Pure env helper so both validateRuntimeEnv and
+// SmsGatewayService share it without importing Nest.
+export function smsGatewayUrlFromEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.SMS_GATEWAY_URL || env.SMS_API_URL || env.SMS_WEBHOOK_URL || '').trim();
+}
+
 export function validateRuntimeEnv(env: NodeJS.ProcessEnv = process.env): void {
   const mode = env.NODE_ENV ?? 'production';
   if (mode !== 'development' && mode !== 'test') {
@@ -39,6 +47,16 @@ export function validateRuntimeEnv(env: NodeJS.ProcessEnv = process.env): void {
     }
     if (env.DEV_AUTH_ENABLED === 'true') {
       throw new Error('DEV_AUTH_ENABLED cannot be enabled when NODE_ENV is not development');
+    }
+    // SEC-011: OTP/notification SMS must never silently no-op in production.
+    // A configured gateway is required at boot unless the operator explicitly
+    // opts out (SMS_REQUIRED=false: PIN-only deployments whose OTP requests
+    // then fail with 502 SMS_SEND_FAILED until a gateway is configured).
+    if (env.SMS_REQUIRED !== 'false' && !smsGatewayUrlFromEnv(env)) {
+      throw new Error(
+        'SMS_GATEWAY_URL (or SMS_API_URL / SMS_WEBHOOK_URL) is required in non-development environments — ' +
+          'OTP delivery would silently fail (SEC-011). Set SMS_REQUIRED=false only for deployments that never send OTP SMS.'
+      );
     }
     // adm-04: admin access tokens must not outlive regular tokens; reject
     // garbage TTL values at boot instead of failing at jwt.sign time.

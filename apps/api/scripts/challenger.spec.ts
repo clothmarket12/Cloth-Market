@@ -7,7 +7,7 @@ import { isPrivateOrReservedAddr, WebhooksService } from '../src/modules/integra
 import { TenantMiddleware } from '../src/common/tenant/tenant.middleware';
 import { OwnerGuard } from '../src/common/tenant/owner.guard';
 import { getTenantContext, requireTenant, runWithTenant, TenantContext } from '../src/common/tenant/tenant-context';
-import { OtpService, ConsoleSmsProvider } from '../src/modules/auth/otp.service';
+import { OtpService } from '../src/modules/auth/otp.service';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { PinService } from '../src/modules/auth/pin.service';
 import { plainToInstance } from 'class-transformer';
@@ -378,7 +378,9 @@ async function runChallengerVerification() {
   await test('1.10 Dev Auth OTP: OtpService does not leak devCode in production or when dev auth disabled', async () => {
     const prevEnv = { ...process.env };
     try {
-      const otp = new OtpService(new ConsoleSmsProvider());
+      // SEC-011: env-independent resolving stub — this test mutates NODE_ENV
+      // at runtime and must not depend on the SMS gateway console fallback.
+      const otp = new OtpService({ send: async () => {} });
 
       // Production with dev auth true -> must NOT leak devCode
       process.env.NODE_ENV = 'production';
@@ -402,11 +404,29 @@ async function runChallengerVerification() {
     }
   });
 
+  // 1.10b SEC-011: OtpService fails loud when the SMS gateway cannot deliver
+  await test('2.1 OTP fail-loud: request rejects 502 SMS_SEND_FAILED when the gateway fails and the challenge is not left verifiable', async () => {
+    const otp = new OtpService({
+      send: async () => {
+        throw new Error('SMS gateway HTTP 502');
+      }
+    });
+    await assert.rejects(
+      () => otp.request('03001234599', 'login'),
+      (err: any) =>
+        err instanceof HttpException &&
+        err.getStatus() === 502 &&
+        (err.getResponse() as any).code === 'SMS_SEND_FAILED'
+    );
+    // The rolled-back challenge must not be verifiable with any code.
+    assert.equal(await otp.peekVerify('03001234599', 'login', '000000'), false);
+  });
+
   // 1.11 PinService: DEV_ELEVATION_PIN rejected in production or when dev auth disabled
   await test('1.11 Dev Auth PIN: PinService rejects DEV_ELEVATION_PIN outside development', async () => {
     const prevEnv = { ...process.env };
     try {
-      const otp = new OtpService(new ConsoleSmsProvider());
+      const otp = new OtpService({ send: async () => {} });
       const auth = new AuthService();
       const pin = new PinService(otp, jwt, auth);
 
@@ -481,6 +501,8 @@ async function runChallengerVerification() {
 
         // 32 chars boundary check (must succeed) — DEV-001: high-entropy only
         process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
+        // SEC-011: non-dev boot also requires an SMS gateway URL.
+        process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
         assert.doesNotThrow(() => validateRuntimeEnv());
       } finally {
         process.env = prevEnv;
@@ -807,7 +829,7 @@ async function runChallengerVerification() {
   // =========================================================================
   console.log('\n--- Control 4: Elevation Token Single-Use Enforcement (PinService.checkElevation) ---');
 
-  const otp = new OtpService(new ConsoleSmsProvider());
+  const otp = new OtpService({ send: async () => {} });
   const auth = new AuthService();
   const pin = new PinService(otp, jwt, auth);
 
@@ -946,7 +968,7 @@ async function runChallengerVerification() {
 
   // 5.1 OTP Cooldown (P5-B03 / PR4-01)
   await test('5.1 OTP Cooldown: Enforces 60-second cooldown between requests for same phone', async () => {
-    const testOtp = new OtpService(new ConsoleSmsProvider());
+    const testOtp = new OtpService({ send: async () => {} });
     const phoneA = '03009991111';
     const phoneB = '03009992222';
     const r1 = await testOtp.request(phoneA, 'login');
@@ -964,7 +986,7 @@ async function runChallengerVerification() {
 
   // 5.2 OTP Atomic Lockout (P5-B04 / PR4-01)
   await test('5.2 OTP Verification: Locks out after 3 failed attempts', async () => {
-    const testOtp = new OtpService(new ConsoleSmsProvider());
+    const testOtp = new OtpService({ send: async () => {} });
     const phoneC = '03009993333';
     const r3 = await testOtp.request(phoneC, 'login');
     assert.ok(r3.devCode);
@@ -1099,31 +1121,75 @@ async function runChallengerVerification() {
   });
 
   // 5.6 Gateway Boundaries & Timeouts (P5-B06 / PR4-02)
-  await test('5.6 Courier Gateway: Handles external booking and tracking with resilient fallback', async () => {
-    const shipping = new ShippingService(
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      undefined
-    );
-    const booking = await shipping.bookCourier({
-      tenantId: tenantA,
-      orderId: 'ord-123',
-      courier: 'Leopards',
-      trackingNo: 'LEO-998877'
-    });
-    assert.equal(booking.booked, false);
-    assert.equal(booking.gateway, 'manual_fallback');
-    assert.equal(booking.courierTrackingNo, 'LEO-998877');
+  await test('5.6 Courier Gateway: fail-closed booking, no fabricated tracking data', async () => {
+    // shp-02: pin the invariant — no COURIER_GATEWAY_URL / global fetch for
+    // the fallback asserts (a dev shell exporting the var would hit a live
+    // gateway and fail these deterministically).
+    const prevCourierUrl = process.env.COURIER_GATEWAY_URL;
+    const prevFetch = globalThis.fetch;
+    delete process.env.COURIER_GATEWAY_URL;
+    try {
+      const shipping = new ShippingService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        undefined
+      );
+      const booking = await shipping.bookCourier({
+        tenantId: tenantA,
+        orderId: 'ord-123',
+        courier: 'Leopards',
+        trackingNo: 'LEO-998877'
+      });
+      assert.equal(booking.booked, false);
+      assert.equal(booking.gateway, 'manual_fallback');
+      assert.equal(booking.courierTrackingNo, 'LEO-998877');
 
-    const tracking = await shipping.trackShipment('LEO-998877', 'Leopards');
-    assert.equal(tracking.trackingNo, 'LEO-998877');
-    assert.equal(tracking.status, 'in_transit');
-    assert.ok(tracking.events.length > 0);
+      // shp-02: no synthesized tracking number when the caller supplies none
+      const bookingNoNumber = await shipping.bookCourier({
+        tenantId: tenantA,
+        orderId: 'ord-124',
+        courier: 'Leopards'
+      });
+      assert.equal(bookingNoNumber.booked, false);
+      assert.equal(bookingNoNumber.gateway, 'manual_fallback');
+      assert.equal(bookingNoNumber.courierTrackingNo, '');
+
+      // shp-02: fabricated 'in_transit' tracking fallback is gone for good
+      assert.equal(typeof (shipping as any).trackShipment, 'undefined');
+
+      // shp-02: a 2xx gateway response without a tracking number does not
+      // fabricate one — merchant number (if any) passes through, else ''.
+      process.env.COURIER_GATEWAY_URL = 'http://courier.invalid/book';
+      (globalThis as any).fetch = async () =>
+        ({ ok: true, status: 200, json: async () => ({}) }) as any;
+      const bookedOk = await shipping.bookCourier({
+        tenantId: tenantA,
+        orderId: 'ord-125',
+        courier: 'Leopards',
+        trackingNo: 'LEO-777'
+      });
+      assert.equal(bookedOk.booked, true);
+      assert.equal(bookedOk.courierTrackingNo, 'LEO-777');
+
+      // shp-02: 2xx with no trackingNo AND no caller number returns '' —
+      // the exact fabrication-removal edge this finding is about.
+      const bookedOkNoNumber = await shipping.bookCourier({
+        tenantId: tenantA,
+        orderId: 'ord-126',
+        courier: 'Leopards'
+      });
+      assert.equal(bookedOkNoNumber.booked, true);
+      assert.equal(bookedOkNoNumber.courierTrackingNo, '');
+    } finally {
+      (globalThis as any).fetch = prevFetch;
+      if (prevCourierUrl === undefined) delete process.env.COURIER_GATEWAY_URL;
+      else process.env.COURIER_GATEWAY_URL = prevCourierUrl;
+    }
   });
 
   // =========================================================================

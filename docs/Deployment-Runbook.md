@@ -32,7 +32,7 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | `TRUST_PROXY` | Set behind a TLS-terminating proxy so client IP rate limits resolve |
 | `S3_*` | Production requires full S3 config for media uploads |
 | `LOCAL_MEDIA_UPLOAD_ENABLED` | Local-disk upload (`POST /catalog/media/upload`) is rejected with 503 outside development/test unless set to `true` |
-| `SMS_GATEWAY_URL` / `NOTIFY_GATEWAY_URL` | Notification delivery; OTP SMS is a console-only seam (see Release Notes) |
+| `SMS_GATEWAY_URL` (aliases `SMS_API_URL`/`SMS_WEBHOOK_URL`), `SMS_API_KEY`, `SMS_REQUIRED` | REQUIRED in production — the API refuses to boot without a gateway URL (SEC-011); `SMS_REQUIRED=false` is the explicit PIN-only opt-out |
 | `DEV_AUTH_ENABLED` | Must be `false` (default) in production; an `admin-*` dev identity also requires `DEV_ADMIN_TOKEN` |
 | `HOST` | Bind address (default `127.0.0.1`; auto `0.0.0.0` when `ALLOW_TUNNEL_HOSTS` is set; set explicitly for reverse-proxy/container deploys) |
 | `ALLOW_TUNNEL_HOSTS` | Explicit quick-tunnel hostnames for demos; never a wildcard |
@@ -124,5 +124,5 @@ A failed health wait, test suite, or browser tier fails the pipeline.
 
 - No live payment gateway — cash/COD only; card/JazzCash/Easypaisa are recorded
   payments.
-- OTP SMS delivery is a console-only adapter seam.
+- SMS goes through the HTTP gateway adapter (SMS_GATEWAY_URL); development/test fall back to console logging, production refuses to boot unconfigured, and failed OTP sends return 502 SMS_SEND_FAILED while failed notification SMS land as 'failed' in the outbox/admin view.
 - No infra-as-code, container images, or managed HA in this repo.
