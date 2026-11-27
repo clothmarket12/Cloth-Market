@@ -702,6 +702,21 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String changeAlreadyReturned(String amount) {
+    return 'واپس کیا گیا بقیہ: $amount';
+  }
+
+  @override
+  String collectAdditionalCash(String amount) {
+    return 'کسٹمر سے $amount اضافی نقد وصول کریں۔';
+  }
+
+  @override
+  String quoteFailed(String message) {
+    return 'سرور سے سیل کا کل حساب نہیں ہو سکا: $message';
+  }
+
+  @override
   String get saveAndResync => 'محفوظ کریں اور دوبارہ سنک کریں';
 
   @override

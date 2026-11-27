@@ -285,8 +285,12 @@ class _PosScreenState extends State<PosScreen> {
     List<Map<String, dynamic>> payments,
     String? verifiedElevationToken,
   ) async {
+    // mob-10: record the NET applied amount (the sale total) before the cart
+    // is cleared — change = tendered - net was already handed back.
+    final netPaidPaisa = _total;
     await pendingSales.enqueue(
       id: idem,
+      netPaidPaisa: netPaidPaisa,
       items: _cart
           .map((l) => {
                 'productId': l.productId,

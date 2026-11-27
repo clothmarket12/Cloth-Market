@@ -23,7 +23,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
 import { CreateProductDto, UpdateProductDto, AdjustStockDto } from '../src/modules/catalog/dto/catalog.dto';
-import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, ReturnDto } from '../src/modules/pos/dto/pos.dto';
+import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, QuoteDto, ReturnDto } from '../src/modules/pos/dto/pos.dto';
 import { OtpRequestDto, OtpVerifyDto, PinVerifyDto, TwoFaEnrollDto, TwoFaDisableDto, TwoFaVerifyDto } from '../src/modules/auth/dto/otp.dto';
 import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
 import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
@@ -172,6 +172,7 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   // customer is an unvalidated passthrough object on CheckoutDto (no
   // @ValidateNested), so it is stripped before the DTO validation.
   'POST /pos/carts/{cartId}/checkout': { dto: CheckoutDto, strip: ['customer'] },
+  'POST /pos/quote': { dto: QuoteDto },
   'POST /pos/returns': { dto: ReturnDto },
   'POST /orders/{orderId}/status': { dto: OrderStatusDto },
   'POST /orders/{orderId}/fulfill': { dto: FulfillDto },

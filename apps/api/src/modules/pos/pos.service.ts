@@ -403,6 +403,68 @@ export class PosService {
     }
   }
 
+  // mob-10: server-side totals preview for the dead-letter Modify Items flow.
+  // Computes the EXACT total checkout() will require (current variant prices,
+  // tenant tax classes, order discount) via the same private totals() helper.
+  // Deliberately skips stock and PIN-elevation checks: the preview must price
+  // sales that are blocked on STOCK_INSUFFICIENT, and enforcement stays at
+  // checkout. No cart is created and nothing is persisted.
+  async quote(
+    tenantId: string,
+    items: { variantId: string; qty: number }[],
+    discount?: { type: 'percent' | 'amount'; value: number }
+  ): Promise<{ subtotalPaisa: number; discountPaisa: number; taxPaisa: number; totalPaisa: number }> {
+    if (items.length === 0) throw new HttpException('CART_EMPTY', 400);
+    if (discount && discount.type === 'percent' && discount.value > 100) {
+      throw new HttpException('DISCOUNT_TOO_LARGE', 400);
+    }
+    const lines: CartLine[] = [];
+    for (const item of items) {
+      const lookup = await this.catalog.findVariant(tenantId, item.variantId);
+      if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
+      if (lookup.product.status === 'archived') {
+        throw new HttpException(
+          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is archived' },
+          409
+        );
+      }
+      const existing = lines.find((l) => l.variantId === lookup.variant.id);
+      if (existing) {
+        existing.qty += item.qty;
+      } else {
+        lines.push({
+          variantId: lookup.variant.id,
+          name: lookup.product.name,
+          sku: lookup.variant.sku,
+          taxClass: lookup.product.taxClass,
+          qty: item.qty,
+          unitPricePaisa: lookup.variant.pricePaisa,
+          discountPaisa: 0
+        });
+      }
+    }
+    const taxClasses = await this.getTenantTaxClasses(tenantId);
+    const t = this.totals(
+      {
+        id: randomUUID(),
+        tenantId,
+        deviceId: 'quote',
+        status: 'open',
+        lines,
+        discount,
+        createdBy: 'quote',
+        createdAt: new Date().toISOString()
+      },
+      taxClasses
+    );
+    return {
+      subtotalPaisa: t.subtotalPaisa,
+      discountPaisa: t.discountPaisa,
+      taxPaisa: t.taxPaisa,
+      totalPaisa: t.totalPaisa
+    };
+  }
+
   // FR-POS-005 / BR-04 / BR-05 / BR-09: atomic sale completion.
   async checkout(
     tenantId: string,

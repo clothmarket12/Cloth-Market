@@ -7,6 +7,7 @@ import {
   CustomerDto,
   DiscountDto,
   OpenCartDto,
+  QuoteDto,
   ReturnDto,
   SingleCheckoutDto
 } from './dto/pos.dto';
@@ -104,6 +105,15 @@ export class PosController {
       resource: 'pos/checkout'
     });
     return response;
+  }
+
+  // mob-10: read-only totals preview for the mobile dead-letter Modify Items
+  // flow — same tax/discount math as checkout with no cart, stock or PIN
+  // side effects (stock and elevation stay enforced at checkout).
+  @Post('quote')
+  quote(@Body() dto: QuoteDto) {
+    const ctx = requireTenant();
+    return this.pos.quote(ctx.tenantId, dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty })), dto.discount);
   }
 
   // F-007 / F-033 / F-038: Read-only idempotency probe for timed-out POS sales.

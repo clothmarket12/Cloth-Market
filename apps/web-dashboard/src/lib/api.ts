@@ -175,6 +175,43 @@ export interface Order {
   createdAt: string;
 }
 
+
+// dash-05: shapes for the counter-return lookup flow
+// (GET /invoices/:invoiceNoOrId then GET /orders/:orderId).
+export interface InvoiceLookup {
+  id: string;
+  orderId?: string;
+  type: 'sale' | 'credit' | 'subscription';
+  number: string;
+  totalPaisa: number;
+  voided: boolean;
+  voidReason?: string;
+  createdAt: string;
+}
+
+export interface OrderLineLookup {
+  variantId: string;
+  name: string;
+  sku: string;
+  qty: number;
+  unitPricePaisa: number;
+  discountPaisa?: number;
+  taxPaisa?: number;
+  status: string;
+  returnedQty?: number;
+}
+
+export interface OrderLookup {
+  id: string;
+  number: string;
+  status: string;
+  subtotalPaisa: number;
+  discountPaisa: number;
+  totalPaisa: number;
+  paidPaisa: number;
+  payments: { method: string; amountPaisa: number }[];
+  items: OrderLineLookup[];
+}
 export function formatPaisa(paisa: number): string {
   return 'Rs ' + (paisa / 100).toLocaleString('en-PK', { minimumFractionDigits: 2 });
 }

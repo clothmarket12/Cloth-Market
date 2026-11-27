@@ -703,6 +703,21 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String changeAlreadyReturned(String amount) {
+    return 'Change already returned: $amount';
+  }
+
+  @override
+  String collectAdditionalCash(String amount) {
+    return 'Collect $amount additional cash from customer.';
+  }
+
+  @override
+  String quoteFailed(String message) {
+    return 'Could not compute the sale total from the server: $message';
+  }
+
+  @override
   String get saveAndResync => 'Save & Resync';
 
   @override

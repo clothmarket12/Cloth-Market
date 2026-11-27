@@ -203,6 +203,24 @@
   "originalPaid": "اصل ادائیگی:",
   "newTotal": "نیا کل:",
   "refundCashToCustomer": "کسٹمر کو {amount} نقد واپس کریں۔",
+  "changeAlreadyReturned": "واپس کیا گیا بقیہ: {amount}",
+  "@changeAlreadyReturned": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "collectAdditionalCash": "کسٹمر سے {amount} اضافی نقد وصول کریں۔",
+  "@collectAdditionalCash": {
+    "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "quoteFailed": "سرور سے سیل کا کل حساب نہیں ہو سکا: {message}",
+  "@quoteFailed": {
+    "placeholders": {
+      "message": {"type": "String"}
+    }
+  },
   "saveAndResync": "محفوظ کریں اور دوبارہ سنک کریں",
   "itemsModified": "سیل کے آئٹمز تبدیل ہو گئے اور دوبارہ سنک کے لیے قطار میں ڈال دیے گئے۔",
   "discardReasonAbandoned": "کسٹمر واپس چلا گیا / سامان شیلف پر واپس",

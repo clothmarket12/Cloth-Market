@@ -192,6 +192,26 @@ class ApiClient {
     return CheckoutIdempotencyProbe(status, receipt);
   }
 
+  /// mob-10: read-only server-side totals preview (tax + discount aware) for
+  /// the dead-letter Modify Items flow. The server resolves CURRENT variant
+  /// prices and tenant tax classes, so the returned total is exactly what
+  /// checkout will require as tendered. Throws ApiException on HTTP errors.
+  Future<PosQuote> quoteCart({
+    required List<Map<String, dynamic>> items,
+    Map<String, dynamic>? discount,
+  }) async {
+    final res = await post('/pos/quote', {
+      'items': items,
+      'discount': ?discount,
+    });
+    return PosQuote(
+      subtotalPaisa: (res['subtotalPaisa'] as num?)?.toInt() ?? 0,
+      discountPaisa: (res['discountPaisa'] as num?)?.toInt() ?? 0,
+      taxPaisa: (res['taxPaisa'] as num?)?.toInt() ?? 0,
+      totalPaisa: (res['totalPaisa'] as num?)?.toInt() ?? 0,
+    );
+  }
+
   Future<String> verifyManagerPin({
     required String phone,
     required String pin,
@@ -405,6 +425,21 @@ class CheckoutIdempotencyProbe {
 
   bool get completed => status == 'completed';
   bool get inProgress => status == 'in_progress';
+}
+
+/// mob-10: server-computed totals for a POS quote (POST /pos/quote).
+class PosQuote {
+  const PosQuote({
+    required this.subtotalPaisa,
+    required this.discountPaisa,
+    required this.taxPaisa,
+    required this.totalPaisa,
+  });
+
+  final int subtotalPaisa;
+  final int discountPaisa;
+  final int taxPaisa;
+  final int totalPaisa;
 }
 
 /// Money is integer paisa everywhere; format for display only.

@@ -145,3 +145,27 @@ export class ReturnDto {
   @IsIn(['cash', 'original'])
   refundMethod!: 'cash' | 'original';
 }
+
+// mob-10: stateless totals preview for the mobile dead-letter Modify Items
+// flow. No cart, stock, PIN or persistence side effects.
+export class QuoteItemDto {
+  @IsUUID()
+  variantId!: string;
+
+  @IsInt()
+  @Min(1)
+  qty!: number;
+}
+
+export class QuoteDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => QuoteItemDto)
+  items!: QuoteItemDto[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DiscountDto)
+  discount?: DiscountDto;
+}

@@ -49,6 +49,7 @@ class PendingSale {
     this.discount,
     this.customerPhone,
     this.elevationToken,
+    this.netPaidPaisa,
     this.status = 'pending',
     this.lastError,
     this.attempts = 0,
@@ -64,6 +65,10 @@ class PendingSale {
   final Map<String, dynamic>? discount; // {type, value}
   String? customerPhone;
   String? elevationToken;
+  /// mob-10: net amount actually applied to the sale at charge time (tendered
+  /// minus change). Null for legacy rows — callers fall back to the tendered
+  /// payment sum, which overstates collected cash by the change already given.
+  int? netPaidPaisa;
   String status; // 'pending' | 'failed'
   String? lastError;
   int attempts;
@@ -79,6 +84,7 @@ class PendingSale {
         'discount': discount,
         'customerPhone': customerPhone,
         'elevationToken': elevationToken,
+        'netPaidPaisa': netPaidPaisa,
         'status': status,
         'lastError': lastError,
         'attempts': attempts,
@@ -101,6 +107,7 @@ class PendingSale {
             : Map<String, dynamic>.from(j['discount'] as Map),
         customerPhone: j['customerPhone'] as String?,
         elevationToken: j['elevationToken'] as String?,
+        netPaidPaisa: (j['netPaidPaisa'] as num?)?.toInt(),
         status: (j['status'] as String?) ?? 'pending',
         lastError: j['lastError'] as String?,
         attempts: (j['attempts'] as num?)?.toInt() ?? 0,
@@ -130,6 +137,16 @@ extension PendingSaleConflict on PendingSale {
       0,
       (sum, p) => sum + (((p['amountPaisa'] ?? 0) as num).toInt()),
     );
+  }
+
+  /// mob-10: the amount actually applied to the sale (tendered minus change).
+  /// Legacy rows predate this field and fall back to the tendered sum.
+  int get netPaidOrTendered => netPaidPaisa ?? paidAmountPaisa;
+
+  /// Cash already handed back to the customer before the sale was queued.
+  int get changeDuePaisa {
+    final diff = paidAmountPaisa - netPaidOrTendered;
+    return diff > 0 ? diff : 0;
   }
 }
 
@@ -176,6 +193,7 @@ class PendingSalesStore extends ChangeNotifier {
     Map<String, dynamic>? discount,
     String? customerPhone,
     String? elevationToken,
+    int? netPaidPaisa,
   }) async {
     _items.removeWhere((s) => s.id == id);
     _items.add(PendingSale(
@@ -189,6 +207,7 @@ class PendingSalesStore extends ChangeNotifier {
       discount: discount,
       customerPhone: customerPhone,
       elevationToken: elevationToken,
+      netPaidPaisa: netPaidPaisa,
       status: 'pending',
     ));
     await _persist();
@@ -245,6 +264,8 @@ class PendingSalesStore extends ChangeNotifier {
         discount: old.discount,
         customerPhone: old.customerPhone,
         elevationToken: old.elevationToken,
+        // mob-10: preserve the net figure recorded at charge time.
+        netPaidPaisa: old.netPaidPaisa,
         status: 'pending',
         lastError: null,
         attempts: 0,

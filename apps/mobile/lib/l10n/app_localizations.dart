@@ -1267,6 +1267,24 @@ abstract class AppLocalizations {
   /// **'Refund {amount} cash to customer.'**
   String refundCashToCustomer(String amount);
 
+  /// No description provided for @changeAlreadyReturned.
+  ///
+  /// In en, this message translates to:
+  /// **'Change already returned: {amount}'**
+  String changeAlreadyReturned(String amount);
+
+  /// No description provided for @collectAdditionalCash.
+  ///
+  /// In en, this message translates to:
+  /// **'Collect {amount} additional cash from customer.'**
+  String collectAdditionalCash(String amount);
+
+  /// No description provided for @quoteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not compute the sale total from the server: {message}'**
+  String quoteFailed(String message);
+
   /// No description provided for @saveAndResync.
   ///
   /// In en, this message translates to:

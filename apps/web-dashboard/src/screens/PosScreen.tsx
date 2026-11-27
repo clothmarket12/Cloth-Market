@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
-import type { CartLine, Product } from '../lib/api';
+import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 
@@ -8,6 +8,26 @@ interface CheckoutResult {
   order: { number: string; totalPaisa: number };
   invoice: { number: string };
   change_due_paisa: number;
+}
+// dash-05: display-only per-line refund estimate that mirrors PosService.returnItems
+// (apps/api/src/modules/pos/pos.service.ts, the lineGrossPaisa...totalLineRefundPaisa
+// block). The server recomputes the real refund when the return is submitted; this
+// value only gives the cashier refund context before confirming. Keep the branch
+// order identical to the server to avoid drift for legacy orders with an order-level
+// discount and zero line discounts.
+export function estimateLineRefundPaisa(
+  order: Pick<OrderLookup, 'discountPaisa' | 'subtotalPaisa' | 'items'>,
+  line: OrderLineLookup,
+  qty: number
+): number {
+  const allLineDiscountsZero = order.items.every((l) => (l.discountPaisa ?? 0) === 0);
+  const lineGrossPaisa = line.unitPricePaisa * line.qty;
+  const lineDiscountPaisa =
+    !allLineDiscountsZero || order.discountPaisa <= 0 || order.subtotalPaisa <= 0
+      ? (line.discountPaisa ?? 0)
+      : Math.round((lineGrossPaisa * order.discountPaisa) / order.subtotalPaisa);
+  const linePaidTotalPaisa = Math.max(0, lineGrossPaisa - lineDiscountPaisa + (line.taxPaisa ?? 0));
+  return Math.round((linePaidTotalPaisa * qty) / line.qty);
 }
 
 export default function PosScreen() {
@@ -25,9 +45,12 @@ export default function PosScreen() {
   const [voidInvoiceNo, setVoidInvoiceNo] = useState('');
   const [voidReason, setVoidReason] = useState('');
   const [returnInvoiceNo, setReturnInvoiceNo] = useState('');
-  const [returnVariantId, setReturnVariantId] = useState('');
-  const [returnQty, setReturnQty] = useState('1');
+  const [returnLookup, setReturnLookup] = useState<{ invoice: InvoiceLookup; order: OrderLookup } | null>(null);
+  const [returnLineQtys, setReturnLineQtys] = useState<Record<string, string>>({});
   const [returnReason, setReturnReason] = useState('');
+  const [refundMethod, setRefundMethod] = useState<'cash' | 'original'>('cash');
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [returnIdemKey, setReturnIdemKey] = useState('');
   const [opsNotice, setOpsNotice] = useState('');
   const [printBusy, setPrintBusy] = useState(false);
 
@@ -112,26 +135,83 @@ export default function PosScreen() {
     }
   };
 
+  // dash-05: search-driven counter return. The cashier enters the printed invoice
+  // number (or invoice id) and the form loads the invoice and its order lines so
+  // lines can be picked instead of typing variant UUIDs.
+  const lookupReturnInvoice = async () => {
+    setError('');
+    setOpsNotice('');
+    const inv = returnInvoiceNo.trim();
+    if (!inv) return;
+    setLookupBusy(true);
+    try {
+      // GET /invoices/:id resolves the invoice NUMBER or UUID (findInvoice,
+      // typeorm-orders.repository.ts) and returns orderId/type/voided.
+      const invoice = await api<InvoiceLookup>('/invoices/' + encodeURIComponent(inv));
+      if (invoice.voided) throw new Error(t('pos.returnInvoiceVoided'));
+      if (invoice.type !== 'sale') throw new Error(t('pos.returnOnlySale'));
+      if (!invoice.orderId) throw new Error(t('pos.returnNoLines'));
+      const order = await api<OrderLookup>('/orders/' + encodeURIComponent(invoice.orderId));
+      if (!order.items || order.items.length === 0) throw new Error(t('pos.returnNoLines'));
+      setReturnLookup({ invoice, order });
+      setReturnLineQtys(Object.fromEntries(order.items.map((l) => [l.variantId, '0'])));
+      setReturnIdemKey('');
+    } catch (e) {
+      setReturnLookup(null);
+      setReturnLineQtys({});
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLookupBusy(false);
+    }
+  };
+
   const posReturn = async () => {
     setError('');
     setOpsNotice('');
+    const lookup = returnLookup;
+    if (!lookup) return;
+    const picks = lookup.order.items
+      .map((l) => ({ line: l, qty: Math.floor(Number(returnLineQtys[l.variantId]) || 0) }))
+      .filter((p) => p.qty > 0);
+    if (picks.length === 0) {
+      setError(t('pos.returnPickLine'));
+      return;
+    }
+    const over = picks.find((p) => p.qty > Math.max(0, p.line.qty - (p.line.returnedQty ?? 0)));
+    if (over) {
+      setError(t('pos.returnQtyExceeded', { remaining: String(Math.max(0, over.line.qty - (over.line.returnedQty ?? 0))) }));
+      return;
+    }
     try {
       const token = await obtainElevationToken();
+      // Stable key across retries of the same attempt: the server replays the
+      // stored credit note (return: idempotency namespace, items 1.14-1.16)
+      // instead of double-restoring stock.
+      const idemKey = returnIdemKey || crypto.randomUUID();
+      setReturnIdemKey(idemKey);
       await api(
         '/pos/returns',
         'POST',
         {
-          invoiceId: returnInvoiceNo.trim(),
-          items: [{ variantId: returnVariantId.trim(), qty: Math.max(1, Number(returnQty) || 1), reason: returnReason.trim() || 'Counter return' }],
-          refundMethod: 'cash'
+          invoiceId: lookup.invoice.id,
+          items: picks.map((p) => ({
+            variantId: p.line.variantId,
+            qty: p.qty,
+            reason: returnReason.trim() || 'Counter return'
+          })),
+          refundMethod
         },
-        { 'X-Elevation-Token': token }
+        { 'X-Elevation-Token': token, 'Idempotency-Key': idemKey }
       );
-      setOpsNotice(t('pos.counterReturnProcessed', { invoice: returnInvoiceNo.trim() }));
+      setOpsNotice(t('pos.counterReturnProcessed', { invoice: lookup.invoice.number }));
       setReturnInvoiceNo('');
-      setReturnVariantId('');
+      setReturnLookup(null);
+      setReturnLineQtys({});
       setReturnReason('');
+      setReturnIdemKey('');
     } catch (e) {
+      // Lookup is intentionally kept on error so the cashier can correct the
+      // quantities and resubmit with the same idempotency key.
       setError(e instanceof Error ? e.message : String(e));
     }
   };
@@ -380,12 +460,76 @@ export default function PosScreen() {
             <button className="btn small warn" disabled={!voidInvoiceNo.trim()} onClick={() => void voidInvoice()}>{t('pos.voidInvoice')}</button>
           </div>
           <div className="search-row" style={{ marginTop: 8 }}>
-            <input placeholder={t('pos.returnInvoicePlaceholder')} value={returnInvoiceNo} onChange={(e) => setReturnInvoiceNo(e.target.value)} />
-            <input placeholder={t('pos.variantId')} value={returnVariantId} onChange={(e) => setReturnVariantId(e.target.value)} />
-            <input type="number" min={1} style={{ width: 70 }} value={returnQty} onChange={(e) => setReturnQty(e.target.value)} />
-            <input placeholder={t('pos.returnReason')} value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
-            <button className="btn small" disabled={!returnInvoiceNo.trim() || !returnVariantId.trim()} onClick={() => void posReturn()}>{t('pos.posReturn')}</button>
+            <input
+              placeholder={t('pos.returnInvoicePlaceholder')}
+              value={returnInvoiceNo}
+              onChange={(e) => setReturnInvoiceNo(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void lookupReturnInvoice()}
+            />
+            <button
+              className="btn small"
+              disabled={lookupBusy || !returnInvoiceNo.trim()}
+              onClick={() => void lookupReturnInvoice()}
+            >
+              {t('pos.returnLookup')}
+            </button>
           </div>
+          {returnLookup && (
+            <div style={{ marginTop: 8 }}>
+              <p>{t('pos.returnOrderHeader', { invoice: returnLookup.invoice.number, order: returnLookup.order.number })}</p>
+              {returnNotEligible && <p className="error">{t('pos.returnNotEligible')}</p>}
+              {returnLookup.order.items.map((l) => {
+                const remaining = Math.max(0, l.qty - (l.returnedQty ?? 0));
+                return (
+                  <div className="line" key={l.variantId}>
+                    <span>
+                      {l.name} · {l.sku}
+                      <br />
+                      <small>
+                        {t('pos.returnLineInfo', {
+                          sold: String(l.qty),
+                          returned: String(l.returnedQty ?? 0),
+                          remaining: String(remaining)
+                        })}
+                      </small>
+                    </span>
+                    {remaining > 0 ? (
+                      <span className="stepper">
+                        <input
+                          aria-label={t('pos.returnQtyLabel')}
+                          type="number"
+                          min={0}
+                          max={remaining}
+                          style={{ width: 70 }}
+                          value={returnLineQtys[l.variantId] ?? '0'}
+                          onChange={(e) => setReturnLineQtys({ ...returnLineQtys, [l.variantId]: e.target.value })}
+                        />
+                        <small>{t('pos.returnRefundValue', { amount: formatPaisa(estimateLineRefundPaisa(returnLookup.order, l, 1)) })}</small>
+                      </span>
+                    ) : (
+                      <small>{t('pos.returnAllReturned')}</small>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="search-row" style={{ marginTop: 8 }}>
+                <input placeholder={t('pos.returnReason')} value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
+                <select
+                  aria-label={t('pos.returnMethodLabel')}
+                  value={refundMethod}
+                  onChange={(e) => setRefundMethod(e.target.value as 'cash' | 'original')}
+                >
+                  <option value="cash">{t('pos.returnMethodCash')}</option>
+                  <option value="original">
+                    {t('pos.returnMethodOriginal', { method: returnLookup.order.payments?.[0]?.method ?? 'original' })}
+                  </option>
+                </select>
+                <button className="btn small warn" disabled={returnNotEligible} onClick={() => void posReturn()}>
+                  {t('pos.posReturn')}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>
