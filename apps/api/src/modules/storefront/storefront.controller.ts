@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ShippingRepository } from '../shipping/shipping.repository';
-import { ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontReportDto } from './dto/storefront.dto';
+import { ReturnByTokenCreateDto, ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontReportDto } from './dto/storefront.dto';
 import { StorefrontService } from './storefront.service';
 
 // Public routes (no tenant middleware; tenant resolves from the slug).
@@ -103,6 +103,16 @@ export class StorefrontController {
       qty: dto.qty,
       reason: dto.reason,
       slug: dto.slug
+    });
+  }
+
+  // cms-002: token-scoped return request for /track?t= links (no phone collected).
+  @Post('returns/by-token/:token')
+  createReturnByToken(@Param('token') token: string, @Body() dto: ReturnByTokenCreateDto) {
+    return this.storefront.createReturnByToken(token, {
+      orderItemId: dto.order_item_id,
+      qty: dto.qty,
+      reason: dto.reason
     });
   }
 

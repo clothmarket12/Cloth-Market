@@ -105,6 +105,27 @@ export async function requestReturn(input: {
   return res.json() as Promise<{ ok: boolean; id: string }>;
 }
 
+// cms-002: token-scoped return request for /track?t= links (no phone collected).
+export async function requestReturnByToken(
+  token: string,
+  input: { order_item_id: string; qty: number; reason: string }
+): Promise<{ ok: boolean; id: string }> {
+  const res = await fetch(API_BASE + '/returns/by-token/' + encodeURIComponent(token.trim()), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input)
+  });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    const message =
+      typeof json === 'object' && json !== null && 'message' in json
+        ? String((json as { message: unknown }).message)
+        : 'Return request failed';
+    throw new Error(message);
+  }
+  return res.json() as Promise<{ ok: boolean; id: string }>;
+}
+
 export async function getShop(slug: string, signal?: AbortSignal): Promise<ShopInfo> {
   const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), {
     cache: 'no-store',

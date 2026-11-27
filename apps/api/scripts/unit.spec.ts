@@ -47,7 +47,19 @@ import { maskSecretValue, PLATFORM_SETTING_KEY_RE, isValidSettingKey } from '../
 import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { isSuperMigration, missingFromLedger, resolveConnectionString } from './migrate';
+import {
+  isSuperMigration,
+  missingFromLedger,
+  resolveConnectionString,
+  isNonTransactional,
+  isExpandContractExempt,
+  nonTransactionalViolations,
+  expandContractViolations,
+  parseLockTimeoutMs,
+  parseLockRetries,
+  nextBackoffMs,
+  isLockTimeoutError
+} from './migrate';
 
 // DEV-001: read the JWT_SECRET placeholder shipped in the repo-root .env.example so the
 // startup guard is always tested against the current template value.
@@ -1285,6 +1297,87 @@ async function runUnitTests(): Promise<void> {
       (err: unknown) => err instanceof HttpException && err.getStatus() === 403
     );
     assert.deepEqual(revoked, [ADMIN_ID]);
+  });
+
+  // 12c. Migration runner expand/contract discipline (audit DB-012)
+  await check('migrate: non-transactional marker must be in the file header', () => {
+    assert.equal(isNonTransactional('CREATE INDEX CONCURRENTLY idx ON t (c)'), false);
+    assert.equal(
+      isNonTransactional('-- migrate: non-transactional\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx ON t (c)'),
+      true
+    );
+    const buried = Array.from({ length: 11 }, (_, i) => '-- filler ' + i)
+      .concat(['-- migrate: non-transactional'])
+      .join('\n');
+    assert.equal(isNonTransactional(buried), false);
+    assert.equal(isExpandContractExempt('-- migrate: expand-contract-exempt see DB-012 review\nSELECT 1'), true);
+    assert.equal(isExpandContractExempt('SELECT 1'), false);
+  });
+
+  await check('migrate: non-transactional files must be CONCURRENTLY and idempotent', () => {
+    // Both violations fire for a bare index build.
+    assert.deepEqual(
+      nonTransactionalViolations('CREATE INDEX idx ON variants (sku)'),
+      [
+        'non-transactional files must contain CREATE INDEX CONCURRENTLY (nothing else needs to leave the transaction)',
+        'non-transactional files must be idempotent (use IF NOT EXISTS) because a failure keeps earlier statements applied'
+      ]
+    );
+    assert.deepEqual(
+      nonTransactionalViolations('CREATE INDEX CONCURRENTLY IF NOT EXISTS variants_sku_trgm_idx ON variants USING gin (sku gin_trgm_ops)'),
+      []
+    );
+    assert.deepEqual(
+      nonTransactionalViolations('CREATE INDEX CONCURRENTLY idx ON variants (sku)'),
+      ['non-transactional files must be idempotent (use IF NOT EXISTS) because a failure keeps earlier statements applied']
+    );
+  });
+
+  await check('migrate: expand/contract flags CHECK constraints and index builds', () => {
+    assert.deepEqual(expandContractViolations('SELECT 1'), []);
+    const plainCheck = expandContractViolations(
+      'ALTER TABLE order_items ADD CONSTRAINT order_items_returned_qty_check CHECK (returned_qty >= 0 AND returned_qty <= qty)'
+    );
+    assert.ok(plainCheck.some((m) => m.includes('NOT VALID')));
+    assert.ok(plainCheck.some((m) => m.includes('VALIDATE CONSTRAINT')));
+    assert.deepEqual(
+      expandContractViolations(
+        'ALTER TABLE order_items ADD CONSTRAINT order_items_returned_qty_check CHECK (returned_qty >= 0 AND returned_qty <= qty) NOT VALID;\n' +
+          'ALTER TABLE order_items VALIDATE CONSTRAINT order_items_returned_qty_check;'
+      ),
+      []
+    );
+    assert.ok(
+      expandContractViolations('CREATE INDEX IF NOT EXISTS idx_orders_public_lookup ON orders (number)').some((m) => m.includes('CONCURRENTLY'))
+    );
+    assert.deepEqual(
+      expandContractViolations(
+        '-- migrate: non-transactional\nCREATE INDEX CONCURRENTLY IF NOT EXISTS variants_sku_trgm_idx ON variants USING gin (sku gin_trgm_ops)'
+      ),
+      []
+    );
+    assert.ok(
+      expandContractViolations('CREATE INDEX CONCURRENTLY idx ON variants (sku)').some((m) => m.includes('non-transactional'))
+    );
+  });
+
+  await check('migrate: lock timeout config, backoff, and 55P03 detection', () => {
+    assert.equal(parseLockTimeoutMs(undefined), 3000);
+    assert.equal(parseLockTimeoutMs('0'), 0); // 0 disables the timeout
+    assert.equal(parseLockTimeoutMs('10000'), 10000);
+    assert.throws(() => parseLockTimeoutMs('abc'), /MIGRATE_LOCK_TIMEOUT/);
+    assert.throws(() => parseLockTimeoutMs('-5'), /MIGRATE_LOCK_TIMEOUT/);
+    assert.throws(() => parseLockTimeoutMs('1e21'), /MIGRATE_LOCK_TIMEOUT/);
+    assert.equal(parseLockRetries(undefined), 5);
+    assert.equal(parseLockRetries('0'), 0);
+    assert.equal(parseLockRetries('60'), 60);
+    assert.throws(() => parseLockRetries('61'), /MIGRATE_LOCK_RETRIES/);
+    assert.throws(() => parseLockRetries('2.5'), /MIGRATE_LOCK_RETRIES/);
+    assert.equal(nextBackoffMs(0), 1000);
+    assert.equal(nextBackoffMs(1), 2000);
+    assert.equal(nextBackoffMs(10), 30000);
+    assert.equal(isLockTimeoutError({ code: '55P03' }), true);
+    assert.equal(isLockTimeoutError(new Error('deadlock')), false);
   });
 
   // 12. Fail-closed DATABASE_URL boot (DEV-002)

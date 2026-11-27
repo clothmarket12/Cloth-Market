@@ -3,7 +3,7 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Ltr, useI18n } from '@/lib/i18n';
-import { API_BASE, formatPaisa, normalizePhone, requestReturn, TrackResult } from '@/lib/api';
+import { API_BASE, formatPaisa, normalizePhone, requestReturn, requestReturnByToken, TrackResult } from '@/lib/api';
 
 export default function TrackForm() {
   const { t } = useI18n();
@@ -104,18 +104,31 @@ export default function TrackForm() {
     setReturnError('');
     setReturnMsg('');
     try {
-      await requestReturn({
-        order_number: number.trim(),
-        phone: normalizePhone(phone),
-        order_item_id: itemId,
-        qty: parsedQty,
-        reason: returnReason.trim(),
-        ...(slug.trim() ? { slug: slug.trim() } : {})
-      });
+      if (tokenMode) {
+        // cms-002: the token flow never collected the phone — submit through
+        // the token-scoped endpoint.
+        await requestReturnByToken(token, {
+          order_item_id: itemId,
+          qty: parsedQty,
+          reason: returnReason.trim()
+        });
+      } else {
+        await requestReturn({
+          order_number: number.trim(),
+          phone: normalizePhone(phone),
+          order_item_id: itemId,
+          qty: parsedQty,
+          reason: returnReason.trim(),
+          ...(slug.trim() ? { slug: slug.trim() } : {})
+        });
+      }
       setReturnMsg(t('track.returnSubmitted'));
       setReturnFor(null);
       setReturnReason('');
-      await track();
+      // cms-002: refresh through the same channel that loaded the result —
+      // track() would no-op in token mode because the phone is empty.
+      if (tokenMode) await trackByToken();
+      else await track();
     } catch (e) {
       setReturnError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -187,10 +200,13 @@ export default function TrackForm() {
               {result.items.map((item) => {
                 const remaining = Math.max(item.qty - item.returned_qty - item.pending_qty, 0);
                 const open = returnFor === item.order_item_id;
+                // cms-002: number+phone mode cannot submit without the phone;
+                // token mode identifies the order by the token instead.
                 const canRequestReturn =
                   result.status === 'delivered' &&
                   result.return_eligible !== false &&
-                  remaining > 0;
+                  remaining > 0 &&
+                  (tokenMode || phone.trim() !== '');
                 return (
                   <div className="item-row" key={item.order_item_id}>
                     <div>

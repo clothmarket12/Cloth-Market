@@ -9,6 +9,23 @@
 // DB-013: --super/--super-only REFUSE to run without PG_SUPER_URL (no
 // DATABASE_URL fallback), and every non-dev .sql file must be recorded in
 // schema_migrations by the end of a run or the run exits non-zero.
+//
+// DB-012 (expand/contract migration discipline):
+//   * every file runs under SET LOCAL lock_timeout = MIGRATE_LOCK_TIMEOUT
+//     (default 3000ms) and is retried MIGRATE_LOCK_RETRIES times (default 5)
+//     with exponential backoff on SQLSTATE 55P03 (lock_not_available), so a
+//     deploy fails fast instead of queueing behind long writes.
+//   * a file whose first 10 lines contain "-- migrate: non-transactional"
+//     runs in autocommit (CONCURRENTLY cannot run inside a transaction);
+//     every statement in such a file must be idempotent (IF NOT EXISTS)
+//     because a failure keeps earlier statements applied.
+//   * migrations numbered >= 041 must follow expand/contract: CHECK
+//     constraints are added NOT VALID then enforced with VALIDATE
+//     CONSTRAINT, and index builds use CREATE INDEX CONCURRENTLY. A file
+//     may opt out with "-- migrate: expand-contract-exempt <reason>".
+//   * a session advisory lock serializes concurrent migrate runs.
+//   * there are no down migrations: destructive migrations require PITR
+//     restore — see docs/Deployment-Runbook.md section 4.
 
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
@@ -22,6 +39,88 @@ import { readdirSync, readFileSync } from 'node:fs';
 const SUPER = process.argv.includes('--super') || process.argv.includes('--super-only');
 const SUPER_ONLY = process.argv.includes('--super-only');
 const RECONCILE_CHECKSUMS = process.argv.includes('--reconcile-checksums');
+
+// DB-012 (expand/contract discipline) — markers and defaults.
+const NON_TRANSACTIONAL_MARKER = 'migrate: non-transactional';
+const EXPAND_CONTRACT_EXEMPT_MARKER = 'migrate: expand-contract-exempt';
+const EXPAND_CONTRACT_FROM = 41; // first migration prefix under the discipline
+const DEFAULT_LOCK_TIMEOUT_MS = 3000;
+const DEFAULT_LOCK_RETRIES = 5;
+const LOCK_NOT_AVAILABLE = '55P03';
+
+// A file runs outside a transaction only when its header (first 10 lines)
+// opts in — CONCURRENTLY cannot run inside a transaction.
+export function isNonTransactional(sql: string): boolean {
+  return sql.split(/\r?\n/).slice(0, 10).some((line) => line.includes(NON_TRANSACTIONAL_MARKER));
+}
+
+// Explicit opt-out from the expand/contract checks (must carry a reason).
+export function isExpandContractExempt(sql: string): boolean {
+  return sql.split(/\r?\n/).slice(0, 10).some((line) => line.includes(EXPAND_CONTRACT_EXEMPT_MARKER));
+}
+
+// Checks for files that opt into non-transactional execution.
+export function nonTransactionalViolations(sql: string): string[] {
+  const violations: string[] = [];
+  if (!/\bCONCURRENTLY\b/i.test(sql)) {
+    violations.push('non-transactional files must contain CREATE INDEX CONCURRENTLY (nothing else needs to leave the transaction)');
+  }
+  if (!/\bIF\s+NOT\s+EXISTS\b/i.test(sql)) {
+    violations.push('non-transactional files must be idempotent (use IF NOT EXISTS) because a failure keeps earlier statements applied');
+  }
+  return violations;
+}
+
+// Checks for NEW migrations (prefix >= EXPAND_CONTRACT_FROM). Heuristic,
+// file-level analysis: authors must comply or opt out explicitly.
+export function expandContractViolations(sql: string): string[] {
+  const violations: string[] = [];
+  const hasAddCheck = /\bADD\s+CONSTRAINT\s+[^\s(,]+?\s+CHECK\s*\(/i.test(sql);
+  if (hasAddCheck && !/\bNOT\s+VALID\b/i.test(sql)) {
+    violations.push('ADD CONSTRAINT ... CHECK must be added NOT VALID (the full-table scan must not hold ACCESS EXCLUSIVE)');
+  }
+  if (hasAddCheck && !/\bVALIDATE\s+CONSTRAINT\b/i.test(sql)) {
+    violations.push('a NOT VALID CHECK constraint must be enforced with VALIDATE CONSTRAINT in the same file');
+  }
+  if (/\bCREATE\s+(UNIQUE\s+)?INDEX\b/i.test(sql) && !/\bCONCURRENTLY\b/i.test(sql)) {
+    violations.push('index builds must use CREATE INDEX CONCURRENTLY (with the "-- migrate: non-transactional" header marker)');
+  }
+  if (/\bCONCURRENTLY\b/i.test(sql) && !isNonTransactional(sql)) {
+    violations.push('CREATE INDEX CONCURRENTLY cannot run in a transaction — add the "-- migrate: non-transactional" header marker');
+  }
+  return violations;
+}
+
+export function parseLockTimeoutMs(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return DEFAULT_LOCK_TIMEOUT_MS;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 2_147_483_000) {
+    throw new Error('MIGRATE_LOCK_TIMEOUT must be a non-negative integer of milliseconds (max 2147483000), got: ' + raw);
+  }
+  return n;
+}
+
+export function parseLockRetries(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return DEFAULT_LOCK_RETRIES;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 60) {
+    throw new Error('MIGRATE_LOCK_RETRIES must be an integer between 0 and 60, got: ' + raw);
+  }
+  return n;
+}
+
+// 1s, 2s, 4s, ... capped at 30s between lock-timeout retries.
+export function nextBackoffMs(attempt: number): number {
+  return Math.min(1000 * 2 ** attempt, 30_000);
+}
+
+export function isLockTimeoutError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === LOCK_NOT_AVAILABLE;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 export function isSuperMigration(file: string): boolean {
   const prefix = parseInt(file.slice(0, 3), 10);
@@ -190,6 +289,82 @@ async function ensureLedger(
   return applied;
 }
 
+// DB-012: apply one migration file atomically, failing fast on lock
+// contention and retrying with exponential backoff.
+async function applyInTransaction(
+  client: Client,
+  file: string,
+  sql: string,
+  checksum: string,
+  lockTimeoutMs: number,
+  lockRetries: number
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL lock_timeout = '${lockTimeoutMs}ms'`);
+      await client.query(sql);
+      await client.query(
+        `INSERT INTO schema_migrations (version, checksum, applied_at)
+         VALUES ($1, $2, now())
+         ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = now()`,
+        [file, checksum]
+      );
+      await client.query('COMMIT');
+      console.log('applied ' + file);
+      return;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      if (isLockTimeoutError(err) && attempt < lockRetries) {
+        const waitMs = nextBackoffMs(attempt);
+        console.warn(
+          `${file}: lock_timeout after ${lockTimeoutMs}ms — retrying in ${waitMs}ms (attempt ${attempt + 1}/${lockRetries})`
+        );
+        await sleep(waitMs);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+// DB-012: apply a non-transactional migration (CREATE INDEX CONCURRENTLY).
+async function applyNonTransactional(
+  client: Client,
+  file: string,
+  sql: string,
+  checksum: string,
+  lockTimeoutMs: number,
+  lockRetries: number
+): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await client.query(`SET lock_timeout = '${lockTimeoutMs}ms'`);
+      await client.query(sql);
+      await client.query('RESET lock_timeout');
+      await client.query(
+        `INSERT INTO schema_migrations (version, checksum, applied_at)
+         VALUES ($1, $2, now())
+         ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = now()`,
+        [file, checksum]
+      );
+      console.log('applied ' + file + ' (non-transactional)');
+      return;
+    } catch (err) {
+      await client.query('RESET lock_timeout').catch(() => undefined);
+      if (isLockTimeoutError(err) && attempt < lockRetries) {
+        const waitMs = nextBackoffMs(attempt);
+        console.warn(
+          `${file}: lock_timeout after ${lockTimeoutMs}ms — retrying in ${waitMs}ms (attempt ${attempt + 1}/${lockRetries}; file must be idempotent)`
+        );
+        await sleep(waitMs);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 async function main(): Promise<void> {
   if (RECONCILE_CHECKSUMS && !SUPER) {
     throw new Error('--reconcile-checksums requires --super');
@@ -208,9 +383,15 @@ async function main(): Promise<void> {
 
   const connectionString = resolveConnectionString(process.env, SUPER);
   console.log('migrate target: ' + redactedTarget(connectionString));
+  const lockTimeoutMs = parseLockTimeoutMs(process.env.MIGRATE_LOCK_TIMEOUT);
+  const lockRetries = parseLockRetries(process.env.MIGRATE_LOCK_RETRIES);
   const client = new Client({ connectionString });
   await client.connect();
   try {
+    // DB-012: serialize concurrent migrate runs (retry loops and the
+    // checksum ledger must not interleave). Session lock — released
+    // automatically when the connection closes.
+    await client.query(`SELECT pg_advisory_lock(hashtextextended('clothmarket_migrate_run', 0))`);
     const applied = await ensureLedger(client, dir, allFiles);
     for (const file of files) {
       if (applied.has(file)) {
@@ -219,21 +400,33 @@ async function main(): Promise<void> {
       }
       const sql = readFileSync(join(dir, file), 'utf8');
       const checksum = sha256(sql);
-      await client.query('BEGIN');
-      try {
-        await client.query(sql);
-        await client.query(
-          `INSERT INTO schema_migrations (version, checksum, applied_at)
-           VALUES ($1, $2, now())
-           ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = now()`,
-          [file, checksum],
-        );
-        await client.query('COMMIT');
-        console.log('applied ' + file);
-      } catch (err) {
-        await client.query('ROLLBACK');
-        throw err;
+
+      // DB-012: expand/contract checks apply to NEW migrations only —
+      // applied files are skipped above, and files < 041 keep their
+      // legacy semantics on fresh provisions.
+      const prefix = parseInt(file.slice(0, 3), 10);
+      if (prefix >= EXPAND_CONTRACT_FROM && !isExpandContractExempt(sql)) {
+        const violations = expandContractViolations(sql);
+        if (violations.length > 0) {
+          throw new Error(
+            file + ' violates the expand/contract discipline (DB-012):\n' +
+              violations.map((v) => '  - ' + v).join('\n') +
+              '\n  Comply, or add "-- migrate: expand-contract-exempt <reason>" to the file header as an explicit decision.'
+          );
+        }
       }
+
+      if (isNonTransactional(sql)) {
+        const violations = nonTransactionalViolations(sql);
+        if (violations.length > 0) {
+          throw new Error(
+            file + ' is marked non-transactional but:\n' + violations.map((v) => '  - ' + v).join('\n')
+          );
+        }
+        await applyNonTransactional(client, file, sql, checksum, lockTimeoutMs, lockRetries);
+        continue;
+      }
+      await applyInTransaction(client, file, sql, checksum, lockTimeoutMs, lockRetries);
     }
 
     // DB-013: a 'successful' run must not leave any non-dev migration

@@ -523,24 +523,42 @@ export class StorefrontService {
       [input.orderNumber, normPhone, input.orderItemId, input.qty, input.reason, input.slug ?? null]
     );
     const result = rows[0]?.result ?? { ok: false, code: 'FAILED' };
-    if (!result.ok) {
-      const code = result.code ?? 'FAILED';
-      if (code === 'ORDER_NOT_FOUND') throw new HttpException({ code, message: 'Order not found' }, 404);
-      if (code === 'ITEM_NOT_IN_ORDER') throw new HttpException({ code, message: 'Item does not belong to this order' }, 400);
-      if (code === 'PENDING_EXISTS') throw new HttpException({ code, message: 'A return request is already pending for this item' }, 409);
-      if (code === 'QTY_EXCEEDS' || code === 'INVALID_QTY') {
-        throw new HttpException({ code, message: 'Return quantity exceeds the sold quantity' }, 400);
-      }
-      if (code === 'SLUG_REQUIRED') {
-        throw new HttpException({ code, message: 'Shop slug is required to disambiguate this order number' }, 400);
-      }
-      if (code === 'ORDER_CANCELLED' || code === 'ORDER_NOT_ELIGIBLE') {
-        throw new HttpException({ code, message: 'Order must be delivered before requesting a return' }, 409);
-      }
-      if (code === 'RETURN_WINDOW_EXPIRED') throw new HttpException({ code, message: 'The 7-day return window has expired' }, 400);
-      throw new HttpException({ code, message: 'Return request failed' }, 400);
-    }
+    if (!result.ok) throw this.returnError(result.code ?? 'FAILED');
     return { ok: true, id: result.id };
+  }
+
+  // cms-002: token-scoped return request — the /track?t= flow never collects
+  // the customer's phone, so the order (and the phone stored on the request
+  // row) is resolved from the unguessable tracking token, not number+phone.
+  async createReturnByToken(
+    token: string,
+    input: { orderItemId: string; qty: number; reason: string }
+  ): Promise<unknown> {
+    if (!this.dataSource?.isInitialized) throw new HttpException('DATABASE_UNAVAILABLE', 503);
+    const rows: { result: { ok: boolean; id?: string; code?: string } }[] = await this.dataSource.query(
+      'SELECT public_create_return_request_by_token($1, $2, $3, $4) AS result',
+      [token, input.orderItemId, input.qty, input.reason]
+    );
+    const result = rows[0]?.result ?? { ok: false, code: 'FAILED' };
+    if (!result.ok) throw this.returnError(result.code ?? 'FAILED');
+    return { ok: true, id: result.id };
+  }
+
+  private returnError(code: string): HttpException {
+    if (code === 'ORDER_NOT_FOUND') return new HttpException({ code, message: 'Order not found' }, 404);
+    if (code === 'ITEM_NOT_IN_ORDER') return new HttpException({ code, message: 'Item does not belong to this order' }, 400);
+    if (code === 'PENDING_EXISTS') return new HttpException({ code, message: 'A return request is already pending for this item' }, 409);
+    if (code === 'QTY_EXCEEDS' || code === 'INVALID_QTY') {
+      return new HttpException({ code, message: 'Return quantity exceeds the sold quantity' }, 400);
+    }
+    if (code === 'SLUG_REQUIRED') {
+      return new HttpException({ code, message: 'Shop slug is required to disambiguate this order number' }, 400);
+    }
+    if (code === 'ORDER_CANCELLED' || code === 'ORDER_NOT_ELIGIBLE') {
+      return new HttpException({ code, message: 'Order must be delivered before requesting a return' }, 409);
+    }
+    if (code === 'RETURN_WINDOW_EXPIRED') return new HttpException({ code, message: 'The 7-day return window has expired' }, 400);
+    return new HttpException({ code, message: 'Return request failed' }, 400);
   }
 
   // E14 (CM-076): resolve the caller identity for public dispute/content-report

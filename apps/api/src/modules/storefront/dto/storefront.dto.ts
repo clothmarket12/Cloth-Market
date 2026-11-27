@@ -84,6 +84,21 @@ export class ReturnCreateDto {
   slug?: string;
 }
 
+// cms-002: token-scoped return request — the /track?t= flow has no phone;
+// the unguessable tracking token in the URL path identifies the order.
+export class ReturnByTokenCreateDto {
+  @IsUUID()
+  order_item_id!: string;
+
+  @IsInt()
+  @Min(1)
+  qty!: number;
+
+  @IsString()
+  @IsNotEmpty()
+  reason!: string;
+}
+
 // FR-STF-006: storefront customer account — OTP session scoped to a shop slug.
 export class StorefrontOtpRequestDto {
   @IsString()

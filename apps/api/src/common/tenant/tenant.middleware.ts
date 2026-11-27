@@ -31,6 +31,7 @@ export class TenantMiddleware implements NestMiddleware {
       path.startsWith('/api/v1/track/') ||
       path.startsWith('/api/v1/storefront/') ||
       (path === '/api/v1/returns' && req.method === 'POST') ||
+      path.startsWith('/api/v1/returns/by-token/') ||
       (path === '/api/v1/shops/register' && req.method === 'POST') ||
       (path === '/api/v1/plans' && req.method === 'GET') ||
       path.startsWith('/api/v1/marketplace')

@@ -26,6 +26,8 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | `PLATFORM_ADMIN_PHONES` | Comma-separated phone numbers that may hold platform-admin accounts (DB-001); provision with `pnpm --filter @clothmarket/api admin:provision` |
 | `DATABASE_URL` | App role (least privilege; RLS fail-closed) |
 | `PG_SUPER_URL` | Only for `migrate:super`; never used by the runtime |
+| `MIGRATE_LOCK_TIMEOUT` | Per-file lock timeout in ms (default `3000`; `0` disables) — migrations fail fast instead of queueing behind long writes |
+| `MIGRATE_LOCK_RETRIES` | Lock-timeout retries with exponential backoff (default `5`, max `60`) |
 | `CORS_ORIGINS` | Exact allowlist of browser origins |
 | `TRUST_PROXY` | Set behind a TLS-terminating proxy so client IP rate limits resolve |
 | `S3_*` | Production requires full S3 config for media uploads |
