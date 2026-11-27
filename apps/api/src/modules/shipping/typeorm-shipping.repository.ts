@@ -2,9 +2,18 @@ import { Injectable } from '@nestjs/common';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
+import { CourierProviderEntity } from './entities/courier-provider.entity';
 import { ShipmentEntity } from './entities/shipment.entity';
 import { ShippingZoneEntity } from './entities/shipping-zone.entity';
-import { ShipmentRecord, ShippingRepository, ZoneInput, ZoneRecord } from './shipping.repository';
+import {
+  CourierProviderInput,
+  CourierProviderRecord,
+  ShipmentBookingRef,
+  ShipmentRecord,
+  ShippingRepository,
+  ZoneInput,
+  ZoneRecord
+} from './shipping.repository';
 
 @Injectable()
 export class TypeOrmShippingRepository extends ShippingRepository {
@@ -36,6 +45,10 @@ export class TypeOrmShippingRepository extends ShippingRepository {
       orderId: s.orderId,
       courier: s.courier,
       trackingNo: s.trackingNo ?? undefined,
+      labelUrl: s.labelUrl ?? undefined,
+      gatewayBookingId: s.gatewayBookingId ?? undefined,
+      bookingStatus: s.bookingStatus ?? undefined,
+      bookingWarning: s.bookingWarning ?? undefined,
       status: s.status as ShipmentRecord['status'],
       codAmountPaisa: s.codAmountPaisa,
       deliveredAt: s.deliveredAt ? s.deliveredAt.toISOString() : undefined,
@@ -133,7 +146,13 @@ export class TypeOrmShippingRepository extends ShippingRepository {
     });
   }
 
-  async createShipment(tenantId: string, orderId: string, courier: string, trackingNo?: string): Promise<ShipmentRecord> {
+  async createShipment(
+    tenantId: string,
+    orderId: string,
+    courier: string,
+    trackingNo?: string,
+    booking?: ShipmentBookingRef
+  ): Promise<ShipmentRecord> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       const entity = await em.getRepository(ShipmentEntity).save(
@@ -143,7 +162,10 @@ export class TypeOrmShippingRepository extends ShippingRepository {
           orderId,
           courier,
           trackingNo: trackingNo ?? null,
-          labelUrl: null,
+          labelUrl: booking?.labelUrl ?? null,
+          gatewayBookingId: booking?.gatewayBookingId ?? null,
+          bookingStatus: booking?.bookingStatus ?? null,
+          bookingWarning: booking?.bookingWarning ?? null,
           status: 'in_transit',
           codAmountPaisa: 0,
           pickupCode: null,
@@ -153,6 +175,122 @@ export class TypeOrmShippingRepository extends ShippingRepository {
         })
       );
       return this.shipmentToRecord(entity);
+    });
+  }
+
+  // shp-03 (2.16): courier provider catalog CRUD (codes normalized to
+  // lowercase; RLS-scoped like the zones CRUD).
+  private providerToRecord(p: CourierProviderEntity): CourierProviderRecord {
+    return {
+      id: p.id,
+      tenantId: p.tenantId,
+      code: p.code,
+      name: p.name,
+      enabled: p.enabled,
+      baseUrl: p.baseUrl ?? undefined,
+      trackingUrl: p.trackingUrl ?? undefined,
+      createdAt: p.createdAt.toISOString(),
+      updatedAt: p.updatedAt.toISOString()
+    };
+  }
+
+  async listCourierProviders(tenantId: string): Promise<CourierProviderRecord[]> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows = await em.getRepository(CourierProviderEntity).find({
+        where: { tenantId },
+        order: { code: 'ASC' }
+      });
+      return rows.map((p) => this.providerToRecord(p));
+    });
+  }
+
+  async findCourierProvider(tenantId: string, code: string): Promise<CourierProviderRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const p = await em
+        .getRepository(CourierProviderEntity)
+        .createQueryBuilder('p')
+        .where('p.tenant_id = :tenantId AND LOWER(p.code) = LOWER(:code)', { tenantId, code })
+        .getOne();
+      return p ? this.providerToRecord(p) : undefined;
+    });
+  }
+
+  async upsertCourierProvider(tenantId: string, input: CourierProviderInput): Promise<CourierProviderRecord> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const repo = em.getRepository(CourierProviderEntity);
+      const code = input.code.trim().toLowerCase();
+      let provider = await repo.findOne({ where: { tenantId, code } });
+      if (provider) {
+        await repo.update(
+          { id: provider.id },
+          {
+            name: input.name,
+            // Review fix: a POST that omits `enabled` must NOT silently
+            // re-enable a provider the shop deliberately disabled — only a
+            // NEW row defaults to true.
+            enabled: input.enabled ?? provider.enabled,
+            baseUrl: input.baseUrl ?? null,
+            trackingUrl: input.trackingUrl ?? null,
+            updatedAt: new Date()
+          }
+        );
+      } else {
+        provider = await repo.save(
+          repo.create({
+            id: randomUUID(),
+            tenantId,
+            code,
+            name: input.name,
+            enabled: input.enabled ?? true,
+            baseUrl: input.baseUrl ?? null,
+            trackingUrl: input.trackingUrl ?? null,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          })
+        );
+      }
+      const saved = await repo.findOne({ where: { id: provider.id } });
+      return this.providerToRecord(saved!);
+    });
+  }
+
+  async updateCourierProvider(
+    tenantId: string,
+    id: string,
+    input: Partial<CourierProviderInput>
+  ): Promise<CourierProviderRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const repo = em.getRepository(CourierProviderEntity);
+      const provider = await repo.findOne({ where: { id, tenantId } });
+      if (!provider) return undefined;
+      await repo.update(
+        { id: provider.id, tenantId },
+        {
+          code: input.code !== undefined ? input.code.trim().toLowerCase() : provider.code,
+          name: input.name ?? provider.name,
+          enabled: input.enabled !== undefined ? input.enabled : provider.enabled,
+          baseUrl: input.baseUrl !== undefined ? input.baseUrl : provider.baseUrl,
+          trackingUrl: input.trackingUrl !== undefined ? input.trackingUrl : provider.trackingUrl,
+          updatedAt: new Date()
+        }
+      );
+      const saved = await repo.findOne({ where: { id: provider.id, tenantId } });
+      return saved ? this.providerToRecord(saved) : undefined;
+    });
+  }
+
+  async findShipment(tenantId: string, orderId: string): Promise<ShipmentRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const s = await em.getRepository(ShipmentEntity).findOne({
+        where: { tenantId, orderId },
+        order: { createdAt: 'DESC' }
+      });
+      return s ? this.shipmentToRecord(s) : undefined;
     });
   }
 

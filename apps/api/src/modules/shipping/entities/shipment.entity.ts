@@ -25,6 +25,16 @@ export class ShipmentEntity {
   @Column({ type: 'text', nullable: true })
   labelUrl!: string | null;
 
+  // shp-03 (2.16): booking references from the courier gateway.
+  @Column({ type: 'text', nullable: true })
+  gatewayBookingId!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  bookingStatus!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  bookingWarning!: string | null;
+
   @Column({ type: 'varchar', default: 'booked' })
   status!: string;
 

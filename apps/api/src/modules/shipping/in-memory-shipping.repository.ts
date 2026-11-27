@@ -1,6 +1,14 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
-import { ShipmentRecord, ShippingRepository, ZoneInput, ZoneRecord } from './shipping.repository';
+import {
+  CourierProviderInput,
+  CourierProviderRecord,
+  ShipmentBookingRef,
+  ShipmentRecord,
+  ShippingRepository,
+  ZoneInput,
+  ZoneRecord
+} from './shipping.repository';
 
 @Injectable()
 export class InMemoryShippingRepository extends ShippingRepository {
@@ -17,6 +25,7 @@ export class InMemoryShippingRepository extends ShippingRepository {
     }
   ];
   private readonly shipments: (ShipmentRecord & { pickupAttempts?: number })[] = [];
+  private readonly courierProviders: CourierProviderRecord[] = [];
 
   async listZones(tenantId: string, onlyActive = true): Promise<ZoneRecord[]> {
     return this.zones.filter((z) => z.tenantId === tenantId && (!onlyActive || z.active));
@@ -65,19 +74,95 @@ export class InMemoryShippingRepository extends ShippingRepository {
     return true;
   }
 
-  async createShipment(tenantId: string, orderId: string, courier: string, trackingNo?: string): Promise<ShipmentRecord> {
+  async createShipment(
+    tenantId: string,
+    orderId: string,
+    courier: string,
+    trackingNo?: string,
+    booking?: ShipmentBookingRef
+  ): Promise<ShipmentRecord> {
     const shipment: ShipmentRecord = {
       id: randomUUID(),
       tenantId,
       orderId,
       courier,
       trackingNo,
+      labelUrl: booking?.labelUrl,
+      gatewayBookingId: booking?.gatewayBookingId,
+      bookingStatus: booking?.bookingStatus,
+      bookingWarning: booking?.bookingWarning,
       status: 'in_transit',
       codAmountPaisa: 0,
       createdAt: new Date().toISOString()
     };
     this.shipments.push(shipment);
     return shipment;
+  }
+
+  // shp-03 (2.16): courier provider catalog (no-DB fallback parity).
+  async listCourierProviders(tenantId: string): Promise<CourierProviderRecord[]> {
+    // Review fix: sort by code ASC to match the TypeORM repository.
+    return this.courierProviders
+      .filter((p) => p.tenantId === tenantId)
+      .sort((a, b) => a.code.localeCompare(b.code));
+  }
+
+  async findCourierProvider(tenantId: string, code: string): Promise<CourierProviderRecord | undefined> {
+    const needle = code.trim().toLowerCase();
+    return this.courierProviders.find((p) => p.tenantId === tenantId && p.code.toLowerCase() === needle);
+  }
+
+  async upsertCourierProvider(tenantId: string, input: CourierProviderInput): Promise<CourierProviderRecord> {
+    const code = input.code.trim().toLowerCase();
+    const existing = this.courierProviders.find((p) => p.tenantId === tenantId && p.code === code);
+    const now = new Date().toISOString();
+    if (existing) {
+      // Review fix: keep the existing enabled flag when the POST omits it
+      // (only NEW rows default to true).
+      Object.assign(existing, { name: input.name, enabled: input.enabled ?? existing.enabled, baseUrl: input.baseUrl, trackingUrl: input.trackingUrl, updatedAt: now });
+      return existing;
+    }
+    const provider: CourierProviderRecord = {
+      id: randomUUID(),
+      tenantId,
+      code,
+      name: input.name,
+      enabled: input.enabled ?? true,
+      baseUrl: input.baseUrl,
+      trackingUrl: input.trackingUrl,
+      createdAt: now,
+      updatedAt: now
+    };
+    this.courierProviders.push(provider);
+    return provider;
+  }
+
+  async updateCourierProvider(
+    tenantId: string,
+    id: string,
+    input: Partial<CourierProviderInput>
+  ): Promise<CourierProviderRecord | undefined> {
+    const provider = this.courierProviders.find((p) => p.tenantId === tenantId && p.id === id);
+    if (!provider) return undefined;
+    if (input.code !== undefined) {
+      const nextCode = input.code.trim().toLowerCase();
+      // Review fix: mirror the DB UNIQUE(tenant_id, code) — a rename onto an
+      // existing provider's code must not create duplicates.
+      const clash = this.courierProviders.some((p) => p.tenantId === tenantId && p.id !== id && p.code.toLowerCase() === nextCode);
+      if (clash) throw new Error('DUPLICATE_RESOURCE');
+      provider.code = nextCode;
+    }
+    if (input.name !== undefined) provider.name = input.name;
+    if (input.enabled !== undefined) provider.enabled = input.enabled;
+    if (input.baseUrl !== undefined) provider.baseUrl = input.baseUrl;
+    if (input.trackingUrl !== undefined) provider.trackingUrl = input.trackingUrl;
+    provider.updatedAt = new Date().toISOString();
+    return provider;
+  }
+
+  async findShipment(tenantId: string, orderId: string): Promise<ShipmentRecord | undefined> {
+    const matches = this.shipments.filter((s) => s.tenantId === tenantId && s.orderId === orderId);
+    return matches.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   }
 
   async markDelivered(tenantId: string, orderId: string, codAmountPaisa: number): Promise<ShipmentRecord> {

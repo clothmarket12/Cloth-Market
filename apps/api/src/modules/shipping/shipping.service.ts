@@ -7,7 +7,25 @@ import { WebhooksService } from '../integrations/webhooks.service';
 import { LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository, TRANSITIONS } from '../orders/orders.repository';
-import { ShippingRepository } from './shipping.repository';
+import {
+  CourierProviderInput,
+  CourierProviderRecord,
+  ShipmentRecord,
+  ShippingRepository
+} from './shipping.repository';
+
+// shp-03 (2.16): the gateway booking attempt is no longer reduced to a
+// tracking number — booking id, label URL and a non-blocking warning for
+// failures all travel with the result and are persisted on the shipment.
+export interface CourierBookingResult {
+  booked: boolean;
+  courierTrackingNo: string;
+  gateway: string;
+  gatewayBookingId?: string;
+  labelUrl?: string;
+  bookingStatus?: string;
+  warning?: string;
+}
 
 @Injectable()
 export class ShippingService {
@@ -50,63 +68,190 @@ export class ShippingService {
     return new HttpException(message, status);
   }
 
-  // PR4-02 / P5-B06: Courier gateway booking with AbortSignal.timeout(5000), structured logging, and fail-closed fallback
-  async bookCourier(params: {
-    tenantId: string;
-    orderId: string;
-    courier: string;
-    trackingNo?: string;
-  }): Promise<{ booked: boolean; courierTrackingNo: string; gateway: string }> {
-    const courierGatewayUrl = process.env.COURIER_GATEWAY_URL;
-    const startedAt = Date.now();
-
-    if (courierGatewayUrl && typeof fetch === 'function') {
-      try {
-        const res = await fetch(courierGatewayUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(params),
-          signal: AbortSignal.timeout(5000)
-        });
-
-        if (!res.ok) {
-          const isTransient = res.status >= 500 || res.status === 429;
-          this.logCourierError({
-            gateway: params.courier || 'courier_gateway',
-            orderId: params.orderId,
-            status: res.status,
-            durationMs: Date.now() - startedAt,
-            transient: isTransient,
-            error: `Courier API HTTP ${res.status}: ${res.statusText}`
-          });
-        } else {
-          const data = (await res.json()) as { trackingNo?: string };
-          return {
-            booked: true,
-            courierTrackingNo: data.trackingNo || params.trackingNo || '',
-            gateway: params.courier
-          };
-        }
-      } catch (err: any) {
-        const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
-        this.logCourierError({
-          gateway: params.courier || 'courier_gateway',
-          orderId: params.orderId,
-          durationMs: Date.now() - startedAt,
-          transient: true,
-          error: isTimeout ? 'Courier booking timed out after 5000ms' : (err?.message || String(err))
-        });
-      }
-    }
-
-    // shp-02: fail closed — return the merchant-supplied tracking number (or '')
-    // instead of fabricating a 'TRK-' number. FulfillDto.tracking_no is @IsNotEmpty(),
-    // so the persisted shipment always carries the real number.
-    return {
+  // PR4-02 / P5-B06 / shp-03 (2.16): gateway URL resolves from the per-tenant
+  // provider catalog (courier_providers.base_url) with the platform
+  // COURIER_GATEWAY_URL as the default. Booking id + label URL are kept, and
+  // failures surface as a non-blocking `warning` (manual tracking remains the
+  // FR-SHP-005 fallback — it is no longer silent). shp-02 invariants hold:
+  // no tracking number is ever fabricated.
+  // Review fixes folded in: (a) an ENABLED provider with no URL resolves
+  // emits a warning instead of silently skipping; (b) the pre-fetched
+  // provider is passed in so fulfill() and bookCourier share ONE read (no
+  // interleaving with a concurrent PATCH); (c) redirects are NOT followed
+  // (redirect: 'manual' — a validated URL must not bounce to an unvalidated
+  // host); (d) the resolved addresses are re-verified immediately before the
+  // fetch and the booking aborts if they changed (DNS-rebinding window).
+  async bookCourier(
+    params: {
+      tenantId: string;
+      orderId: string;
+      courier: string;
+      trackingNo?: string;
+    },
+    preFetchedProvider?: CourierProviderRecord | undefined
+  ): Promise<CourierBookingResult> {
+    const provider =
+      preFetchedProvider !== undefined
+        ? preFetchedProvider
+        : await this.shipping.findCourierProvider(params.tenantId, params.courier.trim().toLowerCase());
+    const manualFallback: CourierBookingResult = {
       booked: false,
       courierTrackingNo: params.trackingNo || '',
       gateway: 'manual_fallback'
     };
+
+    if (provider && !provider.enabled) return manualFallback;
+    const gatewayUrl = (provider?.baseUrl ?? '') || process.env.COURIER_GATEWAY_URL || '';
+    if (!gatewayUrl || typeof fetch !== 'function') {
+      // Review fix (a): an ENABLED provider without any gateway URL is a
+      // configuration gap, not an intentional opt-out (only the DISABLED
+      // case is documented as silent) — surface it.
+      if (provider) {
+        return {
+          ...manualFallback,
+          gateway: params.courier,
+          warning: 'No gateway URL configured for courier ' + provider.code + '; manual tracking used'
+        };
+      }
+      return manualFallback;
+    }
+
+    // Tenant-supplied base URLs pass the same SSRF guard as webhooks
+    // (F-07/F-022) with DNS resolution; the operator-configured env default
+    // is trusted config. The resolved addresses are kept and re-verified
+    // immediately before the fetch (review fix d).
+    let resolvedAddresses: string[] | undefined;
+    if (provider?.baseUrl) {
+      try {
+        resolvedAddresses = await this.webhooks.assertSafeUrl(provider.baseUrl, true);
+      } catch (err) {
+        const msg =
+          err instanceof HttpException
+            ? ((err.getResponse() as { message?: unknown })?.message ?? err.message)
+            : String(err);
+        return { ...manualFallback, gateway: params.courier, warning: 'Courier gateway URL rejected: ' + String(msg) };
+      }
+    }
+
+    if (provider?.baseUrl && resolvedAddresses) {
+      try {
+        const recheck = await this.webhooks.assertSafeUrl(provider.baseUrl, true);
+        const same =
+          recheck.length === resolvedAddresses.length &&
+          recheck.every((a) => resolvedAddresses!.includes(a));
+        if (!same) {
+          return {
+            ...manualFallback,
+            gateway: params.courier,
+            warning: 'Courier gateway host resolution changed during booking; manual tracking used'
+          };
+        }
+      } catch (err) {
+        const msg =
+          err instanceof HttpException
+            ? ((err.getResponse() as { message?: unknown })?.message ?? err.message)
+            : String(err);
+        return { ...manualFallback, gateway: params.courier, warning: 'Courier gateway URL rejected: ' + String(msg) };
+      }
+    }
+
+    const startedAt = Date.now();
+    try {
+      const res = await fetch(gatewayUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+        signal: AbortSignal.timeout(5000),
+        // Review fix (c): never follow redirects — the validated URL must
+        // stay the destination (webhook parity).
+        redirect: 'manual'
+      });
+
+      if (!res.ok) {
+        const isTransient = res.status >= 500 || res.status === 429;
+        this.logCourierError({
+          gateway: params.courier || 'courier_gateway',
+          orderId: params.orderId,
+          status: res.status,
+          durationMs: Date.now() - startedAt,
+          transient: isTransient,
+          error: `Courier API HTTP ${res.status}: ${res.statusText}`
+        });
+        return {
+          ...manualFallback,
+          gateway: params.courier,
+          warning: `Courier booking failed (HTTP ${res.status} ${res.statusText}); manual tracking was used`
+        };
+      }
+
+      const data = (await res.json()) as {
+        trackingNo?: unknown;
+        tracking_no?: unknown;
+        bookingId?: unknown;
+        booking_id?: unknown;
+        labelUrl?: unknown;
+        label_url?: unknown;
+        status?: unknown;
+      };
+      // review fix: normalize the gateway status into the CHECK-constrained
+      // set {'booked','pending','failed'} — anything else persists as 'booked'
+      // so fulfillment can never crash on a shipment CHECK violation.
+      const bookingStatus =
+        typeof data.status === 'string' &&
+        ['booked', 'pending', 'failed'].includes(data.status.trim().toLowerCase())
+          ? data.status.trim().toLowerCase()
+          : 'booked';
+      // review fix: only persist label URLs with an http(s) scheme — a
+      // gateway-supplied javascript: URL must never reach the UI.
+      let labelUrl: string | undefined;
+      const rawLabel = data.labelUrl ?? data.label_url;
+      if (typeof rawLabel === 'string' && rawLabel.length > 0) {
+        try {
+          const parsed = new URL(rawLabel);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') labelUrl = rawLabel;
+        } catch {
+          // leave undefined — the label is not printable but the booking stands
+        }
+      }
+      // review fix: booking id and tracking numbers are persisted only when
+      // the gateway actually sent strings.
+      const gatewayBookingId =
+        typeof data.bookingId === 'string' && data.bookingId.length > 0
+          ? data.bookingId
+          : typeof data.booking_id === 'string' && data.booking_id.length > 0
+            ? data.booking_id
+            : undefined;
+      const gatewayTrackingNo =
+        typeof data.trackingNo === 'string' && data.trackingNo.length > 0
+          ? data.trackingNo
+          : typeof data.tracking_no === 'string' && data.tracking_no.length > 0
+            ? data.tracking_no
+            : undefined;
+      return {
+        booked: true,
+        courierTrackingNo: gatewayTrackingNo || params.trackingNo || '',
+        gateway: params.courier,
+        gatewayBookingId,
+        labelUrl,
+        bookingStatus
+      };
+    } catch (err: any) {
+      const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      this.logCourierError({
+        gateway: params.courier || 'courier_gateway',
+        orderId: params.orderId,
+        durationMs: Date.now() - startedAt,
+        transient: true,
+        error: isTimeout ? 'Courier booking timed out after 5000ms' : (err?.message || String(err))
+      });
+      return {
+        ...manualFallback,
+        gateway: params.courier,
+        warning:
+          (isTimeout ? 'Courier booking timed out after 5000ms' : 'Courier booking failed: ' + (err?.message || String(err))) +
+          '; manual tracking was used'
+      };
+    }
   }
 
   // shp-02: trackShipment (the only consumer of COURIER_TRACKING_URL) is
@@ -144,9 +289,17 @@ export class ShippingService {
         throw new HttpException('INVALID_TRANSITION', 409);
       }
 
+      // shp-03 (2.16): attempt a gateway booking whenever the tenant has an
+      // ENABLED provider (bookCourier emits a warning when no URL is
+      // configured) or no provider but the platform env default is set.
+      // Review fix: the pre-fetched provider is passed into bookCourier so
+      // gate and booking share ONE read.
       let effectiveTrackingNo = trackingNo;
-      if (process.env.COURIER_GATEWAY_URL) {
-        const booking = await this.bookCourier({ tenantId, orderId, courier, trackingNo });
+      let booking: CourierBookingResult | undefined;
+      const provider = await this.shipping.findCourierProvider(tenantId, courier.trim().toLowerCase());
+      const gatewayConfigured = !!(provider?.enabled || (!provider && process.env.COURIER_GATEWAY_URL));
+      if (gatewayConfigured) {
+        booking = await this.bookCourier({ tenantId, orderId, courier, trackingNo }, provider);
         if (booking.courierTrackingNo) {
           effectiveTrackingNo = booking.courierTrackingNo;
         }
@@ -154,7 +307,20 @@ export class ShippingService {
 
       return await this.uow.run(async () => {
         const order = await this.orders.transition(tenantId, orderId, 'shipped', by, { trackingNo: effectiveTrackingNo });
-        const shipment = await this.shipping.createShipment(tenantId, orderId, courier, effectiveTrackingNo);
+        const shipment = await this.shipping.createShipment(
+          tenantId,
+          orderId,
+          courier,
+          effectiveTrackingNo,
+          booking
+            ? {
+                gatewayBookingId: booking.gatewayBookingId,
+                labelUrl: booking.labelUrl,
+                bookingStatus: booking.booked ? booking.bookingStatus || 'booked' : 'failed',
+                bookingWarning: booking.warning
+              }
+            : undefined
+        );
         const phone = order.customerSnapshot?.phone;
         if (phone) {
           await this.notifications.send({
@@ -169,7 +335,7 @@ export class ShippingService {
           order: order.number,
           tracking_no: effectiveTrackingNo
         });
-        return { order, shipment };
+        return { order, shipment, courierBooking: booking ?? null };
       });
     } catch (err) {
       throw this.mapError(err);
@@ -381,5 +547,84 @@ export class ShippingService {
     } catch (err) {
       throw this.mapError(err);
     }
+  }
+
+  // shp-03 (2.16): courier provider catalog — per-tenant enablement; tenant
+  // gateway URLs pass the same SSRF guard as webhooks (with DNS resolution)
+  // before they are saved.
+  async listCouriers(tenantId: string): Promise<CourierProviderRecord[]> {
+    return this.shipping.listCourierProviders(tenantId);
+  }
+
+  async upsertCourier(tenantId: string, input: CourierProviderInput): Promise<CourierProviderRecord> {
+    if (input.baseUrl) await this.assertCourierUrl(input.baseUrl);
+    if (input.trackingUrl) await this.assertCourierUrl(input.trackingUrl);
+    return this.shipping.upsertCourierProvider(tenantId, { ...input, code: input.code.trim().toLowerCase() });
+  }
+
+  async updateCourier(
+    tenantId: string,
+    id: string,
+    input: Partial<CourierProviderInput>
+  ): Promise<CourierProviderRecord | undefined> {
+    if (input.baseUrl) await this.assertCourierUrl(input.baseUrl);
+    if (input.trackingUrl) await this.assertCourierUrl(input.trackingUrl);
+    return this.shipping.updateCourierProvider(tenantId, id, {
+      ...input,
+      code: input.code?.trim().toLowerCase()
+    });
+  }
+
+  private async assertCourierUrl(raw: string): Promise<void> {
+    try {
+      await this.webhooks.assertSafeUrl(raw, true);
+    } catch (err) {
+      const message =
+        err instanceof HttpException
+          ? ((err.getResponse() as { message?: unknown })?.message ?? err.message)
+          : String(err);
+      throw new HttpException({ code: 'COURIER_URL_INVALID', message: String(message) }, 400);
+    }
+  }
+
+  // FR-SHP-002 (print a pack list): order, customer, and line items resolved
+  // in one read — no gateway call, printable from the dashboard.
+  // Review fix: only lines still being shipped ('deducted') are listed and
+  // counted — restored/refunded lines must not appear on the pack list.
+  async packList(tenantId: string, orderId: string): Promise<unknown> {
+    const order = await this.orders.findOrder(tenantId, orderId);
+    if (!order) throw new HttpException('ORDER_NOT_FOUND', 404);
+    const shipment = await this.shipping.findShipment(tenantId, orderId);
+    const shop = await this.resolveShopName(tenantId);
+    const shippable = order.items.filter((i) => i.status === 'deducted');
+    return {
+      order_number: order.number,
+      order_status: order.status,
+      shop,
+      customer: {
+        name: order.customerSnapshot?.name ?? null,
+        phone: order.customerSnapshot?.phone ?? null,
+        address: order.customerSnapshot?.address ?? null
+      },
+      courier: shipment?.courier ?? 'self',
+      tracking_no: shipment?.trackingNo ?? order.trackingNo ?? null,
+      items: shippable.map((i) => ({ sku: i.sku, name: i.name, qty: i.qty })),
+      total_items: shippable.reduce((n, i) => n + i.qty, 0),
+      generated_at: new Date().toISOString()
+    };
+  }
+
+  // shp-03 (2.16): shipment detail incl. gateway booking id, label URL and
+  // booking warning — label printing opens labelUrl, and the warning is how
+  // operators learn a booking fell back to manual tracking.
+  // Review fix: pickupCode (a 4-digit OTP hash) is NOT returned to callers —
+  // no consumer of this endpoint needs it and exposing it invites brute
+  // forcing; issue/verify stay on their own endpoints.
+  async getShipment(tenantId: string, orderId: string): Promise<ShipmentRecord> {
+    const shipment = await this.shipping.findShipment(tenantId, orderId);
+    if (!shipment) throw new HttpException('SHIPMENT_NOT_FOUND', 404);
+    const { pickupCode: _pickupCode, ...rest } = shipment;
+    void _pickupCode;
+    return rest as ShipmentRecord;
   }
 }

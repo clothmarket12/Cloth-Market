@@ -1130,7 +1130,10 @@ async function runChallengerVerification() {
     delete process.env.COURIER_GATEWAY_URL;
     try {
       const shipping = new ShippingService(
-        {} as any,
+        // shp-03 (2.16): bookCourier resolves the provider catalog from the
+        // shipping seam — no provider and no COURIER_GATEWAY_URL here, so the
+        // fail-closed assertions below still hold.
+        { findCourierProvider: async () => undefined } as any,
         {} as any,
         {} as any,
         {} as any,

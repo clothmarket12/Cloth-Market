@@ -85,6 +85,9 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /orders/{id}/fulfill | { courier?, tracking_no } → marks shipped (FR-SHP-002) |
 | POST /orders/{id}/cod-delivered | { cod_amount_paisa } → delivered + COD reconciliation (FR-SHP-003) |
 | POST /orders/{id}/pickup-code | issue/verify pickup OTP (FR-SHP-004) |
+| GET /shipping/couriers | courier provider catalog; POST/PATCH to manage (per-shop enable/disable, FR-SHP-005) |
+| GET /orders/{id}/shipment | shipment incl. gateway booking id, label_url, booking_warning (FR-SHP-002/005) |
+| GET /orders/{id}/pack-list | printable pack list: order, customer, line items (FR-SHP-002) |
 
 ## 7. Customers & Storefront (public)
 

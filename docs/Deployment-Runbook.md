@@ -33,6 +33,7 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | `S3_*` | Production requires full S3 config for media uploads |
 | `LOCAL_MEDIA_UPLOAD_ENABLED` | Local-disk upload (`POST /catalog/media/upload`) is rejected with 503 outside development/test unless set to `true` |
 | `SMS_GATEWAY_URL` (aliases `SMS_API_URL`/`SMS_WEBHOOK_URL`), `SMS_API_KEY`, `SMS_REQUIRED` | REQUIRED in production — the API refuses to boot without a gateway URL (SEC-011); `SMS_REQUIRED=false` is the explicit PIN-only opt-out |
+| `COURIER_GATEWAY_URL` | Platform-wide courier booking gateway default. Per-tenant `courier_providers` rows (`GET/POST/PATCH /shipping/couriers`) override it with `base_url`; tenant URLs pass the same SSRF guard as webhooks (DNS-resolved). A failed booking still ships with manual tracking but is surfaced as `courierBooking.warning` in the fulfill response and persisted as `booking_warning` on the shipment. A DISABLED provider row skips the gateway attempt entirely with no warning — manual-only shipping, an intentional behavior change versus the old env-var-always behavior |
 | `DEV_AUTH_ENABLED` | Must be `false` (default) in production; an `admin-*` dev identity also requires `DEV_ADMIN_TOKEN` |
 | `HOST` | Bind address (default `127.0.0.1`; auto `0.0.0.0` when `ALLOW_TUNNEL_HOSTS` is set; set explicitly for reverse-proxy/container deploys) |
 | `ALLOW_TUNNEL_HOSTS` | Explicit quick-tunnel hostnames for demos; never a wildcard |

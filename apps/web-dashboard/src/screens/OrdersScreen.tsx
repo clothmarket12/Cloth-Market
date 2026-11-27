@@ -22,6 +22,9 @@ export default function OrdersScreen() {
   const [total, setTotal] = useState(0);
   const [error, setError] = useState('');
   const [detailId, setDetailId] = useState<string | null>(null);
+  // shp-03 review fix: courier booking warnings render inline through a live
+  // region (never a blocking window.alert).
+  const [bookingWarning, setBookingWarning] = useState('');
   const pageSize = 20;
   // dash-10 review fix: sequence guard — the last request ISSUED wins, so an
   // older slow response can never overwrite a newer filter result (or a late
@@ -93,7 +96,17 @@ export default function OrdersScreen() {
     const tracking = window.prompt(t('orders.trackingPrompt'), '');
     if (!tracking) return;
     try {
-      await api('/orders/' + id + '/fulfill', 'POST', { courier, tracking_no: tracking });
+      // shp-03 (2.16): surface courier gateway failures instead of failing silently.
+      const res = await api<{ courierBooking?: { booked: boolean; warning?: string } }>(
+        '/orders/' + id + '/fulfill',
+        'POST',
+        { courier, tracking_no: tracking }
+      );
+      if (res.courierBooking && !res.courierBooking.booked && res.courierBooking.warning) {
+        setBookingWarning(t('orders.courierBookingWarning', { message: res.courierBooking.warning }));
+      } else {
+        setBookingWarning('');
+      }
       refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -178,7 +191,8 @@ export default function OrdersScreen() {
         </select>
         <button className="btn small" onClick={refresh}>{t('common.refresh')}</button>
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {bookingWarning && <p className="ok" role="status">{bookingWarning}</p>}
       <table>
         <thead>
           <tr><th>{t('orders.colNumber')}</th><th>{t('orders.colSource')}</th><th>{t('orders.colStatus')}</th><th>{t('orders.colTotal')}</th><th>{t('orders.colPaid')}</th><th>{t('orders.colActions')}</th></tr>

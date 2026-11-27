@@ -1,0 +1,261 @@
+// dash-12: Catalog CRUD wiring — create payload completeness, product edit
+// (PATCH /products/:id), variant edit (PATCH /products/:id/variants/:vid),
+// archive (DELETE /products/:id), and category rename (PATCH /categories/:id).
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../../lib/i18n';
+import CatalogScreen from '../CatalogScreen';
+
+const PRODUCT = {
+  id: 'p-1',
+  name: 'Embroidered Kameez',
+  description: 'Lawn fabric',
+  brand: 'Kashmir',
+  categoryId: 'c-1',
+  taxClass: 'textile',
+  status: 'active',
+  images: ['https://example.com/a.jpg'],
+  variants: [
+    {
+      id: 'v-1',
+      sku: 'SKU-1',
+      size: 'M',
+      color: 'Red',
+      pricePaisa: 150000,
+      compareAtPaisa: 180000,
+      stock: 4,
+      lowStockThreshold: 2,
+      barcode: '1111222233334'
+    }
+  ]
+};
+
+const CATEGORY = { id: 'c-1', name: 'Unstitched Lawn', slug: 'unstitched-lawn', sortOrder: 0 };
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+const fetchMock = vi.fn();
+
+/** Answer the mount-time GETs (list + categories), then delegate to the per-test impl. */
+function routeList(impl?: (url: string, init?: RequestInit) => Promise<Response>) {
+  fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/products?')) return jsonResponse(200, { data: [PRODUCT], meta: { page: 1, page_size: 100, total: 1 } });
+    if (url.endsWith('/categories')) return jsonResponse(200, [CATEGORY]);
+    if (impl) return impl(url, init);
+    throw new Error('unexpected fetch: ' + url);
+  });
+}
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  fetchMock.mockReset();
+});
+
+function renderCatalog(): void {
+  render(
+    <I18nProvider>
+      <CatalogScreen />
+    </I18nProvider>
+  );
+}
+
+describe('CatalogScreen (dash-12)', () => {
+  it('lists products and categories from the API', async () => {
+    routeList();
+    renderCatalog();
+    expect(await screen.findByText('Embroidered Kameez')).toBeTruthy();
+    // The category appears twice: the chip and the category-select option.
+    expect(screen.getAllByText('Unstitched Lawn').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Rs 1,500\.00/)).toBeTruthy();
+  });
+
+  it('submits a complete create payload (description, compareAtPaisa, barcode)', async () => {
+    let createBody: Record<string, unknown> | null = null;
+    routeList(async (url, init) => {
+      if (url.endsWith('/products') && init?.method === 'POST') {
+        createBody = JSON.parse(String(init.body));
+        return jsonResponse(201, { id: 'p-new' });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    // Await the initial list load so the busy flag clears before the
+    // synchronous save click (a busy-disabled button would swallow it).
+    await screen.findByText('Embroidered Kameez');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Kurta' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Premium' } });
+    fireEvent.change(screen.getByPlaceholderText('SKU'), { target: { value: 'NEW-SKU' } });
+    fireEvent.change(screen.getByPlaceholderText('Price (Rs)'), { target: { value: '2500' } });
+    fireEvent.change(screen.getByPlaceholderText('Compare-at (Rs)'), { target: { value: '3000' } });
+    fireEvent.change(screen.getByPlaceholderText('Barcode (optional)'), { target: { value: '9998887776665' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save product' }));
+    await waitFor(() => expect(createBody).not.toBeNull());
+    expect(createBody).toMatchObject({
+      name: 'Kurta',
+      description: 'Premium',
+      variants: [
+        { sku: 'NEW-SKU', pricePaisa: 250000, compareAtPaisa: 300000, barcode: '9998887776665', stock: 0, lowStockThreshold: 0 }
+      ]
+    });
+    expect(await screen.findByText('Product created')).toBeTruthy();
+  });
+
+  it('edits a product through PATCH /products/:id', async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    routeList(async (url, init) => {
+      if (url.includes('/products/p-1') && init?.method === 'PATCH') {
+        patchBody = JSON.parse(String(init.body));
+        return jsonResponse(200, { ...PRODUCT, name: 'Renamed Kameez' });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Embroidered Kameez' }));
+    expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Embroidered Kameez');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Renamed Kameez' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toEqual({
+      name: 'Renamed Kameez',
+      description: 'Lawn fabric',
+      brand: 'Kashmir',
+      categoryId: 'c-1',
+      images: ['https://example.com/a.jpg'],
+      taxClass: 'textile',
+      status: 'active'
+    });
+    expect(await screen.findByText('Product updated')).toBeTruthy();
+  });
+
+  it('edits a variant through PATCH /products/:id/variants/:vid', async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    routeList(async (url, init) => {
+      if (url.includes('/products/p-1/variants/v-1') && init?.method === 'PATCH') {
+        patchBody = JSON.parse(String(init.body));
+        return jsonResponse(200, { id: 'v-1', sku: 'SKU-1', pricePaisa: 250000 });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit variant SKU-1' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit variant SKU-1' });
+    fireEvent.change(within(dialog).getByLabelText('Price (Rs)'), { target: { value: '2500' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save variant' }));
+    await waitFor(() => expect(patchBody).not.toBeNull());
+    expect(patchBody).toEqual({
+      sku: 'SKU-1',
+      size: 'M',
+      color: 'Red',
+      pricePaisa: 250000,
+      compareAtPaisa: 180000,
+      barcode: '1111222233334',
+      lowStockThreshold: 2
+    });
+    expect(await screen.findByText('Variant SKU-1 updated')).toBeTruthy();
+  });
+
+  it('archives a product after confirmation (DELETE /products/:id)', async () => {
+    let deleted = false;
+    routeList(async (url, init) => {
+      if (url.includes('/products/p-1') && init?.method === 'DELETE') {
+        deleted = true;
+        return jsonResponse(200, { archived: true });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive' }));
+    expect(screen.getByText(/Archiving hides the product/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Archive product' }));
+    await waitFor(() => expect(deleted).toBe(true));
+    expect(await screen.findByText('Product archived')).toBeTruthy();
+  });
+
+  it('cancelling the archive dialog does not DELETE', async () => {
+    routeList(async () => {
+      throw new Error('no mutation expected');
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Archive' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(/Archiving hides the product/)).toBeNull();
+  });
+
+  it('renames a category through PATCH /categories/:id (Enter key)', async () => {
+    let patchBody: Record<string, unknown> | null = null;
+    routeList(async (url, init) => {
+      if (url.includes('/categories/c-1') && init?.method === 'PATCH') {
+        patchBody = JSON.parse(String(init.body));
+        return jsonResponse(200, { ...CATEGORY, name: 'New Name' });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename category' }));
+    const input = screen.getByLabelText('Category name (e.g. Unstitched Lawn)');
+    fireEvent.change(input, { target: { value: 'New Name' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(patchBody).toEqual({ name: 'New Name' }));
+    expect(await screen.findByText('Category renamed')).toBeTruthy();
+  });
+
+  it('drops a non-numeric compareAt from the create payload (NaN guard)', async () => {
+    let createBody: Record<string, unknown> | null = null;
+    routeList(async (url, init) => {
+      if (url.endsWith('/products') && init?.method === 'POST') {
+        createBody = JSON.parse(String(init.body));
+        return jsonResponse(201, { id: 'p-new' });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    await screen.findByText('Embroidered Kameez');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Kurta' } });
+    fireEvent.change(screen.getByPlaceholderText('SKU'), { target: { value: 'NEW-SKU' } });
+    fireEvent.change(screen.getByPlaceholderText('Price (Rs)'), { target: { value: '2500' } });
+    fireEvent.change(screen.getByPlaceholderText('Compare-at (Rs)'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save product' }));
+    await waitFor(() => expect(createBody).not.toBeNull());
+    const variant = (createBody as { variants: Array<Record<string, unknown>> }).variants[0];
+    expect('compareAtPaisa' in variant).toBe(false);
+  });
+
+  it('blocks saving a variant with an empty price (no silent zero)', async () => {
+    routeList(async () => {
+      throw new Error('no mutation expected');
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit variant SKU-1' }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit variant SKU-1' });
+    fireEvent.change(within(dialog).getByLabelText('Price (Rs)'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save variant' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Price is required.');
+    const patches = fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'PATCH');
+    expect(patches.length).toBe(0);
+  });
+
+  it('shows the API error when a PATCH fails', async () => {
+    routeList(async (url, init) => {
+      if (url.includes('/products/p-1') && init?.method === 'PATCH') {
+        return jsonResponse(404, { code: 'NOT_FOUND', message: 'Product not found' });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Embroidered Kameez' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Product not found')).toBeTruthy();
+  });
+});

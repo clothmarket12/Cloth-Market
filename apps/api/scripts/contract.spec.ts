@@ -22,13 +22,19 @@ import { load } from 'js-yaml';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { CreateProductDto, UpdateProductDto, AdjustStockDto, VariantInputDto } from '../src/modules/catalog/dto/catalog.dto';
+import { CreateProductDto, UpdateProductDto, AdjustStockDto, VariantInputDto, UpdateVariantDto, UpdateCategoryDto } from '../src/modules/catalog/dto/catalog.dto';
 import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, QuoteDto, ReturnDto } from '../src/modules/pos/dto/pos.dto';
 import { OtpRequestDto, OtpVerifyDto, PinVerifyDto, TwoFaEnrollDto, TwoFaDisableDto, TwoFaVerifyDto } from '../src/modules/auth/dto/otp.dto';
 import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
 import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
 import { StorefrontCheckoutDto, ReturnCreateDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontAddressesDto, StorefrontProfileDto } from '../src/modules/storefront/dto/storefront.dto';
-import { ZoneDto, FulfillDto, CodDeliveredDto } from '../src/modules/shipping/shipping.controller';
+import {
+  ZoneDto,
+  FulfillDto,
+  CodDeliveredDto,
+  CourierProviderDto,
+  UpdateCourierProviderDto
+} from '../src/modules/shipping/shipping.controller';
 import { CreateCustomerDto, MergeDto, UpdateCustomerDto } from '../src/modules/customers/customers.controller';
 import { SupportSessionDto, SuspendShopDto } from '../src/modules/admin/admin.controller';
 
@@ -164,6 +170,8 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /products': { dto: CreateProductDto },
   'PATCH /products/{productId}': { dto: UpdateProductDto },
   'POST /products/{productId}/variants': { dto: VariantInputDto },
+  'PATCH /products/{productId}/variants/{variantId}': { dto: UpdateVariantDto },
+  'PATCH /categories/{categoryId}': { dto: UpdateCategoryDto },
   'POST /products/{productId}/variants/{variantId}/stock/adjust': { dto: AdjustStockDto },
   'POST /labels/print': { skip: 'documented endpoint does not exist (real endpoint: POST /labels/batch {codes, format}); separate endpoint-drift finding' },
   'POST /pos/carts': { dto: OpenCartDto },
@@ -180,6 +188,8 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /orders/{orderId}/cod-delivered': { dto: CodDeliveredDto },
   'POST /invoices/{invoiceId}/void': { dto: VoidInvoiceDto },
   'POST /shipping/zones': { dto: ZoneDto },
+  'POST /shipping/couriers': { dto: CourierProviderDto },
+  'PATCH /shipping/couriers/{courierId}': { dto: UpdateCourierProviderDto },
   'POST /customers/merge': { dto: MergeDto },
   'POST /customers': { dto: CreateCustomerDto },
   'PATCH /customers/{customerId}': { dto: UpdateCustomerDto },

@@ -164,6 +164,52 @@ describe('OrdersScreen (dash-10)', () => {
     });
   });
 
+  it('surfaces a courier booking warning inline when fulfill falls back', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/orders/ord-1/fulfill')) {
+        return jsonResponse(201, {
+          order: { ...ORDER, status: 'shipped' },
+          shipment: { id: 's1', trackingNo: 'M-1' },
+          courierBooking: { booked: false, gateway: 'tcs', warning: 'HTTP 503; manual tracking was used' }
+        });
+      }
+      return jsonResponse(200, { data: [ORDER], meta: { total: 1 } });
+    });
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    // Fulfill prompts for courier + tracking via window.prompt.
+    vi.spyOn(window, 'prompt').mockReturnValueOnce('tcs').mockReturnValueOnce('M-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Fulfill' }));
+    // Inline live-region banner, never a blocking alert.
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Courier booking warning');
+    expect(screen.getByRole('status').textContent).toContain('HTTP 503');
+  });
+
+  it('does not show a booking warning when the booking succeeded', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/orders/ord-1/fulfill')) {
+        return jsonResponse(201, {
+          order: { ...ORDER, status: 'shipped' },
+          shipment: { id: 's1', trackingNo: 'GW-9' },
+          courierBooking: { booked: true, gateway: 'tcs', courierTrackingNo: 'GW-9' }
+        });
+      }
+      return jsonResponse(200, { data: [ORDER], meta: { total: 1 } });
+    });
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    vi.spyOn(window, 'prompt').mockReturnValueOnce('tcs').mockReturnValueOnce('M-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Fulfill' }));
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(calls.some((u) => u.includes('/orders/ord-1/fulfill'))).toBe(true);
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('shows load errors inline and closes the drawer', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);

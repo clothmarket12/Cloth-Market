@@ -9,17 +9,21 @@ interface Variant {
   size?: string;
   color?: string;
   pricePaisa: number;
+  compareAtPaisa?: number;
   stock: number;
   lowStockThreshold: number;
+  barcode?: string;
 }
 
 interface Product {
   id: string;
   name: string;
+  description: string;
   brand?: string;
   categoryId?: string;
   taxClass: string;
   status: string;
+  images: string[];
   variants: Variant[];
 }
 
@@ -35,11 +39,15 @@ interface VariantDraft {
   size: string;
   color: string;
   price: string;
+  compareAt: string;
+  barcode: string;
   stock: string;
   threshold: string;
 }
 
-const emptyVariant = (): VariantDraft => ({ sku: '', size: '', color: '', price: '', stock: '0', threshold: '0' });
+const emptyVariant = (): VariantDraft => ({
+  sku: '', size: '', color: '', price: '', compareAt: '', barcode: '', stock: '0', threshold: '0'
+});
 
 /** Backend contract: POST /labels/batch accepts at most 50 codes. */
 const BATCH_LABEL_LIMIT = 50;
@@ -74,6 +82,26 @@ export default function CatalogScreen() {
   const [status, setStatus] = useState('draft');
   const [variants, setVariants] = useState<VariantDraft[]>([emptyVariant()]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // dash-12: product edit / variant edit / archive / category rename state.
+  const [editProductId, setEditProductId] = useState<string | null>(null);
+  const [description, setDescription] = useState('');
+  const [variantEdit, setVariantEdit] = useState<{ productId: string; variantId: string; sku: string; draft: VariantDraft } | null>(null);
+  const [variantBusy, setVariantBusy] = useState(false);
+  const [archiveTarget, setArchiveTarget] = useState<Product | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  const [renamingCat, setRenamingCat] = useState<{ id: string; name: string } | null>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const variantDialogRef = useRef<HTMLDivElement>(null);
+  // dash-12 review fix: focus-return triggers for the dialogs + rename input.
+  const variantTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const archiveTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const renameTriggerRef = useRef<HTMLButtonElement | null>(null);
+  // dash-12 review fix (#6): the variant-edit effect must depend on the
+  // OPEN/CLOSED boolean, not the draft object — every keystroke updates the
+  // draft, and an object-identity dep would re-subscribe (and re-steal
+  // focus) on every change.
+  const variantEditOpen = variantEdit !== null;
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -206,16 +234,27 @@ export default function CatalogScreen() {
     try {
       const rows = variants
         .filter((v) => v.sku.trim() !== '')
-        .map((v) => ({
-          sku: v.sku.trim(),
-          size: v.size.trim() || undefined,
-          color: v.color.trim() || undefined,
-          pricePaisa: Math.round(Number(v.price) * 100),
-          stock: Number(v.stock) || 0,
-          lowStockThreshold: Number(v.threshold) || 0
-        }));
+        .map((v) => {
+          // dash-12 review fix (#8): a non-numeric compareAt must not become
+          // NaN (JSON serializes NaN to null, silently dropping the value).
+          const compareAtNum = Number(v.compareAt);
+          return {
+            sku: v.sku.trim(),
+            size: v.size.trim() || undefined,
+            color: v.color.trim() || undefined,
+            pricePaisa: Math.round(Number(v.price) * 100),
+            compareAtPaisa:
+              v.compareAt.trim() !== '' && Number.isFinite(compareAtNum) && compareAtNum >= 0
+                ? Math.round(compareAtNum * 100)
+                : undefined,
+            barcode: v.barcode.trim() || undefined,
+            stock: Number(v.stock) || 0,
+            lowStockThreshold: Number(v.threshold) || 0
+          };
+        });
       await api('/products', 'POST', {
         name: name.trim(),
+        description: description.trim() || undefined,
         brand: brand.trim() || undefined,
         categoryId: categoryId || undefined,
         images: images
@@ -227,6 +266,7 @@ export default function CatalogScreen() {
         variants: rows
       });
       setName('');
+      setDescription('');
       setBrand('');
       setCategoryId('');
       setImages('');
@@ -271,6 +311,165 @@ export default function CatalogScreen() {
     try {
       await api('/products/' + id, 'PATCH', { status: nextStatus });
       setNotice(t('catalog.statusUpdated', { status: nextStatus }));
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  /* ---------- dash-12: product edit, variant edit, archive, category rename ---------- */
+
+  const resetForm = () => {
+    setName('');
+    setDescription('');
+    setBrand('');
+    setCategoryId('');
+    setImages('');
+    setTaxClass('std');
+    setStatus('draft');
+    setVariants([emptyVariant()]);
+    setEditProductId(null);
+  };
+
+  const startEdit = (p: Product) => {
+    setEditProductId(p.id);
+    setName(p.name);
+    setDescription(p.description ?? '');
+    setBrand(p.brand ?? '');
+    setCategoryId(p.categoryId ?? '');
+    setImages((p.images ?? []).join(', '));
+    setTaxClass(p.taxClass);
+    setStatus(p.status);
+    setVariants([emptyVariant()]);
+    setError('');
+    // jsdom lacks scrollIntoView — optional-call guard keeps tests green.
+    formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  const saveEdit = async () => {
+    if (!editProductId) return;
+    setBusy(true);
+    setError('');
+    try {
+      // UpdateProductDto has no variants field; variant rows are edited
+      // through the per-variant dialog below. Empty strings are intentional:
+      // the TypeORM repo maps '' to NULL for brand/categoryId/size/color.
+      await api('/products/' + editProductId, 'PATCH', {
+        name: name.trim(),
+        description: description.trim(),
+        brand: brand.trim(),
+        categoryId,
+        images: images
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        taxClass,
+        status
+      });
+      setNotice(t('catalog.productUpdated'));
+      resetForm();
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openVariantEdit = (p: Product, v: Variant, trigger: HTMLButtonElement) => {
+    setError('');
+    variantTriggerRef.current = trigger;
+    setVariantEdit({
+      productId: p.id,
+      variantId: v.id,
+      sku: v.sku,
+      draft: {
+        sku: v.sku,
+        size: v.size ?? '',
+        color: v.color ?? '',
+        price: (v.pricePaisa / 100).toString(),
+        compareAt: v.compareAtPaisa !== undefined ? (v.compareAtPaisa / 100).toString() : '',
+        barcode: v.barcode ?? '',
+        stock: String(v.stock),
+        threshold: String(v.lowStockThreshold)
+      }
+    });
+  };
+
+  const closeVariantEdit = () => {
+    setVariantEdit(null);
+    variantTriggerRef.current?.focus();
+  };
+
+  const saveVariant = async () => {
+    if (!variantEdit) return;
+    const d = variantEdit.draft;
+    // dash-12 review fix: an empty/NaN price must never silently save 0.
+    const priceNum = Number(d.price);
+    if (d.price.trim() === '' || !Number.isFinite(priceNum) || priceNum < 0) {
+      setError(t('catalog.priceRequired'));
+      return;
+    }
+    setVariantBusy(true);
+    setError('');
+    try {
+      // dash-12 review fix (#8): non-numeric compareAt must not become NaN.
+      const compareAtNum = Number(d.compareAt);
+      await api('/products/' + variantEdit.productId + '/variants/' + variantEdit.variantId, 'PATCH', {
+        sku: d.sku.trim(),
+        size: d.size.trim(),
+        color: d.color.trim(),
+        pricePaisa: Math.round(Number(d.price) * 100),
+        // null clears compareAtPaisa (@IsOptional skips null; repo stores NULL).
+        // barcode cannot be cleared via PATCH — the repo updates it only when truthy.
+        compareAtPaisa:
+          d.compareAt.trim() !== '' && Number.isFinite(compareAtNum) && compareAtNum >= 0
+            ? Math.round(compareAtNum * 100)
+            : null,
+        barcode: d.barcode.trim() || undefined,
+        lowStockThreshold: Number(d.threshold) || 0
+      });
+      setNotice(t('catalog.variantUpdated', { sku: d.sku.trim() }));
+      setVariantEdit(null);
+      variantTriggerRef.current?.focus();
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVariantBusy(false);
+    }
+  };
+
+  const archiveProduct = async () => {
+    if (!archiveTarget) return;
+    setArchiveBusy(true);
+    setError('');
+    try {
+      // DELETE /products/:id soft-archives (status -> archived); history is kept.
+      await api('/products/' + archiveTarget.id, 'DELETE');
+      setNotice(t('catalog.productArchived', { name: archiveTarget.name }));
+      setArchiveTarget(null);
+      archiveTriggerRef.current?.focus();
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setArchiveBusy(false);
+    }
+  };
+
+  const renameCategory = async () => {
+    if (!renamingCat || renamingCat.name.trim() === '') {
+      setRenamingCat(null);
+      renameTriggerRef.current?.focus();
+      return;
+    }
+    setError('');
+    try {
+      await api('/categories/' + renamingCat.id, 'PATCH', { name: renamingCat.name.trim() });
+      setNotice(t('catalog.categoryRenamed'));
+      setRenamingCat(null);
+      renameTriggerRef.current?.focus();
       void load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -470,6 +669,74 @@ export default function CatalogScreen() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [labelDialog]);
 
+  // dash-12: Escape closes the variant-edit dialog and Tab is trapped inside.
+  // Review fix (#3/#6): initial focus belongs to the autoFocus SKU input —
+  // the container is NOT focused here (that would steal it after the commit),
+  // and the effect depends on the OPEN boolean, not the draft object.
+  useEffect(() => {
+    if (!variantEditOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setVariantEdit(null);
+        return;
+      }
+      if (event.key === 'Tab' && variantDialogRef.current) {
+        const focusables = variantDialogRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !variantDialogRef.current.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !variantDialogRef.current.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [variantEditOpen]);
+
+  // dash-12: Escape closes the archive-confirm dialog (Cancel is auto-focused)
+  // and Tab is trapped inside it (review fix).
+  useEffect(() => {
+    if (!archiveTarget) return;
+    const archiveDialog = document.getElementById('archive-confirm-dialog');
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setArchiveTarget(null);
+        archiveTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'Tab' && archiveDialog) {
+        const focusables = archiveDialog.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !archiveDialog.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !archiveDialog.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [archiveTarget]);
+
   const totalStock = (p: Product) => p.variants.reduce((s, v) => s + v.stock, 0);
   const lowStock = (p: Product) => p.variants.filter((v) => v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold).length;
   const imageUrls = images.split(',').map((s) => s.trim()).filter(Boolean);
@@ -487,8 +754,9 @@ export default function CatalogScreen() {
         </select>
         <button className="btn" disabled={busy} onClick={() => void load()}>{t('common.search')}</button>
       </div>
-      {error && <p className="error">{error}</p>}
-      {notice && <p className="ok">{notice}</p>}
+      {/* dash-12 review fix: banners are live regions. */}
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="ok" role="status">{notice}</p>}
 
       <h3>{t('catalog.categories')} <Ltr>({categories.length})</Ltr></h3>
       <div className="search-row" style={{ marginBottom: 10 }}>
@@ -498,20 +766,53 @@ export default function CatalogScreen() {
       </div>
       {categories.length > 0 && (
         <div className="chips" style={{ marginBottom: 16 }}>
-          {categories.map((c) => (
-            <span key={c.id} className="badge info" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              {c.name}
-              <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('catalog.removeCategory')} onClick={() => void deleteCategory(c.id)}>✕</button>
-            </span>
-          ))}
+          {categories.map((c) =>
+            renamingCat?.id === c.id ? (
+              <span key={c.id} className="badge info" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <input
+                  autoFocus
+                  value={renamingCat.name}
+                  aria-label={t('catalog.categoryNamePlaceholder')}
+                  onChange={(e) => setRenamingCat({ id: c.id, name: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void renameCategory();
+                    if (e.key === 'Escape') setRenamingCat(null);
+                  }}
+                  style={{ width: 150, margin: 0 }}
+                />
+                <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('catalog.saveCategoryRename')} onClick={() => void renameCategory()}>✓</button>
+                <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('common.cancel')} onClick={() => setRenamingCat(null)}>✕</button>
+              </span>
+            ) : (
+              <span key={c.id} className="badge info" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {c.name}
+                <button
+                  className="btn small"
+                  style={{ padding: '0 4px' }}
+                  aria-label={t('catalog.renameCategory')}
+                  onClick={(e) => {
+                    renameTriggerRef.current = e.currentTarget;
+                    setRenamingCat({ id: c.id, name: c.name });
+                  }}
+                >
+                  ✎
+                </button>
+                <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('catalog.removeCategory')} onClick={() => void deleteCategory(c.id)}>✕</button>
+              </span>
+            )
+          )}
         </div>
       )}
 
-      <h3>{t('catalog.createProduct')}</h3>
-      <div className="form">
+      <h3>{editProductId ? t('catalog.editProduct') : t('catalog.createProduct')}</h3>
+      <div className="form" ref={formRef}>
         <label>
           {t('catalog.name')}
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('catalog.placeholderKameez')} />
+        </label>
+        <label>
+          {t('catalog.description')}
+          <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t('catalog.descriptionPlaceholder')} />
         </label>
         <label>
           {t('catalog.brand')}
@@ -580,22 +881,41 @@ export default function CatalogScreen() {
           </select>
         </label>
       </div>
-      <h4>{t('catalog.variants')}</h4>
-      {variants.map((v, i) => (
-        <div className="row2" key={i}>
-          <input placeholder={t('catalog.sku')} value={v.sku} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, sku: e.target.value } : x)))} />
-          <input placeholder={t('catalog.size')} value={v.size} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, size: e.target.value } : x)))} />
-          <input placeholder={t('catalog.color')} value={v.color} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))} />
-          <input type="number" placeholder={t('catalog.priceRs')} value={v.price} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))} />
-          <input type="number" placeholder={t('catalog.stock')} value={v.stock} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, stock: e.target.value } : x)))} />
-          <input type="number" placeholder={t('catalog.lowStockAt')} value={v.threshold} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, threshold: e.target.value } : x)))} />
-          <button className="btn small" aria-label={t('catalog.removeVariant')} disabled={variants.length === 1} onClick={() => setVariants(variants.filter((_, j) => j !== i))}>✕</button>
-        </div>
-      ))}
-      <button className="btn small" onClick={() => setVariants([...variants, emptyVariant()])}>{t('catalog.addVariant')}</button>
-      <button className="btn" disabled={busy || name.trim() === '' || variants.every((v) => v.sku.trim() === '')} onClick={() => void create()}>
-        {t('catalog.saveProduct')}
-      </button>
+      {editProductId ? (
+        <p className="muted">{t('catalog.editVariantsHint')}</p>
+      ) : (
+        <>
+          <h4>{t('catalog.variants')}</h4>
+          {variants.map((v, i) => (
+            <div className="row2" key={i}>
+              <input placeholder={t('catalog.sku')} value={v.sku} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, sku: e.target.value } : x)))} />
+              <input placeholder={t('catalog.size')} value={v.size} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, size: e.target.value } : x)))} />
+              <input placeholder={t('catalog.color')} value={v.color} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))} />
+              <input type="number" placeholder={t('catalog.priceRs')} value={v.price} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))} />
+              <input type="number" aria-label={t('catalog.compareAtRs')} placeholder={t('catalog.compareAtRs')} value={v.compareAt} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, compareAt: e.target.value } : x)))} />
+              <input aria-label={t('catalog.barcode')} placeholder={t('catalog.barcode')} value={v.barcode} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, barcode: e.target.value } : x)))} />
+              <input type="number" placeholder={t('catalog.stock')} value={v.stock} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, stock: e.target.value } : x)))} />
+              <input type="number" placeholder={t('catalog.lowStockAt')} value={v.threshold} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, threshold: e.target.value } : x)))} />
+              <button className="btn small" aria-label={t('catalog.removeVariant')} disabled={variants.length === 1} onClick={() => setVariants(variants.filter((_, j) => j !== i))}>✕</button>
+            </div>
+          ))}
+          <button className="btn small" onClick={() => setVariants([...variants, emptyVariant()])}>{t('catalog.addVariant')}</button>
+        </>
+      )}
+      <div className="row2">
+        <button
+          className="btn"
+          disabled={busy || name.trim() === '' || (!editProductId && variants.every((v) => v.sku.trim() === ''))}
+          onClick={() => void (editProductId ? saveEdit() : create())}
+        >
+          {editProductId ? t('catalog.saveChanges') : t('catalog.saveProduct')}
+        </button>
+        {editProductId && (
+          <button className="btn ghost" type="button" disabled={busy} onClick={resetForm}>
+            {t('catalog.cancelEdit')}
+          </button>
+        )}
+      </div>
 
       <h3>{t('catalog.products')} <Ltr>({products.length})</Ltr></h3>
       <div className="batch-row">
@@ -617,6 +937,7 @@ export default function CatalogScreen() {
             <th>{t('catalog.colStock')}</th>
             <th>{t('catalog.colLowStock')}</th>
             <th>{t('catalog.colVariants')}</th>
+            <th>{t('catalog.colActions')}</th>
           </tr>
         </thead>
         <tbody>
@@ -651,11 +972,32 @@ export default function CatalogScreen() {
                       <button className="btn small ghost" aria-label={t('labels.printOne')} onClick={(e) => openLabelDialog(v, e.currentTarget)}>
                         {t('labels.printOne')}
                       </button>{' '}
-                      <button className="btn small" onClick={() => void adjust(p.id, v.id, v.sku, 1)}>+1</button>{' '}
-                      <button className="btn small" onClick={() => void adjust(p.id, v.id, v.sku, -1)}>−1</button>
+                      <button className="btn small ghost" aria-label={t('catalog.editVariantFor', { sku: v.sku })} onClick={(e) => openVariantEdit(p, v, e.currentTarget)}>
+                        {t('common.edit')}
+                      </button>{' '}
+                      {/* dash-12 review fix: accessible names for the stock steppers. */}
+                      <button className="btn small" aria-label={t('catalog.stockPlusOne', { sku: v.sku })} onClick={() => void adjust(p.id, v.id, v.sku, 1)}>+1</button>{' '}
+                      <button className="btn small" aria-label={t('catalog.stockMinusOne', { sku: v.sku })} onClick={() => void adjust(p.id, v.id, v.sku, -1)}>−1</button>
                     </span>
                   </div>
                 ))}
+              </td>
+              <td>
+                <button className="btn small" aria-label={t('catalog.editProductAria', { name: p.name })} onClick={() => startEdit(p)}>
+                  {t('common.edit')}
+                </button>{' '}
+                {p.status !== 'archived' && (
+                  <button
+                    className="btn small ghost"
+                    aria-label={t('catalog.archive')}
+                    onClick={(e) => {
+                      archiveTriggerRef.current = e.currentTarget;
+                      setArchiveTarget(p);
+                    }}
+                  >
+                    {t('catalog.archive')}
+                  </button>
+                )}
               </td>
             </tr>
           ))}
@@ -725,6 +1067,104 @@ export default function CatalogScreen() {
                 onClick={() => void downloadSinglePdf()}
               >
                 {t('labels.downloadPdf')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {variantEdit && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeVariantEdit();
+          }}
+        >
+          <div
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('catalog.editVariantFor', { sku: variantEdit.sku })}
+            ref={variantDialogRef}
+            tabIndex={-1}
+          >
+            <div className="dialog-head">
+              <span className="dialog-title">{t('catalog.editVariant')} — <Ltr>{variantEdit.draft.sku}</Ltr></span>
+              <button type="button" className="btn small ghost" onClick={closeVariantEdit}>
+                {t('common.cancel')}
+              </button>
+            </div>
+            <label>
+              {t('catalog.sku')}
+              <input autoFocus value={variantEdit.draft.sku} onChange={(e) => setVariantEdit({ ...variantEdit, draft: { ...variantEdit.draft, sku: e.target.value } })} />
+            </label>
+            <div className="row2">
+              <label style={{ flex: 1 }}>
+                {t('catalog.size')}
+                <input value={variantEdit.draft.size} onChange={(e) => setVariantEdit({ ...variantEdit, draft: { ...variantEdit.draft, size: e.target.value } })} />
+              </label>
+              <label style={{ flex: 1 }}>
+                {t('catalog.color')}
+                <input value={variantEdit.draft.color} onChange={(e) => setVariantEdit({ ...variantEdit, draft: { ...variantEdit.draft, color: e.target.value } })} />
+              </label>
+            </div>
+            <div className="row2">
+              <label style={{ flex: 1 }}>
+                {t('catalog.priceRs')}
+                <input type="number" value={variantEdit.draft.price} onChange={(e) => setVariantEdit({ ...variantEdit, draft: { ...variantEdit.draft, price: e.target.value } })} />
+              </label>
+              <label style={{ flex: 1 }}>
+                {t('catalog.compareAtRs')}
+                <input type="number" value={variantEdit.draft.compareAt} onChange={(e) => setVariantEdit({ ...variantEdit, draft: { ...variantEdit.draft, compareAt: e.target.value } })} />
+              </label>
+            </div>
+            <div className="row2">
+              <label style={{ flex: 1 }}>
+                {t('catalog.barcode')}
+                <input value={variantEdit.draft.barcode} onChange={(e) => setVariantEdit({ ...variantEdit, draft: { ...variantEdit.draft, barcode: e.target.value } })} />
+              </label>
+              <label style={{ flex: 1 }}>
+                {t('catalog.lowStockAt')}
+                <input type="number" value={variantEdit.draft.threshold} onChange={(e) => setVariantEdit({ ...variantEdit, draft: { ...variantEdit.draft, threshold: e.target.value } })} />
+              </label>
+            </div>
+            <div className="row2">
+              <button type="button" className="btn" disabled={variantBusy} onClick={() => void saveVariant()}>
+                {t('catalog.saveVariant')}
+              </button>
+              <button type="button" className="btn ghost" disabled={variantBusy} onClick={closeVariantEdit}>
+                {t('common.cancel')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {archiveTarget && (
+        <div
+          className="dialog-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setArchiveTarget(null);
+          }}
+        >
+          <div
+            id="archive-confirm-dialog"
+            className="dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={t('catalog.archiveConfirmTitle', { name: archiveTarget.name })}
+            tabIndex={-1}
+          >
+            <div className="dialog-head">
+              <span className="dialog-title">{t('catalog.archiveConfirmTitle', { name: archiveTarget.name })}</span>
+            </div>
+            <p>{t('catalog.archiveConfirmBody')}</p>
+            <div className="row2">
+              <button type="button" className="btn small ghost" autoFocus disabled={archiveBusy} onClick={() => setArchiveTarget(null)}>
+                {t('common.cancel')}
+              </button>
+              <button type="button" className="btn danger" disabled={archiveBusy} onClick={() => void archiveProduct()}>
+                {t('catalog.archiveProduct')}
               </button>
             </div>
           </div>

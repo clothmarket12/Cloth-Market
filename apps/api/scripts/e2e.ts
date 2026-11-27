@@ -2043,6 +2043,25 @@ async function main(): Promise<void> {
 
     const prodPatch = await api('/products/' + prodId, 'PATCH', { name: 'E2E Std Updated' }, demHeaders);
     check('product PATCH updates name (200)', prodPatch.status === 200 && prodPatch.json?.name === 'E2E Std Updated', prodPatch.status);
+    // dash-12: variant PATCH — the dashboard variant-edit dialog targets this
+    // endpoint (sku/size/color/price/compareAt/barcode/lowStockThreshold).
+    const updBarcode = 'E2E-UPD-' + String(Date.now()).slice(-9);
+    const varPatch = await api(
+      '/products/' + prodId + '/variants/' + stdVarId,
+      'PATCH',
+      { sku: 'E2E-STD-UPD-' + Date.now(), size: 'M', color: 'Blue', pricePaisa: 120000, barcode: updBarcode },
+      demHeaders
+    );
+    check(
+      'variant PATCH updates sku/size/color/price/barcode (200)',
+      varPatch.status === 200 &&
+        varPatch.json?.sku !== prodCreate.json?.variants?.[0]?.sku &&
+        varPatch.json?.size === 'M' &&
+        varPatch.json?.color === 'Blue' &&
+        varPatch.json?.pricePaisa === 120000 &&
+        varPatch.json?.barcode === updBarcode,
+      varPatch.status
+    );
     const prodDel = await api('/products/' + prodId, 'DELETE', undefined, demHeaders);
     check('product DELETE archives product (200)', prodDel.status === 200 && prodDel.json?.archived === true, prodDel.status);
     const catDel = await api('/categories/' + catId, 'DELETE', undefined, demHeaders);
@@ -2902,6 +2921,142 @@ async function main(): Promise<void> {
       [p5NegWithFlag.status, p5NegWithFlag.json]
     );
   }
+
+  // 29b. shp-03 (2.16): courier catalog, booking persistence, pack list & failure surfacing
+  console.log('\n=== 29b. Courier catalog & booking persistence (shp-03) ===');
+  {
+    const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
+    // Self-heal: re-enable the seeded 'tcs' row before asserting (a prior
+    // run could have left it disabled; ON CONFLICT DO NOTHING never restores).
+    await api('/shipping/couriers', 'POST', { code: 'tcs', name: 'TCS', enabled: true }, demHeaders);
+    const catList = await api('/shipping/couriers', 'GET', undefined, demHeaders);
+    check(
+      'shp-03: GET /shipping/couriers returns the 049-seeded catalog (tcs enabled, leopard disabled)',
+      catList.status === 200 &&
+        Array.isArray(catList.json) &&
+        catList.json.some((p: { code: string; enabled: boolean }) => p.code === 'tcs' && p.enabled === true) &&
+        catList.json.some((p: { code: string; enabled: boolean }) => p.code === 'leopard' && p.enabled === false),
+      catList.json
+    );
+
+    const created = await api(
+      '/shipping/couriers',
+      'POST',
+      { code: 'e2e-gw', name: 'E2E Gateway', enabled: true, base_url: 'http://127.0.0.1:9/book' },
+      demHeaders
+    );
+    check('shp-03: POST /shipping/couriers upserts a provider', created.status === 201 && created.json?.code === 'e2e-gw', [created.status, created.json]);
+    const providerId = created.json?.id ?? '';
+
+    // Review fix: https + private address — the protocol branch is skipped
+    // and the PRIVATE-ADDRESS branch of the SSRF guard is exercised (an http
+    // URL would be rejected by the protocol check first).
+    const badUrl = await api(
+      '/shipping/couriers',
+      'POST',
+      { code: 'e2e-bad', name: 'Bad', base_url: 'https://192.168.1.50/book' },
+      demHeaders
+    );
+    check(
+      'shp-03: courier base_url targeting a private address is rejected at save time',
+      badUrl.status === 400 && badUrl.json?.code === 'COURIER_URL_INVALID',
+      [badUrl.status, badUrl.json?.code]
+    );
+
+    const prod = await api(
+      '/products',
+      'POST',
+      {
+        name: 'shp03 Ship ' + Date.now(),
+        taxClass: 'zero',
+        status: 'active',
+        variants: [{ sku: 'SHP03-' + Date.now(), pricePaisa: 120000, stock: 5 }]
+      },
+      demHeaders
+    );
+    const variantId = prod.json?.variants?.[0]?.id ?? '';
+    const chk = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Pack List Buyer', phone: '03009991111', address: 'Karachi' },
+        payment: 'cod',
+        items: [{ variantId, qty: 2 }]
+      })
+    });
+    // Review fix: assert each precondition at the step that enforces it.
+    check('shp-03: storefront checkout created the pack-list order', chk.status === 201, chk.status);
+    const orderId = (await chk.json())?.order?.id;
+    const st1 = await api('/orders/' + orderId + '/status', 'POST', { to: 'confirmed' }, demHeaders);
+    const st2 = await api('/orders/' + orderId + '/status', 'POST', { to: 'processing' }, demHeaders);
+    check('shp-03: order moved to processing', st1.status === 201 && st2.status === 201 && st2.json?.status === 'processing', [st1.status, st2.status]);
+    const ful = await api('/orders/' + orderId + '/fulfill', 'POST', { courier: 'e2e-gw', tracking_no: 'SHP03-MANUAL-1' }, demHeaders);
+    check(
+      'shp-03: fulfill with a failing gateway still ships but surfaces courierBooking.warning',
+      ful.status === 201 &&
+        ful.json?.order?.status === 'shipped' &&
+        ful.json?.courierBooking?.booked === false &&
+        typeof ful.json?.courierBooking?.warning === 'string' &&
+        ful.json.courierBooking.warning.length > 0,
+      [ful.status, ful.json]
+    );
+    const ship = await api('/orders/' + orderId + '/shipment', 'GET', undefined, demHeaders);
+    check(
+      'shp-03: shipment persists the failed booking (booking_warning) with manual tracking',
+      ship.status === 200 &&
+        ship.json?.trackingNo === 'SHP03-MANUAL-1' &&
+        ship.json?.bookingStatus === 'failed' &&
+        typeof ship.json?.bookingWarning === 'string',
+      [ship.status, ship.json]
+    );
+    const pack = await api('/orders/' + orderId + '/pack-list', 'GET', undefined, demHeaders);
+    check(
+      'shp-03: pack list returns customer, courier, and line items',
+      pack.status === 200 &&
+        !!pack.json?.order_number &&
+        Array.isArray(pack.json?.items) &&
+        pack.json.items.length === 1 &&
+        pack.json.items[0].qty === 2 &&
+        pack.json.customer?.address === 'Karachi' &&
+        pack.json.tracking_no === 'SHP03-MANUAL-1',
+      [pack.status, pack.json]
+    );
+    const missingShip = await api('/orders/00000000-0000-4000-8000-00000000dead/shipment', 'GET', undefined, demHeaders);
+    check('shp-03: GET /orders/:id/shipment returns 404 SHIPMENT_NOT_FOUND when absent', missingShip.status === 404 && missingShip.json?.message === 'SHIPMENT_NOT_FOUND', [missingShip.status, missingShip.json]);
+
+    const off = await api('/shipping/couriers/' + providerId, 'PATCH', { enabled: false }, demHeaders);
+    check('shp-03: PATCH /shipping/couriers/:id disables the provider', off.status === 200 && off.json?.enabled === false, [off.status, off.json]);
+    const chk2 = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Pack List Buyer 2', phone: '03009992222', address: 'Lahore' },
+        payment: 'cod',
+        items: [{ variantId, qty: 1 }]
+      })
+    });
+    check('shp-03: second storefront checkout created', chk2.status === 201, chk2.status);
+    const orderId2 = (await chk2.json())?.order?.id;
+    const st3 = await api('/orders/' + orderId2 + '/status', 'POST', { to: 'confirmed' }, demHeaders);
+    const st4 = await api('/orders/' + orderId2 + '/status', 'POST', { to: 'processing' }, demHeaders);
+    check('shp-03: second order moved to processing', st3.status === 201 && st4.status === 201, [st3.status, st4.status]);
+    const ful2 = await api('/orders/' + orderId2 + '/fulfill', 'POST', { courier: 'e2e-gw', tracking_no: 'SHP03-MANUAL-2' }, demHeaders);
+    const ship2 = await api('/orders/' + orderId2 + '/shipment', 'GET', undefined, demHeaders);
+    check(
+      'shp-03: disabled provider fulfills without any booking attempt or warning',
+      ful2.status === 201 &&
+        (ful2.json?.courierBooking ?? null) === null &&
+        ship2.status === 200 &&
+        (ship2.json?.bookingWarning ?? null) === null &&
+        (ship2.json?.bookingStatus ?? null) === null &&
+        ship2.json?.trackingNo === 'SHP03-MANUAL-2',
+      [ful2.status, ful2.json, ship2.json]
+    );
+  }
+  // shp-03 note: only the fulfill/shipment assertions are branch-agnostic
+  // (ECONNREFUSED vs SSRF rejection); the POST /shipping/couriers 201 check
+  // with the loopback base_url requires NODE_ENV=development, which the
+  // suite's documented premises guarantee.
 
   // 30. Local media upload (S3-free path) + static serving via /uploads/
   console.log('\n=== 30. Local Media Upload & Static File Serving ===');

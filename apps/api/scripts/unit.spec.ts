@@ -50,6 +50,8 @@ import {
   StatementRow
 } from '../src/modules/reports/sales-export';
 import { ReportsService } from '../src/modules/reports/reports.service';
+import { ShippingService } from '../src/modules/shipping/shipping.service';
+import { InMemoryShippingRepository } from '../src/modules/shipping/in-memory-shipping.repository';
 import { OrdersRepository } from '../src/modules/orders/orders.repository';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
@@ -1669,6 +1671,164 @@ async function runUnitTests(): Promise<void> {
     assert.ok(new Date(p1.currentPeriodEnd).getTime() <= Date.now(), 'superseded pending has a past period end');
     const latest2 = await repo.getLatestSubscription(T);
     assert.equal(latest2!.id, p2.id, '/me-style latest returns the newest pending request');
+  });
+
+  // =========================================================================
+  // shp-03 (2.16): courier catalog, booking persistence, failure surfacing
+  // =========================================================================
+  await check('migrate: 049_courier_providers.sql complies with expand/contract (DB-012)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '049_courier_providers.sql'), 'utf8');
+    assert.deepEqual(expandContractViolations(sql), []);
+  });
+
+  await check('shp-03: bookCourier parses booking id and label URL from the gateway response', async () => {
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch;
+    const service = new ShippingService(
+      { findCourierProvider: async () => ({ id: 'p1', code: 'tcs', enabled: true, baseUrl: 'https://gw.example.test/book' }) } as any,
+      {} as any, {} as any, {} as any, {} as any,
+      { assertSafeUrl: async () => [] } as any,
+      {} as any,
+      undefined
+    );
+    (globalThis as { fetch?: unknown }).fetch = async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        trackingNo: 'GW-1',
+        bookingId: 'BK-42',
+        labelUrl: 'https://labels.example.test/42.pdf',
+        status: 'booked'
+      })
+    });
+    try {
+      const booking = await service.bookCourier({ tenantId: 't1', orderId: 'o1', courier: 'tcs', trackingNo: 'M-1' });
+      assert.equal(booking.booked, true);
+      assert.equal(booking.courierTrackingNo, 'GW-1');
+      assert.equal(booking.gatewayBookingId, 'BK-42');
+      assert.equal(booking.labelUrl, 'https://labels.example.test/42.pdf');
+      assert.equal(booking.bookingStatus, 'booked');
+      assert.equal(booking.warning, undefined);
+    } finally {
+      (globalThis as { fetch?: unknown }).fetch = originalFetch;
+    }
+  });
+
+  await check('shp-03: bookCourier normalizes unknown gateway status and rejects non-http(s) label URLs', async () => {
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch;
+    const service = new ShippingService(
+      { findCourierProvider: async () => ({ id: 'p1', code: 'tcs', enabled: true, baseUrl: 'https://gw.example.test/book' }) } as any,
+      {} as any, {} as any, {} as any, {} as any,
+      { assertSafeUrl: async () => ['203.0.113.9'] } as any,
+      {} as any,
+      undefined
+    );
+    (globalThis as { fetch?: unknown }).fetch = async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        booking_id: 'BK-43',
+        status: 'shipped',
+        labelUrl: 'javascript:alert(1)',
+        trackingNo: 12345
+      })
+    });
+    try {
+      const booking = await service.bookCourier({ tenantId: 't1', orderId: 'o1', courier: 'tcs', trackingNo: 'M-1' });
+      assert.equal(booking.booked, true);
+      // 'shipped' is outside the CHECK-constrained set → normalized to 'booked'.
+      assert.equal(booking.bookingStatus, 'booked');
+      // javascript: label URL must never persist.
+      assert.equal(booking.labelUrl, undefined);
+      // Non-string gateway fields are dropped; the merchant number survives.
+      assert.equal(booking.gatewayBookingId, 'BK-43');
+      assert.equal(booking.courierTrackingNo, 'M-1');
+    } finally {
+      (globalThis as { fetch?: unknown }).fetch = originalFetch;
+    }
+  });
+
+  await check('shp-03: bookCourier surfaces HTTP failures as a non-blocking warning with manual tracking', async () => {
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch;
+    const service = new ShippingService(
+      { findCourierProvider: async () => ({ id: 'p1', code: 'tcs', enabled: true, baseUrl: 'https://gw.example.test/book' }) } as any,
+      {} as any, {} as any, {} as any, {} as any,
+      { assertSafeUrl: async () => [] } as any,
+      {} as any,
+      undefined
+    );
+    (globalThis as { fetch?: unknown }).fetch = async () => ({ ok: false, status: 503, statusText: 'Service Unavailable', json: async () => ({}) });
+    try {
+      const booking = await service.bookCourier({ tenantId: 't1', orderId: 'o1', courier: 'tcs', trackingNo: 'M-1' });
+      assert.equal(booking.booked, false);
+      assert.equal(booking.courierTrackingNo, 'M-1');
+      assert.ok((booking.warning ?? '').includes('503'));
+      assert.ok((booking.warning ?? '').includes('manual tracking'));
+    } finally {
+      (globalThis as { fetch?: unknown }).fetch = originalFetch;
+    }
+  });
+
+  await check('shp-03: bookCourier refuses tenant gateway URLs rejected by the SSRF guard', async () => {
+    const service = new ShippingService(
+      { findCourierProvider: async () => ({ id: 'p1', code: 'tcs', enabled: true, baseUrl: 'http://192.168.1.50/book' }) } as any,
+      {} as any, {} as any, {} as any, {} as any,
+      { assertSafeUrl: async () => { throw new HttpException({ code: 'WEBHOOK_URL_BLOCKED', message: 'blocked' }, 400); } } as any,
+      {} as any,
+      undefined
+    );
+    const booking = await service.bookCourier({ tenantId: 't1', orderId: 'o1', courier: 'tcs', trackingNo: 'M-1' });
+    assert.equal(booking.booked, false);
+    assert.equal(booking.courierTrackingNo, 'M-1');
+    assert.ok((booking.warning ?? '').includes('rejected'));
+  });
+
+  await check('shp-03: in-memory courier catalog CRUD and booking-ref persistence', async () => {
+    const repo = new InMemoryShippingRepository();
+    const upserted = await repo.upsertCourierProvider('t1', { code: 'TCS', name: 'TCS', enabled: true, baseUrl: 'https://gw.example.test/book' });
+    assert.equal(upserted.code, 'tcs'); // codes are normalized to lowercase
+    assert.equal((await repo.findCourierProvider('t1', 'Tcs'))?.name, 'TCS'); // lookup is case-insensitive
+    const updated = await repo.updateCourierProvider('t1', upserted.id, { enabled: false });
+    assert.equal(updated?.enabled, false);
+    const shipment = await repo.createShipment('t1', 'o1', 'tcs', 'TRK-1', {
+      gatewayBookingId: 'BK-1',
+      labelUrl: 'https://labels.example.test/1.pdf',
+      bookingStatus: 'booked'
+    });
+    assert.equal(shipment.gatewayBookingId, 'BK-1');
+    assert.equal(shipment.labelUrl, 'https://labels.example.test/1.pdf');
+    assert.equal((await repo.findShipment('t1', 'o1'))?.bookingStatus, 'booked');
+  });
+
+  await check('shp-03: pack list assembles order, customer and line items', async () => {
+    const shipmentStub = {
+      findShipment: async () => ({
+        id: 's1', tenantId: 't1', orderId: 'o1', courier: 'tcs', trackingNo: 'TRK-1',
+        status: 'in_transit', codAmountPaisa: 0, createdAt: new Date().toISOString()
+      })
+    };
+    const ordersStub = {
+      findOrder: async () => ({
+        id: 'o1', tenantId: 't1', number: 'ORD-77', status: 'shipped',
+        customerSnapshot: { name: 'Ayesha', phone: '03001234567', address: 'Lahore' },
+        items: [
+          { variantId: 'v1', name: 'Kurta', sku: 'SKU-1', qty: 2, unitPricePaisa: 100000, discountPaisa: 0, taxPaisa: 0, status: 'deducted', returnedQty: 0 }
+        ]
+      })
+    };
+    const service = new ShippingService(
+      shipmentStub as any, ordersStub as any, {} as any, {} as any, {} as any, {} as any, {} as any, undefined
+    );
+    const pack = (await service.packList('t1', 'o1')) as any;
+    assert.equal(pack.order_number, 'ORD-77');
+    assert.equal(pack.shop, 'ClothMarket Shop');
+    assert.equal(pack.customer.address, 'Lahore');
+    assert.equal(pack.courier, 'tcs');
+    assert.equal(pack.tracking_no, 'TRK-1');
+    assert.equal(pack.items[0].sku, 'SKU-1');
+    assert.equal(pack.items[0].qty, 2);
+    assert.equal(pack.total_items, 2);
   });
 
   await check('migrate: lock timeout config, backoff, and 55P03 detection', () => {

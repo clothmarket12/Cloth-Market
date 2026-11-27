@@ -290,6 +290,35 @@ paths:
           description: Product not found
         "409":
           description: Duplicate SKU or barcode (DUPLICATE_RESOURCE)
+  /products/{productId}/variants/{variantId}:
+    patch:
+      tags: [Catalog]
+      summary: Update a variant row (dash-12 variant edit dialog)
+      parameters:
+        - { $ref: "#/components/parameters/ProductId" }
+        - { name: variantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sku: { type: string }
+                size: { type: string }
+                color: { type: string }
+                pricePaisa: { type: integer }
+                compareAtPaisa: { type: integer, nullable: true }
+                barcode: { type: string }
+                lowStockThreshold: { type: integer }
+      responses:
+        "200":
+          description: Updated variant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Variant" }
+        "404":
+          description: Product or variant not found
   /stock-movements:
     get:
       tags: [Catalog]
@@ -658,10 +687,25 @@ paths:
                 tracking_no: { type: string }
       responses:
         "200":
-          description: Marked shipped
+          description: Marked shipped; response also carries shipment and courierBooking (gateway booking id, label URL, or a non-blocking warning when the booking fell back to manual tracking)
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Order" }
+              schema:
+                type: object
+                properties:
+                  order: { $ref: "#/components/schemas/Order" }
+                  shipment: { $ref: "#/components/schemas/Shipment" }
+                  courierBooking:
+                    type: object
+                    nullable: true
+                    properties:
+                      booked: { type: boolean }
+                      gateway: { type: string }
+                      courierTrackingNo: { type: string }
+                      gatewayBookingId: { type: string, nullable: true }
+                      labelUrl: { type: string, nullable: true }
+                      bookingStatus: { type: string, nullable: true }
+                      warning: { type: string, nullable: true }
   /orders/{orderId}/cod-delivered:
     post:
       tags: [Shipping]
@@ -682,6 +726,55 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Order" }
+  /orders/{orderId}/pack-list:
+    get:
+      tags: [Shipping]
+      summary: Printable pack list (FR-SHP-002)
+      parameters:
+        - { $ref: "#/components/parameters/OrderId" }
+      responses:
+        "200":
+          description: Pack list data (order, customer, courier, line items)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order_number: { type: string }
+                  order_status: { type: string }
+                  shop: { type: string }
+                  customer:
+                    type: object
+                    properties:
+                      name: { type: string, nullable: true }
+                      phone: { type: string, nullable: true }
+                      address: { type: string, nullable: true }
+                  courier: { type: string }
+                  tracking_no: { type: string, nullable: true }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sku: { type: string }
+                        name: { type: string }
+                        qty: { type: integer }
+                  total_items: { type: integer }
+                  generated_at: { type: string, format: date-time }
+  /orders/{orderId}/shipment:
+    get:
+      tags: [Shipping]
+      summary: Shipment detail incl. gateway booking id, label URL and booking warning (FR-SHP-002/005)
+      parameters:
+        - { $ref: "#/components/parameters/OrderId" }
+      responses:
+        "200":
+          description: Shipment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shipment" }
+        "404":
+          description: No shipment for this order yet
   /invoices:
     get:
       tags: [Invoices]
@@ -749,6 +842,51 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ShippingZone" }
+  /shipping/couriers:
+    get:
+      tags: [Shipping]
+      summary: Courier provider catalog for the shop (FR-SHP-005)
+      responses:
+        "200":
+          description: Provider list
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CourierProvider" }
+    post:
+      tags: [Shipping]
+      summary: Create or update a courier provider (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CourierProviderInput" }
+      responses:
+        "201":
+          description: Provider saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourierProvider" }
+  /shipping/couriers/{courierId}:
+    patch:
+      tags: [Shipping]
+      summary: Update or enable/disable a courier provider (owner)
+      parameters:
+        - { name: courierId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CourierProviderPatch" }
+      responses:
+        "200":
+          description: Provider updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CourierProvider" }
+        "404":
+          description: COURIER_NOT_FOUND
   /customers:
     get:
       tags: [Customers]
@@ -837,6 +975,28 @@ paths:
           description: "{ archived: true }"
         "404":
           description: CUSTOMER_NOT_FOUND
+  /categories/{categoryId}:
+    patch:
+      tags: [Catalog]
+      summary: Update a category (dash-12 inline rename)
+      parameters:
+        - { name: categoryId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                slug: { type: string }
+                parent_id: { type: string, nullable: true }
+                sort_order: { type: integer }
+      responses:
+        "200":
+          description: Updated category
+        "404":
+          description: Category not found
   /customers/merge:
     post:
       tags: [Customers]
@@ -1704,6 +1864,52 @@ components:
         free_above_paisa: { type: integer }
         delivery_days: { type: integer }
         active: { type: boolean }
+    CourierProviderInput:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        base_url: { type: string, nullable: true }
+        tracking_url: { type: string, nullable: true }
+    CourierProviderPatch:
+      type: object
+      properties:
+        code: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        base_url: { type: string, nullable: true }
+        tracking_url: { type: string, nullable: true }
+    CourierProvider:
+      type: object
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        code: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        baseUrl: { type: string, nullable: true }
+        trackingUrl: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Shipment:
+      type: object
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        orderId: { type: string }
+        courier: { type: string }
+        trackingNo: { type: string, nullable: true }
+        labelUrl: { type: string, nullable: true }
+        gatewayBookingId: { type: string, nullable: true }
+        bookingStatus: { type: string, nullable: true }
+        bookingWarning: { type: string, nullable: true }
+        status: { type: string }
+        codAmountPaisa: { type: integer }
+        deliveredAt: { type: string, format: date-time, nullable: true }
+        pickupCode: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
     ShippingZone:
       type: object
       properties:
