@@ -352,12 +352,32 @@ export class AdminService {
     const shop = await this.findShopById(shopId);
     if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
     try {
+      // dash-08: billing.cancel targets the latest effective-or-pending row,
+      // so for a shop holding an active subscription plus a newer pending
+      // request this REJECTS the pending request while the effective plan
+      // keeps running ("reject pending" semantics — documented in openapi).
       return await this.billing.cancel(shopId, reason);
     } catch (err) {
       if (err instanceof HttpException) throw err;
       const message = err instanceof Error ? err.message : String(err);
       const status = message === 'NO_SUBSCRIPTION' ? 404 : message === 'ALREADY_CANCELLED' ? 409 : 500;
       throw new HttpException(message, status);
+    }
+  }
+
+  // dash-08: platform admin verifies a shop's captured payment, activating
+  // the pending subscription (a client-supplied payment_ref was never
+  // trusted — SEC-002).
+  async verifyShopSubscription(shopId: string): Promise<unknown> {
+    const shop = await this.findShopById(shopId);
+    if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+    try {
+      return await this.billing.verifySubscriptionPayment(shopId);
+    } catch (err) {
+      if (err instanceof HttpException) throw err;
+      const message = err instanceof Error ? err.message : String(err);
+      if (message === 'NO_PENDING_SUBSCRIPTION') throw new HttpException('NO_PENDING_SUBSCRIPTION', 404);
+      throw err;
     }
   }
 

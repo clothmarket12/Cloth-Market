@@ -402,6 +402,7 @@ const urStrings = {
   'notif.returnRejected': 'آرڈر {order} کی واپسی مسترد کر دی گئی۔ {reason}',
   'notif.subscriptionActivated': '{plan} پلان {until} تک فعال ہے۔',
   'notif.subscriptionCancelled': '{plan} سبسکرپشن منسوخ کر دی گئی۔',
+  'notif.subscriptionPaymentPending': '{plan} کے لیے ادائیگی کا حوالہ موصول ہو گیا۔ تصدیق کے بعد پلیٹ فارم اسے فعال کرے گا۔',
   'notif.lowStock': 'کم اسٹاک: {sku} کے صرف {stock} باقی ہیں۔',
   'notif.pickupCodeIssued': 'آرڈر {order} کا پک اپ کوڈ {code} ہے۔',
 
@@ -427,6 +428,25 @@ const urStrings = {
   'billing.subscribeError': 'اپ گریڈ نہیں ہو سکا: {error}',
   'billing.productsLimit': 'پروڈکٹس {n}',
   'billing.staffLimit': 'اسٹاف {n}',
+  'billing.status.pending_payment': 'ادائیگی زیر تصدیق',
+  'billing.pendingVerification': 'ادائیگی کی تصدیق کا انتظار',
+  'billing.paymentTitle': '{plan} کی ادائیگی',
+  'billing.paymentRefLabel': 'ادائیگی کا حوالہ',
+  'billing.paymentRefHint': 'بینک ٹرانسفر کا حوالہ، ٹرانزیکشن ID یا رسید نمبر۔ ادائیگی کی تصدیق کے بعد پلیٹ فارم {plan} فعال کرے گا۔',
+  'billing.paymentRefRequired': 'کم از کم 4 حروف کا ادائیگی کا حوالہ درج کریں۔',
+  'billing.submitForActivation': 'فعال کرنے کے لیے جمع کریں',
+  'billing.backToPlans': 'پلانز پر واپس',
+  'billing.pendingSuccess': '{plan} کی درخواست موصول ہو گئی۔ ادائیگی کی تصدیق کے بعد پلیٹ فارم اسے فعال کرے گا۔',
+  'billing.paymentRequiredCopy': 'اس پلان کے لیے تصدیق شدہ ادائیگی ضروری ہے۔ سبسکرپشن کے لیے سپورٹ سے رابطہ کریں۔',
+  'billing.cancelAction': 'سبسکرپشن منسوخ کریں',
+  'billing.cancelConfirm': '{plan} منسوخ کریں؟ آپ کی رسائی {until} تک برقرار رہے گی۔',
+  'billing.cancelPendingConfirm': '{plan} کی زیر التوا درخواست منسوخ کریں؟',
+  'billing.cancelReasonLabel': 'وجہ (اختیاری)',
+  'billing.confirmCancel': 'منسوخی کی تصدیق کریں',
+  'billing.keepPlan': 'میرا پلان برقرار رکھیں',
+  'billing.cancelSuccess': '{plan} سبسکرپشن منسوخ ہو گئی۔',
+  'billing.cancelError': 'منسوخ نہیں ہو سکی: {error}',
+  'billing.switch': 'منتقل کریں',
 } satisfies Record<MessageKey, string>;
 
 export const ur: Messages = urStrings;

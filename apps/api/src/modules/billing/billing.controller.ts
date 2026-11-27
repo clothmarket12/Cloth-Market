@@ -50,23 +50,45 @@ export class SubscriptionsController {
   async subscribe(@Body() dto: SubscribeDto) {
     const ctx = requireTenant();
     try {
-      // SEC-002: no server-to-server payment verification adapter exists, so a
-      // client-supplied payment_ref can never be trusted. Paid plans activate
-      // only via the platform admin path (admin.service.subscribeShop ->
-      // billing.subscribe(..., 'admin-assigned')). Re-enable self-serve here
-      // only after a real verification flow is implemented.
+      // dash-08 (Phase 2): self-serve paid activation is CAPTURED, not granted.
+      // A client-supplied payment_ref is never proof of payment (SEC-002), so a
+      // paid request lands as 'pending_payment' with no plan entitlements; a
+      // platform admin verifies the payment via
+      // POST /admin/shops/:shopId/subscription/verify, which activates it.
       const plans = await this.billing.listPlans();
       const targetPlan = plans.find((p) => p.id === dto.plan_id);
       if (!targetPlan) throw new HttpException('PLAN_NOT_FOUND', 404);
       const pricePaisa = dto.cycle === 'yearly' ? targetPlan.yearlyPricePaisa : targetPlan.monthlyPricePaisa;
+
       if (pricePaisa > 0) {
-        throw new HttpException(
-          {
-            code: 'PAYMENT_REQUIRED',
-            message: 'Self-serve paid plan activation is unavailable until gateway verification exists; contact support to subscribe'
-          },
-          402
-        );
+        const ref = (dto.payment_ref ?? '').trim();
+        if (ref.length < 4) {
+          throw new HttpException(
+            {
+              code: 'PAYMENT_REF_REQUIRED',
+              message: 'A payment reference of at least 4 characters is required to request a paid plan'
+            },
+            400
+          );
+        }
+        const sub = await this.billing.subscribe(ctx.tenantId, dto.plan_id, dto.cycle, ref, {
+          status: 'pending_payment'
+        });
+        this.audit.record({
+          actor: ctx.userId,
+          tenantId: ctx.tenantId,
+          action: 'subscription.upgrade_requested',
+          resource: 'subscription/' + sub.id,
+          after: { plan: sub.planName, cycle: sub.cycle, payment_ref: ref, status: sub.status }
+        });
+        await this.notifications.send({
+          tenantId: ctx.tenantId,
+          channel: 'in_app',
+          template: 'subscription_payment_pending',
+          recipient: 'shop',
+          payload: { plan: sub.planName }
+        });
+        return sub;
       }
 
       const sub = await this.billing.subscribe(ctx.tenantId, dto.plan_id, dto.cycle, dto.payment_ref ?? null);
@@ -96,7 +118,10 @@ export class SubscriptionsController {
   @Get('me')
   async me() {
     const ctx = requireTenant();
-    const sub = await this.billing.getSubscription(ctx.tenantId);
+    // Latest effective-or-pending row: the dashboard shows an in-flight
+    // upgrade request while the current plan keeps its entitlements (limit
+    // enforcement uses getSubscription, which stays effective-only).
+    const sub = await this.billing.getLatestSubscription(ctx.tenantId);
     if (!sub) throw new HttpException('NO_SUBSCRIPTION', 404);
     return sub;
   }

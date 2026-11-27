@@ -32,7 +32,7 @@ interface BillingSubscription {
   planId: string;
   planName: string;
   cycle: Cycle;
-  status: 'trial' | 'active' | 'dunning' | 'suspended' | 'cancelled';
+  status: 'trial' | 'active' | 'dunning' | 'suspended' | 'cancelled' | 'pending_payment';
   currentPeriodEnd: string;
   paymentRef?: string | null;
   cancelReason?: string | null;
@@ -52,8 +52,16 @@ async function fetchPlans(): Promise<BillingPlan[]> {
   return plans.filter((p) => p.active !== false);
 }
 
-async function postSubscribe(planId: string, cycle: Cycle): Promise<BillingSubscription> {
-  return api<BillingSubscription>('/subscriptions/subscribe', 'POST', { plan_id: planId, cycle });
+async function postSubscribe(planId: string, cycle: Cycle, paymentRef?: string): Promise<BillingSubscription> {
+  return api<BillingSubscription>('/subscriptions/subscribe', 'POST', {
+    plan_id: planId,
+    cycle,
+    ...(paymentRef ? { payment_ref: paymentRef } : {})
+  });
+}
+
+async function postCancel(reason: string): Promise<BillingSubscription> {
+  return api<BillingSubscription>('/subscriptions/cancel', 'POST', { reason });
 }
 
 /** Ceil remaining trial time to whole days, clamped at 0. */
@@ -78,6 +86,12 @@ export default function PlanPill() {
   const [subscribeBusy, setSubscribeBusy] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState('');
   const [notice, setNotice] = useState('');
+  const [payingFor, setPayingFor] = useState<BillingPlan | null>(null);
+  const [paymentRef, setPaymentRef] = useState('');
+  const [refError, setRefError] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
 
   const pillRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -167,6 +181,9 @@ export default function PlanPill() {
 
   const closeDialog = () => {
     setOpen(false);
+    // dash-08: reopening the dialog starts clean.
+    setPayingFor(null);
+    setCancelOpen(false);
     pillRef.current?.focus();
   };
 
@@ -176,22 +193,81 @@ export default function PlanPill() {
     void loadPlans();
   };
 
-  const subscribe = async (plan: BillingPlan) => {
+  const planPrice = (plan: BillingPlan) =>
+    cycle === 'monthly' ? plan.monthlyPricePaisa : plan.yearlyPricePaisa;
+
+  const subscribe = async (plan: BillingPlan, paymentRef?: string) => {
     setSubscribeBusy(plan.id);
     setDialogError('');
     try {
-      await postSubscribe(plan.id, cycle);
+      const sub = await postSubscribe(plan.id, cycle, paymentRef);
+      setPayingFor(null);
+      setPaymentRef('');
+      setRefError(false);
       setOpen(false);
       refreshSubscription();
-      setNotice(t('billing.subscribeSuccess', { plan: plan.name }));
+      setNotice(
+        sub.status === 'pending_payment'
+          ? t('billing.pendingSuccess', { plan: plan.name })
+          : t('billing.subscribeSuccess', { plan: plan.name })
+      );
     } catch (e) {
-      setDialogError(t('billing.subscribeError', { error: e instanceof Error ? e.message : String(e) }));
+      const err = e as { code?: string; message?: string };
+      setDialogError(
+        err.code === 'PAYMENT_REF_REQUIRED'
+          ? t('billing.paymentRefRequired')
+          : err.code === 'PAYMENT_REQUIRED'
+            ? t('billing.paymentRequiredCopy')
+            : t('billing.subscribeError', { error: err.message ?? String(e) })
+      );
     } finally {
       setSubscribeBusy(null);
     }
   };
 
+  const startPayment = (plan: BillingPlan) => {
+    setRefError(false);
+    setDialogError('');
+    setPayingFor(plan);
+  };
+
+  const submitPayment = (plan: BillingPlan) => {
+    const ref = paymentRef.trim();
+    if (ref.length < 4) {
+      setRefError(true);
+      return;
+    }
+    void subscribe(plan, ref);
+  };
+
+  const cancelSubscription = async () => {
+    setCancelBusy(true);
+    setDialogError('');
+    try {
+      await postCancel(cancelReason.trim());
+      setCancelOpen(false);
+      setCancelReason('');
+      refreshSubscription();
+      setNotice(t('billing.cancelSuccess', { plan: subscription?.planName ?? '' }));
+    } catch (e) {
+      const err = e as { message?: string };
+      setDialogError(t('billing.cancelError', { error: err.message ?? String(e) }));
+    } finally {
+      setCancelBusy(false);
+    }
+  };
+
   const isCurrentPlan = (plan: BillingPlan) => subscription !== null && subscription.planId === plan.id && subscription.cycle === cycle;
+
+  const isPendingPlan = (plan: BillingPlan) =>
+    subscription !== null && subscription.status === 'pending_payment' && subscription.planId === plan.id;
+
+  const planButtonLabel = (plan: BillingPlan): string => {
+    if (isPendingPlan(plan)) return t('billing.pendingVerification');
+    if (isCurrentPlan(plan)) return t('billing.currentPlan');
+    if (planPrice(plan) === 0 && subscription !== null) return t('billing.switch');
+    return t('billing.upgrade');
+  };
 
   const statusLabel = subscription ? t('billing.status.' + subscription.status) : '';
 
@@ -221,6 +297,11 @@ export default function PlanPill() {
             {subscription.status === 'trial' && (
               <span className="plan-pill-sub">
                 <bdi>{t('billing.trialDaysLeft', { days: trialDaysLeft(subscription.currentPeriodEnd, nowMs) })}</bdi>
+              </span>
+            )}
+            {subscription.status === 'pending_payment' && (
+              <span className="plan-pill-sub">
+                <bdi>{t('billing.pendingVerification')}</bdi>
               </span>
             )}
           </>
@@ -303,13 +384,91 @@ export default function PlanPill() {
                     <button
                       type="button"
                       className="btn"
-                      disabled={isCurrentPlan(plan) || subscribeBusy !== null}
-                      onClick={() => void subscribe(plan)}
+                      disabled={isCurrentPlan(plan) || isPendingPlan(plan) || subscribeBusy !== null}
+                      onClick={() =>
+                        planPrice(plan) > 0 ? startPayment(plan) : void subscribe(plan)
+                      }
                     >
-                      {isCurrentPlan(plan) ? t('billing.currentPlan') : t('billing.upgrade')}
+                      {planButtonLabel(plan)}
                     </button>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {!plansLoading && plansError === '' && payingFor !== null && (
+              <div className="card pay-step" role="group" aria-label={t('billing.paymentTitle', { plan: payingFor.name })}>
+                <h3>{t('billing.paymentTitle', { plan: payingFor.name })}</h3>
+                <span className="plan-price">
+                  <Ltr>{formatPaisa(planPrice(payingFor))}</Ltr>
+                  <span className="muted"> {t(cycle === 'monthly' ? 'billing.perMonth' : 'billing.perYear')}</span>
+                </span>
+                <p className="small muted">{t('billing.paymentRefHint', { plan: payingFor.name })}</p>
+                <label htmlFor="payment-ref">{t('billing.paymentRefLabel')}</label>
+                <input
+                  id="payment-ref"
+                  value={paymentRef}
+                  autoComplete="off"
+                  onChange={(e) => {
+                    setPaymentRef(e.target.value);
+                    if (e.target.value.trim().length >= 4) setRefError(false);
+                  }}
+                />
+                {refError && <p className="error" role="alert">{t('billing.paymentRefRequired')}</p>}
+                <div className="row2">
+                  <button type="button" className="btn" disabled={subscribeBusy !== null} onClick={() => submitPayment(payingFor)}>
+                    {t('billing.submitForActivation')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small ghost"
+                    onClick={() => {
+                      setPayingFor(null);
+                      setPaymentRef('');
+                      setRefError(false);
+                    }}
+                  >
+                    {t('billing.backToPlans')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!plansLoading && plansError === '' && subscription !== null && subscription.status !== 'cancelled' && subscription.status !== 'suspended' && (
+              <div className="cancel-section">
+                {cancelOpen ? (
+                  <>
+                    <p className="error" role="alert">
+                      {subscription.status === 'pending_payment'
+                        ? t('billing.cancelPendingConfirm', { plan: subscription.planName })
+                        : t('billing.cancelConfirm', {
+                            plan: subscription.planName,
+                            until: new Date(subscription.currentPeriodEnd).toLocaleDateString()
+                          })}
+                    </p>
+                    <label htmlFor="cancel-reason">{t('billing.cancelReasonLabel')}</label>
+                    <input id="cancel-reason" value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+                    <div className="row2">
+                      <button type="button" className="btn danger" disabled={cancelBusy} onClick={() => void cancelSubscription()}>
+                        {t('billing.confirmCancel')}
+                      </button>
+                      <button type="button" className="btn small ghost" disabled={cancelBusy} onClick={() => setCancelOpen(false)}>
+                        {t('billing.keepPlan')}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn danger ghost"
+                    onClick={() => {
+                      setCancelOpen(true);
+                      setCancelReason('');
+                    }}
+                  >
+                    {t('billing.cancelAction')}
+                  </button>
+                )}
               </div>
             )}
           </div>

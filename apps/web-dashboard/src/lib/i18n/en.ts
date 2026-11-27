@@ -401,6 +401,7 @@ export const en = {
   'notif.returnRejected': 'Return for order {order} declined. {reason}',
   'notif.subscriptionActivated': '{plan} plan active until {until}.',
   'notif.subscriptionCancelled': '{plan} subscription was cancelled.',
+  'notif.subscriptionPaymentPending': 'Payment reference received for {plan}. The platform activates it once verified.',
   'notif.lowStock': 'Low stock: {sku} has {stock} left.',
   'notif.pickupCodeIssued': 'Pickup code for order {order} is {code}.',
 
@@ -426,6 +427,25 @@ export const en = {
   'billing.subscribeError': 'Could not upgrade: {error}',
   'billing.productsLimit': '{n} products',
   'billing.staffLimit': '{n} staff',
+  'billing.status.pending_payment': 'Payment pending',
+  'billing.pendingVerification': 'Awaiting payment verification',
+  'billing.paymentTitle': 'Payment for {plan}',
+  'billing.paymentRefLabel': 'Payment reference',
+  'billing.paymentRefHint': 'Bank transfer reference, transaction ID or receipt number. The platform activates {plan} after verifying the payment.',
+  'billing.paymentRefRequired': 'Enter a payment reference of at least 4 characters.',
+  'billing.submitForActivation': 'Submit for activation',
+  'billing.backToPlans': 'Back to plans',
+  'billing.pendingSuccess': 'Request for {plan} captured. The platform activates it once your payment is verified.',
+  'billing.paymentRequiredCopy': 'This paid plan requires verified payment. Contact support to subscribe.',
+  'billing.cancelAction': 'Cancel subscription',
+  'billing.cancelConfirm': 'Cancel {plan}? You keep access until {until}.',
+  'billing.cancelPendingConfirm': 'Cancel the pending request for {plan}?',
+  'billing.cancelReasonLabel': 'Reason (optional)',
+  'billing.confirmCancel': 'Confirm cancellation',
+  'billing.keepPlan': 'Keep my plan',
+  'billing.cancelSuccess': '{plan} subscription cancelled.',
+  'billing.cancelError': 'Could not cancel: {error}',
+  'billing.switch': 'Switch',
 } as const satisfies Messages;
 
 export type MessageKey = keyof typeof en;

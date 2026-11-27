@@ -274,6 +274,9 @@ export default function App() {
   const [health, setHealth] = useState<{ data: ApiHealth | null; ok: boolean } | null>(null);
   const [opsLoading, setOpsLoading] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
+  // adm-08: console wiring for the overdue-subscription lifecycle.
+  const [dunningBusy, setDunningBusy] = useState(false);
+  const [dunningResult, setDunningResult] = useState<{ dunning: number; suspended: number; at: string } | null>(null);
   const [confirmReq, setConfirmReq] = useState<{ message: string; resolve: (ok: boolean) => void } | null>(null);
   const [promptReq, setPromptReq] = useState<{
     message: string;
@@ -559,6 +562,54 @@ export default function App() {
     }
   };
 
+  // dash-08: verify a shop's captured payment and activate the pending plan.
+  // (Payment detail display, incl. the payment_ref, is deferred to item 2.3.)
+  const verifySubscription = async (id: string) => {
+    try {
+      await api('/admin/shops/' + id + '/subscription/verify', 'POST');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // adm-08: on-demand dunning pass from the console.
+  const runDunning = async () => {
+    if (
+      !(await askConfirm(
+        'Run the overdue-subscription pass now? Overdue trial/active subscriptions move to dunning; 3+ day overdue dunning subscriptions are suspended.'
+      ))
+    ) {
+      return;
+    }
+    setDunningBusy(true);
+    try {
+      const res = (await api('/admin/billing/run-dunning', 'POST')) as { dunning: number; suspended: number };
+      setDunningResult({ ...res, at: new Date().toISOString() });
+      setError('');
+      await refresh(); // subscription statuses may have changed
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDunningBusy(false);
+    }
+  };
+
+  const cancelSubscription = async (s: Shop) => {
+    if (!(await askConfirm('Cancel the ' + s.planName + ' subscription for ' + s.name + '? This ends the subscription immediately.'))) {
+      return;
+    }
+    const reason = await askPrompt('Cancellation reason (recorded in the audit log):');
+    if (reason === null) return; // prompt cancelled — abort
+    try {
+      await api('/admin/shops/' + s.id + '/subscription/cancel', 'POST', { reason: reason.trim() || undefined });
+      setError('');
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const retryOutbox = async (id: string) => {
     try {
       await api('/admin/outbox/' + id + '/retry', 'POST');
@@ -818,17 +869,60 @@ export default function App() {
               ))}
             </tbody>
           </table>
+          <h2>Dunning</h2>
+          <div className="row2" style={{ marginBottom: 16 }}>
+            <button className="btn small" disabled={dunningBusy} onClick={() => void runDunning()}>
+              {dunningBusy ? 'Running…' : 'Run dunning pass'}
+            </button>
+            {dunningResult && (
+              <span className="small muted">
+                Last run {new Date(dunningResult.at).toLocaleString()}: {dunningResult.dunning} → dunning,{' '}
+                {dunningResult.suspended} → suspended
+              </span>
+            )}
+          </div>
           <h2>Shop subscriptions</h2>
           <table>
             <thead>
-              <tr><th>Shop</th><th>Current plan</th><th>Action</th></tr>
+              <tr><th>Shop</th><th>Current plan</th><th>Cycle</th><th>Status</th><th>Action</th></tr>
             </thead>
             <tbody>
               {shops.map((s) => (
                 <tr key={s.id}>
                   <td>{s.name}</td>
                   <td>{s.planName}</td>
-                  <td><button className="btn small" onClick={() => void subscribe(s.id)}>Subscribe / change plan</button></td>
+                  <td>{s.subscriptionCycle ?? '—'}</td>
+                  <td>
+                    {s.subscriptionStatus ? (
+                      <span
+                        className={
+                          'badge ' +
+                          (s.subscriptionStatus === 'active'
+                            ? 'ok'
+                            : s.subscriptionStatus === 'cancelled'
+                              ? 'muted'
+                              : 'warn')
+                        }
+                      >
+                        {s.subscriptionStatus}
+                      </span>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                  <td>
+                    <button className="btn small" onClick={() => void subscribe(s.id)}>Subscribe / change plan</button>{' '}
+                    {s.subscriptionStatus === 'pending_payment' && (
+                      <button className="btn small" style={{ marginLeft: 6 }} onClick={() => void verifySubscription(s.id)}>Verify payment</button>
+                    )}{' '}
+                    <button
+                      className="btn small warn"
+                      disabled={!s.subscriptionStatus || !['active', 'trial', 'dunning'].includes(s.subscriptionStatus)}
+                      onClick={() => void cancelSubscription(s)}
+                    >
+                      Cancel subscription
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>

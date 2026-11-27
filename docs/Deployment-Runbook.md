@@ -36,6 +36,8 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | `DEV_AUTH_ENABLED` | Must be `false` (default) in production; an `admin-*` dev identity also requires `DEV_ADMIN_TOKEN` |
 | `HOST` | Bind address (default `127.0.0.1`; auto `0.0.0.0` when `ALLOW_TUNNEL_HOSTS` is set; set explicitly for reverse-proxy/container deploys) |
 | `ALLOW_TUNNEL_HOSTS` | Explicit quick-tunnel hostnames for demos; never a wildcard |
+| `DUNNING_SCHEDULER_ENABLED` | `true` runs the overdue-subscription pass on boot and on the interval below; each pass is audit-logged (actor `system`); failures log to stderr. Safe under multi-instance — transitions are idempotent |
+| `DUNNING_SCHEDULER_INTERVAL_HOURS` | Hours between scheduled dunning passes (default `24`, max `168`; invalid values warn and fall back to `24`) |
 
 ## 3. Build
 

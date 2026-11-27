@@ -78,6 +78,8 @@ The modular monolith is organized as NestJS modules mapped 1:1 to backlog epics:
 
 Inter-module communication is via in-process domain events; anything that must survive a crash (notifications, webhooks, exports) flows through an **outbox table** to the worker fleet.
 
+Maintenance loops run in-process: the audit flusher and the outbox poller always run; the AdminModule dunning scheduler is opt-in via `DUNNING_SCHEDULER_ENABLED` (default 24h interval, on-boot catch-up pass). The dunning pass itself executes as the idempotent `platform_run_dunning()` SECURITY DEFINER function (migration 033), so concurrent runs in a multi-instance deployment settle on the same state.
+
 ## 5. Multi-Tenancy Strategy
 
 - **Shared schema, scoped by tenant_id** on every tenant row. Isolation is enforced in four layers:

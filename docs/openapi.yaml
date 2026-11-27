@@ -1766,7 +1766,7 @@ components:
         name: { type: string }
         status: { type: string, enum: [pending, approved, suspended, deleted] }
         plan_id: { type: string }
-        subscription_status: { type: string, enum: [trial, active, dunning, suspended, cancelled] }
+        subscription_status: { type: string, enum: [trial, active, dunning, suspended, cancelled, pending_payment] }
         city: { type: string }
         created_at: { type: string, format: date-time }
 security:

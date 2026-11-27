@@ -11,13 +11,23 @@ export interface PlanRecord {
   active: boolean;
 }
 
+// dash-08: 'pending_payment' = self-serve paid request captured with a
+// payment reference; grants NO entitlements until an admin verifies.
+export type SubscriptionStatus =
+  | 'trial'
+  | 'active'
+  | 'dunning'
+  | 'suspended'
+  | 'cancelled'
+  | 'pending_payment';
+
 export interface SubscriptionRecord {
   id: string;
   tenantId: string;
   planId: string;
   planName: string;
   cycle: 'monthly' | 'yearly';
-  status: 'trial' | 'active' | 'dunning' | 'suspended' | 'cancelled';
+  status: SubscriptionStatus;
   currentPeriodEnd: string;
   paymentRef?: string | null;
   cancelReason?: string | null;
@@ -35,13 +45,26 @@ export const PLAN_IDS = {
 
 export abstract class BillingRepository {
   abstract listPlans(): Promise<PlanRecord[]>;
+  // options.status === 'pending_payment' captures a paid upgrade request
+  // WITHOUT replacing the current effective subscription; 'active' (default)
+  // keeps the immediate-replace semantics (admin-assigned, free plans).
   abstract subscribe(
     tenantId: string,
     planId: string,
     cycle: 'monthly' | 'yearly',
-    paymentRef?: string | null
+    paymentRef?: string | null,
+    options?: { status?: 'active' | 'pending_payment' }
   ): Promise<SubscriptionRecord>;
+  // Effective subscription only (verified/free): drives plan-limit enforcement
+  // (staff/products). A pending request never grants entitlements.
   abstract getSubscription(tenantId: string): Promise<SubscriptionRecord | undefined>;
+  // Latest effective-or-pending row: drives GET /subscriptions/me so the
+  // dashboard can show an in-flight upgrade request.
+  abstract getLatestSubscription(tenantId: string): Promise<SubscriptionRecord | undefined>;
   abstract listSubscriptions(): Promise<SubscriptionRecord[]>;
+  // Cancels the latest effective-or-pending row (matches what /me shows).
   abstract cancel(tenantId: string, reason: string): Promise<SubscriptionRecord>;
+  // Admin verification: promote the pending request to active (fresh period
+  // end) and cancel the superseded effective subscription.
+  abstract verifySubscriptionPayment(tenantId: string): Promise<SubscriptionRecord>;
 }

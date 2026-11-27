@@ -55,6 +55,8 @@ const OTHER = '33333333-3333-4333-8333-333333333333';
 const DEMO = '11111111-1111-4111-8111-111111111111';
 // Scratch tenant used only by the F-024 plan-limit check (section 6).
 const LIMIT_TENANT = '55555555-5555-4555-8555-555555555555';
+// dash-08: scratch tenant for the pending-capture + verify flow (section 6).
+const BILLING_TENANT = '66666666-6666-4666-8666-666666666666';
 const USER = 'e2e-owner';
 
 async function pg(sql: string, params: unknown[] = []): Promise<void> {
@@ -152,6 +154,15 @@ async function ensureTenants(): Promise<void> {
      WHERE p.tenant_id = $1`,
     [LIMIT_TENANT]
   );
+
+  // dash-08 coverage: scratch tenant for the pending-capture + verify flow.
+  // Idempotent: the tenant row is ON CONFLICT DO NOTHING and its
+  // subscriptions are cleared each run so the capture assertions start clean.
+  await client.query(
+    "INSERT INTO tenants (id, slug, name, status) VALUES ($1, 'billing-shop', 'Billing Test Shop', 'approved') ON CONFLICT (id) DO NOTHING",
+    [BILLING_TENANT]
+  );
+  await client.query('DELETE FROM subscriptions WHERE tenant_id = $1', [BILLING_TENANT]);
   await client.end();
 }
 
@@ -535,18 +546,49 @@ async function main(): Promise<void> {
     const plans = await api('/plans');
     check('plan catalogue served', plans.status === 200 && plans.json?.length >= 4, plans.json?.length);
 
-    // SEC-002: self-serve activation of PAID plans is blocked (no gateway
-    // verification adapter); even a plausible payment_ref must be rejected.
-    const paidDenied = await api('/subscriptions/subscribe', 'POST', {
-      plan_id: '10000000-0000-4000-8000-000000000003',
-      cycle: 'monthly',
-      payment_ref: 'fake-ref-1234567890'
-    });
-    check(
-      'SEC-002: paid self-serve subscribe rejected 402 PAYMENT_REQUIRED',
-      paidDenied.status === 402 && paidDenied.json?.code === 'PAYMENT_REQUIRED',
-      [paidDenied.status, paidDenied.json?.code]
-    );
+    // dash-08: paid self-serve requests CAPTURE a payment reference as
+    // 'pending_payment' (SEC-002: no entitlements until an admin verifies).
+    const noRef = await api('/subscriptions/subscribe', 'POST', {
+      plan_id: '10000000-0000-4000-8000-000000000003', cycle: 'monthly'
+    }, { 'X-Dev-Tenant-Id': BILLING_TENANT });
+    check('paid subscribe without payment_ref rejected 400 PAYMENT_REF_REQUIRED',
+      noRef.status === 400 && noRef.json?.code === 'PAYMENT_REF_REQUIRED', [noRef.status, noRef.json?.code]);
+
+    const shortRef = await api('/subscriptions/subscribe', 'POST', {
+      plan_id: '10000000-0000-4000-8000-000000000003', cycle: 'monthly', payment_ref: 'ab'
+    }, { 'X-Dev-Tenant-Id': BILLING_TENANT });
+    check('paid subscribe with short payment_ref rejected 400',
+      shortRef.status === 400 && shortRef.json?.code === 'PAYMENT_REF_REQUIRED', shortRef.status);
+
+    const pendingSub = await api('/subscriptions/subscribe', 'POST', {
+      plan_id: '10000000-0000-4000-8000-000000000003', cycle: 'monthly', payment_ref: 'bank-ref-98765'
+    }, { 'X-Dev-Tenant-Id': BILLING_TENANT });
+    check('paid self-serve captures pending_payment without entitlements',
+      pendingSub.status === 201 && pendingSub.json?.status === 'pending_payment' && pendingSub.json?.paymentRef === 'bank-ref-98765',
+      [pendingSub.status, pendingSub.json?.status]);
+
+    const mePending = await api('/subscriptions/me', 'GET', undefined, { 'X-Dev-Tenant-Id': BILLING_TENANT });
+    check('/subscriptions/me surfaces the pending request',
+      mePending.status === 200 && mePending.json?.status === 'pending_payment', mePending.status);
+
+    // A pending request can be withdrawn without touching an active plan.
+    const withdrawn = await api('/subscriptions/cancel', 'POST', { reason: 'changed mind' }, { 'X-Dev-Tenant-Id': BILLING_TENANT });
+    check('pending request can be cancelled', withdrawn.status === 201 && withdrawn.json?.status === 'cancelled', withdrawn.status);
+
+    const pending2 = await api('/subscriptions/subscribe', 'POST', {
+      plan_id: '10000000-0000-4000-8000-000000000003', cycle: 'monthly', payment_ref: 'bank-ref-22222'
+    }, { 'X-Dev-Tenant-Id': BILLING_TENANT });
+    check('second pending request captured', pending2.status === 201 && pending2.json?.status === 'pending_payment', pending2.status);
+
+    // Platform admin verifies the payment -> the plan activates.
+    const verified = await api('/admin/shops/' + BILLING_TENANT + '/subscription/verify', 'POST', undefined, adminHeaders());
+    check('admin verify activates the pending subscription',
+      verified.status === 201 && verified.json?.status === 'active' && verified.json?.planId === '10000000-0000-4000-8000-000000000003',
+      [verified.status, verified.json?.status]);
+
+    const meActive = await api('/subscriptions/me', 'GET', undefined, { 'X-Dev-Tenant-Id': BILLING_TENANT });
+    check('verified subscription is active for the tenant',
+      meActive.status === 200 && meActive.json?.status === 'active', meActive.status);
 
     // SEC-002: the free (0-paisa) trial plan remains self-serve.
     const trialSub = await api(
@@ -3678,6 +3720,76 @@ async function main(): Promise<void> {
       run2.status === 201 && run2.json?.suspended >= 1 &&
         Array.isArray(subAfter2) && subAfter2.some((r: any) => r?.status === 'suspended'),
       [run2.status, run2.json, subAfter2]
+    );
+  }
+
+  console.log('\n=== 39b. Admin console subscription cancel (adm-08) ===');
+  {
+    // adm-08: determinism note — this section assumes the dunning scheduler
+    // is disabled (DUNNING_SCHEDULER_ENABLED unset), which CI and the local
+    // verification battery guarantee; a locally enabled scheduler could race
+    // the section-39 seed window.
+    const adminH = adminHeaders();
+    const scratchTenant = '99999999-9999-4999-8999-999999999999';
+    const subId = '88888888-8888-4888-8888-888888888888';
+    // Section 39 left the scratch subscription suspended; re-seed it active
+    // (section 39 re-seeds on every run, so order stays deterministic).
+    await pg(
+      `UPDATE subscriptions SET status = 'active', current_period_end = now() + interval '30 days',
+              cancel_reason = NULL, cancelled_at = NULL WHERE id = $1`,
+      [subId]
+    );
+
+    const cancel1 = await api(
+      '/admin/shops/' + scratchTenant + '/subscription/cancel',
+      'POST',
+      { reason: 'Admin console test' },
+      adminH
+    );
+    check(
+      'adm-08 admin cancel → 201 cancelled with reason persisted',
+      cancel1.status === 201 &&
+        cancel1.json?.status === 'cancelled' &&
+        cancel1.json?.cancelReason === 'Admin console test',
+      [cancel1.status, cancel1.json]
+    );
+
+    const cancel2 = await api(
+      '/admin/shops/' + scratchTenant + '/subscription/cancel',
+      'POST',
+      { reason: 'again' },
+      adminH
+    );
+    check(
+      'adm-08 second cancel → 409 ALREADY_CANCELLED',
+      cancel2.status === 409 && cancel2.json?.code === 'ALREADY_CANCELLED',
+      [cancel2.status, cancel2.json]
+    );
+
+    // NOTE: 66666666-… is the BILLING_TENANT seeded in section 6, so the
+    // unknown-shop check uses a UUID that is never seeded.
+    const cancelUnknown = await api(
+      '/admin/shops/' + '77777777-7777-4777-8777-777777777777' + '/subscription/cancel',
+      'POST',
+      { reason: 'x' },
+      adminH
+    );
+    check(
+      'adm-08 cancel unknown shop → 404 SHOP_NOT_FOUND',
+      cancelUnknown.status === 404 && cancelUnknown.json?.code === 'SHOP_NOT_FOUND',
+      [cancelUnknown.status, cancelUnknown.json]
+    );
+
+    const ownerCancel = await api(
+      '/admin/shops/' + scratchTenant + '/subscription/cancel',
+      'POST',
+      { reason: 'x' },
+      { 'X-Dev-Tenant-Id': scratchTenant, 'X-Dev-User-Id': 'owner-1' }
+    );
+    check(
+      'adm-08 cancel as tenant owner → 403 ADMIN_REQUIRED',
+      ownerCancel.status === 403 && ownerCancel.json?.code === 'ADMIN_REQUIRED',
+      [ownerCancel.status, ownerCancel.json]
     );
   }
 

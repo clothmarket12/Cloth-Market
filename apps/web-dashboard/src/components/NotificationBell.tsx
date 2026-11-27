@@ -36,6 +36,7 @@ const TEMPLATE_KEYS: Record<string, string> = {
   return_rejected: 'notif.returnRejected',
   subscription_activated: 'notif.subscriptionActivated',
   subscription_cancelled: 'notif.subscriptionCancelled',
+  subscription_payment_pending: 'notif.subscriptionPaymentPending',
   low_stock: 'notif.lowStock',
   pickup_code_issued: 'notif.pickupCodeIssued'
 };

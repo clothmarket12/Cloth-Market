@@ -76,6 +76,7 @@ Two partial unique indexes:
 - Suspension and grace are state on tenants.status + subscriptions.status; deletion is soft (deleted_at).
 - A scheduled worker purges tenants whose grace period expired: tenant-scoped rows are deleted (or anonymized), audit_log rows are retained for 2 years.
 - users and audit_log keep no FK to tenants so history survives deletion.
+- dash-08: subscriptions.status additionally takes `pending_payment` (migration 048): a self-serve paid plan request captures the merchant's payment reference WITHOUT entitlements; `POST /admin/shops/:shopId/subscription/verify` promotes it to `active` (and cancels the superseded effective row). `getSubscription` stays effective-only for limit enforcement; `GET /subscriptions/me` uses the latest effective-or-pending row.
 
 ## 9. Migration Tooling (as implemented)
 

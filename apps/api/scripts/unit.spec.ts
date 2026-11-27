@@ -14,6 +14,8 @@ import { canCapturePayments, DEV_SANDBOX_GATEWAY } from '../src/common/payments/
 import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.service';
 import { InMemoryLoyaltyRepository } from '../src/modules/loyalty/in-memory-loyalty.repository';
 import { DEFAULT_LOYALTY_CONFIG, parseLoyaltyConfig } from '../src/modules/loyalty/loyalty.repository';
+import { InMemoryBillingRepository } from '../src/modules/billing/in-memory-billing.repository';
+import { PLAN_IDS } from '../src/modules/billing/billing.repository';
 import { OtpService } from '../src/modules/auth/otp.service';
 import { StorefrontService } from '../src/modules/storefront/storefront.service';
 import { SmsGatewayService } from '../src/modules/notifications/sms-gateway.service';
@@ -26,6 +28,9 @@ import { ProblemFilter } from '../src/common/http/problem.filter';
 import { PinService } from '../src/modules/auth/pin.service';
 import { renderTemplate } from '../src/modules/notifications/notifications.service';
 import { OutboxService } from '../src/modules/notifications/outbox.service';
+import { DunningSchedulerService } from '../src/modules/admin/dunning-scheduler.service';
+import { AdminService } from '../src/modules/admin/admin.service';
+import { AuditService } from '../src/common/audit/audit.service';
 import {
   checksum,
   CODE128_START_C,
@@ -1612,6 +1617,60 @@ async function runUnitTests(): Promise<void> {
     assert.equal(isNonTransactional(sql), false);
   });
 
+  await check('migrate: 048 pending-capture migration passes expand/contract checks', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '048_pending_payment_capture.sql'), 'utf8');
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.equal(sql.includes("ADD VALUE IF NOT EXISTS 'pending_payment'"), true);
+    assert.equal(sql.includes("s.status::text IN ('active', 'trial', 'dunning', 'pending_payment')"), true);
+  });
+
+  // dash-08: repository state machine (no DB — in-memory implementation).
+  await check('dash-08: InMemoryBillingRepository pending capture, verify, cancel, supersede', async () => {
+    const repo = new InMemoryBillingRepository();
+    const T = '66666666-6666-4666-8666-666666666666';
+    const active = await repo.subscribe(T, PLAN_IDS.trial, 'monthly');
+    assert.equal(active.status, 'active');
+
+    // pending subscribe leaves the active sub intact; /me-style latest shows the pending row
+    const pending = await repo.subscribe(T, PLAN_IDS.growth, 'monthly', 'ref-1234', { status: 'pending_payment' });
+    assert.equal(pending.status, 'pending_payment');
+    const eff = await repo.getSubscription(T);
+    assert.equal(eff!.planId, PLAN_IDS.trial, 'effective sub untouched by pending request');
+    const latest = await repo.getLatestSubscription(T);
+    assert.equal(latest!.status, 'pending_payment');
+    assert.equal(latest!.paymentRef, 'ref-1234');
+
+    // cancel of a pending row zeroes its period end; latest falls back to the effective row
+    const cancelledPending = await repo.cancel(T, 'changed mind');
+    assert.equal(cancelledPending.status, 'cancelled');
+    assert.ok(new Date(cancelledPending.currentPeriodEnd).getTime() <= Date.now(), 'period end zeroed');
+    const afterCancel = await repo.getLatestSubscription(T);
+    assert.equal(afterCancel!.status, 'active');
+    assert.equal(afterCancel!.planId, PLAN_IDS.trial);
+
+    // second pending request captures again; verify promotes it and cancels the old effective
+    const pending2 = await repo.subscribe(T, PLAN_IDS.growth, 'monthly', 'ref-2222', { status: 'pending_payment' });
+    assert.equal(pending2.status, 'pending_payment');
+    const verified = await repo.verifySubscriptionPayment(T);
+    assert.equal(verified.status, 'active');
+    assert.equal(verified.planId, PLAN_IDS.growth);
+    const effAfter = await repo.getSubscription(T);
+    assert.equal(effAfter!.planId, PLAN_IDS.growth, 'verification replaced the effective plan');
+
+    // verify with no pending throws NO_PENDING_SUBSCRIPTION
+    await assert.rejects(() => repo.verifySubscriptionPayment(T), /NO_PENDING_SUBSCRIPTION/);
+
+    // a new pending request supersedes an older one
+    const p1 = await repo.subscribe(T, PLAN_IDS.pro, 'monthly', 'ref-aaa', { status: 'pending_payment' });
+    const p2 = await repo.subscribe(T, PLAN_IDS.starter, 'yearly', 'ref-bbb', { status: 'pending_payment' });
+    assert.equal(p2.status, 'pending_payment');
+    // p1 is the same in-memory object the repo mutated: superseded → cancelled.
+    assert.equal(p1.status, 'cancelled', 'older pending superseded by the newer request');
+    assert.ok(new Date(p1.currentPeriodEnd).getTime() <= Date.now(), 'superseded pending has a past period end');
+    const latest2 = await repo.getLatestSubscription(T);
+    assert.equal(latest2!.id, p2.id, '/me-style latest returns the newest pending request');
+  });
+
   await check('migrate: lock timeout config, backoff, and 55P03 detection', () => {
     assert.equal(parseLockTimeoutMs(undefined), 3000);
     assert.equal(parseLockTimeoutMs('0'), 0); // 0 disables the timeout
@@ -1823,6 +1882,127 @@ async function runUnitTests(): Promise<void> {
     assert.equal(mark('outbox_mark_failed').length, 2);
     assert.deepEqual(mark('outbox_mark_failed')[0].params, ['e7', 'boom']);
     assert.deepEqual(mark('outbox_mark_failed')[1].params, ['e8', 'boom']);
+  });
+
+  // adm-08: dunning scheduler — env-gated timer, on-boot pass, audit actor, alerting.
+  await check('dunning scheduler disabled by default: no timer, no pass', async () => {
+    const prev = process.env.DUNNING_SCHEDULER_ENABLED;
+    delete process.env.DUNNING_SCHEDULER_ENABLED;
+    try {
+      const auditEvents: unknown[] = [];
+      const svc = new DunningSchedulerService(
+        { runDunning: async () => ({ dunning: 0, suspended: 0 }) } as unknown as AdminService,
+        { record: (e: unknown) => auditEvents.push(e) } as unknown as AuditService
+      );
+      svc.onApplicationBootstrap();
+      svc.onApplicationShutdown();
+      assert.equal(auditEvents.length, 0);
+    } finally {
+      if (prev !== undefined) process.env.DUNNING_SCHEDULER_ENABLED = prev;
+    }
+  });
+
+  await check('dunning scheduler enabled: boot pass + interval cadence + audit actor system', async () => {
+    const prevEnabled = process.env.DUNNING_SCHEDULER_ENABLED;
+    const prevHours = process.env.DUNNING_SCHEDULER_INTERVAL_HOURS;
+    const origSetInterval = global.setInterval;
+    const origClearInterval = global.clearInterval;
+    process.env.DUNNING_SCHEDULER_ENABLED = 'true';
+    process.env.DUNNING_SCHEDULER_INTERVAL_HOURS = '6';
+    let capturedCb: (() => void) | null = null;
+    let capturedMs = 0;
+    let cleared = false;
+    try {
+      (global as { setInterval: unknown }).setInterval = ((cb: () => void, ms: number) => {
+        capturedCb = cb;
+        capturedMs = ms;
+        return { fake: true } as unknown as NodeJS.Timeout;
+      }) as typeof setInterval;
+      (global as { clearInterval: unknown }).clearInterval = (() => {
+        cleared = true;
+      }) as typeof clearInterval;
+      const auditEvents: { action?: string; actor?: string; after?: Record<string, unknown> }[] = [];
+      let passCalls = 0;
+      const svc = new DunningSchedulerService(
+        {
+          runDunning: async () => {
+            passCalls += 1;
+            return { dunning: 2, suspended: 1 };
+          }
+        } as unknown as AdminService,
+        { record: (e: { action?: string; actor?: string; after?: Record<string, unknown> }) => auditEvents.push(e) } as unknown as AuditService
+      );
+      svc.onApplicationBootstrap();
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(passCalls, 1); // on-boot catch-up pass ran
+      assert.equal(capturedMs, 6 * 3600 * 1000);
+      assert.ok(capturedCb);
+      (capturedCb as () => void)(); // interval tick (closure assignment — TS cannot narrow)
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(passCalls, 2);
+      assert.equal(auditEvents.length, 2);
+      assert.equal(auditEvents[0].action, 'admin.billing.dunning_run');
+      assert.equal(auditEvents[0].actor, 'system');
+      assert.equal(auditEvents[0].after?.scheduled, true);
+      svc.onApplicationShutdown();
+      assert.equal(cleared, true);
+    } finally {
+      global.setInterval = origSetInterval;
+      global.clearInterval = origClearInterval;
+      if (prevEnabled === undefined) delete process.env.DUNNING_SCHEDULER_ENABLED;
+      else process.env.DUNNING_SCHEDULER_ENABLED = prevEnabled;
+      if (prevHours === undefined) delete process.env.DUNNING_SCHEDULER_INTERVAL_HOURS;
+      else process.env.DUNNING_SCHEDULER_INTERVAL_HOURS = prevHours;
+    }
+  });
+
+  await check('dunning scheduler: failing pass is logged, never throws; bad interval falls back to 24h', async () => {
+    const prevEnabled = process.env.DUNNING_SCHEDULER_ENABLED;
+    const prevHours = process.env.DUNNING_SCHEDULER_INTERVAL_HOURS;
+    const origSetInterval = global.setInterval;
+    const origError = console.error;
+    const origWarn = console.warn;
+    process.env.DUNNING_SCHEDULER_ENABLED = 'true';
+    process.env.DUNNING_SCHEDULER_INTERVAL_HOURS = 'garbage';
+    let capturedMs = 0;
+    const errorLogs: string[] = [];
+    const warnLogs: string[] = [];
+    try {
+      (global as { setInterval: unknown }).setInterval = ((_cb: () => void, ms: number) => {
+        capturedMs = ms;
+        return { fake: true } as unknown as NodeJS.Timeout;
+      }) as typeof setInterval;
+      console.error = (...args: unknown[]) => {
+        errorLogs.push(args.map((a) => String(a)).join(' '));
+      };
+      console.warn = (msg: unknown) => {
+        warnLogs.push(String(msg));
+      };
+      const svc = new DunningSchedulerService(
+        {
+          runDunning: async () => {
+            throw new Error('db down');
+          }
+        } as unknown as AdminService,
+        { record: () => undefined } as unknown as AuditService
+      );
+      svc.onApplicationBootstrap();
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(capturedMs, 24 * 3600 * 1000); // fallback interval
+      assert.ok(warnLogs.some((w) => w.includes('invalid DUNNING_SCHEDULER_INTERVAL_HOURS')));
+      assert.ok(errorLogs.some((e) => e.includes('db down'))); // alerting signal
+      const result = await svc.runOnce(); // direct call must not throw
+      assert.equal(result, null);
+    } finally {
+      global.setInterval = origSetInterval;
+      console.error = origError;
+      console.warn = origWarn;
+      if (prevEnabled === undefined) delete process.env.DUNNING_SCHEDULER_ENABLED;
+      else process.env.DUNNING_SCHEDULER_ENABLED = prevEnabled;
+      if (prevHours === undefined) delete process.env.DUNNING_SCHEDULER_INTERVAL_HOURS;
+      else process.env.DUNNING_SCHEDULER_INTERVAL_HOURS = prevHours;
+    }
   });
 
   // loy-02: per-tenant loyalty config (rates, enabled, expiry).

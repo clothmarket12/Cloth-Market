@@ -71,6 +71,11 @@ const TEMPLATES: Record<string, { en: string; ur: string }> = {
     en: 'Your {plan} subscription was cancelled.',
     ur: 'آپ کی {plan} سبسکرپشن منسوخ کر دی گئی۔'
   },
+  // dash-08: paid plan request captured; activation waits for verification.
+  subscription_payment_pending: {
+    en: 'We received your payment reference for {plan}. The platform will activate your plan once the payment is verified.',
+    ur: 'آپ کے {plan} پلان کی ادائیگی کا حوالہ موصول ہو گیا ہے۔ ادائیگی کی تصدیق کے بعد آپ کا پلان فعال کر دیا جائے گا۔'
+  },
   low_stock: {
     en: 'Low stock: {sku} has {stock} left.',
     ur: 'کم اسٹاک: {sku} کے صرف {stock} باقی ہیں۔'

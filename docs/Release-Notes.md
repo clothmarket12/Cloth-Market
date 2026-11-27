@@ -15,6 +15,17 @@
 - Storefront renders client-side (per-shop SSR/ISR is deferred).
 - Webhooks accept any host at creation time (DNS pinning deferred, cycle 1).
 
+## Phase 2 remediations
+
+- **adm-08 — scheduled dunning + console wiring.** The overdue-subscription
+  lifecycle pass now runs on a schedule (`DUNNING_SCHEDULER_ENABLED=true`,
+  default 24h interval, on-boot catch-up) with per-run audit rows (actor
+  `system`, action `admin.billing.dunning_run`, `scheduled: true`) and stderr
+  alerting on failure. The admin console Billing tab gained "Run dunning
+  pass" with a result summary, plus per-shop Cycle/Status columns and a
+  "Cancel subscription (reason)" action backed by the existing admin cancel
+  endpoint.
+
 ## Verification performed in this cycle
 
 | Check | Result |
@@ -34,6 +45,10 @@
 | Dashboard/admin oxlint + tsc + vite build; storefront lint + build | clean |
 
 ## Fixes landed in this cycle (QA & release readiness)
+
+- Phase 2 item 2.2 (dash-08): plan-upgrade payment capture with pending_payment
+  verification flow (migration 048), dashboard payment-reference step with
+  actionable error copy, and cancel/downgrade actions with confirmation.
 
 - CI: browser-e2e job is a real gate (Playwright tier4 spec + harness checks),
   Flutter job pins a version, health wait fails the job, pnpm pinned to 11.7.0.

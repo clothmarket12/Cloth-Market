@@ -320,6 +320,21 @@ export class AdminController {
     return sub;
   }
 
+  // dash-08: verify a shop's captured payment and activate the pending plan.
+  @Post('shops/:shopId/subscription/verify')
+  async verifySubscription(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
+    const ctx = this.requireAdmin();
+    const sub = await this.admin.verifyShopSubscription(shopId);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: shopId,
+      action: 'admin.verify_subscription',
+      resource: 'shop/' + shopId,
+      after: { plan: (sub as { planName?: string }).planName ?? null, status: (sub as { status?: string }).status ?? null }
+    });
+    return sub;
+  }
+
   @Get('audit-log')
   async auditLog(
     @Query('action') action?: string,

@@ -146,4 +146,101 @@ describe('web-admin App', () => {
       expect(screen.queryByText('Enroll TOTP (required for platform admin)')).toBeNull();
     });
   });
+
+  it('adm-08 Billing: Run dunning pass POSTs and shows the result summary', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/billing/run-dunning')) return jsonResponse(201, { dunning: 2, suspended: 1 });
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run dunning pass' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/billing/run-dunning'));
+      expect(calls.length).toBe(1);
+      expect((calls[0][1] as RequestInit).method).toBe('POST');
+    });
+    expect(await screen.findByText(/2 → dunning, 1 → suspended/)).toBeTruthy();
+  });
+
+  it('adm-08 Billing: Cancel subscription prompts for a reason and POSTs the cancel', async () => {
+    const shopWithSub = {
+      id: 'shop-1',
+      slug: 'shop-one',
+      name: 'Shop One',
+      city: 'Lahore',
+      status: 'approved',
+      planName: 'Pro',
+      subscriptionCycle: 'monthly',
+      subscriptionStatus: 'active',
+      suspendedReason: null,
+      createdAt: '2026-11-01T00:00:00Z'
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/shops/shop-1/subscription/cancel')) {
+        return jsonResponse(201, { id: 'sub-1', status: 'cancelled', cancelReason: 'Unpaid for 30 days' });
+      }
+      if (url.includes('/admin/shops')) return jsonResponse(200, [shopWithSub]);
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    expect(await screen.findByText('Pro')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel subscription' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    const input = await screen.findByRole('textbox', { name: /Cancellation reason/ });
+    fireEvent.change(input, { target: { value: 'Unpaid for 30 days' } });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/subscription/cancel'));
+      expect(calls.length).toBe(1);
+      expect(String(calls[0][0])).toContain('/admin/shops/shop-1/subscription/cancel');
+      expect(JSON.parse(String((calls[0][1] as RequestInit).body))).toEqual({ reason: 'Unpaid for 30 days' });
+    });
+  });
+
+  it('adm-08 Billing: Cancel subscription is disabled without a cancellable subscription', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/shops')) {
+        return jsonResponse(200, [
+          {
+            id: 'shop-2',
+            slug: 'shop-two',
+            name: 'Shop Two',
+            city: 'Karachi',
+            status: 'approved',
+            planName: 'None',
+            subscriptionCycle: null,
+            subscriptionStatus: null,
+            suspendedReason: null,
+            createdAt: '2026-11-02T00:00:00Z'
+          }
+        ]);
+      }
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url);
+    });
+
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    // No jest-dom matchers in this suite — assert the disabled attribute.
+    expect((await screen.findByRole('button', { name: 'Cancel subscription' })).hasAttribute('disabled')).toBe(true);
+  });
 });

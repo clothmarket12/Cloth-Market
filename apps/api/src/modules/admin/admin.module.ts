@@ -5,11 +5,12 @@ import { ShippingModule } from '../shipping/shipping.module';
 import { AuthModule } from '../auth/auth.module';
 import { AdminController, ShopPublicController, ShopSettingsController } from './admin.controller';
 import { AdminService } from './admin.service';
+import { DunningSchedulerService } from './dunning-scheduler.service';
 
 // Platform administration (FR-ADM-001..008).
 @Module({
   imports: [BillingModule, CatalogModule, ShippingModule, AuthModule],
   controllers: [AdminController, ShopPublicController, ShopSettingsController],
-  providers: [AdminService]
+  providers: [AdminService, DunningSchedulerService]
 })
 export class AdminModule {}

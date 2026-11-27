@@ -9,6 +9,9 @@ const PLANS: PlanRecord[] = [
   { id: PLAN_IDS.pro, name: 'Pro', monthlyPricePaisa: 2000000, yearlyPricePaisa: 19200000, limits: { products: 10000, staff: 50 }, commissionBps: 0, commissionCapPaisa: null, active: true }
 ];
 
+const EFFECTIVE = ['active', 'trial', 'dunning'] as const;
+const LATEST_VIEW = ['active', 'trial', 'dunning', 'pending_payment'] as const;
+
 @Injectable()
 export class InMemoryBillingRepository extends BillingRepository {
   // F-081: Store full subscription history per tenant and enforce single active subscription.
@@ -22,15 +25,36 @@ export class InMemoryBillingRepository extends BillingRepository {
     tenantId: string,
     planId: string,
     cycle: 'monthly' | 'yearly',
-    paymentRef?: string | null
+    paymentRef?: string | null,
+    options?: { status?: 'active' | 'pending_payment' }
   ): Promise<SubscriptionRecord> {
     const plan = PLANS.find((p) => p.id === planId && p.active);
     if (!plan) throw new HttpException('PLAN_NOT_FOUND', 404);
     const nowIso = new Date().toISOString();
+    const status = options?.status === 'pending_payment' ? 'pending_payment' : 'active';
+    // dash-08: clock-skew-safe zeroing (1s in the past) so a cancelled
+    // pending row never matches the cancelled-within-period branch.
+    const pastIso = new Date(Date.now() - 1000).toISOString();
     for (const existing of this.subscriptions) {
-      if (existing.tenantId === tenantId && ['active', 'trial', 'dunning'].includes(existing.status)) {
-        existing.status = 'cancelled';
-        existing.cancelledAt = nowIso;
+      if (existing.tenantId !== tenantId) continue;
+      if (status === 'pending_payment') {
+        // Supersede older pending requests; leave the effective sub intact.
+        if (existing.status === 'pending_payment') {
+          existing.status = 'cancelled';
+          existing.cancelReason = 'superseded';
+          existing.cancelledAt = pastIso;
+          existing.currentPeriodEnd = pastIso;
+        }
+      } else {
+        // Immediate activate: retire both the effective sub and any stale
+        // pending request so a later verify can never resurrect it.
+        if (EFFECTIVE.includes(existing.status as (typeof EFFECTIVE)[number]) || existing.status === 'pending_payment') {
+          const wasPending = existing.status === 'pending_payment';
+          existing.status = 'cancelled';
+          existing.cancelReason = wasPending ? 'superseded' : existing.cancelReason;
+          existing.cancelledAt = pastIso;
+          if (wasPending) existing.currentPeriodEnd = pastIso;
+        }
       }
     }
     const periodDays = cycle === 'yearly' ? 365 : 30;
@@ -41,7 +65,7 @@ export class InMemoryBillingRepository extends BillingRepository {
       planId,
       planName: plan.name,
       cycle,
-      status: 'active',
+      status,
       currentPeriodEnd: new Date(Date.now() + periodMs).toISOString(),
       paymentRef: paymentRef ?? null,
       cancelReason: null,
@@ -52,9 +76,10 @@ export class InMemoryBillingRepository extends BillingRepository {
     return sub;
   }
 
+  // Effective-only (fail-closed limits): a pending request grants nothing.
   async getSubscription(tenantId: string): Promise<SubscriptionRecord | undefined> {
     const tenantSubs = this.subscriptions.filter((s) => s.tenantId === tenantId);
-    const active = [...tenantSubs].reverse().find((s) => ['active', 'trial', 'dunning'].includes(s.status));
+    const active = [...tenantSubs].reverse().find((s) => EFFECTIVE.includes(s.status as (typeof EFFECTIVE)[number]));
     if (active) return active;
     const now = Date.now();
     return [...tenantSubs]
@@ -62,18 +87,54 @@ export class InMemoryBillingRepository extends BillingRepository {
       .find((s) => s.status === 'cancelled' && new Date(s.currentPeriodEnd).getTime() > now);
   }
 
-  async listSubscriptions(): Promise<SubscriptionRecord[]> {
-    return this.subscriptions.filter((s) => ['active', 'trial', 'dunning'].includes(s.status));
+  // dash-08: latest effective-or-pending row (drives /subscriptions/me).
+  async getLatestSubscription(tenantId: string): Promise<SubscriptionRecord | undefined> {
+    const tenantSubs = this.subscriptions.filter((s) => s.tenantId === tenantId);
+    const now = Date.now();
+    return [...tenantSubs].reverse().find(
+      (s) =>
+        LATEST_VIEW.includes(s.status as (typeof LATEST_VIEW)[number]) ||
+        (s.status === 'cancelled' && new Date(s.currentPeriodEnd).getTime() > now)
+    );
   }
 
+  // dash-08: admin verification promotes the pending request to active.
+  async verifySubscriptionPayment(tenantId: string): Promise<SubscriptionRecord> {
+    const tenantSubs = this.subscriptions.filter((s) => s.tenantId === tenantId);
+    const pending = [...tenantSubs].reverse().find((s) => s.status === 'pending_payment');
+    if (!pending) throw new HttpException('NO_PENDING_SUBSCRIPTION', 404);
+    const nowIso = new Date().toISOString();
+    for (const existing of tenantSubs) {
+      if (EFFECTIVE.includes(existing.status as (typeof EFFECTIVE)[number])) {
+        existing.status = 'cancelled';
+        existing.cancelReason = 'superseded';
+        existing.cancelledAt = nowIso;
+      }
+    }
+    pending.status = 'active';
+    const periodDays = pending.cycle === 'yearly' ? 365 : 30;
+    pending.currentPeriodEnd = new Date(Date.now() + periodDays * 24 * 60 * 60 * 1000).toISOString();
+    return pending;
+  }
+
+  async listSubscriptions(): Promise<SubscriptionRecord[]> {
+    return this.subscriptions.filter((s) => LATEST_VIEW.includes(s.status as (typeof LATEST_VIEW)[number]));
+  }
+
+  // dash-08: cancels the latest effective-or-pending row; a cancelled
+  // pending row gets a past period end so it never resurrects.
   async cancel(tenantId: string, reason: string): Promise<SubscriptionRecord> {
     const tenantSubs = this.subscriptions.filter((s) => s.tenantId === tenantId);
     if (tenantSubs.length === 0) throw new HttpException('NO_SUBSCRIPTION', 404);
-    const active = [...tenantSubs].reverse().find((s) => ['active', 'trial', 'dunning'].includes(s.status));
-    if (!active) throw new HttpException('ALREADY_CANCELLED', 409);
-    active.status = 'cancelled'; // active until period end per FR-SUB-008
-    active.cancelReason = reason || null;
-    active.cancelledAt = new Date().toISOString();
-    return active;
+    const target = [...tenantSubs].reverse().find((s) =>
+      LATEST_VIEW.includes(s.status as (typeof LATEST_VIEW)[number])
+    );
+    if (!target) throw new HttpException('ALREADY_CANCELLED', 409);
+    const wasPending = target.status === 'pending_payment';
+    target.status = 'cancelled'; // active until period end per FR-SUB-008
+    target.cancelReason = reason || null;
+    target.cancelledAt = new Date().toISOString();
+    if (wasPending) target.currentPeriodEnd = new Date(Date.now() - 1000).toISOString();
+    return target;
   }
 }
