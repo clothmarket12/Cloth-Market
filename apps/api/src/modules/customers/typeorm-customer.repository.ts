@@ -4,7 +4,14 @@ import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { withTx } from '../../database/tx-context';
 import { CustomerEntity } from './entities/customer.entity';
-import { CustomerRecord, CustomerRepository, CustomerUpsert } from './customer.repository';
+import {
+  CustomerCreateInput,
+  CustomerDetailRecord,
+  CustomerRecord,
+  CustomerRepository,
+  CustomerUpdateInput,
+  CustomerUpsert
+} from './customer.repository';
 
 @Injectable()
 export class TypeOrmCustomerRepository extends CustomerRepository {
@@ -23,12 +30,14 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
       name: c.name,
       phone: c.phone,
       email: c.email ?? undefined,
+      city: c.city ?? undefined,
       addresses: c.addresses ?? [],
       notes: c.notes ?? undefined,
       totalOrders: c.totalOrders,
       totalSpentPaisa: c.totalSpentPaisa,
       lastOrderAt: c.lastOrderAt ? c.lastOrderAt.toISOString() : undefined,
-      createdAt: c.createdAt.toISOString()
+      createdAt: c.createdAt.toISOString(),
+      archivedAt: c.archivedAt ? c.archivedAt.toISOString() : undefined
     };
   }
 
@@ -41,12 +50,14 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     name: string;
     phone: string;
     email: string | null;
+    city: string | null;
     addresses: string[];
     notes: string | null;
     total_orders: number;
     total_spent_paisa: string | number | null;
     last_order_at: Date | string | null;
     created_at: Date | string;
+    archived_at: Date | string | null;
   }): CustomerRecord {
     return {
       id: row.id,
@@ -54,12 +65,14 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
       name: row.name,
       phone: row.phone,
       email: row.email ?? undefined,
+      city: row.city ?? undefined,
       addresses: row.addresses ?? [],
       notes: row.notes ?? undefined,
       totalOrders: Number(row.total_orders),
       totalSpentPaisa: Number(row.total_spent_paisa ?? 0),
       lastOrderAt: row.last_order_at ? new Date(row.last_order_at).toISOString() : undefined,
-      createdAt: new Date(row.created_at).toISOString()
+      createdAt: new Date(row.created_at).toISOString(),
+      archivedAt: row.archived_at ? new Date(row.archived_at).toISOString() : undefined
     };
   }
 
@@ -93,7 +106,8 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     tenantId: string,
     q?: string,
     page?: number,
-    pageSize?: number
+    pageSize?: number,
+    includeArchived = false
   ): Promise<{ data: CustomerRecord[]; total: number }> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -104,6 +118,8 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
 
       const countQb = em.getRepository(CustomerEntity).createQueryBuilder('c').where('c.tenantId = :tenantId', { tenantId });
       if (q) countQb.andWhere('(c.name ILIKE :q OR c.phone LIKE :q)', { q: '%' + q + '%' });
+      // cus-01: archived rows are excluded by default (archived=1 escape hatch).
+      if (!includeArchived) countQb.andWhere('c.archivedAt IS NULL');
       const total = await countQb.getCount();
 
       const qb = em
@@ -114,6 +130,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
         .skip((p - 1) * size)
         .take(size);
       if (q) qb.andWhere('(c.name ILIKE :q OR c.phone LIKE :q)', { q: '%' + q + '%' });
+      if (!includeArchived) qb.andWhere('c.archivedAt IS NULL');
       const rows = await qb.getMany();
       return { data: rows.map((c) => this.toRecord(c)), total };
     });
@@ -169,6 +186,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
              WHEN $5::jsonb IS NULL OR customers.addresses @> $5::jsonb THEN customers.addresses
              ELSE customers.addresses || $5::jsonb
            END,
+           archived_at = NULL,
            updated_at = now()
          RETURNING *`,
         [randomUUID(), tenantId, input.name ?? null, phone, input.address ? JSON.stringify([input.address]) : null]
@@ -193,9 +211,145 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
          VALUES ($1, $2, NULL, $3, $4, NULL, COALESCE($5::jsonb, '[]'::jsonb), NULL, 0, 0, NULL, now(), now())
          ON CONFLICT (tenant_id, phone) DO UPDATE SET
            addresses = COALESCE($5::jsonb, customers.addresses),
+           archived_at = NULL,
            updated_at = now()
          RETURNING *`,
         [randomUUID(), tenantId, phone, phone, JSON.stringify(addresses)]
+      );
+      return this.rowToRecord(rows[0]);
+    });
+  }
+
+  // cus-01: explicit create (FR-CRM-003). Duplicate phone is a 409 — a
+  // duplicate must go through /customers/merge, or the row gets re-activated
+  // by real activity (checkout/POS attach clears archived_at).
+  async createCustomer(tenantId: string, input: CustomerCreateInput): Promise<CustomerRecord> {
+    const phone = normalizePhone(input.phone);
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await this.normalizePhoneVariant(em, tenantId, phone, input.phone);
+      const rows: any[] = await em.query(
+        `INSERT INTO customers
+              (id, tenant_id, user_id, name, phone, email, addresses, notes, city,
+               total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
+         VALUES ($1, $2, NULL, COALESCE(NULLIF($3, ''), $4), $4, NULLIF($5, ''), COALESCE($6::jsonb, '[]'::jsonb),
+                 NULLIF($7, ''), NULLIF($8, ''), 0, 0, NULL, now(), now())
+         ON CONFLICT (tenant_id, phone) DO NOTHING
+         RETURNING *`,
+        [randomUUID(), tenantId, input.name ?? null, phone, input.email ?? null,
+         input.addresses ? JSON.stringify(input.addresses) : null, input.notes ?? null, input.city ?? null]
+      );
+      if (rows.length === 0) throw new Error('PHONE_EXISTS');
+      return this.rowToRecord(rows[0]);
+    });
+  }
+
+  // cus-01: field-level update. null/'' clears email/city/notes; undefined
+  // leaves untouched. name/addresses are NOT NULL columns: null is skipped
+  // (the DTO rejects null via @ValidateIf; this is defense-in-depth).
+  async updateCustomer(tenantId: string, id: string, patch: CustomerUpdateInput): Promise<CustomerRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const repo = em.getRepository(CustomerEntity);
+      const existing = await repo.findOne({ where: { id, tenantId } });
+      if (!existing) return undefined;
+      const update: Partial<CustomerEntity> = { updatedAt: new Date() };
+      if (patch.name !== undefined && patch.name !== null) update.name = patch.name;
+      if (patch.email !== undefined) update.email = patch.email === null || patch.email === '' ? null : patch.email;
+      if (patch.city !== undefined) update.city = patch.city === null || patch.city === '' ? null : patch.city;
+      if (patch.addresses !== undefined && patch.addresses !== null) update.addresses = patch.addresses;
+      if (patch.notes !== undefined) update.notes = patch.notes === null || patch.notes === '' ? null : patch.notes;
+      await repo.update({ id, tenantId }, update);
+      const saved = await repo.findOne({ where: { id, tenantId } });
+      return saved ? this.toRecord(saved) : undefined;
+    });
+  }
+
+  // cus-01: soft archive (DELETE endpoint) — keeps orders.customer_id valid.
+  // Idempotent: archiving an already-archived row still returns true.
+  async archiveCustomer(tenantId: string, id: string): Promise<boolean> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: any[] = await em.query(
+        `UPDATE customers
+            SET archived_at = COALESCE(archived_at, now()), updated_at = now()
+          WHERE tenant_id = $1 AND id = $2
+          RETURNING id`,
+        [tenantId, id]
+      );
+      return rows.length > 0;
+    });
+  }
+
+  // cus-01: FR-CRM-002 detail. Contacts/addresses/notes ride on the row;
+  // order history + invoices resolved phone-agnostically like /storefront/me.
+  async findCustomerDetail(tenantId: string, id: string): Promise<CustomerDetailRecord | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const c = await em.getRepository(CustomerEntity).findOne({ where: { id, tenantId } });
+      if (!c) return undefined;
+      const phone = c.phone;
+      const orders = await em.query(
+        `SELECT o.id::text AS id, o.number, o.status, o.total_paisa, o.cod_flag, o.created_at::text AS created_at
+           FROM orders o
+          WHERE o.tenant_id = $1
+            AND (o.customer_id = $2 OR normalize_pk_phone(o.customer_snapshot->>'phone') = normalize_pk_phone($3))
+          ORDER BY o.created_at DESC
+          LIMIT 50`,
+        [tenantId, id, phone]
+      );
+      const invoices = await em.query(
+        `SELECT i.id::text AS id, i.number, i.type, i.total_paisa, i.voided, i.created_at::text AS created_at,
+                o.number AS order_number
+           FROM invoices i
+           JOIN orders o ON o.id = i.order_id
+          WHERE i.tenant_id = $1
+            AND (o.customer_id = $2 OR normalize_pk_phone(o.customer_snapshot->>'phone') = normalize_pk_phone($3))
+          ORDER BY i.created_at DESC
+          LIMIT 50`,
+        [tenantId, id, phone]
+      );
+      return {
+        ...this.toRecord(c),
+        orders: orders.map((r: any) => ({
+          id: r.id, number: r.number, status: r.status,
+          totalPaisa: Number(r.total_paisa), codFlag: r.cod_flag, createdAt: r.created_at
+        })),
+        invoices: invoices.map((r: any) => ({
+          id: r.id, number: r.number, type: r.type,
+          totalPaisa: Number(r.total_paisa), voided: r.voided,
+          createdAt: r.created_at, orderNumber: r.order_number
+        }))
+      };
+    });
+  }
+
+  // cus-01: storefront contact capture (FR-CRM-001). Same atomic upsert as
+  // updateAddresses (a customer can OTP in before ever ordering); null/''
+  // clears a column, undefined leaves it untouched, and any direct activity
+  // re-activates an archived row.
+  async updateProfile(
+    tenantId: string,
+    rawPhone: string,
+    patch: { email?: string | null; city?: string | null }
+  ): Promise<CustomerRecord | undefined> {
+    const phone = normalizePhone(rawPhone);
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await this.normalizePhoneVariant(em, tenantId, phone, rawPhone);
+      const rows: any[] = await em.query(
+        `INSERT INTO customers
+              (id, tenant_id, user_id, name, phone, email, addresses, notes, city,
+               total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
+         VALUES ($1, $2, NULL, $3, $3, NULLIF($4, ''), '[]'::jsonb, NULL, NULLIF($5, ''), 0, 0, NULL, now(), now())
+         ON CONFLICT (tenant_id, phone) DO UPDATE SET
+           email = CASE WHEN $6 THEN NULLIF($4, '') ELSE customers.email END,
+           city  = CASE WHEN $7 THEN NULLIF($5, '') ELSE customers.city END,
+           archived_at = NULL,
+           updated_at = now()
+         RETURNING *`,
+        [randomUUID(), tenantId, phone, patch.email ?? null, patch.city ?? null,
+         patch.email !== undefined, patch.city !== undefined]
       );
       return this.rowToRecord(rows[0]);
     });
@@ -305,6 +459,9 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
         { id: keepId },
         {
           addresses,
+          // cus-01: contact fields ride along on merge.
+          email: keep.email ?? merge.email,
+          city: keep.city ?? merge.city,
           notes: (keep.notes ? keep.notes + ' · ' : '') + 'merged from ' + merge.phone,
           totalOrders: keep.totalOrders + merge.totalOrders,
           totalSpentPaisa: keep.totalSpentPaisa + merge.totalSpentPaisa,

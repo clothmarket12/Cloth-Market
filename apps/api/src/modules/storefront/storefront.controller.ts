@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ShippingRepository } from '../shipping/shipping.repository';
-import { ReturnByTokenCreateDto, ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontReportDto } from './dto/storefront.dto';
+import { ReturnByTokenCreateDto, ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontProfileDto, StorefrontReportDto } from './dto/storefront.dto';
 import { StorefrontService } from './storefront.service';
 
 // Public routes (no tenant middleware; tenant resolves from the slug).
@@ -91,6 +91,12 @@ export class StorefrontController {
   @Patch('storefront/me/addresses')
   patchAddresses(@Body() dto: StorefrontAddressesDto, @Headers('authorization') authorization?: string) {
     return this.storefront.customerPatchAddresses(authorization, dto.addresses);
+  }
+
+  // cus-01 / FR-CRM-001: customer contact capture (email + city).
+  @Patch('storefront/me/profile')
+  patchProfile(@Body() dto: StorefrontProfileDto, @Headers('authorization') authorization?: string) {
+    return this.storefront.customerPatchProfile(authorization, dto);
   }
 
   // FR-ORD-008: public return request from the tracking page.

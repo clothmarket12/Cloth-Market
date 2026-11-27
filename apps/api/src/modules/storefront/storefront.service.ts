@@ -14,6 +14,7 @@ import { LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrderLineRecord, OrdersRepository } from '../orders/orders.repository';
 import { ShippingRepository } from '../shipping/shipping.repository';
+import { StorefrontProfileDto } from './dto/storefront.dto';
 
 // Dev fallback used only when no database is configured.
 const DEMO_TENANT = '11111111-1111-4111-8111-111111111111';
@@ -621,9 +622,9 @@ export class StorefrontService {
       `SELECT id::text AS id
          FROM reports
         WHERE kind = 'dispute' AND target_type = 'order' AND target_id = $1 AND status = 'open'
-          AND reporter_user_id IS NOT DISTINCT FROM $2
+          AND tenant_id = $2 AND reporter_user_id IS NOT DISTINCT FROM $3
         LIMIT 1`,
-      [order.number, identity.reporterUserId]
+      [order.number, order.tenantId, identity.reporterUserId]
     );
     if (existing.length > 0) {
       throw new HttpException(
@@ -632,16 +633,39 @@ export class StorefrontService {
       );
     }
 
-    const raw = await this.dataSource.query(
-      `INSERT INTO reports (tenant_id, reporter_user_id, kind, target_type, target_id, reason)
-       VALUES ($1, $2, 'dispute', 'order', $3, $4)
-       RETURNING id::text AS id`,
-      [order.tenantId, identity.reporterUserId, order.number, reason]
-    );
+    let raw: any;
+    try {
+      raw = await this.dataSource.query(
+        `INSERT INTO reports (tenant_id, reporter_user_id, kind, target_type, target_id, reason)
+         VALUES ($1, $2, 'dispute', 'order', $3, $4)
+         RETURNING id::text AS id`,
+        [order.tenantId, identity.reporterUserId, order.number, reason]
+      );
+    } catch (err) {
+      if (this.isDisputeDedupeViolation(err)) {
+        throw new HttpException(
+          { code: 'DISPUTE_EXISTS', message: 'An open dispute already exists for this order' },
+          409
+        );
+      }
+      throw err;
+    }
     const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
     const id = rows?.[0]?.id as string | undefined;
     if (!id) throw new HttpException('DISPUTE_FAILED', 500);
     return { id, order_number: order.number, status: 'open' };
+  }
+
+  // DB-017: the SELECT above is the friendly fast path; this backstop maps
+  // the unique-index violation (047_reports_dispute_dedupe) when two
+  // concurrent submits both pass the SELECT.
+  private isDisputeDedupeViolation(err: unknown): boolean {
+    const driver = (err as { driverError?: { code?: string; constraint?: string; detail?: string } })?.driverError;
+    return (
+      driver?.code === '23505' &&
+      (driver.constraint === 'reports_one_open_dispute_uniq' ||
+        /reports_one_open_dispute_uniq/.test(driver.detail ?? ''))
+    );
   }
 
   // E14 (CM-077): public content report for a shop or product. Target identity
@@ -745,7 +769,7 @@ export class StorefrontService {
 
   private async mePayload(tenantId: string, phone: string): Promise<unknown> {
     if (!this.dataSource) {
-      return { profile: { phone, name: '', addresses: [], loyalty_balance: 0 }, orders: [], returns: [] };
+      return { profile: { phone, name: '', addresses: [], email: null, city: null, loyalty_balance: 0 }, orders: [], returns: [] };
     }
     // F-012: Enforce shop status on customer account reads/writes.
     await this.assertTenantActive(tenantId);
@@ -791,8 +815,13 @@ export class StorefrontService {
           LIMIT 50`,
         [tenantId, phone]
       );
-      const custRows: { addresses: string[] | null; name: string | null }[] = await em.query(
-        `SELECT addresses, name FROM customers
+      const custRows: {
+        addresses: string[] | null;
+        name: string | null;
+        email: string | null;
+        city: string | null;
+      }[] = await em.query(
+        `SELECT addresses, name, email, city FROM customers
           WHERE tenant_id = $1
             AND (phone = $2 OR normalize_pk_phone(phone) = normalize_pk_phone($2))
           LIMIT 1`,
@@ -805,6 +834,8 @@ export class StorefrontService {
           phone,
           name,
           addresses: custRows[0]?.addresses ?? [],
+          email: custRows[0]?.email ?? null,
+          city: custRows[0]?.city ?? null,
           loyalty_balance: loyaltyBalance
         },
         orders,
@@ -827,6 +858,20 @@ export class StorefrontService {
       .filter(Boolean)
       .slice(0, 20);
     await this.customers.updateAddresses(tenantId, phone, clean);
+    return this.mePayload(tenantId, phone);
+  }
+
+  // cus-01 / FR-CRM-001: storefront contact capture (email + city).
+  async customerPatchProfile(
+    authorization: string | undefined,
+    dto: StorefrontProfileDto
+  ): Promise<unknown> {
+    const { tenantId, phone } = this.resolveCustomerToken(authorization);
+    await this.assertTenantActive(tenantId);
+    if (dto.email === undefined && dto.city === undefined) {
+      throw new HttpException({ code: 'EMPTY_PATCH', message: 'email or city is required' }, 400);
+    }
+    await this.customers.updateProfile(tenantId, phone, { email: dto.email, city: dto.city });
     return this.mePayload(tenantId, phone);
   }
 }

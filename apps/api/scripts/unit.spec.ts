@@ -15,6 +15,7 @@ import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.se
 import { InMemoryLoyaltyRepository } from '../src/modules/loyalty/in-memory-loyalty.repository';
 import { DEFAULT_LOYALTY_CONFIG, parseLoyaltyConfig } from '../src/modules/loyalty/loyalty.repository';
 import { OtpService } from '../src/modules/auth/otp.service';
+import { StorefrontService } from '../src/modules/storefront/storefront.service';
 import { SmsGatewayService } from '../src/modules/notifications/sms-gateway.service';
 import { AuthService } from '../src/modules/auth/auth.service';
 import { AuthController, adminAccessTtl } from '../src/modules/auth/auth.controller';
@@ -62,7 +63,8 @@ import {
   parseLockTimeoutMs,
   parseLockRetries,
   nextBackoffMs,
-  isLockTimeoutError
+  isLockTimeoutError,
+  splitSqlStatements
 } from './migrate';
 
 // DEV-001: read the JWT_SECRET placeholder shipped in the repo-root .env.example so the
@@ -1604,6 +1606,12 @@ async function runUnitTests(): Promise<void> {
     );
   });
 
+  await check('migrate: 046_customer_lifecycle.sql complies with expand/contract (DB-012)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '046_customer_lifecycle.sql'), 'utf8');
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.equal(isNonTransactional(sql), false);
+  });
+
   await check('migrate: lock timeout config, backoff, and 55P03 detection', () => {
     assert.equal(parseLockTimeoutMs(undefined), 3000);
     assert.equal(parseLockTimeoutMs('0'), 0); // 0 disables the timeout
@@ -1621,6 +1629,92 @@ async function runUnitTests(): Promise<void> {
     assert.equal(nextBackoffMs(10), 30000);
     assert.equal(isLockTimeoutError({ code: '55P03' }), true);
     assert.equal(isLockTimeoutError(new Error('deadlock')), false);
+  });
+
+  await check('migrate: splitSqlStatements keeps literals, comments, and DO bodies intact', () => {
+    assert.deepEqual(splitSqlStatements('SELECT 1'), ['SELECT 1']);
+    assert.deepEqual(splitSqlStatements('SELECT 1; SELECT 2;'), ['SELECT 1', 'SELECT 2']);
+    assert.deepEqual(splitSqlStatements("INSERT INTO t VALUES ('a;b', 'it''s');"), [
+      "INSERT INTO t VALUES ('a;b', 'it''s')"
+    ]);
+    assert.deepEqual(splitSqlStatements('-- line; comment\nSELECT 1; -- trailing; comment'), [
+      '-- line; comment\nSELECT 1',
+      '-- trailing; comment'
+    ]);
+    assert.deepEqual(splitSqlStatements('/* block; comment */ SELECT 1;'), [
+      '/* block; comment */ SELECT 1'
+    ]);
+    const doBlock = splitSqlStatements(
+      "DO $$\nDECLARE v boolean;\nBEGIN\n  IF v THEN\n    RAISE EXCEPTION 'x;y';\n  END IF;\nEND;\n$$;\nSELECT 2;"
+    );
+    assert.equal(doBlock.length, 2);
+    assert.equal(doBlock[0].includes("RAISE EXCEPTION 'x;y'"), true);
+    assert.equal(doBlock[1], 'SELECT 2');
+    const dollarTagged = splitSqlStatements("DO $fn$ SELECT ';' $fn$; SELECT 3;");
+    assert.equal(dollarTagged.length, 2);
+    assert.equal(dollarTagged[0], "DO $fn$ SELECT ';' $fn$");
+    assert.equal(dollarTagged[1], 'SELECT 3');
+  });
+
+  // 12d. DB-017 (Phase 2 item 2.26): the migration 047 file must satisfy the
+  // DB-012 runner checks (runs without a database), and the service must map
+  // the dispute unique-index violation to DISPUTE_EXISTS.
+  await check('migrate: 047_reports_dispute_dedupe.sql complies with DB-012 discipline', () => {
+    const sql = readFileSync(
+      resolve(__dirname, '..', 'migrations', '047_reports_dispute_dedupe.sql'),
+      'utf8'
+    );
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.match(sql, /CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS reports_one_open_dispute_uniq/);
+    assert.match(sql, /indisvalid/, 'invalid-index silent-skip guard present');
+  });
+
+  await check('storefront: dispute INSERT 23505 on reports_one_open_dispute_uniq maps to 409 DISPUTE_EXISTS', async () => {
+    const fakeDs: any = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('FROM users')) return []; // resolveCallerIdentity lookup
+        if (sql.includes('FROM reports')) return []; // dedupe SELECT fast path
+        throw { driverError: { code: '23505', constraint: 'reports_one_open_dispute_uniq', detail: 'Key (tenant_id, target_type, target_id, coalesce)=(...) already exists.' } };
+      }
+    };
+    const svc = new StorefrontService(
+      {} as any,
+      { findOrderPublic: async () => ({ id: 'o-1', tenantId: '11111111-1111-4111-8111-111111111111', number: 'ORD-2026-000001', status: 'delivered' }) } as any,
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      fakeDs
+    );
+    await assert.rejects(
+      () => svc.createDispute({ orderNumber: 'ORD-2026-000001', reason: 'Not as described', phone: '03001234567' }),
+      (err: unknown) =>
+        err instanceof HttpException &&
+        err.getStatus() === 409 &&
+        (err.getResponse() as { code?: string }).code === 'DISPUTE_EXISTS'
+    );
+  });
+
+  await check('storefront: unrelated 23505 is rethrown, not mapped', async () => {
+    const boom = { driverError: { code: '23505', constraint: 'reports_pkey' } };
+    const fakeDs: any = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('FROM users')) return [];
+        if (sql.includes('FROM reports')) return [];
+        throw boom;
+      }
+    };
+    const svc = new StorefrontService(
+      {} as any,
+      { findOrderPublic: async () => ({ id: 'o-1', tenantId: '11111111-1111-4111-8111-111111111111', number: 'ORD-2026-000001', status: 'delivered' }) } as any,
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      fakeDs
+    );
+    await assert.rejects(
+      () => svc.createDispute({ orderNumber: 'ORD-2026-000001', reason: 'x', phone: '03001234567' }),
+      (err: unknown) => err === boom
+    );
   });
 
   // 12. Fail-closed DATABASE_URL boot (DEV-002)

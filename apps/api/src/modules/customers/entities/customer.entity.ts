@@ -25,6 +25,10 @@ export class CustomerEntity {
   @Column({ type: 'text', nullable: true })
   email!: string | null;
 
+  // cus-01: free-text city captured from the storefront account form.
+  @Column({ type: 'text', nullable: true })
+  city!: string | null;
+
   @Column({ type: 'jsonb', default: () => "'[]'" })
   addresses!: string[];
 
@@ -45,4 +49,8 @@ export class CustomerEntity {
 
   @Column({ type: 'timestamptz', default: () => 'now()' })
   updatedAt!: Date;
+
+  // cus-01: soft-archive marker (DELETE /customers); cleared by new activity.
+  @Column({ type: 'timestamptz', nullable: true })
+  archivedAt!: Date | null;
 }

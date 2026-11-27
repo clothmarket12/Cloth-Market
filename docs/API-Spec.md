@@ -90,9 +90,13 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 
 | Endpoint | Notes |
 | --- | --- |
-| GET /customers?q | shop-scoped customer list (FR-CRM-001) |
-| GET /customers/{id} | detail + orders + notes |
+| GET /customers?q | shop-scoped customer list (FR-CRM-001); archived rows excluded unless archived=1 |
+| GET /customers/{id} | detail + contacts + addresses + orders + invoices + notes (FR-CRM-002) |
+| POST /customers | { phone, name?, email?, city?, addresses?, notes? } → 201; 409 CUSTOMER_EXISTS on duplicate phone (owner) |
+| PATCH /customers/{id} | { name?, email?, city?, addresses?, notes? }; null clears email/city/notes (owner) |
+| DELETE /customers/{id} | soft-archive — order history preserved (owner) |
 | POST /customers/merge | { keep_id, merge_id } (FR-CRM-002) |
+| PATCH /storefront/me/profile | { email?, city? } (customer token) — FR-CRM-001 email/city capture |
 | GET /s/{slug} | public shop + categories + featured (FR-STF-001) |
 | GET /s/{slug}/products?category&size&color&price_min&price_max&q&sort | public catalog (FR-STF-002) |
 | GET /s/{slug}/products/{id} | public product detail |

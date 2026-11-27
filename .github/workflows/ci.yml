@@ -87,6 +87,12 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
+      # Phase 2 batch C: super migrations (prefix >= 13) require PG_SUPER_URL;
+      # POSTGRES_USER: clothmarket IS the cluster superuser of this service
+      # container, so it equals DATABASE_URL. Without it the migrate --super
+      # steps below fail (resolveConnectionString hard-throws) and super
+      # migrations (013+, e.g. 044-047) never apply in CI.
+      PG_SUPER_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
       E2E_CLEAN_OTP: '1'
     steps:
       - uses: actions/checkout@v4

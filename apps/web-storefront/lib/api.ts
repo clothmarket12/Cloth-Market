@@ -190,7 +190,14 @@ export interface AccountReturn {
 }
 
 export interface CustomerMe {
-  profile: { phone: string; name: string; addresses: string[]; loyalty_balance?: number };
+  profile: {
+    phone: string;
+    name: string;
+    addresses: string[];
+    email?: string | null;
+    city?: string | null;
+    loyalty_balance?: number;
+  };
   orders: AccountOrder[];
   returns: AccountReturn[];
 }
@@ -277,6 +284,29 @@ export async function updateCustomerAddresses(
       typeof json === 'object' && json !== null && 'message' in json
         ? String((json as { message: unknown }).message)
         : 'Could not save addresses';
+    throw new Error(message);
+  }
+  return res.json() as Promise<CustomerMe>;
+}
+
+export async function updateCustomerProfile(
+  token: string,
+  profile: { email?: string | null; city?: string | null }
+): Promise<CustomerMe> {
+  const res = await fetch(API_BASE + '/storefront/me/profile', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(profile)
+  });
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new CustomerAuthError('Session expired — please sign in again', res.status);
+    }
+    const json = await res.json().catch(() => ({}));
+    const message =
+      typeof json === 'object' && json !== null && 'message' in json
+        ? String((json as { message: unknown }).message)
+        : 'Could not save contact details';
     throw new Error(message);
   }
   return res.json() as Promise<CustomerMe>;

@@ -12,6 +12,7 @@ import {
   normalizePhone,
   requestCustomerOtp,
   updateCustomerAddresses,
+  updateCustomerProfile,
   verifyCustomerOtp
 } from '../../lib/api';
 
@@ -41,12 +42,18 @@ export default function AccountForm() {
   const [newAddress, setNewAddress] = useState('');
   const [savingAddresses, setSavingAddresses] = useState(false);
   const [addressMsg, setAddressMsg] = useState('');
+  const [email, setEmail] = useState('');
+  const [city, setCity] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
+  const [contactMsg, setContactMsg] = useState('');
 
   const loadMe = useCallback(async (token: string) => {
     try {
       const data = await getCustomerMe(token);
       setMe(data);
       setAddresses(data.profile.addresses ?? []);
+      setEmail(data.profile.email ?? '');
+      setCity(data.profile.city ?? '');
       setStep('signed-in');
     } catch (err) {
       // F-067: Clear stale JWT from localStorage on 401/403 so the user is not stuck in an invalid state.
@@ -125,6 +132,9 @@ export default function AccountForm() {
     setDevCode(undefined);
     setAddresses([]);
     setNewAddress('');
+    setEmail('');
+    setCity('');
+    setContactMsg('');
     setStep('request');
   }
 
@@ -148,6 +158,34 @@ export default function AccountForm() {
     }
   }
 
+  async function persistContact() {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setContactMsg(t('account.emailInvalid'));
+      return;
+    }
+    setSavingContact(true);
+    setContactMsg('');
+    try {
+      const data = await updateCustomerProfile(token, {
+        email: email.trim() || null,
+        city: city.trim() || null
+      });
+      setMe(data);
+      setEmail(data.profile.email ?? '');
+      setCity(data.profile.city ?? '');
+      setContactMsg(t('account.contactSaved'));
+    } catch (err) {
+      if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
+        signOut();
+      }
+      setContactMsg(err instanceof Error ? err.message : t('account.contactSaveFailed'));
+    } finally {
+      setSavingContact(false);
+    }
+  }
+
   if (step === 'signed-in' && me) {
     return (
       <section className="account">
@@ -160,6 +198,12 @@ export default function AccountForm() {
               <div className="muted">
                 {me.profile.phone} · {t('account.shopPrefix', { slug })}
               </div>
+              {me.profile.email && (
+                <div className="muted">
+                  <Ltr>{me.profile.email}</Ltr>
+                  {me.profile.city ? ' · ' + me.profile.city : ''}
+                </div>
+              )}
               <div style={{ marginTop: 4 }}>
                 <span className="badge info">
                   {t('account.loyalty', { pts: me.profile.loyalty_balance ?? 0 })}
@@ -267,6 +311,43 @@ export default function AccountForm() {
             </button>
             {addressMsg && <span className="muted">{addressMsg}</span>}
           </div>
+        </div>
+
+        <div className="items">
+          <h2>{t('account.contactDetails')}</h2>
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void persistContact();
+            }}
+          >
+            <label className="field">
+              {t('account.emailLabel')}
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={t('account.emailPh')}
+                maxLength={254}
+                style={{ minWidth: 240 }}
+              />
+            </label>
+            <label className="field">
+              {t('account.cityLabel')}
+              <input
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder={t('account.cityPh')}
+                maxLength={100}
+                style={{ minWidth: 160 }}
+              />
+            </label>
+            <button type="submit" className="btn" disabled={savingContact}>
+              {savingContact ? t('account.saving') : t('account.saveContact')}
+            </button>
+          </form>
+          {contactMsg && <p className="muted">{contactMsg}</p>}
         </div>
 
         <div className="items">

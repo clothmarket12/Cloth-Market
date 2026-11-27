@@ -71,6 +71,100 @@ export function nonTransactionalViolations(sql: string): string[] {
   return violations;
 }
 
+// DB-012: split a non-transactional file into individual statements so each
+// runs in its own autocommit batch. Postgres wraps a multi-statement simple
+// query in ONE implicit transaction, which CREATE INDEX CONCURRENTLY cannot
+// run inside (25001 PreventInTransactionBlock) — and after an embedded COMMIT
+// the server starts a NEW implicit transaction for the remaining statements,
+// so explicit transaction control cannot rescue a shared batch either. The
+// only correct execution is one statement per client.query() call. The
+// splitter understands '...' literals (with '' escapes), -- line comments,
+// /* */ block comments, and $tag$...$tag$ dollar-quoted bodies (DO blocks).
+export function splitSqlStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let cur = '';
+  let inDollar = false;
+  let dollarTag = '';
+  let inSingle = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (inLineComment) {
+      cur += ch;
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      cur += ch;
+      if (ch === '*' && next === '/') {
+        cur += next;
+        i++;
+        inBlockComment = false;
+      }
+      continue;
+    }
+    if (inDollar) {
+      cur += ch;
+      if (ch === '$' && sql.startsWith(dollarTag, i)) {
+        // ch already appended the leading '$'; add the rest of the tag.
+        cur += dollarTag.slice(1);
+        i += dollarTag.length - 1;
+        inDollar = false;
+      }
+      continue;
+    }
+    if (inSingle) {
+      cur += ch;
+      if (ch === "'") {
+        if (next === "'") {
+          cur += next;
+          i++;
+        } else {
+          inSingle = false;
+        }
+      }
+      continue;
+    }
+    if (ch === '-' && next === '-') {
+      cur += ch + next;
+      i++;
+      inLineComment = true;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      cur += ch + next;
+      i++;
+      inBlockComment = true;
+      continue;
+    }
+    if (ch === "'") {
+      cur += ch;
+      inSingle = true;
+      continue;
+    }
+    if (ch === '$') {
+      const m = sql.slice(i).match(/^\$[A-Za-z_0-9]*\$/);
+      if (m) {
+        dollarTag = m[0];
+        cur += dollarTag;
+        i += dollarTag.length - 1;
+        inDollar = true;
+        continue;
+      }
+    }
+    if (ch === ';') {
+      if (cur.trim()) statements.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) statements.push(cur.trim());
+  return statements;
+}
+
 // Checks for NEW migrations (prefix >= EXPAND_CONTRACT_FROM). Heuristic,
 // file-level analysis: authors must comply or opt out explicitly.
 export function expandContractViolations(sql: string): string[] {
@@ -340,7 +434,11 @@ async function applyNonTransactional(
   for (let attempt = 0; ; attempt++) {
     try {
       await client.query(`SET lock_timeout = '${lockTimeoutMs}ms'`);
-      await client.query(sql);
+      // DB-012: one statement per batch — a shared batch would run inside
+      // an implicit transaction and CONCURRENTLY would fail with 25001.
+      for (const stmt of splitSqlStatements(sql)) {
+        await client.query(stmt);
+      }
       await client.query('RESET lock_timeout');
       await client.query(
         `INSERT INTO schema_migrations (version, checksum, applied_at)

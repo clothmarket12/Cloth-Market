@@ -3583,6 +3583,31 @@ async function main(): Promise<void> {
       [resolveAgain.status, resolveAgain.json]
     );
 
+    // DB-017: concurrent duplicate submits race the SELECT-then-INSERT dedupe;
+    // the unique index (047_reports_dispute_dedupe) must let exactly one win.
+    const raceCheckout = await api('/s/e2e-shop/checkout', 'POST', {
+      customer: { name: 'E14 Race Buyer', phone: dispPhone, address: 'Lahore' },
+      payment: 'cod',
+      items: [{ variantId: dispVariant, qty: 1 }]
+    });
+    const raceNumber = raceCheckout.json?.order?.number ?? '';
+    const races = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        api('/storefront/disputes', 'POST', {
+          order_number: raceNumber,
+          reason: 'Concurrent duplicate submit',
+          phone: dispPhone
+        })
+      )
+    );
+    const created = races.filter((r) => r.status === 201).length;
+    const conflicted = races.filter((r) => r.status === 409 && r.json?.code === 'DISPUTE_EXISTS').length;
+    check(
+      'E14 concurrent duplicate disputes → exactly one 201 and four 409 DISPUTE_EXISTS',
+      raceNumber.length > 0 && created === 1 && conflicted === 4,
+      [races.map((r) => [r.status, r.json?.code])]
+    );
+
     const repShop = await api('/storefront/reports', 'POST', {
       target_type: 'shop',
       target_id: 'e2e-shop',
@@ -3907,6 +3932,52 @@ async function main(): Promise<void> {
         (addrRaceRows[0]!.addresses[0] === 'Race Home' || addrRaceRows[0]!.addresses[0] === 'Race Office'),
       [addrRaceRows[0]?.n, addrRaceRows[0]?.addresses]
     );
+  }
+
+  console.log('\n28. Customer Lifecycle (cus-01 — create/update/archive/detail/email/city)');
+  {
+    const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
+    const cusPhone = '0300' + String(20000000 + Math.floor(Math.random() * 89999999));
+
+    // create (owner) — 201 with email/city echoed
+    const created = await api('/customers', 'POST', { phone: cusPhone, name: 'E2E Cus-01', email: 'cus01@example.com', city: 'Lahore' }, demHeaders);
+    check('cus-01: POST /customers returns 201 with id/email/city', created.status === 201 && !!created.json?.id && created.json?.email === 'cus01@example.com' && created.json?.city === 'Lahore', [created.status, created.json]);
+    // duplicate phone -> 409
+    const dup = await api('/customers', 'POST', { phone: cusPhone }, demHeaders);
+    check('cus-01: duplicate phone returns 409 CUSTOMER_EXISTS', dup.status === 409 && dup.json?.code === 'CUSTOMER_EXISTS', [dup.status, dup.json]);
+    // staff cannot create
+    const staffCreate = await api('/customers', 'POST', { phone: cusPhone + '1' }, { 'X-Dev-Tenant-Id': DEMO, 'X-Dev-Role': 'staff' });
+    check('cus-01: staff POST /customers rejected 403 OWNER_REQUIRED', staffCreate.status === 403 && staffCreate.json?.code === 'OWNER_REQUIRED', [staffCreate.status, staffCreate.json]);
+    // empty patch -> 400
+    const emptyPatch = await api('/customers/' + created.json.id, 'PATCH', {}, demHeaders);
+    check('cus-01: empty PATCH rejected 400 EMPTY_PATCH', emptyPatch.status === 400 && emptyPatch.json?.code === 'EMPTY_PATCH', [emptyPatch.status, emptyPatch.json]);
+    // update city; null clears email
+    const patched = await api('/customers/' + created.json.id, 'PATCH', { city: 'Karachi' }, demHeaders);
+    const cleared = await api('/customers/' + created.json.id, 'PATCH', { email: null }, demHeaders);
+    check('cus-01: PATCH updates city and null clears email', patched.status === 200 && patched.json?.city === 'Karachi' && cleared.status === 200 && (cleared.json?.email === null || cleared.json?.email === undefined), [patched.status, cleared.status, cleared.json]);
+    // order + invoice for the customer (zero-tax variant, exact cash payment)
+    const cusProd = await api('/products', 'POST', { name: 'E2E Cus-01 Prod', taxClass: 'zero', status: 'active', variants: [{ sku: 'E2E-CUS-' + Date.now(), pricePaisa: 50000, stock: 5 }] }, demHeaders);
+    const cusVariant = cusProd.json?.variants?.[0]?.id ?? '';
+    const cusCart = await api('/pos/carts', 'POST', { device_id: 'e2e-cus-cart' }, demHeaders);
+    await api('/pos/carts/' + cusCart.json.id + '/items', 'POST', { variantId: cusVariant, qty: 1 }, demHeaders);
+    await api('/pos/carts/' + cusCart.json.id + '/customer', 'POST', { phone: cusPhone }, demHeaders);
+    const cusCheckout = await api('/pos/carts/' + cusCart.json.id + '/checkout', 'POST', { payments: [{ method: 'cash', amountPaisa: 50000 }] }, { ...demHeaders, 'Idempotency-Key': uuid() });
+    check('cus-01: checkout for customer returns 201', cusCheckout.status === 201, cusCheckout.status);
+    // detail enrichment (FR-CRM-002): orders + invoices present
+    const detail = await api('/customers/' + created.json.id, 'GET', undefined, demHeaders);
+    check('cus-01: GET detail includes order history and invoices', detail.status === 200 && Array.isArray(detail.json?.orders) && detail.json.orders.length >= 1 && Array.isArray(detail.json?.invoices) && detail.json.invoices.length >= 1, [detail.status, detail.json?.orders?.length, detail.json?.invoices?.length]);
+    // archive -> hidden from default list, visible with archived=1, detail still 200
+    const arch = await api('/customers/' + created.json.id, 'DELETE', undefined, demHeaders);
+    const archAgain = await api('/customers/' + created.json.id, 'DELETE', undefined, demHeaders);
+    const listDefault = await api('/customers?q=' + encodeURIComponent(cusPhone), 'GET', undefined, demHeaders);
+    const listArchived = await api('/customers?q=' + encodeURIComponent(cusPhone) + '&archived=1', 'GET', undefined, demHeaders);
+    const detailArchived = await api('/customers/' + created.json.id, 'GET', undefined, demHeaders);
+    check('cus-01: DELETE archives (idempotent) and hides from default list', arch.status === 200 && arch.json?.archived === true && archAgain.status === 200 && listDefault.json?.meta?.total === 0 && listArchived.json?.meta?.total === 1 && detailArchived.status === 200 && !!detailArchived.json?.archivedAt, [arch.status, archAgain.status, listDefault.json, listArchived.json, detailArchived.status]);
+    // new activity reactivates
+    const cusCart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-cus-cart2' }, demHeaders);
+    await api('/pos/carts/' + cusCart2.json.id + '/customer', 'POST', { phone: cusPhone }, demHeaders);
+    const listReact = await api('/customers?q=' + encodeURIComponent(cusPhone), 'GET', undefined, demHeaders);
+    check('cus-01: POS attach reactivates archived customer', listReact.json?.meta?.total === 1, [listReact.status, listReact.json]);
   }
 
   console.log('\n========================================');

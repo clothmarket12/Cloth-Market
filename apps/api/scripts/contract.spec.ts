@@ -27,9 +27,9 @@ import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, QuoteDt
 import { OtpRequestDto, OtpVerifyDto, PinVerifyDto, TwoFaEnrollDto, TwoFaDisableDto, TwoFaVerifyDto } from '../src/modules/auth/dto/otp.dto';
 import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
 import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
-import { StorefrontCheckoutDto, ReturnCreateDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontAddressesDto } from '../src/modules/storefront/dto/storefront.dto';
+import { StorefrontCheckoutDto, ReturnCreateDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontAddressesDto, StorefrontProfileDto } from '../src/modules/storefront/dto/storefront.dto';
 import { ZoneDto, FulfillDto, CodDeliveredDto } from '../src/modules/shipping/shipping.controller';
-import { MergeDto } from '../src/modules/customers/customers.controller';
+import { CreateCustomerDto, MergeDto, UpdateCustomerDto } from '../src/modules/customers/customers.controller';
 import { SupportSessionDto, SuspendShopDto } from '../src/modules/admin/admin.controller';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
@@ -181,6 +181,8 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /invoices/{invoiceId}/void': { dto: VoidInvoiceDto },
   'POST /shipping/zones': { dto: ZoneDto },
   'POST /customers/merge': { dto: MergeDto },
+  'POST /customers': { dto: CreateCustomerDto },
+  'PATCH /customers/{customerId}': { dto: UpdateCustomerDto },
   'POST /s/{slug}/checkout': { dto: StorefrontCheckoutDto },
   'POST /returns': { dto: ReturnCreateDto },
   'POST /returns/{id}/approve': { dto: ApproveReturnDto },
@@ -188,6 +190,7 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /storefront/otp/request': { dto: StorefrontOtpRequestDto },
   'POST /storefront/otp/verify': { dto: StorefrontOtpVerifyDto },
   'PATCH /storefront/me/addresses': { dto: StorefrontAddressesDto },
+  'PATCH /storefront/me/profile': { dto: StorefrontProfileDto },
   'POST /admin/shops/{shopId}/support-session': { dto: SupportSessionDto },
   'POST /admin/shops/{shopId}/suspend': { dto: SuspendShopDto }
 };
@@ -197,6 +200,7 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
 // string+format:uuid a fixed UUID, array [one item]).
 const VALUE_OVERRIDES: Record<string, unknown> = {
   phone: '03001234567',
+  email: 'test@example.com',
   pin: '1234',
   code: '123456',
   totp: '123456',

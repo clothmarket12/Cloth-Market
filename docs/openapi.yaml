@@ -763,6 +763,80 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Customer" }
+    post:
+      tags: [Customers]
+      summary: Create a customer (FR-CRM-003 explicit quick-add; owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string }
+                name: { type: string }
+                email: { type: string, nullable: true }
+                city: { type: string, nullable: true }
+                addresses: { type: array, items: { type: string } }
+                notes: { type: string, nullable: true }
+      responses:
+        "201":
+          description: Created customer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "409":
+          description: CUSTOMER_EXISTS
+  /customers/{customerId}:
+    get:
+      tags: [Customers]
+      summary: Customer detail — contacts, addresses, notes, order history, invoices (FR-CRM-002)
+      parameters:
+        - { name: customerId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Customer detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomerDetail" }
+        "404":
+          description: CUSTOMER_NOT_FOUND
+    patch:
+      tags: [Customers]
+      summary: Update customer fields (owner); null clears email/city/notes
+      parameters:
+        - { name: customerId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                email: { type: string, nullable: true }
+                city: { type: string, nullable: true }
+                addresses: { type: array, items: { type: string } }
+                notes: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Updated customer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Customer" }
+        "404":
+          description: CUSTOMER_NOT_FOUND
+    delete:
+      tags: [Customers]
+      summary: Soft-archive a customer (owner); order history preserved
+      parameters:
+        - { name: customerId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "{ archived: true }"
+        "404":
+          description: CUSTOMER_NOT_FOUND
   /customers/merge:
     post:
       tags: [Customers]
@@ -1111,6 +1185,26 @@ paths:
                 addresses:
                   type: array
                   items: { type: string }
+      responses:
+        "200":
+          description: Updated customer account view (same shape as GET /storefront/me)
+        "401":
+          description: AUTH_REQUIRED
+  /storefront/me/profile:
+    patch:
+      tags: [Storefront (public)]
+      summary: Capture customer email and city (FR-CRM-001)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email: { type: string, nullable: true }
+                city: { type: string, nullable: true }
       responses:
         "200":
           description: Updated customer account view (same shape as GET /storefront/me)
@@ -1627,10 +1721,43 @@ components:
         name: { type: string }
         phone: { type: string }
         email: { type: string, nullable: true }
-        city: { type: string }
+        city: { type: string, nullable: true }
+        notes: { type: string, nullable: true }
+        addresses: { type: array, items: { type: string } }
+        archived_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
         total_orders: { type: integer }
         total_spent_paisa: { type: integer }
         last_order_at: { type: string, format: date-time, nullable: true }
+    CustomerDetail:
+      type: object
+      allOf:
+        - { $ref: "#/components/schemas/Customer" }
+        - type: object
+          properties:
+            orders:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  number: { type: string }
+                  status: { type: string }
+                  totalPaisa: { type: integer }
+                  codFlag: { type: boolean }
+                  createdAt: { type: string, format: date-time }
+            invoices:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  number: { type: string }
+                  type: { type: string }
+                  totalPaisa: { type: integer }
+                  voided: { type: boolean }
+                  createdAt: { type: string, format: date-time }
+                  orderNumber: { type: string, nullable: true }
     AdminShop:
       type: object
       properties:

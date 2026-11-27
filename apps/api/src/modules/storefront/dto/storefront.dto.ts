@@ -2,6 +2,7 @@ import { Type } from 'class-transformer';
 import {
   ArrayMinSize,
   IsArray,
+  IsEmail,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -127,6 +128,19 @@ export class StorefrontAddressesDto {
   @IsArray()
   @IsString({ each: true })
   addresses!: string[];
+}
+
+// cus-01 / FR-CRM-001: contact capture. null clears a field.
+export class StorefrontProfileDto {
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(254)
+  email?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city?: string | null;
 }
 
 // E14 (CM-076): customer order dispute. The order is validated by number +
