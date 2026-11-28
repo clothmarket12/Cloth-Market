@@ -18,6 +18,7 @@ const vectors = JSON.parse(
   readFileSync(join(__dirname, '..', '..', 'golden-vectors.json'), 'utf8'),
 ) as {
   normalizePhone: Array<{ input: string; expected: string }>;
+  directOrderTransitions: Record<string, string[]>;
 };
 
 describe('contracts & enums', () => {
@@ -46,6 +47,10 @@ describe('contracts & enums', () => {
     expect(DIRECT_ORDER_TRANSITIONS.processing).toEqual(['cancelled']);
     expect(DIRECT_ORDER_TRANSITIONS.shipped).toEqual(['cancelled']);
     expect(DIRECT_ORDER_TRANSITIONS.delivered).toEqual([]);
+  });
+
+  it('pins DIRECT_ORDER_TRANSITIONS to the golden vector (ARCH-012)', () => {
+    expect(DIRECT_ORDER_TRANSITIONS).toEqual(vectors.directOrderTransitions);
   });
 
   it('removes legacy dead runtime exports (F-055)', () => {

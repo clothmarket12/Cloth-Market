@@ -168,7 +168,7 @@ describe('OrdersScreen (dash-10)', () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/orders/ord-1/fulfill')) {
-        return jsonResponse(201, {
+        return jsonResponse(200, {
           order: { ...ORDER, status: 'shipped' },
           shipment: { id: 's1', trackingNo: 'M-1' },
           courierBooking: { booked: false, gateway: 'tcs', warning: 'HTTP 503; manual tracking was used' }
@@ -191,7 +191,7 @@ describe('OrdersScreen (dash-10)', () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/orders/ord-1/fulfill')) {
-        return jsonResponse(201, {
+        return jsonResponse(200, {
           order: { ...ORDER, status: 'shipped' },
           shipment: { id: 's1', trackingNo: 'GW-9' },
           courierBooking: { booked: true, gateway: 'tcs', courierTrackingNo: 'GW-9' }

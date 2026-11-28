@@ -317,9 +317,10 @@ export interface OrderDetail extends OrderLookup {
   timeline: { status: string; at: string; by?: string }[];
   createdAt: string;
 }
-export function formatPaisa(paisa: number): string {
-  return 'Rs ' + (paisa / 100).toLocaleString('en-PK', { minimumFractionDigits: 2 });
-}
+// cs-04: currency rendering reuses the shared integer-math formatter (round,
+// sign-before-Rs, manual comma grouping, non-finite guard) instead of a local
+// float/Intl copy, so receipts/totals match the storefront and mobile app.
+export { formatPaisa } from '@clothmarket/shared';
 
 // dash-03: session-fatal problem codes for the shared helper. Any 401 counts;
 // among 403s only revocation/block codes do — ordinary permission 403s (e.g.

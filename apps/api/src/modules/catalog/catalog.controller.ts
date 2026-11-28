@@ -45,17 +45,8 @@ export class CatalogController {
     private readonly repo: CatalogRepository,
     private readonly audit: AuditService,
     private readonly pin: PinService,
-    private readonly catalogService: CatalogService,
     @Optional() private readonly billing?: BillingRepository
   ) {}
-
-  // PR4-03 / P5-B05: Media upload presigned URL endpoint (products route alias)
-  @Post('media/presigned-url')
-  @UseGuards(OwnerGuard)
-  async presignedUrl(@Body() dto: PresignedMediaUrlDto) {
-    const ctx = requireTenant();
-    return this.catalogService.generatePresignedMediaUrl(ctx.tenantId, dto);
-  }
 
   @Get()
   async list(

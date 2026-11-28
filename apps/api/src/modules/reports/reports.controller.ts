@@ -25,12 +25,6 @@ export class ReportsController {
 export class SalesReportController {
   constructor(private readonly reports: ReportsService) {}
 
-  @Get('kpis')
-  async kpis(@Query('from') from?: string, @Query('to') to?: string) {
-    const ctx = requireTenant();
-    return this.reports.kpis(ctx.tenantId, from, to);
-  }
-
   // FR-RPT-002 / E13: sales report — JSON by default, CSV/PDF via ?format=.
   @Get('sales')
   async sales(

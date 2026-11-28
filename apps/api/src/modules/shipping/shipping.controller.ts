@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpException, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { IsArray, IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Min } from 'class-validator';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
@@ -270,6 +270,8 @@ export class FulfillmentController {
   constructor(private readonly service: ShippingService, private readonly audit: AuditService) {}
 
   @Post(':orderId/fulfill')
+  // APIDB-013: openapi.yaml documents 200; Nest's POST default of 201 breaks strict clients.
+  @HttpCode(200)
   async fulfill(@Param('orderId') orderId: string, @Body() dto: FulfillDto) {
     const ctx = requireTenant();
     const courier = (dto.courier ?? dto.carrier ?? '').trim();
@@ -296,6 +298,8 @@ export class FulfillmentController {
   }
 
   @Post(':orderId/cod-delivered')
+  // APIDB-013: openapi.yaml documents 200; Nest's POST default of 201 breaks strict clients.
+  @HttpCode(200)
   async codDelivered(@Param('orderId') orderId: string, @Body() dto: CodDeliveredDto) {
     const ctx = requireTenant();
     const amount = dto.cod_amount_paisa ?? dto.collected_paisa;
@@ -314,6 +318,8 @@ export class FulfillmentController {
   }
 
   @Post(':orderId/pickup-code')
+  // APIDB-013: openapi.yaml documents 200; Nest's POST default of 201 breaks strict clients.
+  @HttpCode(200)
   async pickup(@Param('orderId') orderId: string, @Body() dto?: PickupCodeDto) {
     const ctx = requireTenant();
     if (dto?.code && dto.code.trim().length > 0) {

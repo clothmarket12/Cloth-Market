@@ -54,7 +54,7 @@ void main() {
     // Verify diagnostics
     expect(find.text('Dead-Letter Conflict (1)'), findsOneWidget);
     expect(find.text('Conflict: STOCKINSUFFICIENT'), findsOneWidget);
-    expect(find.text('Cash: Rs 4000.00'), findsOneWidget);
+    expect(find.text('Cash: Rs 4,000.00'), findsOneWidget);
     expect(find.text('2x Cotton Kurta (KUR-CONFLICT)'), findsOneWidget);
 
     // Verify 3 resolution actions
@@ -172,7 +172,7 @@ void main() {
 
     // Verify safety warning with cash amount
     expect(find.text('Audited Discard'), findsOneWidget);
-    expect(find.textContaining('Cash Recorded: Rs 3000.00'), findsOneWidget);
+    expect(find.textContaining('Cash Recorded: Rs 3,000.00'), findsOneWidget);
 
     // Confirm discard
     await tester.tap(find.text('Confirm Discard'));

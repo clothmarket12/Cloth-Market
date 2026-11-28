@@ -561,7 +561,22 @@ String uuidV4() {
 }
 
 /// Money is integer paisa everywhere; format for display only.
-String formatPaisa(num paisa) => 'Rs ${(paisa / 100).toStringAsFixed(2)}';
+/// cs-04: exact port of packages/shared/src/format.ts formatPaisa — integer
+/// math, JS-Math.round parity via (x + 0.5).floor(), sign before "Rs",
+/// manual comma grouping; non-finite input renders 'Rs 0.00'.
+String formatPaisa(num paisa) {
+  if (!paisa.isFinite) return 'Rs 0.00';
+  final rounded = (paisa + 0.5).floor(); // Math.round parity: Dart .round() is half-away-from-zero
+  final sign = rounded < 0 ? '-' : '';
+  final abs = rounded.abs();
+  final whole = abs ~/ 100;
+  final frac = (abs % 100).toString().padLeft(2, '0');
+  final wholeStr = whole.toString().replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ',',
+  );
+  return '${sign}Rs $wholeStr.$frac';
+}
 
 /// Global client instance.
 final ApiClient api = ApiClient();

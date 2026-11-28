@@ -93,7 +93,14 @@ export class PublicApiController {
     const rawSize = Number(pageSize);
     const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
     const result = await this.orders.listOrders(ctx.tenantId, { status, page: p, pageSize: size });
-    return result.data.map((o) => this.redactOrder(o, allowPii));
+    // APIDB-010: same {data, total, meta} envelope as /pub/v1/products so
+    // integrators can page with one shape (the bare array was undocumented
+    // until Phase 2 L7 — fixing in place before any consumer exists).
+    return {
+      data: result.data.map((o) => this.redactOrder(o, allowPii)),
+      total: result.total,
+      meta: { page: p, page_size: size, total: result.total }
+    };
   }
 
   @Get('orders/:orderId')

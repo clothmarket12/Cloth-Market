@@ -223,7 +223,6 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'PATCH /products/{productId}/variants/{variantId}': { dto: UpdateVariantDto },
   'PATCH /categories/{categoryId}': { dto: UpdateCategoryDto },
   'POST /products/{productId}/variants/{variantId}/stock/adjust': { dto: AdjustStockDto },
-  'POST /products/media/presigned-url': { dto: PresignedMediaUrlDto },
   'POST /catalog/media/presigned-url': { dto: PresignedMediaUrlDto },
   'POST /categories': { dto: CategoryDto },
   // Inline { codes, format } body without a class-validator DTO on the controller.

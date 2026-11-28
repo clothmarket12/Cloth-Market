@@ -1,5 +1,6 @@
-import { Body, Controller, Get, HttpException, Inject, Optional, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, Inject, Optional, Param, Post, Query } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
 import { AuditService } from '../../common/audit/audit.service';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { WebhooksService } from '../integrations/webhooks.service';
@@ -96,15 +97,26 @@ export class OrdersController {
   }
 
   @Post(':orderId/status')
+  // APIDB-013: openapi.yaml documents 200; Nest's POST default of 201 breaks strict clients.
+  @HttpCode(200)
   async status(@Param('orderId') orderId: string, @Body() body: OrderStatusDto) {
     const ctx = requireTenant();
-    // C-3: delivery MUST go through cod-delivered so COD reconciliation and
-    // commission run — the generic transition bypassed both.
-    if (body.to === 'delivered') {
-      throw new HttpException(
-        { code: 'INVALID_TRANSITION', message: 'Use POST /orders/:id/cod-delivered to record delivery' },
-        409
-      );
+    const current = await this.orders.findOrder(ctx.tenantId, orderId);
+    if (!current) throw new HttpException('Order not found', 404);
+    // cs-03: the generic endpoint may only take DIRECT transitions — 'shipped'
+    // requires /fulfill (courier + tracking) and 'delivered' requires
+    // /cod-delivered (COD reconciliation + commission, C-3). This also
+    // closes confirmed/delivered -> returned via /status (returns have their
+    // own gated paths) — a deliberate tightening over the old guard.
+    const direct = DIRECT_ORDER_TRANSITIONS[current.status] ?? [];
+    if (!direct.includes(body.to)) {
+      const message =
+        body.to === 'shipped'
+          ? 'Use POST /orders/:id/fulfill to ship with a courier and tracking number'
+          : body.to === 'delivered'
+            ? 'Use POST /orders/:id/cod-delivered to record delivery'
+            : 'Cannot transition ' + current.status + ' -> ' + body.to + ' via POST /orders/:id/status';
+      throw new HttpException({ code: 'INVALID_TRANSITION', message }, 409);
     }
     try {
       // Cancellations restore stock atomically (OrdersService); other

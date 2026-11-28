@@ -176,6 +176,15 @@
     { "input": 123456789, "expected": "Rs 1,234,567.89" },
     { "input": -150050, "expected": "-Rs 1,500.50" }
   ],
+  "directOrderTransitions": {
+    "pending": ["confirmed", "cancelled"],
+    "confirmed": ["processing", "cancelled"],
+    "processing": ["cancelled"],
+    "shipped": ["cancelled"],
+    "delivered": [],
+    "cancelled": [],
+    "returned": []
+  },
   "normalizePhone": [
     { "input": "+92 300-1234567", "expected": "03001234567" },
     { "input": "00923001234567", "expected": "03001234567" },

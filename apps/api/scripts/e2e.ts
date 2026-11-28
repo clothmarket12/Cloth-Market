@@ -527,8 +527,14 @@ async function main(): Promise<void> {
     check('confirmed → delivered rejected 409', bad.status === 409, bad.status);
 
     const ok1 = await api('/orders/' + orderId + '/status', 'POST', { to: 'processing' });
-    const ok2 = await api('/orders/' + orderId + '/status', 'POST', { to: 'shipped', tracking_no: 'E2E-TRK-1' });
-    check('legal transitions succeed', ok1.status === 201 && ok2.status === 201 && ok2.json?.status === 'shipped');
+    // APIDB-013: /status returns 200; cs-03: shipped must go through /fulfill.
+    check('legal direct transition succeeds (200)', ok1.status === 200, ok1.status);
+
+    const genericShip = await api('/orders/' + orderId + '/status', 'POST', { to: 'shipped', tracking_no: 'E2E-TRK-1' });
+    check('processing -> shipped via generic /status rejected 409 (cs-03)', genericShip.status === 409, genericShip.status);
+
+    const ok2 = await api('/orders/' + orderId + '/fulfill', 'POST', { courier: 'tcs', tracking_no: 'E2E-TRK-1' });
+    check('shipped via /fulfill succeeds (200)', ok2.status === 200 && ok2.json?.order?.status === 'shipped', ok2.json?.order?.status);
 
     const otherOrders = await api('/orders', 'GET', undefined, { 'X-Dev-Tenant-Id': OTHER });
     check('orders isolated per tenant', Array.isArray(otherOrders.json?.data) && !otherOrders.json.data.some((o: any) => o.id === orderId));
@@ -930,6 +936,20 @@ async function main(): Promise<void> {
     const pubBad = await fetch(BASE + '/pub/v1/products', { headers: { 'X-Api-Key': 'cm_wrong-key' } });
     check('wrong key rejected 401', pubBad.status === 401, pubBad.status);
 
+    const pubOrders = await fetch(BASE + '/pub/v1/orders?page=1&page_size=5', {
+      headers: { 'X-Api-Key': plainKey }
+    });
+    const pubOrdersJson = await pubOrders.json();
+    check('APIDB-010: public API orders return the {data,total,meta} envelope',
+      pubOrders.status === 200 &&
+        Array.isArray(pubOrdersJson?.data) &&
+        typeof pubOrdersJson?.total === 'number' &&
+        pubOrdersJson?.meta?.page === 1 &&
+        pubOrdersJson?.meta?.page_size === 5 &&
+        pubOrdersJson?.meta?.total === pubOrdersJson?.total &&
+        pubOrdersJson?.meta?.total >= pubOrdersJson?.data?.length,
+      pubOrders.status);
+
     // Webhook registration + signed delivery on order.created
     const wh = await api('/webhooks', 'POST', { url: 'http://127.0.0.1:' + port + '/hook' });
     check('webhook registered (secret returned once)', wh.status === 201 && typeof wh.json?.secret === 'string', wh.status);
@@ -1183,7 +1203,7 @@ async function main(): Promise<void> {
     const cancelled = await api('/orders/' + cancelOrderId + '/status', 'POST', { to: 'cancelled' }, { 'X-Dev-Tenant-Id': DEMO });
     const stockAfter = (await api('/products?search=' + idemSku, 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
       ?.data?.[0]?.variants?.[0]?.stock;
-    check('cancellation restores stock', cancelled.status === 201 && stockAfter === stockBefore + 1, {
+    check('cancellation restores stock', cancelled.status === 200 && stockAfter === stockBefore + 1, {
       status: cancelled.status,
       stockBefore,
       stockAfter
@@ -1419,11 +1439,11 @@ async function main(): Promise<void> {
     await api('/orders/' + codOrderId + '/status', 'POST', { to: 'confirmed' }, demHeaders);
     await api('/orders/' + codOrderId + '/status', 'POST', { to: 'processing' }, demHeaders);
     const ful = await api('/orders/' + codOrderId + '/fulfill', 'POST', { courier: 'tcs', tracking_no: 'E2E-TRK-COD' }, demHeaders);
-    check('fulfill COD order', ful.status === 201, ful.status);
+    check('fulfill COD order', ful.status === 200, ful.status);
     const codDel = await api('/orders/' + codOrderId + '/cod-delivered', 'POST', { cod_amount_paisa: 100000 }, demHeaders);
     check(
       'cod-delivered records paid amount',
-      codDel.status === 201 && codDel.json?.order?.paidPaisa === 100000,
+      codDel.status === 200 && codDel.json?.order?.paidPaisa === 100000,
       [codDel.status, codDel.json?.order?.paidPaisa]
     );
 
@@ -2652,7 +2672,7 @@ async function main(): Promise<void> {
     });
     check(
       'P3-H02: valid pickup OTP transitions processing order to delivered and records paidPaisa',
-      goodVerify.status === 201 &&
+      goodVerify.status === 200 &&
         goodVerify.json?.verified === true &&
         goodVerify.json?.order?.status === 'delivered' &&
         goodVerify.json?.order?.paidPaisa === 150000,
@@ -2682,13 +2702,15 @@ async function main(): Promise<void> {
       [sfQueryRes.status, sfQueryRes.json?.data?.length]
     );
 
-    // P3-M04: Reports KPIs include net_sales_paisa
-    const p3Kpis = await api('/reports/kpis', 'GET');
+    // P3-M04: Dashboard KPIs include net_sales_paisa (ARCH-006: /reports/kpis collapsed)
+    const p3Kpis = await api('/dashboard/kpis', 'GET');
     check(
-      'P3-M04: GET /reports/kpis includes net_sales_paisa',
+      'P3-M04: GET /dashboard/kpis includes net_sales_paisa',
       p3Kpis.status === 200 && typeof p3Kpis.json?.net_sales_paisa === 'number',
       [p3Kpis.status, p3Kpis.json?.net_sales_paisa]
     );
+    const p3LegacyKpis = await api('/reports/kpis', 'GET');
+    check('P3-M04: legacy GET /reports/kpis removed (404)', p3LegacyKpis.status === 404, [p3LegacyKpis.status]);
 
     console.log('\n=== 28. Pass-4 Audit Remediation Verification ===');
     // P4-H02: Customer JWT and Support Session JWT blocked on /auth/2fa/* and /auth/pin/verify
@@ -3025,7 +3047,7 @@ async function main(): Promise<void> {
     });
     check(
       'PR4-02 & P5-B06: POST /orders/:id/fulfill succeeds with resilient courier fallback',
-      p5Fulfill.status === 201 && (p5Fulfill.json?.order?.status === 'shipped' || p5Fulfill.json?.status === 'shipped'),
+      p5Fulfill.status === 200 && (p5Fulfill.json?.order?.status === 'shipped' || p5Fulfill.json?.status === 'shipped'),
       [p5Fulfill.status, p5Fulfill.json]
     );
 
@@ -3229,11 +3251,11 @@ async function main(): Promise<void> {
     const orderId = (await chk.json())?.order?.id;
     const st1 = await api('/orders/' + orderId + '/status', 'POST', { to: 'confirmed' }, demHeaders);
     const st2 = await api('/orders/' + orderId + '/status', 'POST', { to: 'processing' }, demHeaders);
-    check('shp-03: order moved to processing', st1.status === 201 && st2.status === 201 && st2.json?.status === 'processing', [st1.status, st2.status]);
+    check('shp-03: order moved to processing', st1.status === 200 && st2.status === 200 && st2.json?.status === 'processing', [st1.status, st2.status]);
     const ful = await api('/orders/' + orderId + '/fulfill', 'POST', { courier: 'e2e-gw', tracking_no: 'SHP03-MANUAL-1' }, demHeaders);
     check(
       'shp-03: fulfill with a failing gateway still ships but surfaces courierBooking.warning',
-      ful.status === 201 &&
+      ful.status === 200 &&
         ful.json?.order?.status === 'shipped' &&
         ful.json?.courierBooking?.booked === false &&
         typeof ful.json?.courierBooking?.warning === 'string' &&
@@ -3279,12 +3301,12 @@ async function main(): Promise<void> {
     const orderId2 = (await chk2.json())?.order?.id;
     const st3 = await api('/orders/' + orderId2 + '/status', 'POST', { to: 'confirmed' }, demHeaders);
     const st4 = await api('/orders/' + orderId2 + '/status', 'POST', { to: 'processing' }, demHeaders);
-    check('shp-03: second order moved to processing', st3.status === 201 && st4.status === 201, [st3.status, st4.status]);
+    check('shp-03: second order moved to processing', st3.status === 200 && st4.status === 200, [st3.status, st4.status]);
     const ful2 = await api('/orders/' + orderId2 + '/fulfill', 'POST', { courier: 'e2e-gw', tracking_no: 'SHP03-MANUAL-2' }, demHeaders);
     const ship2 = await api('/orders/' + orderId2 + '/shipment', 'GET', undefined, demHeaders);
     check(
       'shp-03: disabled provider fulfills without any booking attempt or warning',
-      ful2.status === 201 &&
+      ful2.status === 200 &&
         (ful2.json?.courierBooking ?? null) === null &&
         ship2.status === 200 &&
         (ship2.json?.bookingWarning ?? null) === null &&
@@ -4262,9 +4284,7 @@ async function main(): Promise<void> {
     const raise5 = await api('/storefront/disputes', 'POST', {
       order_number: dispOrder.number, reason: 'Moderation guard', phone: dispPhone
     });
-    console.error('DEBUG raise5', raise5.status, JSON.stringify(raise5.json).slice(0, 200));
     const list5 = await api('/admin/reports?kind=dispute&status=open', 'GET', undefined, adminH);
-    console.error('DEBUG list5 rows', JSON.stringify((list5.json?.data ?? []).map((r: any) => [r.id, r.targetId, r.reason])));
     const guardRow = list5.json?.data?.find((r: any) => r.targetId === dispOrder.number && r.reason === 'Moderation guard');
     const modOnDispute = await api('/admin/reports/' + guardRow.id + '/moderate', 'POST',
       { action: 'remove' }, adminH);

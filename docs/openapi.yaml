@@ -600,7 +600,7 @@ paths:
   /orders/{orderId}/status:
     post:
       tags: [Orders]
-      summary: Transition order status (validated against BR-11)
+      summary: Transition order status (DIRECT transitions only; 'shipped' via /fulfill, 'delivered' via /cod-delivered)
       parameters:
         - { $ref: "#/components/parameters/OrderId" }
       requestBody:
@@ -1598,7 +1598,8 @@ paths:
       responses:
         "200":
           description: >-
-            Bare array of orders (no envelope). Unless the key carries
+            Envelope { data, total, meta: { page, page_size, total } } —
+            same shape as GET /pub/v1/products. Unless the key carries
             orders:pii or '*': customerSnapshot.address is dropped,
             customerSnapshot.phone is masked to its last 4 digits
             (customerSnapshot.name is kept), and every timeline entry is
@@ -1607,8 +1608,11 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: "#/components/schemas/Order" }
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Order" } }
+                  total: { type: integer }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
         "401": { description: API_KEY_REQUIRED or API_KEY_INVALID }
         "403": { description: API_KEY_SCOPE_FORBIDDEN or TENANT_UNAVAILABLE }
         "429": { description: RATE_LIMITED }
@@ -1737,27 +1741,10 @@ paths:
             schema: { $ref: "#/components/schemas/CategoryInput" }
       responses:
         "201": { description: Created category }
-  /products/media/presigned-url:
-    post:
-      tags: [Catalog]
-      summary: Presigned upload URL for product images (owner)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [filename, contentType]
-              properties:
-                filename: { type: string, maxLength: 255 }
-                contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
-                sizeBytes: { type: integer, minimum: 1, maximum: 5242880 }
-      responses:
-        "201": { description: Presigned URL payload }
   /catalog/media/presigned-url:
     post:
       tags: [Catalog]
-      summary: Presigned upload URL (alias of /products/media/presigned-url; owner)
+      summary: Presigned upload URL for product images (owner)
       requestBody:
         required: true
         content:
@@ -2106,15 +2093,6 @@ paths:
         "200": { description: Shop directory }
 
   # ============ Reports ============
-  /reports/kpis:
-    get:
-      tags: [Reports]
-      summary: KPI payload for the reports page
-      parameters:
-        - { name: from, in: query, schema: { type: string, format: date-time } }
-        - { name: to, in: query, schema: { type: string, format: date-time } }
-      responses:
-        "200": { description: KPI payload }
   /reports/sales/trend:
     get:
       tags: [Reports]

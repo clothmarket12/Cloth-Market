@@ -66,7 +66,7 @@ void main() {
     // Client-side message rendering: payload values (numbers/codes via
     // LtrText) are visible inside the localized template sentences.
     expect(find.text('ORD-2026-00010'), findsOneWidget);
-    expect(find.text('Rs 2750.00'), findsOneWidget);
+    expect(find.text('Rs 2,750.00'), findsOneWidget);
     expect(find.text('KAM-01'), findsOneWidget);
     expect(find.text('3'), findsOneWidget);
 

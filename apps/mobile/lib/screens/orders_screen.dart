@@ -8,11 +8,20 @@ import '../models.dart';
 // F-12 / F-50: Direct status transitions exclude 'delivered' because delivery
 // must go through /orders/:id/cod-delivered to record COD reconciliation and
 // platform commission.
-const Map<String, List<String>> _next = {
+// F-12 / F-50 / ARCH-012: Direct status transitions mirror
+// DIRECT_ORDER_TRANSITIONS in packages/shared/src/contracts.ts (source of
+// truth). Parity is enforced by test/order_transitions_parity_test.dart
+// against packages/shared/golden-vectors.json. 'delivered' is excluded
+// because delivery must go through /orders/:id/cod-delivered to record COD
+// reconciliation and platform commission.
+const Map<String, List<String>> directOrderTransitions = {
   'pending': ['confirmed', 'cancelled'],
   'confirmed': ['processing', 'cancelled'],
   'processing': ['cancelled'],
   'shipped': ['cancelled'],
+  'delivered': <String>[],
+  'cancelled': <String>[],
+  'returned': <String>[],
 };
 
 class OrdersScreen extends StatefulWidget {
@@ -364,7 +373,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 onPressed: () => _codDelivered(o),
                                 child: Text(l10n.markDelivered),
                               ),
-                            ...(_next[o.status] ?? const <String>[]).map(
+                            // Defense-in-depth: the ?? [] fallback is only
+                            // reachable for unknown statuses; the known keys
+                            // are pinned by the golden-vector parity test.
+                            ...(directOrderTransitions[o.status] ?? const <String>[]).map(
                               (to) => FilledButton.tonal(
                                 onPressed: () => _act(o, to),
                                 child: Text(_statusLabel(to)),

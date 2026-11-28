@@ -54,8 +54,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /categories | { name, slug?, parent_id?, sort_order? } → 201 (owner) |
 | PATCH /categories/{categoryId} | { name?, slug?, parent_id?, sort_order? } (owner) |
 | DELETE /categories/{categoryId} | (owner) |
-| POST /products/media/presigned-url | { filename (≤255), contentType: image/jpeg|image/png|image/webp, sizeBytes? ≤ 5MB } → presigned upload URL (owner) |
-| POST /catalog/media/presigned-url | alias of POST /products/media/presigned-url (owner) |
+| POST /catalog/media/presigned-url | { filename (≤255), contentType: image/jpeg|image/png|image/webp, sizeBytes? ≤ 5MB } → presigned upload URL (owner) |
 | POST /catalog/media/upload | multipart field "file", 5MB cap, mimetype-validated → saved media record (owner) |
 
 > Product CSV import (FR-CAT-007) is **deferred**: it is not part of the v1 internal API.
@@ -156,7 +155,6 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | Endpoint | Notes |
 | --- | --- |
 | GET /dashboard/kpis?from&to | KPI cards for the shop |
-| GET /reports/kpis?from&to | KPI payload for the reports page |
 | GET /reports/sales?from&to&format=json|csv|pdf | sales report |
 | GET /reports/sales/trend?from&to | sales trend series |
 | GET /reports/statements?from&to | financial statements (CSV/PDF) |
@@ -224,7 +222,7 @@ Missing scopes → 403 API_KEY_SCOPE_FORBIDDEN. Keys are tenant-scoped and carry
 | --- | --- |
 | GET /pub/v1/products?search&q&page&page_size | active products only. Envelope: { data: Product[], total, meta: { page, page_size, total } } |
 | GET /pub/v1/products/{productId} | one active product with variants and stock; 404 NOT_FOUND for unknown or non-active |
-| GET /pub/v1/orders?status&page&page_size | **bare array** of orders (no envelope — differs from products) |
+| GET /pub/v1/orders?status&page&page_size | orders list. Envelope: { data: Order[], total, meta: { page, page_size, total } } — same shape as products |
 | GET /pub/v1/orders/{orderId} | one order; 404 NOT_FOUND |
 
 **PII redaction** (orders). Unless the key carries `orders:pii` or `*`: `customerSnapshot.address` is dropped, `customerSnapshot.phone` is masked to its last 4 digits, and `customerSnapshot.name` is kept. Every `timeline` entry is reduced to `{ status, at }` — this reduction applies even when PII is granted.
@@ -233,7 +231,7 @@ Missing scopes → 403 API_KEY_SCOPE_FORBIDDEN. Keys are tenant-scoped and carry
 
 **Rate limits.** Standard per-IP fixed window: 429 RATE_LIMITED with Retry-After; production default 120 requests/min (`RATE_LIMIT_MAX`, 60s window; 5000 in dev/test). /health is exempt.
 
-**Versioning.** `/pub/v1` is the URL-path version. Breaking changes get a new version path (`/pub/v2`, …); existing keys remain valid across versions.
+**Versioning.** `/pub/v1` is the URL-path version. Breaking changes get a new version path (`/pub/v2`, …); existing keys remain valid across versions. One pre-announcement correction: GET /pub/v1/orders adopted the {data, total, meta} envelope in place (Phase 3, APIDB-010) — the bare-array shape had been documented for one commit with zero known consumers, so no /pub/v2 was opened; this is not precedent for future in-place breaking changes.
 
 ## 11. Webhooks (P2 — FR-API-002, BR-18)
 
