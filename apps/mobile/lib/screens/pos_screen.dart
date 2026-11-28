@@ -8,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../offline_queue.dart';
 import '../widgets/dead_letter_dialog.dart';
+import '../widgets/invoice_actions.dart';
 import '../widgets/ltr_text.dart';
 import 'dev_login.dart';
 
@@ -349,6 +350,7 @@ class _PosScreenState extends State<PosScreen> {
       _error = null;
     });
     final l10n = AppLocalizations.of(context)!;
+    final invoiceNumber = invoice['number'].toString();
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -356,12 +358,28 @@ class _PosScreenState extends State<PosScreen> {
         content: Text(
           l10n.saleCompleteBody(
             order['number'].toString(),
-            invoice['number'].toString(),
+            invoiceNumber,
             formatPaisa(totalPaid),
             formatPaisa(change),
           ),
         ),
         actions: [
+          // mob-25: void the just-rung invoice (manager PIN elevation),
+          // mirroring the web POS void flow for mis-rung sales.
+          TextButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await showVoidInvoiceDialog(context,
+                  initialInvoiceNumber: invoiceNumber);
+            },
+            child: Text(l10n.voidInvoiceAction),
+          ),
+          // mob-25: authenticated invoice PDF -> native share sheet
+          // (PDF viewers, nearby printers, WhatsApp, ...).
+          TextButton(
+            onPressed: () => shareInvoicePdf(ctx, invoiceNumber),
+            child: Text(l10n.receipt),
+          ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: Text(l10n.newSale),
@@ -453,6 +471,11 @@ class _PosScreenState extends State<PosScreen> {
             icon: const Icon(Icons.qr_code_scanner),
             tooltip: l10n.scanBarcode,
             onPressed: _scan,
+          ),
+          IconButton(
+            icon: const Icon(Icons.block),
+            tooltip: l10n.voidInvoiceTooltip,
+            onPressed: () => showVoidInvoiceDialog(context),
           ),
           IconButton(
             icon: const Icon(Icons.logout),

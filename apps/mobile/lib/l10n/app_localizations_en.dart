@@ -500,6 +500,45 @@ class AppLocalizationsEn extends AppLocalizations {
   String get posReturnSuccess => 'POS Return processed successfully.';
 
   @override
+  String get receipt => 'Receipt';
+
+  @override
+  String receiptError(String error) {
+    return 'Could not load receipt: $error';
+  }
+
+  @override
+  String get receiptShareUnavailable =>
+      'No app is available to open the receipt.';
+
+  @override
+  String get voidInvoiceTooltip => 'Void an invoice';
+
+  @override
+  String get voidInvoiceDialogTitle => 'Void invoice';
+
+  @override
+  String get voidInvoiceAction => 'Void invoice';
+
+  @override
+  String get voidInvoiceDescription =>
+      'Voiding an invoice reverses the sale, restocks items and refunds the payment.';
+
+  @override
+  String get voidInvoiceNumberRequired => 'Please enter the invoice number.';
+
+  @override
+  String get voidInvoiceReasonDefault => 'Counter void';
+
+  @override
+  String voidInvoiceElevationReason(String invoice) {
+    return 'Voiding invoice $invoice reverses the sale, restocks items and refunds the payment. Manager authorization is required.';
+  }
+
+  @override
+  String get invoiceVoided => 'Invoice voided.';
+
+  @override
   String get inventoryAndStock => 'Inventory & Stock';
 
   @override

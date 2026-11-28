@@ -931,6 +931,72 @@ abstract class AppLocalizations {
   /// **'POS Return processed successfully.'**
   String get posReturnSuccess;
 
+  /// No description provided for @receipt.
+  ///
+  /// In en, this message translates to:
+  /// **'Receipt'**
+  String get receipt;
+
+  /// No description provided for @receiptError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load receipt: {error}'**
+  String receiptError(String error);
+
+  /// No description provided for @receiptShareUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No app is available to open the receipt.'**
+  String get receiptShareUnavailable;
+
+  /// No description provided for @voidInvoiceTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Void an invoice'**
+  String get voidInvoiceTooltip;
+
+  /// No description provided for @voidInvoiceDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Void invoice'**
+  String get voidInvoiceDialogTitle;
+
+  /// No description provided for @voidInvoiceAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Void invoice'**
+  String get voidInvoiceAction;
+
+  /// No description provided for @voidInvoiceDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Voiding an invoice reverses the sale, restocks items and refunds the payment.'**
+  String get voidInvoiceDescription;
+
+  /// No description provided for @voidInvoiceNumberRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Please enter the invoice number.'**
+  String get voidInvoiceNumberRequired;
+
+  /// No description provided for @voidInvoiceReasonDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Counter void'**
+  String get voidInvoiceReasonDefault;
+
+  /// No description provided for @voidInvoiceElevationReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Voiding invoice {invoice} reverses the sale, restocks items and refunds the payment. Manager authorization is required.'**
+  String voidInvoiceElevationReason(String invoice);
+
+  /// No description provided for @invoiceVoided.
+  ///
+  /// In en, this message translates to:
+  /// **'Invoice voided.'**
+  String get invoiceVoided;
+
   /// No description provided for @inventoryAndStock.
   ///
   /// In en, this message translates to:

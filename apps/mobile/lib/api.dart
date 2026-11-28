@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -182,6 +184,35 @@ class ApiClient {
     return body;
   }
 
+  /// mob-25: authenticated raw-byte fetch (invoice PDF). Mirrors [get]'s
+  /// 401 single-flight refresh retry (mob-05) so a stale access token is
+  /// rotated exactly once before re-fetching. Throws ApiException with the
+  /// server's parsed code/message on HTTP errors; returns the body bytes on
+  /// 2xx.
+  Future<Uint8List> getBytes(String path, {Map<String, String> extra = const {}}) async {
+    var res = await client
+        .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
+        .timeout(requestTimeout);
+    if (res.statusCode == 401 &&
+        !path.startsWith('/auth/') &&
+        await tryRefreshToken()) {
+      res = await client
+          .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
+          .timeout(requestTimeout);
+    }
+    if (res.statusCode >= 400) {
+      var body = <String, dynamic>{};
+      try {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map) body = Map<String, dynamic>.from(decoded);
+      } catch (_) {
+        // Non-JSON error body (e.g. a proxy HTML page).
+      }
+      throw ApiException(_message(body), code: _code(body), statusCode: res.statusCode);
+    }
+    return res.bodyBytes;
+  }
+
   Future<dynamic> post(
     String path,
     Map<String, dynamic> payload, {
@@ -281,6 +312,27 @@ class ApiClient {
     return (res is Map && res['elevation_token'] != null)
         ? res['elevation_token'].toString()
         : '';
+  }
+
+  /// mob-25: void a sale invoice (POST /invoices/:invoiceId/void). The
+  /// server requires a PIN-verified elevation token and replays idempotent
+  /// voids (APIDB-003, 'void:' namespace), so [idempotencyKey] must stay
+  /// stable across retries of the same submission.
+  Future<dynamic> voidInvoice({
+    required String invoiceId,
+    required String reason,
+    required String elevationToken,
+    String? idempotencyKey,
+  }) {
+    return post(
+      '/invoices/${Uri.encodeComponent(invoiceId.trim())}/void',
+      {'reason': reason},
+      extra: {
+        'X-Elevation-Token': elevationToken,
+        if (idempotencyKey != null && idempotencyKey.isNotEmpty)
+          'Idempotency-Key': idempotencyKey,
+      },
+    );
   }
 
   Future<List<ReturnRequest>> getReturns({String? status}) async {
@@ -495,6 +547,17 @@ class PosQuote {
   final int discountPaisa;
   final int taxPaisa;
   final int totalPaisa;
+}
+
+/// mob-25: RFC-4122 v4 UUID for per-submission idempotency keys (same shape
+/// as PosScreen._uuid, shared so invoice-void retries reuse one key).
+String uuidV4() {
+  final r = Random();
+  final bytes = List<int>.generate(16, (_) => r.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0F) | 0x40;
+  bytes[8] = (bytes[8] & 0x3F) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
 /// Money is integer paisa everywhere; format for display only.

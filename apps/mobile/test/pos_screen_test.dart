@@ -219,5 +219,135 @@ void main() {
 
     expect(find.text('Sale complete'), findsOneWidget);
     expect(pendingSales.items, isEmpty);
+    // mob-25: receipt share/print and invoice void entry points.
+    expect(find.widgetWithText(TextButton, 'Receipt'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Void invoice'), findsOneWidget);
+  });
+
+  testWidgets('POS void invoice flow: app-bar entry -> PIN elevation -> void POST -> success', (WidgetTester tester) async {
+    final voidCalls = <Map<String, String>>[];
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'POST' && path.endsWith('/auth/pin/verify')) {
+        return http.Response(jsonEncode({'elevation_token': 'tok-void-1'}),
+            200, headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/void')) {
+        voidCalls.add({
+          'token': request.headers['x-elevation-token'] ?? '',
+          'idem': request.headers['idempotency-key'] ?? '',
+        });
+        return http.Response(
+            jsonEncode(
+                {'id': 'i-1', 'number': 'INV-2026-00001', 'voided': true}),
+            200, headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"not found"}', 404,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await tester.pumpWidget(localizedApp(const PosScreen()));
+    // mob-25: PosScreen runs a periodic sync timer — bounded pumps instead
+    // of pumpAndSettle (which never settles).
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i += 1) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+    }
+
+    await tester.tap(find.byIcon(Icons.block));
+    await settle();
+    expect(find.text('Void invoice'), findsWidgets); // dialog title + action
+
+    final dialogFields = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await tester.enterText(dialogFields.first, 'INV-2026-00001');
+    await tester.tap(find.widgetWithText(FilledButton, 'Void invoice'));
+    await settle();
+
+    // Manager PIN dialog is now on top (ManagerPinDialog).
+    final pinField = find.byWidgetPredicate(
+        (w) => w is TextField && w.obscureText == true);
+    expect(pinField, findsOneWidget);
+    await tester.enterText(pinField, '1234');
+    await tester.tap(find.text('Authorize'));
+    await settle();
+
+    expect(find.text('Invoice voided.'), findsOneWidget); // snackbar
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(voidCalls, hasLength(1));
+    expect(voidCalls.single['token'], 'tok-void-1');
+    expect(voidCalls.single['idem'], isNotEmpty);
+    expect(voidCalls.single['idem']!.length, 36); // uuid v4
+  });
+
+  testWidgets('POS void retries with a fresh PIN and the same idempotency key after PIN_REQUIRED', (WidgetTester tester) async {
+    var pinCalls = 0;
+    var voidCalls = 0;
+    final voidTokens = <String>[];
+    final voidIdem = <String>[];
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'POST' && path.endsWith('/auth/pin/verify')) {
+        pinCalls += 1;
+        return http.Response(
+            jsonEncode({'elevation_token': 'tok-void-$pinCalls'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/void')) {
+        voidCalls += 1;
+        voidTokens.add(request.headers['x-elevation-token'] ?? '');
+        voidIdem.add(request.headers['idempotency-key'] ?? '');
+        if (voidCalls == 1) {
+          return http.Response(
+              jsonEncode({
+                'code': 'PIN_REQUIRED',
+                'message': 'Staff PIN required or elevation token already used'
+              }),
+              403, headers: {'content-type': 'application/json'});
+        }
+        return http.Response(
+            jsonEncode(
+                {'id': 'i-1', 'number': 'INV-2026-00001', 'voided': true}),
+            200, headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"not found"}', 404,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await tester.pumpWidget(localizedApp(const PosScreen()));
+    // mob-25: bounded pumps (PosScreen's periodic timer never settles).
+    Future<void> settle() async {
+      for (var i = 0; i < 10; i += 1) {
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+    }
+
+    await tester.tap(find.byIcon(Icons.block));
+    await settle();
+    final dialogFields = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await tester.enterText(dialogFields.first, 'INV-2026-00001');
+    await tester.tap(find.widgetWithText(FilledButton, 'Void invoice'));
+    await settle();
+    final pinField = find.byWidgetPredicate(
+        (w) => w is TextField && w.obscureText == true);
+    await tester.enterText(pinField, '1234');
+    await tester.tap(find.text('Authorize'));
+    await settle();
+
+    // First void consumed the token -> PIN re-prompt appears again.
+    final pinFieldAgain = find.byWidgetPredicate(
+        (w) => w is TextField && w.obscureText == true);
+    expect(pinFieldAgain, findsOneWidget);
+    await tester.enterText(pinFieldAgain, '1234');
+    await tester.tap(find.text('Authorize'));
+    await settle();
+
+    expect(find.text('Invoice voided.'), findsOneWidget);
+    expect(voidTokens, ['tok-void-1', 'tok-void-2']);
+    expect(voidIdem, hasLength(2));
+    expect(voidIdem[0], isNotEmpty);
+    expect(voidIdem[0], voidIdem[1]); // retry reused the same key
   });
 }

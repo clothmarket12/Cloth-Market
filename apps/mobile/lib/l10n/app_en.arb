@@ -312,6 +312,28 @@
   "posReturnElevationReason": "POS Returns require Manager PIN elevation.",
   "posReturnSuccess": "POS Return processed successfully.",
 
+  "receipt": "Receipt",
+  "receiptError": "Could not load receipt: {error}",
+  "@receiptError": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "receiptShareUnavailable": "No app is available to open the receipt.",
+  "voidInvoiceTooltip": "Void an invoice",
+  "voidInvoiceDialogTitle": "Void invoice",
+  "voidInvoiceAction": "Void invoice",
+  "voidInvoiceDescription": "Voiding an invoice reverses the sale, restocks items and refunds the payment.",
+  "voidInvoiceNumberRequired": "Please enter the invoice number.",
+  "voidInvoiceReasonDefault": "Counter void",
+  "voidInvoiceElevationReason": "Voiding invoice {invoice} reverses the sale, restocks items and refunds the payment. Manager authorization is required.",
+  "@voidInvoiceElevationReason": {
+    "placeholders": {
+      "invoice": {"type": "String"}
+    }
+  },
+  "invoiceVoided": "Invoice voided.",
+
   "inventoryAndStock": "Inventory & Stock",
   "stockSearchHint": "Search product, SKU, or barcode...",
   "allItems": "All Items",

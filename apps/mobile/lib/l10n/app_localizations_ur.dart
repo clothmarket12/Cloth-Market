@@ -500,6 +500,45 @@ class AppLocalizationsUr extends AppLocalizations {
   String get posReturnSuccess => 'پوس واپسی کامیابی سے مکمل ہو گئی۔';
 
   @override
+  String get receipt => 'رسید';
+
+  @override
+  String receiptError(String error) {
+    return 'رسید لوڈ نہیں ہو سکی: $error';
+  }
+
+  @override
+  String get receiptShareUnavailable =>
+      'رسید کھولنے کے لیے کوئی ایپ دستیاب نہیں ہے۔';
+
+  @override
+  String get voidInvoiceTooltip => 'انوائس کالعدم کریں';
+
+  @override
+  String get voidInvoiceDialogTitle => 'انوائس کالعدم کریں';
+
+  @override
+  String get voidInvoiceAction => 'انوائس کالعدم کریں';
+
+  @override
+  String get voidInvoiceDescription =>
+      'انوائس کالعدم کرنے سے فروخت واپس ہو جاتی ہے، اشیاء دوبارہ اسٹاک ہو جاتی ہیں اور ادائیگی واپس کر دی جاتی ہے۔';
+
+  @override
+  String get voidInvoiceNumberRequired => 'براہ کرم انوائس نمبر درج کریں۔';
+
+  @override
+  String get voidInvoiceReasonDefault => 'کاؤنٹر سے کالعدم';
+
+  @override
+  String voidInvoiceElevationReason(String invoice) {
+    return 'انوائس $invoice کالعدم کرنے سے فروخت واپس ہو جاتی ہے، اشیاء دوبارہ اسٹاک ہو جاتی ہیں اور ادائیگی واپس کر دی جاتی ہے۔ مینیجر کی اجازت درکار ہے۔';
+  }
+
+  @override
+  String get invoiceVoided => 'انوائس کالعدم کر دی گئی۔';
+
+  @override
   String get inventoryAndStock => 'انوینٹری اور اسٹاک';
 
   @override

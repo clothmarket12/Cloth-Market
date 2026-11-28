@@ -44,6 +44,11 @@ dependencies:
   google_fonts: ^6.3.3
   shared_preferences: ^2.5.3
   flutter_secure_storage: ^9.2.4
+  # mob-25: receipt PDF temp files (path_provider was already a transitive
+  # dep pinned at 2.1.6 in pubspec.lock — promoting it changes no versions)
+  # and the native share sheet for receipt print/share.
+  path_provider: ^2.1.6
+  share_plus: ^11.0.0
 
 dev_dependencies:
   flutter_test:

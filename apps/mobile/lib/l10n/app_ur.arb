@@ -144,6 +144,28 @@
   "posReturnElevationReason": "پوس واپسی کے لیے مینیجر پن کی اجازت درکار ہے۔",
   "posReturnSuccess": "پوس واپسی کامیابی سے مکمل ہو گئی۔",
 
+  "receipt": "رسید",
+  "receiptError": "رسید لوڈ نہیں ہو سکی: {error}",
+  "@receiptError": {
+    "placeholders": {
+      "error": {"type": "String"}
+    }
+  },
+  "receiptShareUnavailable": "رسید کھولنے کے لیے کوئی ایپ دستیاب نہیں ہے۔",
+  "voidInvoiceTooltip": "انوائس کالعدم کریں",
+  "voidInvoiceDialogTitle": "انوائس کالعدم کریں",
+  "voidInvoiceAction": "انوائس کالعدم کریں",
+  "voidInvoiceDescription": "انوائس کالعدم کرنے سے فروخت واپس ہو جاتی ہے، اشیاء دوبارہ اسٹاک ہو جاتی ہیں اور ادائیگی واپس کر دی جاتی ہے۔",
+  "voidInvoiceNumberRequired": "براہ کرم انوائس نمبر درج کریں۔",
+  "voidInvoiceReasonDefault": "کاؤنٹر سے کالعدم",
+  "voidInvoiceElevationReason": "انوائس {invoice} کالعدم کرنے سے فروخت واپس ہو جاتی ہے، اشیاء دوبارہ اسٹاک ہو جاتی ہیں اور ادائیگی واپس کر دی جاتی ہے۔ مینیجر کی اجازت درکار ہے۔",
+  "@voidInvoiceElevationReason": {
+    "placeholders": {
+      "invoice": {"type": "String"}
+    }
+  },
+  "invoiceVoided": "انوائس کالعدم کر دی گئی۔",
+
   "inventoryAndStock": "انوینٹری اور اسٹاک",
   "stockSearchHint": "پروڈکٹ، ایس کے یو یا بارکوڈ تلاش کریں...",
   "allItems": "تمام آئٹمز",
