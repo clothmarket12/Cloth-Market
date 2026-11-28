@@ -3687,6 +3687,53 @@ async function main(): Promise<void> {
       after.status === 200 && profile?.done === true,
       after.json
     );
+
+    // tax flip (dash-06): tax_classes round-trip through PATCH /shop/settings
+    // and drive the checklist's tax step. The original value is captured and
+    // restored at the end so the block stays idempotent across runs.
+    const origSettings = await api('/shop/settings', 'GET', undefined, demHeaders);
+    const origTax = Array.isArray(origSettings.json?.tax_classes) ? origSettings.json.tax_classes : [];
+
+    const taxEmpty = await api('/shop/settings', 'PATCH', { tax_classes: [] }, demHeaders);
+    check('E3 PATCH /shop/settings tax_classes [] → 200', taxEmpty.status === 200, taxEmpty.status);
+    const afterEmpty = await api('/shop/onboarding', 'GET', undefined, demHeaders);
+    const taxUndone = afterEmpty.json?.steps?.find((s: any) => s.key === 'tax');
+    check(
+      'E3 tax step flips to undone with empty tax_classes',
+      afterEmpty.status === 200 && taxUndone?.done === false,
+      afterEmpty.json
+    );
+
+    const taxSet = await api(
+      '/shop/settings',
+      'PATCH',
+      { tax_classes: [{ code: 'e2e-tax', rate_bps: 500 }] },
+      demHeaders
+    );
+    check('E3 PATCH /shop/settings tax_classes entry → 200', taxSet.status === 200, taxSet.status);
+    const afterTax = await api('/shop/onboarding', 'GET', undefined, demHeaders);
+    const taxDone = afterTax.json?.steps?.find((s: any) => s.key === 'tax');
+    check(
+      'E3 tax step flips to done after tax_classes set',
+      afterTax.status === 200 && taxDone?.done === true,
+      afterTax.json
+    );
+
+    // Server-side validation is the client's backstop (the dash-06 card mirrors it).
+    const badTax = await api(
+      '/shop/settings',
+      'PATCH',
+      { tax_classes: [{ code: 'x', rate_bps: 10001 }] },
+      demHeaders
+    );
+    check(
+      'E3 PATCH /shop/settings rate 10001 → 400 INVALID_TAX_CLASSES',
+      badTax.status === 400 && badTax.json?.code === 'INVALID_TAX_CLASSES',
+      [badTax.status, badTax.json]
+    );
+
+    const restoreTax = await api('/shop/settings', 'PATCH', { tax_classes: origTax }, demHeaders);
+    check('E3 restore original tax_classes → 200', restoreTax.status === 200, restoreTax.status);
   }
 
   console.log('\n=== 38. Disputes & moderation queue (E14: CM-076/CM-077) ===');

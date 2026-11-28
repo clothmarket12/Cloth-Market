@@ -246,6 +246,37 @@ describe('CatalogScreen (dash-12)', () => {
     expect(patches.length).toBe(0);
   });
 
+  it('renders shop-configured tax classes in the product-form dropdown', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/shop/settings')) {
+        return jsonResponse(200, { tax_classes: [{ code: 'luxury', rate_bps: 2500 }] });
+      }
+      if (url.includes('/categories')) return jsonResponse(200, []);
+      if (url.includes('/products')) return jsonResponse(200, { data: [] });
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    const select = (await screen.findByLabelText(/Tax class/i)) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(1));
+    expect(select.options[0].value).toBe('luxury');
+    expect(select.options[0].text).toContain('25%');
+  });
+
+  it('falls back to the built-in trio when /shop/settings fails', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/shop/settings')) return jsonResponse(500, { message: 'down' });
+      if (url.includes('/categories')) return jsonResponse(200, []);
+      if (url.includes('/products')) return jsonResponse(200, { data: [] });
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    const select = (await screen.findByLabelText(/Tax class/i)) as HTMLSelectElement;
+    await waitFor(() => expect(select.options.length).toBe(3));
+    expect(Array.from(select.options).map((o) => o.value)).toEqual(['zero', 'textile', 'std']);
+  });
+
   it('shows the API error when a PATCH fails', async () => {
     routeList(async (url, init) => {
       if (url.includes('/products/p-1') && init?.method === 'PATCH') {

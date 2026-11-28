@@ -1,6 +1,6 @@
 // dash-01: App-level session gate — the owner shell renders only for a valid
 // session; expired tokens refresh silently; otherwise the LoginScreen shows.
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from './lib/i18n';
 import App from './App';
@@ -61,6 +61,10 @@ function shellFetchMock(): void {
     if (url.includes('/subscriptions/me')) return jsonResponse(404, { code: 'NO_SUBSCRIPTION' });
     if (url.includes('/plans')) return jsonResponse(200, []);
     if (url.includes('/auth/refresh')) return jsonResponse(401, { code: 'REFRESH_INVALID' });
+    // dash-15: Settings panels fetch these on open.
+    if (url.includes('/staff')) return jsonResponse(200, []);
+    if (url.includes('/api-keys')) return jsonResponse(200, []);
+    if (url.includes('/webhooks')) return jsonResponse(200, []);
     return jsonResponse(200, {});
   });
 }
@@ -153,5 +157,73 @@ function shellResponseFor(url: string): Response {
   if (url.includes('/notifications')) return jsonResponse(200, []);
   if (url.includes('/subscriptions/me')) return jsonResponse(404, { code: 'NO_SUBSCRIPTION' });
   if (url.includes('/plans')) return jsonResponse(200, []);
+  // dash-15: Settings panels fetch these on open.
+  if (url.includes('/staff')) return jsonResponse(200, []);
+  if (url.includes('/api-keys')) return jsonResponse(200, []);
+  if (url.includes('/webhooks')) return jsonResponse(200, []);
   return jsonResponse(200, {});
 }
+
+describe('Settings gating (dash-15)', () => {
+  const setRoleToken = (role?: string, scoped = false) => {
+    localStorage.setItem(
+      'cm-dashboard-token',
+      makeJwt(
+        {
+          tenant_id: '11111111-1111-4111-8111-111111111111',
+          sub: 'owner-1',
+          ...(role ? { role } : {}),
+          ...(scoped ? { scoped: true } : {})
+        },
+        60_000
+      )
+    );
+  };
+
+  it('shows the Settings nav for an owner token and opens the Settings screen', async () => {
+    shellFetchMock();
+    setRoleToken('owner');
+    renderApp();
+    // dash-15: the nav button renders as '🛠 Settings' (emoji text node), so
+    // exact-name queries are vacuous — use a regex for every assertion.
+    fireEvent.click(await screen.findByRole('button', { name: /Settings/ }));
+    expect(await screen.findByText('Invite staff')).toBeTruthy();
+  });
+
+  it('shows the Settings nav for a platform-admin token', async () => {
+    shellFetchMock();
+    setRoleToken('admin');
+    renderApp();
+    // NB: a real platform-admin token (no tenant_id) would render the tab
+    // while every panel GET degrades (OWNER_REQUIRED) — isOwner mirrors
+    // OwnerGuard parity. The gate here asserts nav visibility only.
+    expect(await screen.findByRole('button', { name: /Settings/ })).toBeTruthy();
+  });
+
+  it('hides the Settings nav for staff tokens', async () => {
+    shellFetchMock();
+    setRoleToken('staff');
+    renderApp();
+    await screen.findByRole('button', { name: 'Sign out' });
+    expect(screen.queryByRole('button', { name: /Settings/ })).toBeNull();
+  });
+
+  it('hides the Settings nav for manager tokens', async () => {
+    shellFetchMock();
+    setRoleToken('manager');
+    renderApp();
+    await screen.findByRole('button', { name: 'Sign out' });
+    expect(screen.queryByRole('button', { name: /Settings/ })).toBeNull();
+  });
+
+  it('renders Settings read-only for a scoped support token', async () => {
+    shellFetchMock();
+    // dash-15 review fix: real support tokens carry role 'owner' + scoped
+    // (admin.service openSupportSession) — not role 'admin'.
+    setRoleToken('owner', true);
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: /Settings/ }));
+    await screen.findByText('Read-only support session — settings are visible but cannot be changed.');
+    expect(screen.queryByText('Invite staff')).toBeNull();
+  });
+});

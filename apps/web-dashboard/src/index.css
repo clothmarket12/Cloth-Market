@@ -496,3 +496,10 @@ html[lang='ur'] h1, html[lang='ur'] h2, html[lang='ur'] h3, html[lang='ur'] h4 {
 .drawer-close:focus-visible, .drawer button:focus-visible, .drawer a:focus-visible {
   outline: 2px solid var(--primary); outline-offset: 2px;
 }
+/* ---------- Customer detail link (dash-15) ---------- */
+.link {
+  background: none; border: 0; padding: 0; margin: 0;
+  color: var(--primary); font: inherit; cursor: pointer;
+  text-align: inherit; text-decoration: underline;
+}
+.link:hover { text-decoration: none; }

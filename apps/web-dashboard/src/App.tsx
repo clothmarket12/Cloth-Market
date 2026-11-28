@@ -3,6 +3,7 @@ import NotificationBell from './components/NotificationBell';
 import PlanPill from './components/PlanPill';
 import { isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken } from './lib/api';
 import { useI18n } from './lib/i18n';
+import { getSessionRole } from './lib/role';
 import CatalogScreen from './screens/CatalogScreen';
 import LoginScreen from './screens/LoginScreen';
 import CustomersScreen from './screens/CustomersScreen';
@@ -10,12 +11,13 @@ import OrdersScreen from './screens/OrdersScreen';
 import PosScreen from './screens/PosScreen';
 import ReturnsScreen from './screens/ReturnsScreen';
 import SecurityScreen from './screens/SecurityScreen';
+import SettingsScreen from './screens/SettingsScreen';
 import ShippingScreen from './screens/ShippingScreen';
 import TodayScreen from './screens/TodayScreen';
 
 export default function App() {
   const { t, lang, setLang } = useI18n();
-  const [tab, setTab] = useState<'pos' | 'catalog' | 'customers' | 'today' | 'orders' | 'shipping' | 'returns' | 'security'>('today');
+  const [tab, setTab] = useState<'pos' | 'catalog' | 'customers' | 'today' | 'orders' | 'shipping' | 'returns' | 'security' | 'settings'>('today');
   const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
   const [supportActive, setSupportActive] = useState(false);
   const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
@@ -92,6 +94,11 @@ export default function App() {
     );
   }
 
+  // dash-15: owner-only Settings area. The access JWT carries the role and
+  // scoped claims signed at login; the server re-validates them per request,
+  // so this is a UI-hiding aid only (see lib/role.ts).
+  const { isOwner, canMutate } = getSessionRole();
+
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -104,6 +111,9 @@ export default function App() {
         <button className={'side-link' + (tab === 'customers' ? ' active' : '')} onClick={() => setTab('customers')}>👥 {t('nav.customers')}</button>
         <button className={'side-link' + (tab === 'shipping' ? ' active' : '')} onClick={() => setTab('shipping')}>🚚 {t('nav.shipping')}</button>
         <button className={'side-link' + (tab === 'security' ? ' active' : '')} onClick={() => setTab('security')}>⚙ {t('nav.security')}</button>
+        {isOwner && (
+          <button className={'side-link' + (tab === 'settings' ? ' active' : '')} onClick={() => setTab('settings')}>🛠 {t('nav.settings')}</button>
+        )}
         <div className="side-foot">
           <PlanPill />
           <div className="lang-toggle" role="group" aria-label={t('nav.language')}>
@@ -159,6 +169,7 @@ export default function App() {
         {tab === 'shipping' && <ShippingScreen />}
         {tab === 'returns' && <ReturnsScreen />}
         {tab === 'security' && <SecurityScreen />}
+        {tab === 'settings' && isOwner && <SettingsScreen canMutate={canMutate} />}
       </main>
     </div>
   );

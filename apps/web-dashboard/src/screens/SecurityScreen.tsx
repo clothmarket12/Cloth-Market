@@ -3,6 +3,12 @@ import QRCode from 'qrcode';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
+// dash-06: a tenant tax class row (tax_classes jsonb entries on /shop/settings).
+interface TaxClassRow {
+  code: string;
+  rateBps: string;
+}
+
 // FR-AUTH-007: shop security settings — TOTP 2FA enrollment (QR display),
 // confirmation of a freshly scanned code, and disable. Sign-in now lives on
 // the dedicated LoginScreen (dash-01).
@@ -34,6 +40,13 @@ export default function SecurityScreen() {
   const [shopAddress, setShopAddress] = useState('');
   const [shopMsg, setShopMsg] = useState('');
   const [shopOk, setShopOk] = useState(false);
+
+  // dash-06: tenant tax classes (GET/PATCH /shop/settings). Rates are edited
+  // as strings and validated on save (0..10000 integer bps, unique codes).
+  const [taxRows, setTaxRows] = useState<TaxClassRow[]>([]);
+  const [taxMsg, setTaxMsg] = useState('');
+  const [taxOk, setTaxOk] = useState(false);
+  const [taxBusy, setTaxBusy] = useState(false);
 
   // F-16: Merchant Onboarding (register a new shop)
   const [regSlug, setRegSlug] = useState('');
@@ -121,11 +134,26 @@ export default function SecurityScreen() {
 
   const loadShopSettings = async () => {
     try {
-      const s = await api<{ name?: string; settings?: { city?: string; phone?: string; address?: string } }>('/shop/settings');
+      const s = await api<{
+        name?: string;
+        settings?: { city?: string; phone?: string; address?: string };
+        tax_classes?: { code?: unknown; rate_bps?: unknown }[];
+      }>('/shop/settings');
       setShopName(s.name ?? '');
       setShopCity(s.settings?.city ?? '');
       setShopPhone(s.settings?.phone ?? '');
       setShopAddress(s.settings?.address ?? '');
+      const classes = Array.isArray(s.tax_classes)
+        ? s.tax_classes.filter(
+            (tc): tc is { code: string; rate_bps: number } =>
+              !!tc &&
+              typeof tc.code === 'string' &&
+              tc.code.trim() !== '' &&
+              typeof tc.rate_bps === 'number' &&
+              Number.isFinite(tc.rate_bps)
+          )
+        : [];
+      setTaxRows(classes.map((tc) => ({ code: tc.code, rateBps: String(tc.rate_bps) })));
     } catch {
       /* ignore on initial load */
     }
@@ -147,6 +175,55 @@ export default function SecurityScreen() {
       setShopOk(false);
     }
   };
+
+  // dash-06: parse + validate the edited rows. Note the client rule is
+  // DELIBERATELY stricter than the API (which only requires string codes and
+  // finite 0..10000 numbers): the screen demands unique non-empty codes and
+  // integer basis points, at least one row.
+  const parseTaxRows = (): { code: string; rate_bps: number }[] | null => {
+    if (taxRows.length === 0) return null;
+    const seen = new Set<string>();
+    const out: { code: string; rate_bps: number }[] = [];
+    for (const row of taxRows) {
+      const code = row.code.trim();
+      const raw = row.rateBps.trim();
+      const bps = Number(raw);
+      if (!code || seen.has(code) || raw === '' || !Number.isInteger(bps) || bps < 0 || bps > 10000) {
+        return null; // raw === '' matters: Number('') === 0 would otherwise slip through
+      }
+      seen.add(code);
+      out.push({ code, rate_bps: bps });
+    }
+    return out;
+  };
+
+  const saveTaxSettings = async () => {
+    setTaxMsg('');
+    const classes = parseTaxRows();
+    if (!classes) {
+      setTaxMsg(t('security.taxInvalid'));
+      setTaxOk(false);
+      return;
+    }
+    setTaxBusy(true);
+    try {
+      // PATCH tax_classes only; update_shop_settings COALESCEs every other field.
+      await api('/shop/settings', 'PATCH', { tax_classes: classes });
+      setTaxRows(classes.map((c) => ({ code: c.code, rateBps: String(c.rate_bps) })));
+      setTaxMsg(t('security.taxSaved'));
+      setTaxOk(true);
+    } catch (e) {
+      setTaxMsg(t('security.taxFailed', { error: errText(e, 'error') }));
+      setTaxOk(false);
+    } finally {
+      setTaxBusy(false);
+    }
+  };
+
+  const setTaxRow = (i: number, patch: Partial<TaxClassRow>) =>
+    setTaxRows((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const addTaxRow = () => setTaxRows((rows) => [...rows, { code: '', rateBps: '0' }]);
+  const removeTaxRow = (i: number) => setTaxRows((rows) => rows.filter((_, j) => j !== i));
 
   const registerNewShop = async () => {
     setRegMsg('');
@@ -248,6 +325,48 @@ export default function SecurityScreen() {
           <button className="btn" onClick={() => void saveShopSettings()}>{t('security.saveShopSettings')}</button>
         </div>
         {shopMsg && <p className={shopOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{shopMsg}</p>}
+      </div>
+
+      <div className="card" style={{ marginTop: 14 }}>
+        <strong>{t('security.taxSettings')}</strong>
+        <p className="muted" style={{ marginTop: 4 }}>
+          {t('security.taxSettingsDesc')}
+        </p>
+        {taxRows.map((row, i) => (
+          <div className="row2" style={{ marginTop: 8 }} key={i}>
+            <input
+              value={row.code}
+              onChange={(e) => setTaxRow(i, { code: e.target.value })}
+              placeholder={t('security.taxCodePlaceholder')}
+              aria-label={t('security.taxCodeLabel')}
+            />
+            <input
+              type="number"
+              value={row.rateBps}
+              onChange={(e) => setTaxRow(i, { rateBps: e.target.value })}
+              placeholder="1700"
+              aria-label={t('security.taxRateLabel')}
+              min={0}
+              max={10000}
+              step={1}
+            />
+            <button
+              type="button"
+              className="btn small"
+              aria-label={t('security.taxRemoveRow')}
+              onClick={() => removeTaxRow(i)}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+        <div className="row2" style={{ marginTop: 8 }}>
+          <button type="button" className="btn small" onClick={addTaxRow}>{t('security.taxAddRow')}</button>
+          <button className="btn" disabled={taxBusy} onClick={() => void saveTaxSettings()}>
+            {t('security.saveTaxSettings')}
+          </button>
+        </div>
+        {taxMsg && <p className={taxOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{taxMsg}</p>}
       </div>
 
       <div className="card" style={{ marginTop: 14 }}>

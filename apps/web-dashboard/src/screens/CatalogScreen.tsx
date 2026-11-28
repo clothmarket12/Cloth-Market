@@ -52,6 +52,26 @@ const emptyVariant = (): VariantDraft => ({
 /** Backend contract: POST /labels/batch accepts at most 50 codes. */
 const BATCH_LABEL_LIMIT = 50;
 
+/** A tenant tax class for the product-form dropdown (tax_classes on /shop/settings). */
+interface TaxClassOption {
+  code: string;
+  rate_bps: number;
+}
+
+/** Built-in codes keep their translated labels; custom codes render as code — rate%. */
+const BUILTIN_TAX_LABELS: Record<string, string> = {
+  zero: 'catalog.taxZero',
+  textile: 'catalog.taxTextile',
+  std: 'catalog.taxStd'
+};
+
+/** Fallback trio matching the API's defaults, kept in the historical UI order. */
+const FALLBACK_TAX_CLASSES: TaxClassOption[] = [
+  { code: 'zero', rate_bps: 0 },
+  { code: 'textile', rate_bps: 0 },
+  { code: 'std', rate_bps: 1700 }
+];
+
 export default function CatalogScreen() {
   const { t } = useI18n();
   const [products, setProducts] = useState<Product[]>([]);
@@ -79,6 +99,7 @@ export default function CatalogScreen() {
   const [categoryId, setCategoryId] = useState('');
   const [images, setImages] = useState('');
   const [taxClass, setTaxClass] = useState('std');
+  const [taxClassOptions, setTaxClassOptions] = useState<TaxClassOption[]>(FALLBACK_TAX_CLASSES);
   const [status, setStatus] = useState('draft');
   const [variants, setVariants] = useState<VariantDraft[]>([emptyVariant()]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -128,6 +149,38 @@ export default function CatalogScreen() {
     // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
     void load();
   }, [load]);
+
+  // dash-06: render the product-form tax-class dropdown from the shop's
+  // configured tax_classes (GET /shop/settings). Keeps the built-in trio
+  // whenever the list is empty or the fetch fails. First-wins dedupe by code
+  // (the API permits duplicate codes, which would break React keys).
+  useEffect(() => {
+    let active = true;
+    api<{ tax_classes?: { code?: unknown; rate_bps?: unknown }[] }>('/shop/settings')
+      .then((s) => {
+        if (!active || !Array.isArray(s.tax_classes)) return;
+        const classes: TaxClassOption[] = s.tax_classes
+          .filter(
+            (tc): tc is { code: string; rate_bps: number } =>
+              !!tc &&
+              typeof tc.code === 'string' &&
+              tc.code.trim() !== '' &&
+              typeof tc.rate_bps === 'number' &&
+              Number.isFinite(tc.rate_bps)
+          )
+          .map((tc) => ({ code: tc.code.trim(), rate_bps: tc.rate_bps }));
+        if (classes.length === 0) return; // keep the fallback trio
+        const deduped = [...new Map(classes.map((c) => [c.code, c])).values()];
+        setTaxClassOptions(deduped);
+        setTaxClass((cur) => (deduped.some((c) => c.code === cur) ? cur : deduped[0].code));
+      })
+      .catch(() => {
+        /* fall back to the built-in trio */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const adjust = async (productId: string, variantId: string, sku: string, delta: number) => {
     setError('');
@@ -867,9 +920,13 @@ export default function CatalogScreen() {
         <label>
           {t('catalog.taxClass')}
           <select value={taxClass} onChange={(e) => setTaxClass(e.target.value)}>
-            <option value="zero">{t('catalog.taxZero')}</option>
-            <option value="textile">{t('catalog.taxTextile')}</option>
-            <option value="std">{t('catalog.taxStd')}</option>
+            {taxClassOptions.map((c) => (
+              <option key={c.code} value={c.code}>
+                {BUILTIN_TAX_LABELS[c.code]
+                  ? t(BUILTIN_TAX_LABELS[c.code])
+                  : c.code + ' — ' + String(c.rate_bps / 100) + '%'}
+              </option>
+            ))}
           </select>
         </label>
         <label>

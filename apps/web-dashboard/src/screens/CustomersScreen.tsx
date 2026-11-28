@@ -30,6 +30,10 @@ export default function CustomersScreen() {
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // dash-15: customer detail drawer over GET /customers/:customerId.
+  const [detail, setDetail] = useState<Customer | null>(null);
+  const [detailBusy, setDetailBusy] = useState(false);
+  const [detailError, setDetailError] = useState('');
 
   const refresh = useCallback((qry: string, p: number) => {
     setBusy(true);
@@ -59,6 +63,20 @@ export default function CustomersScreen() {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const openDetail = async (id: string) => {
+    setDetail(null);
+    setDetailError('');
+    setDetailBusy(true);
+    try {
+      setDetail(await api<Customer>('/customers/' + encodeURIComponent(id)));
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '';
+      setDetailError(message || t('customers.detailLoadError'));
+    } finally {
+      setDetailBusy(false);
     }
   };
 
@@ -107,7 +125,15 @@ export default function CustomersScreen() {
                   onChange={() => toggle(c.id)}
                 />
               </td>
-              <td>{c.name || '—'}</td>
+              <td>
+                <button
+                  className="link"
+                  aria-label={t('customers.viewDetail', { name: c.name || c.phone })}
+                  onClick={() => void openDetail(c.id)}
+                >
+                  {c.name || '—'}
+                </button>
+              </td>
               <td><Ltr>{c.phone}</Ltr></td>
               <td>{c.email || '—'}</td>
               <td><Ltr>{(c.addresses ?? []).length}</Ltr></td>
@@ -126,6 +152,44 @@ export default function CustomersScreen() {
         <span className="muted">{t('customers.pageInfo', { page: String(meta.page), pages: String(totalPages), total: String(meta.total) })}</span>
         <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>{t('common.next')}</button>
       </div>
+      {detailBusy && <p className="muted">{t('common.loading')}</p>}
+      {detailError && !detail && <p className="error" role="alert">{detailError}</p>}
+      {detail && (
+        <div className="dialog-backdrop" onClick={() => setDetail(null)}>
+          <div
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('customers.detailTitle')}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="dialog-head">
+              <span className="dialog-title">{detail.name || detail.phone}</span>
+              <button className="btn small" onClick={() => setDetail(null)}>{t('customers.detailClose')}</button>
+            </div>
+            <p className="muted">{t('customers.detailPhone')}: <Ltr>{detail.phone}</Ltr></p>
+            <p className="muted">{t('customers.detailEmail')}: {detail.email || '—'}</p>
+            <p className="muted">{t('customers.detailNotes')}: {detail.notes || '—'}</p>
+            <div>
+              <b>{t('customers.detailAddresses')}</b>
+              {detail.addresses.length === 0 ? (
+                <p className="muted">{t('customers.detailNoAddresses')}</p>
+              ) : (
+                <ul>{detail.addresses.map((a, i) => <li key={i}><Ltr>{a}</Ltr></li>)}</ul>
+              )}
+            </div>
+            <p className="muted">
+              {t('customers.detailOrders')}: <Ltr>{detail.totalOrders}</Ltr> · {t('customers.detailTotalSpent')}: <Ltr>{formatPaisa(detail.totalSpentPaisa)}</Ltr>
+            </p>
+            <p className="muted">
+              {t('customers.detailLastOrder')}: <Ltr>{detail.lastOrderAt ? new Date(detail.lastOrderAt).toLocaleDateString('en-PK') : '—'}</Ltr>
+            </p>
+            <p className="muted">
+              {t('customers.detailCreated')}: <Ltr>{new Date(detail.createdAt).toLocaleDateString('en-PK')}</Ltr>
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
