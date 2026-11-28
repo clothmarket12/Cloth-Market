@@ -40,6 +40,7 @@
 
   "scanAndSell": "Scan & Sell",
   "scanBarcode": "Scan barcode",
+  "sessionExpiredNotice": "Your session has expired. Please sign in again.",
   "signOutSwitchShop": "Sign out / Switch shop",
   "offlineSalesNeedAttention": "{failed} offline sale(s) need attention ({pending} pending) — Tap to review",
   "@offlineSalesNeedAttention": {

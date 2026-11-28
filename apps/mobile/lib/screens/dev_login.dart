@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -10,7 +11,11 @@ import 'home_shell.dart';
 /// Authentication & connection screen supporting both OTP/JWT login (F-01, F-02)
 /// and local dev identity headers when running against a development server.
 class DevLoginScreen extends StatefulWidget {
-  const DevLoginScreen({super.key});
+  const DevLoginScreen({super.key, this.sessionExpired = false});
+
+  /// mob-15: set when the app was bounced here after a hard 401 so the
+  /// staff member knows why they must sign in again.
+  final bool sessionExpired;
 
   @override
   State<DevLoginScreen> createState() => _DevLoginScreenState();
@@ -284,36 +289,44 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                     ),
                   ],
                 ),
-                if (_statusMessage != null)
+                if (_statusMessage != null || widget.sessionExpired)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(_statusMessage!, style: const TextStyle(fontSize: 12)),
+                    child: Text(
+                      _statusMessage ?? l10n.sessionExpiredNotice,
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: _busy ? null : _verifyOtpAndContinue,
                   child: Text(l10n.verifyOtpSignIn),
                 ),
-                const Divider(height: 24),
-                TextField(
-                  controller: _tenant,
-                  decoration: InputDecoration(
-                    labelText: l10n.tenantIdDev,
-                    hintText: '11111111-1111-4111-8111-111111111111',
-                    border: const OutlineInputBorder(),
+                // mob-15: the dev identity section (and its token-clearing
+                // Continue action) is debug-only; release staff sign in
+                // exclusively through OTP/JWT.
+                if (kDebugMode) ...[
+                  const Divider(height: 24),
+                  TextField(
+                    controller: _tenant,
+                    decoration: InputDecoration(
+                      labelText: l10n.tenantIdDev,
+                      hintText: '11111111-1111-4111-8111-111111111111',
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _user,
-                  decoration: InputDecoration(
-                    labelText: l10n.userIdDev,
-                    hintText: '00000000-0000-4000-8000-000000000002',
-                    border: const OutlineInputBorder(),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _user,
+                    decoration: InputDecoration(
+                      labelText: l10n.userIdDev,
+                      hintText: '00000000-0000-4000-8000-000000000002',
+                      border: const OutlineInputBorder(),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                FilledButton(onPressed: _continue, child: Text(l10n.continueAction)),
+                  const SizedBox(height: 20),
+                  FilledButton(onPressed: _continue, child: Text(l10n.continueAction)),
+                ],
               ],
             ),
           ),

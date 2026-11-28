@@ -96,6 +96,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get scanBarcode => 'Scan barcode';
 
   @override
+  String get sessionExpiredNotice =>
+      'Your session has expired. Please sign in again.';
+
+  @override
   String get signOutSwitchShop => 'Sign out / Switch shop';
 
   @override

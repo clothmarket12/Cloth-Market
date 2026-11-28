@@ -5,13 +5,20 @@ import 'api.dart';
 import 'l10n/app_localizations.dart';
 import 'locale.dart';
 import 'screens/dev_login.dart';
+import 'screens/home_shell.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await loadSavedConnection(); // restore the dev API URL/identity from prefs
   final locale = await loadResolvedLocale(); // E16: restore UI language
   appLocale.value = locale;
-  runApp(ClothMarketApp(locale: locale));
+  // mob-15: resume the saved session on cold start instead of forcing a
+  // re-login. A stale access token is fine — the first 401 refreshes it,
+  // and a dead session is bounced back to the login screen via
+  // ApiClient.onSessionExpired.
+  final hasSavedSession = (api.accessToken?.isNotEmpty ?? false) ||
+      (api.refreshToken?.isNotEmpty ?? false);
+  runApp(ClothMarketApp(locale: locale, signedIn: hasSavedSession));
 }
 
 // ClothMarket design tokens (see mockups/assets/design-tokens.css)
@@ -20,12 +27,16 @@ const _bg = Color(0xFFF6F4EF);
 const _ink = Color(0xFF161F2B);
 
 class ClothMarketApp extends StatefulWidget {
-  const ClothMarketApp({super.key, this.locale});
+  const ClothMarketApp({super.key, this.locale, this.signedIn = false});
 
   /// Optional locale override (main() passes the persisted choice; tests can
   /// force a locale). When null the app listens to the shared [appLocale]
   /// notifier and otherwise falls back to the device locale.
   final Locale? locale;
+
+  /// mob-15: true when main() restored a saved session from storage, so the
+  /// app resumes straight to [HomeShell] instead of the login screen.
+  final bool signedIn;
 
   @override
   State<ClothMarketApp> createState() => _ClothMarketAppState();
@@ -33,6 +44,7 @@ class ClothMarketApp extends StatefulWidget {
 
 class _ClothMarketAppState extends State<ClothMarketApp> {
   Locale? _locale;
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
@@ -46,6 +58,18 @@ class _ClothMarketAppState extends State<ClothMarketApp> {
         setState(() => _locale = resolved);
       });
     }
+    // mob-15: when a hard 401 kills the session mid-flight, drop back to the
+    // login screen (the failed refresh has already cleared the stored tokens).
+    api.onSessionExpired = _handleSessionExpired;
+  }
+
+  void _handleSessionExpired() {
+    _navigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute<void>(
+        builder: (_) => const DevLoginScreen(sessionExpired: true),
+      ),
+      (route) => false,
+    );
   }
 
   void _onAppLocaleChanged() {
@@ -55,6 +79,9 @@ class _ClothMarketAppState extends State<ClothMarketApp> {
 
   @override
   void dispose() {
+    if (identical(api.onSessionExpired, _handleSessionExpired)) {
+      api.onSessionExpired = null;
+    }
     appLocale.removeListener(_onAppLocaleChanged);
     super.dispose();
   }
@@ -85,6 +112,7 @@ class _ClothMarketAppState extends State<ClothMarketApp> {
             titleSmall: GoogleFonts.manrope(fontWeight: FontWeight.w700)
           );
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       onGenerateTitle: (context) => AppLocalizations.of(context)!.appTitle,
       locale: locale,
       supportedLocales: const [Locale('en'), Locale('ur')],
@@ -110,7 +138,7 @@ class _ClothMarketAppState extends State<ClothMarketApp> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))
         )
       ),
-      home: const DevLoginScreen()
+      home: widget.signedIn ? const HomeShell() : const DevLoginScreen(),
     );
   }
 }

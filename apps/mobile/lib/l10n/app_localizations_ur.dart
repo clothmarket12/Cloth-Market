@@ -96,6 +96,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get scanBarcode => 'بارکوڈ اسکین کریں';
 
   @override
+  String get sessionExpiredNotice =>
+      'آپ کا سیشن ختم ہو گیا ہے۔ براہ کرم دوبارہ سائن اِن کریں۔';
+
+  @override
   String get signOutSwitchShop => 'سائن آؤٹ / دکان تبدیل کریں';
 
   @override

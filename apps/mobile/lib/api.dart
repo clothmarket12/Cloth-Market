@@ -27,6 +27,31 @@ class ApiClient {
   String? accessToken;
   String? refreshToken;
 
+  /// mob-15: invoked once per dead session when a request hits a 401 that no
+  /// refresh could rescue (the tokens are cleared by [tryRefreshToken]).
+  /// The app root registers a handler that routes back to the login screen.
+  /// The once-only latch is re-armed whenever a handler is (re)registered and
+  /// whenever a fresh access token is persisted via [saveConnection].
+  void Function()? _onSessionExpired;
+  bool _sessionExpiredFired = false;
+  void Function()? get onSessionExpired => _onSessionExpired;
+  set onSessionExpired(void Function()? handler) {
+    _onSessionExpired = handler;
+    _sessionExpiredFired = false; // fresh app root: re-arm the redirect
+  }
+
+  void _notifySessionExpired() {
+    if (_sessionExpiredFired) return;
+    _sessionExpiredFired = true;
+    _onSessionExpired?.call();
+  }
+
+  /// mob-15: re-arm the once-per-dead-session latch (called by the top-level
+  /// [saveConnection] when a fresh access token makes the session live again).
+  void rearmSessionExpired() {
+    _sessionExpiredFired = false;
+  }
+
   String get _catalogCacheKey => 'cachedCatalogProducts_$tenantId';
 
   Map<String, String> headersFor({String? overrideTenantId, String? overrideUserId}) {
@@ -99,7 +124,9 @@ class ApiClient {
     // attempt has completed by now, so no concurrent writer can race us).
     accessToken = null;
     refreshToken = null;
-    await saveConnection();
+    // mob-15: a wedged storage write must never wedge the whole refresh path
+    // (and therefore the hard-401 redirect) — bound the persistence wait.
+    await saveConnection().timeout(const Duration(seconds: 3), onTimeout: () {});
     return false;
   }
 
@@ -128,12 +155,27 @@ class ApiClient {
     var res = await client
         .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
         .timeout(requestTimeout);
-    if (res.statusCode == 401 &&
-        !path.startsWith('/auth/') &&
-        await tryRefreshToken()) {
-      res = await client
-          .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
-          .timeout(requestTimeout);
+    if (res.statusCode == 401 && !path.startsWith('/auth/')) {
+      // mob-15: capture whether a session existed BEFORE the refresh attempt
+      // (a failed refresh clears the tokens). A 401 with no saved session is
+      // a dev-mode/business failure and must not redirect.
+      final hadSession = (accessToken?.isNotEmpty ?? false) ||
+          (refreshToken?.isNotEmpty ?? false);
+      // mob-15: a throwing refresh (e.g. storage writes failing) counts as a
+      // failed refresh for redirect purposes — never let it skip the notify.
+      var refreshed = false;
+      try {
+        refreshed = await tryRefreshToken();
+      } catch (_) {
+        refreshed = false;
+      }
+      if (refreshed) {
+        res = await client
+            .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
+            .timeout(requestTimeout);
+      } else if (hadSession) {
+        _notifySessionExpired();
+      }
     }
     final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
     if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body), statusCode: res.statusCode);
@@ -152,16 +194,29 @@ class ApiClient {
           body: jsonEncode(payload),
         )
         .timeout(requestTimeout);
-    if (res.statusCode == 401 &&
-        !path.startsWith('/auth/') &&
-        await tryRefreshToken()) {
-      res = await client
-          .post(
-            Uri.parse(baseUrl + path),
-            headers: {...headersFor(), ...extra},
-            body: jsonEncode(payload),
-          )
-          .timeout(requestTimeout);
+    if (res.statusCode == 401 && !path.startsWith('/auth/')) {
+      // mob-15: see get() — hard 401 with a previously saved session means
+      // the session is dead; redirect to the login screen.
+      final hadSession = (accessToken?.isNotEmpty ?? false) ||
+          (refreshToken?.isNotEmpty ?? false);
+      // mob-15: a throwing refresh counts as failed — never skip the notify.
+      var refreshed = false;
+      try {
+        refreshed = await tryRefreshToken();
+      } catch (_) {
+        refreshed = false;
+      }
+      if (refreshed) {
+        res = await client
+            .post(
+              Uri.parse(baseUrl + path),
+              headers: {...headersFor(), ...extra},
+              body: jsonEncode(payload),
+            )
+            .timeout(requestTimeout);
+      } else if (hadSession) {
+        _notifySessionExpired();
+      }
     }
     final body = res.body.isEmpty ? <String, dynamic>{} : jsonDecode(res.body);
     if (res.statusCode >= 400) throw ApiException(_message(body), code: _code(body), statusCode: res.statusCode);
@@ -496,6 +551,9 @@ Future<void> saveConnection() async {
     await prefs.remove('apiUserPhone');
   }
   if (api.accessToken != null) {
+    // mob-15: a fresh token means a live session again — re-arm the
+    // hard-401 redirect for the next time the session dies.
+    api.rearmSessionExpired();
     await _writeSecret('apiAccessToken', api.accessToken!);
   } else {
     await _deleteSecret('apiAccessToken');

@@ -260,6 +260,12 @@ abstract class AppLocalizations {
   /// **'Scan barcode'**
   String get scanBarcode;
 
+  /// No description provided for @sessionExpiredNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Your session has expired. Please sign in again.'**
+  String get sessionExpiredNotice;
+
   /// No description provided for @signOutSwitchShop.
   ///
   /// In en, this message translates to:

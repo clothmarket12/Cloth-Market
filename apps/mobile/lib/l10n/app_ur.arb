@@ -30,6 +30,7 @@
 
   "scanAndSell": "اسکین کریں اور بیچیں",
   "scanBarcode": "بارکوڈ اسکین کریں",
+  "sessionExpiredNotice": "آپ کا سیشن ختم ہو گیا ہے۔ براہ کرم دوبارہ سائن اِن کریں۔",
   "signOutSwitchShop": "سائن آؤٹ / دکان تبدیل کریں",
   "offlineSalesNeedAttention": "{failed} آف لائن سیلز پر توجہ درکار ہے ({pending} زیر التوا) — جائزہ لینے کے لیے تھپتھپائیں",
   "offlineSalesQueued": "{count} آف لائن سیلز قطار میں ہیں — جائزہ یا سنک کے لیے تھپتھپائیں",
