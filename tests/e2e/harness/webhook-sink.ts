@@ -29,9 +29,19 @@ export function computeWebhookSignature(rawBody: string, secret: string): string
   return createHmac('sha256', secret).update(rawBody).digest('hex');
 }
 
+function safeEqualHex(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 /**
  * Verifies a captured webhook request's `x-cm-signature` (or
  * `x-clothmarket-signature` fallback) using constant-time comparison.
+ * Accepts the contract-v1 scheme (APIDB-014) — `t=<unix-seconds>,v1=<hex
+ * HMAC-SHA256 over "t.body">` with a 300s tolerance window — and the legacy
+ * raw-hex scheme so the harness's own synthetic requests keep verifying.
  */
 export function verifyWebhookSignature(req: CapturedWebhookRequest, secret: string): boolean {
   const headerVal =
@@ -43,12 +53,16 @@ export function verifyWebhookSignature(req: CapturedWebhookRequest, secret: stri
         : undefined);
 
   if (!headerVal) return false;
-  const cleanHeader = headerVal.replace(/^sha256=/i, '').trim().toLowerCase();
-  const expected = computeWebhookSignature(req.rawBody, secret).toLowerCase();
-  const a = Buffer.from(cleanHeader, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+  const cleanHeader = headerVal.trim();
+  const v1 = cleanHeader.match(/^t=(\d+),v1=([0-9a-f]{64})$/i);
+  if (v1) {
+    const t = Number(v1[1]);
+    if (Math.abs(Math.floor(Date.now() / 1000) - t) > 300) return false;
+    const expected = createHmac('sha256', secret).update(v1[1] + '.' + req.rawBody).digest('hex');
+    return safeEqualHex(expected, v1[2].toLowerCase());
+  }
+  const legacy = cleanHeader.replace(/^sha256=/i, '').toLowerCase();
+  return safeEqualHex(computeWebhookSignature(req.rawBody, secret).toLowerCase(), legacy);
 }
 
 /**

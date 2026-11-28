@@ -72,6 +72,11 @@ const TEMPLATES: Record<string, { en: string; ur: string }> = {
     en: 'Your dispute for order {order} was reviewed: {resolution}',
     ur: 'آرڈر {order} کے تنازع کا فیصلہ: {resolution}'
   },
+  // APIDB-014: owner alert when a webhook endpoint crosses the failure threshold.
+  webhook_disabled: {
+    en: 'Webhook endpoint {url} was disabled after 20 consecutive delivery failures.',
+    ur: 'ویب ہک اینڈ پوائنٹ {url} مسلسل 20 ناکام ڈیلیوریوں کے بعد غیر فعال کر دیا گیا۔'
+  },
   subscription_activated: {
     en: 'Your {plan} plan is active until {until}.',
     ur: 'آپ کا {plan} پلان {until} تک فعال ہے۔'

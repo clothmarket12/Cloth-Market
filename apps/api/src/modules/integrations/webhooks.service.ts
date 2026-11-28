@@ -3,6 +3,8 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
+import { AuditService } from '../../common/audit/audit.service';
+import { NotificationService } from '../notifications/notifications.service';
 import { OutboxService, type OutboxEvent } from '../notifications/outbox.service';
 
 export interface WebhookEndpointRecord {
@@ -60,13 +62,48 @@ export function isPrivateOrReservedAddr(addr: string): boolean {
   return BLOCKED_IPV4_RE.test(clean);
 }
 
+// APIDB-014 delivery contract v1 (docs/API-Spec.md §11):
+// - Payload carries tenant_slug (the documented field); tenant_id and v are
+//   additive so receivers written before the contract fix keep working.
+// - X-CM-Signature is "t=<unix-seconds>,v1=<hex HMAC-SHA256 of 't.body'>".
+//   Receivers must reject |now - t| > WEBHOOK_SIGNATURE_TOLERANCE_SECONDS so a
+//   captured delivery cannot be replayed (occurred_at alone gave no freshness).
+export const WEBHOOK_SIGNATURE_TOLERANCE_SECONDS = 300;
+
+export function buildWebhookBody(input: {
+  event: string;
+  tenantId: string;
+  tenantSlug: string;
+  data: Record<string, unknown>;
+}): string {
+  return JSON.stringify({
+    event: input.event,
+    tenant_slug: input.tenantSlug,
+    tenant_id: input.tenantId,
+    occurred_at: new Date().toISOString(),
+    data: input.data,
+    v: 1
+  });
+}
+
+export function signWebhookBody(
+  body: string,
+  secret: string,
+  timestampSec = Math.floor(Date.now() / 1000)
+): string {
+  const mac = createHmac('sha256', secret).update(timestampSec + '.' + body).digest('hex');
+  return 't=' + timestampSec + ',v1=' + mac;
+}
+
 @Injectable()
 export class WebhooksService {
   private readonly memoryEndpoints = new Map<string, (WebhookEndpointRecord & { secret: string })[]>();
 
   constructor(
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
-    @Optional() private readonly outbox?: OutboxService
+    @Optional() private readonly outbox?: OutboxService,
+    @Optional() private readonly notifications?: NotificationService,
+    @Optional() private readonly audit?: AuditService
   ) {
     this.outbox?.registerHandler('webhook', (event) => this.processOutboxEvent(event));
   }
@@ -228,22 +265,24 @@ export class WebhooksService {
       event: string;
       data: Record<string, unknown>;
     };
-    const endpoints: { id: string; url: string; secret: string; pinnedIps: string[] | null }[] = await withTx(
-      this.dataSource,
-      async (em) => {
+    const endpoints: { id: string; url: string; secret: string; pinnedIps: string[] | null; slug: string }[] =
+      await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
         if (endpointId) {
           return em.query(
-            'SELECT id, url, secret, pinned_ips AS "pinnedIps" FROM webhook_endpoints WHERE tenant_id = $1 AND id = $2 AND active',
+            'SELECT we.id, we.url, we.secret, we.pinned_ips AS "pinnedIps", t.slug ' +
+              'FROM webhook_endpoints we JOIN tenants t ON t.id = we.tenant_id ' +
+              'WHERE we.tenant_id = $1 AND we.id = $2 AND we.active',
             [tenantId, endpointId]
           );
         }
         return em.query(
-          'SELECT id, url, secret, pinned_ips AS "pinnedIps" FROM webhook_endpoints WHERE tenant_id = $1 AND active',
+          'SELECT we.id, we.url, we.secret, we.pinned_ips AS "pinnedIps", t.slug ' +
+            'FROM webhook_endpoints we JOIN tenants t ON t.id = we.tenant_id ' +
+            'WHERE we.tenant_id = $1 AND we.active',
           [tenantId]
         );
-      }
-    );
+      });
     if (endpoints.length === 0) return;
     // Cycle-2 fix: the delivery id is STABLE per outbox event (not a fresh
     // UUID per attempt) so receivers can dedupe at-least-once redeliveries.
@@ -262,13 +301,13 @@ export class WebhooksService {
 
   private async deliver(
     tenantId: string,
-    ep: { id: string; url: string; secret: string; pinnedIps?: string[] | null },
+    ep: { id: string; url: string; secret: string; slug: string; pinnedIps?: string[] | null },
     event: string,
     data: Record<string, unknown>,
     deliveryId: string
   ): Promise<void> {
-    const body = JSON.stringify({ event, tenant_id: tenantId, occurred_at: new Date().toISOString(), data });
-    const signature = createHmac('sha256', ep.secret).update(body).digest('hex');
+    const body = buildWebhookBody({ event, tenantId, tenantSlug: ep.slug, data });
+    const signature = signWebhookBody(body, ep.secret);
 
     try {
       // F-07: Re-validate URL & DNS resolution at delivery time and block redirects.
@@ -288,35 +327,72 @@ export class WebhooksService {
         signal: AbortSignal.timeout(10000)
       });
       if (res.status >= 200 && res.status < 300) {
-        await this.recordResult(tenantId, ep.id, true);
+        await this.recordResult(tenantId, ep, true);
         return;
       }
       throw new Error('HTTP ' + res.status);
     } catch (err) {
-      await this.recordResult(tenantId, ep.id, false);
+      await this.recordResult(tenantId, ep, false);
       throw err instanceof Error ? err : new Error(String(err));
     }
   }
 
-  private async recordResult(tenantId: string, endpointId: string, success: boolean): Promise<void> {
+  private async recordResult(
+    tenantId: string,
+    ep: { id: string; url: string },
+    success: boolean
+  ): Promise<void> {
     if (!this.dataSource?.isInitialized) return;
     try {
-      await withTx(this.dataSource, async (em) => {
+      const justDisabled = await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
         if (success) {
-          await em.query('UPDATE webhook_endpoints SET consecutive_failures = 0 WHERE id = $1', [endpointId]);
-        } else {
-          await em.query(
-            'UPDATE webhook_endpoints SET consecutive_failures = consecutive_failures + 1, ' +
-              'active = CASE WHEN consecutive_failures + 1 >= 20 THEN false ELSE active END, ' +
-              'disabled_at = CASE WHEN consecutive_failures + 1 >= 20 THEN now() ELSE disabled_at END ' +
-              'WHERE id = $1',
-            [endpointId]
-          );
+          await em.query('UPDATE webhook_endpoints SET consecutive_failures = 0 WHERE id = $1', [ep.id]);
+          return false;
         }
+        // APIDB-014: detect the disable transition exactly once. The row lock
+        // serializes concurrent failed deliveries, so a racing second failure
+        // observes active=false and skips the owner notification.
+        const pre: { active: boolean }[] = await em.query(
+          'SELECT active FROM webhook_endpoints WHERE id = $1 FOR UPDATE',
+          [ep.id]
+        );
+        if (!pre?.[0]?.active) return false; // already disabled by a racing delivery
+        const rows: { active: boolean }[] = await em.query(
+          'UPDATE webhook_endpoints SET consecutive_failures = consecutive_failures + 1, ' +
+            'active = CASE WHEN consecutive_failures + 1 >= 20 THEN false ELSE active END, ' +
+            'disabled_at = CASE WHEN consecutive_failures + 1 >= 20 THEN now() ELSE disabled_at END ' +
+            'WHERE id = $1 RETURNING active',
+          [ep.id]
+        );
+        return !rows?.[0]?.active;
       });
+      if (justDisabled) await this.notifyOwnerDisabled(tenantId, ep);
     } catch (err) {
       console.error('[webhook] result tracking failed:', err instanceof Error ? err.message : String(err));
     }
+  }
+
+  /** APIDB-014: in-app owner alert + durable audit row when an endpoint crosses the failure threshold. */
+  private async notifyOwnerDisabled(tenantId: string, ep: { id: string; url: string }): Promise<void> {
+    try {
+      await this.notifications?.send({
+        tenantId,
+        channel: 'in_app',
+        template: 'webhook_disabled',
+        recipient: 'shop',
+        payload: { url: ep.url }
+      });
+    } catch (err) {
+      console.error('[webhook] owner notification failed:', err instanceof Error ? err.message : String(err));
+    }
+    this.audit?.record({
+      actor: 'system',
+      tenantId,
+      action: 'webhook.disable',
+      resource: 'webhook/' + ep.id,
+      reason: '20 consecutive delivery failures',
+      after: { url: ep.url }
+    });
   }
 }

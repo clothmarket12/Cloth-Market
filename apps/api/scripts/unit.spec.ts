@@ -11,7 +11,12 @@ import { validateRuntimeEnv } from '../src/runtime-env';
 import { DatabaseModule } from '../src/database/database.module';
 import { resolveListenHost } from '../src/common/http/listen-host';
 import { canCapturePayments, DEV_SANDBOX_GATEWAY } from '../src/common/payments/gateway-verification';
-import { isPrivateOrReservedAddr } from '../src/modules/integrations/webhooks.service';
+import {
+  buildWebhookBody,
+  isPrivateOrReservedAddr,
+  signWebhookBody,
+  WEBHOOK_SIGNATURE_TOLERANCE_SECONDS
+} from '../src/modules/integrations/webhooks.service';
 import { InMemoryLoyaltyRepository } from '../src/modules/loyalty/in-memory-loyalty.repository';
 import { DEFAULT_LOYALTY_CONFIG, parseLoyaltyConfig } from '../src/modules/loyalty/loyalty.repository';
 import { InMemoryBillingRepository } from '../src/modules/billing/in-memory-billing.repository';
@@ -442,6 +447,44 @@ async function runUnitTests(): Promise<void> {
     assert.equal(isPrivateOrReservedAddr('fe80::1'), true);
     assert.equal(isPrivateOrReservedAddr('fc00::1'), true);
     assert.equal(isPrivateOrReservedAddr('93.184.216.34'), false);
+  });
+
+  // APIDB-014: webhook delivery contract — tenant_slug payload, signed timestamp.
+  await check('buildWebhookBody carries tenant_slug + additive tenant_id/v with ISO occurred_at', () => {
+    const body = buildWebhookBody({
+      event: 'order.created',
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      tenantSlug: 'my-shop',
+      data: { order: 'INV-1' }
+    });
+    const parsed = JSON.parse(body);
+    assert.equal(parsed.event, 'order.created');
+    assert.equal(parsed.tenant_slug, 'my-shop');
+    assert.equal(parsed.tenant_id, '11111111-1111-4111-8111-111111111111');
+    assert.equal(parsed.v, 1);
+    assert.deepEqual(parsed.data, { order: 'INV-1' });
+    assert.ok(!Number.isNaN(Date.parse(parsed.occurred_at)));
+  });
+
+  await check('signWebhookBody emits t=,v1= HMAC over t.body (replay-safe)', () => {
+    const body = '{"event":"order.created"}';
+    const t = 1_752_000_000;
+    const sig = signWebhookBody(body, 'secret', t);
+    const expected = createHmac('sha256', 'secret').update(String(t) + '.' + body).digest('hex');
+    assert.equal(sig, 't=' + t + ',v1=' + expected);
+    assert.ok(/^t=\d+,v1=[0-9a-f]{64}$/.test(sig), sig);
+    // A different timestamp or body yields a different MAC: a captured
+    // delivery cannot be replayed outside the tolerance window.
+    assert.notEqual(signWebhookBody(body, 'secret', t + 1), sig);
+    assert.notEqual(signWebhookBody('{"event":"other"}', 'secret', t), sig);
+    assert.equal(WEBHOOK_SIGNATURE_TOLERANCE_SECONDS, 300);
+  });
+
+  await check('renderTemplate renders the webhook_disabled owner alert', () => {
+    const out = renderTemplate('webhook_disabled', 'en', { url: 'https://hooks.example.com/x' });
+    assert.ok(out.includes('https://hooks.example.com/x'), out);
+    assert.ok(out.includes('20'), out);
+    assert.ok(renderTemplate('webhook_disabled', 'ur', { url: 'x' }).length > 0);
   });
 
   // 5. Static 4-6 digit Manager PIN & Single-Use Elevation Token (F-17, F-18)

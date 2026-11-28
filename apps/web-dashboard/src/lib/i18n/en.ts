@@ -499,6 +499,7 @@ export const en = {
   'notif.shopReactivated': 'Your shop {shop} is active again.',
   'notif.disputeResolved': 'Dispute about {target} was resolved. {resolution}',
   'notif.disputeDismissed': 'Dispute about {target} was dismissed. {resolution}',
+  'notif.webhookDisabled': 'Webhook endpoint {url} was disabled after 20 consecutive delivery failures.',
 
   /* ---------- Billing (E1: plan pill + upgrade dialog, FR-SUB-003/004) ---------- */
   'billing.pillLabel': 'Plan and billing',

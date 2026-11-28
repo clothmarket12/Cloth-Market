@@ -831,7 +831,7 @@ async function main(): Promise<void> {
     const secret: string = wh.json?.secret ?? '';
 
     // DNS pinning: dev loopback URLs are exempt and store no pinned IPs.
-    const pgReadWebhook = async (sql: string, params: unknown[] = []): Promise<{ pinned_ips: string[] | null }[]> => {
+    const pgReadWebhook = async (sql: string, params: unknown[] = []): Promise<any[]> => {
       const pgc = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
       await pgc.connect();
       try {
@@ -862,11 +862,102 @@ async function main(): Promise<void> {
     }
     check('webhook delivered with X-CM-Event', !!delivery, received.length);
     if (delivery && secret) {
-      const expected = createHmac('sha256', secret).update(delivery.body).digest('hex');
-      check('HMAC signature verifies', delivery.headers['x-cm-signature'] === expected);
+      // APIDB-014 contract v1: payload carries tenant_slug (+ additive
+      // tenant_id/v) and X-CM-Signature is t=<unix-seconds>,v1=<HMAC over
+      // "t.body"> with a 300s replay-tolerance window.
       const parsed = JSON.parse(delivery.body);
       check('payload has event + data', parsed.event === 'order.created' && !!parsed.data?.order);
+      check('payload carries tenant_slug = shop slug and additive tenant_id/v',
+        parsed.tenant_slug === 'e2e-shop' && parsed.tenant_id === TENANT && parsed.v === 1, parsed);
+      const sigHeader = typeof delivery.headers['x-cm-signature'] === 'string'
+        ? delivery.headers['x-cm-signature'] : '';
+      const sigMatch = sigHeader.match(/^t=(\d+),v1=([0-9a-f]{64})$/);
+      check('signature uses t=,v1= format', !!sigMatch, sigHeader);
+      if (sigMatch) {
+        const t = Number(sigMatch[1]);
+        const expectedV1 = createHmac('sha256', secret).update(t + '.' + delivery.body).digest('hex');
+        check('v1 verifies HMAC over t.body', sigMatch[2] === expectedV1);
+        check('signature timestamp is fresh (<= 300s)',
+          Math.abs(Math.floor(Date.now() / 1000) - t) <= 300, t);
+      }
     }
+
+    // APIDB-014: 20 consecutive failures disable the endpoint and alert the
+    // owner (in-app notification + durable audit row). Seed 19 failures so a
+    // single failed delivery crosses the threshold (no 8-retry backoff wait).
+    const failingReceiver = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.writeHead(500);
+        res.end('boom');
+      });
+    });
+    await new Promise<void>((resolve) => failingReceiver.listen(0, '127.0.0.1', resolve));
+    const failingPort = (failingReceiver.address() as { port: number }).port;
+    const failingUrl = 'http://127.0.0.1:' + failingPort + '/hook';
+    const whFail = await api('/webhooks', 'POST', { url: failingUrl });
+    check('failing webhook registered', whFail.status === 201, whFail.status);
+    await pgReadWebhook('UPDATE webhook_endpoints SET consecutive_failures = 19 WHERE url = $1', [failingUrl]);
+    const wcart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-webhook-disable' });
+    await api('/pos/carts/' + wcart2.json?.id + '/items', 'POST', { variantId, qty: 1 });
+    await api('/pos/carts/' + wcart2.json?.id + '/checkout', 'POST',
+      { payments: [{ method: 'cash', amountPaisa: 300000 }] },
+      { 'Idempotency-Key': uuid() });
+
+    const disableDeadline = Date.now() + 20000;
+    let disRow: { active: boolean; consecutive_failures: number }[] = [];
+    while (Date.now() < disableDeadline) {
+      disRow = await pgReadWebhook(
+        'SELECT active, consecutive_failures FROM webhook_endpoints WHERE url = $1',
+        [failingUrl]
+      );
+      if (disRow.length === 1 && disRow[0].active === false) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    check('endpoint auto-disabled at 20 consecutive failures',
+      disRow.length === 1 && disRow[0].active === false && disRow[0].consecutive_failures >= 20, disRow);
+
+    // Review fix: poll — the notification is sent asynchronously after the
+    // disable transaction commits, so a single-shot GET can race it.
+    const notifDeadline = Date.now() + 10000;
+    let disabledNotif: { json?: any[] } = { json: [] };
+    while (Date.now() < notifDeadline) {
+      disabledNotif = await api('/notifications?limit=20');
+      if (Array.isArray(disabledNotif.json) &&
+        disabledNotif.json.some((n: any) => n.template === 'webhook_disabled' && (n.payload?.url ?? '').includes(String(failingPort)))) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    const hasDisabledAlert = Array.isArray(disabledNotif.json) &&
+      disabledNotif.json.some((n: any) => n.template === 'webhook_disabled' && (n.payload?.url ?? '').includes(String(failingPort)));
+    check('owner gets in-app webhook_disabled notification', hasDisabledAlert, disabledNotif.json);
+
+    const whList = await api('/webhooks');
+    const failingEp = Array.isArray(whList.json) ? whList.json.find((e: any) => e.url === failingUrl) : undefined;
+    if (failingEp?.id) {
+      const auditDeadline = Date.now() + 10000;
+      let auditRows: { action: string }[] = [];
+      while (Date.now() < auditDeadline) {
+        auditRows = await pgReadWebhook(
+          "SELECT action FROM audit_log WHERE tenant_id = $1 AND action = 'webhook.disable' AND resource = $2",
+          [TENANT, 'webhook/' + failingEp.id]
+        );
+        if (auditRows.length > 0) break;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      check('webhook.disable audit row recorded', auditRows.length === 1, auditRows.length);
+      await api('/webhooks/' + failingEp.id, 'DELETE');
+    }
+    // Hygiene: deactivate the good endpoint too, so later order-creating
+    // sections never feed a closed receiver and pile up failure counts.
+    // Review fix: match the exact URL (port-substring collisions).
+    const goodEp = Array.isArray(whList.json)
+      ? whList.json.find((e: any) => e.url === 'http://127.0.0.1:' + port + '/hook')
+      : undefined;
+    if (goodEp?.id) await api('/webhooks/' + goodEp.id, 'DELETE');
+
+    failingReceiver.close();
 
     receiver.close();
   }

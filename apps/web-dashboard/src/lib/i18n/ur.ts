@@ -500,6 +500,7 @@ const urStrings = {
   'notif.shopReactivated': 'آپ کی دکان {shop} دوبارہ فعال ہو گئی ہے۔',
   'notif.disputeResolved': '{target} کا تنازع حل ہو گیا۔ {resolution}',
   'notif.disputeDismissed': '{target} کا تنازع خارج کر دیا گیا۔ {resolution}',
+  'notif.webhookDisabled': 'ویب ہک اینڈ پوائنٹ {url} مسلسل 20 ناکام ڈیلیوریوں کے بعد غیر فعال کر دیا گیا۔',
 
   /* ---------- Billing (E1: plan pill + upgrade dialog, FR-SUB-003/004) ---------- */
   'billing.pillLabel': 'پلان اور بلنگ',

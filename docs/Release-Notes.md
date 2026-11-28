@@ -50,6 +50,14 @@
   verification flow (migration 048), dashboard payment-reference step with
   actionable error copy, and cancel/downgrade actions with confirmation.
 
+### Phase 2 (audit remediation)
+
+- APIDB-014 webhook contract v1: payload carries `tenant_slug` (plus additive
+  `tenant_id`/`v`), `X-CM-Signature` is `t=<unix-seconds>,v1=<HMAC over t.body>`
+  with a 300s replay window, and an endpoint auto-disabled after 20 consecutive
+  failures now alerts the owner (in-app `webhook_disabled`) and writes a
+  `webhook.disable` audit row.
+
 - CI: browser-e2e job is a real gate (Playwright tier4 spec + harness checks),
   Flutter job pins a version, health wait fails the job, pnpm pinned to 11.7.0.
 - New production-auth path test (`apps/api/scripts/prod-auth.e2e.ts`).

@@ -44,7 +44,8 @@ const TEMPLATE_KEYS: Record<string, string> = {
   shop_suspended: 'notif.shopSuspended',
   shop_reactivated: 'notif.shopReactivated',
   dispute_resolved: 'notif.disputeResolved',
-  dispute_dismissed: 'notif.disputeDismissed'
+  dispute_dismissed: 'notif.disputeDismissed',
+  webhook_disabled: 'notif.webhookDisabled'
 };
 
 /** Messages that embed a price — rendered inside <bdi> so `{total}` never scrambles in RTL. */

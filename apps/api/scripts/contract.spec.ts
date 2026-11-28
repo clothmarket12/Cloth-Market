@@ -246,6 +246,19 @@ function buildBody(schema: any, refs: any): Record<string, unknown> {
   return body;
 }
 
+async function layer3WebhookContract(): Promise<void> {
+  console.log('--- Layer 3: webhook delivery contract (APIDB-014) ---');
+  const md = fs.readFileSync(join(DOCS_DIR, 'API-Spec.md'), 'utf8');
+  const section = md.split('## 11. Webhooks')[1]?.split('\n## ')[0] ?? '';
+  check('spec §11 documents the tenant_slug payload field', /tenant_slug/.test(section));
+  check('spec §11 documents the signed t=,v1= timestamp format', /t=.*,v1=/.test(section));
+  check('spec §11 documents the 300s replay-tolerance window', /300s/.test(section));
+  check(
+    'spec §11 documents owner notification + audit on disable',
+    /webhook_disabled/.test(section) && /webhook\.disable/.test(section)
+  );
+}
+
 async function layer2OpenapiSchemas(): Promise<void> {
   console.log('--- Layer 2: every documented request body validates against its DTO ---');
   const doc: any = load(fs.readFileSync(join(DOCS_DIR, 'openapi.yaml'), 'utf8'));
@@ -292,6 +305,7 @@ async function main(): Promise<void> {
     console.log('         server rejects unknown fields. CI sets it; keep it on locally too.\n');
   }
   await layer1WorkedExamples();
+  await layer3WebhookContract();
   await layer2OpenapiSchemas();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed > 0 ? 1 : 0;

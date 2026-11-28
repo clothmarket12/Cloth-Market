@@ -199,9 +199,16 @@ Response 201: product object with generated variant IDs and auto-assigned intern
 ## 11. Webhooks (P2 — FR-API-002, BR-18)
 
 - Events: order.created, order.shipped, order.delivered, order.refunded, subscription.updated.
-- Signature: HMAC-SHA256 over the raw body in header X-CM-Signature with a per-shop secret.
-- Delivery: 8 retries, exponential backoff; endpoint disabled after 20 consecutive failures with owner notification.
-- Payload: { event, tenant_slug, occurred_at, data: { ... } } — minimal PII (no customer CNIC ever).
+- Signature: `X-CM-Signature: t=<unix-seconds>,v1=<hex HMAC-SHA256>` where the MAC is
+  computed over `t + "." + rawBody` with the per-shop secret (contract v1, APIDB-014).
+  Receivers MUST reject deliveries where `|now - t| > 300s` — the signed timestamp
+  provides replay protection, and `v1` leaves room for future scheme rotation.
+- Delivery: 8 retries, exponential backoff; endpoint disabled after 20 consecutive
+  failures. Disabling records a `webhook.disable` audit row and sends the owner an
+  in-app `webhook_disabled` notification.
+- Payload: { event, tenant_slug, tenant_id, occurred_at, data: { ... }, v: 1 } —
+  `tenant_slug` is the documented field; `tenant_id` and `v` are additive for
+  receivers written before the contract fix. Minimal PII (no customer CNIC ever).
 - SSRF: URL must be https (dev loopback excepted); private/reserved/bogon targets are
   blocked; DNS is re-resolved at delivery. **DNS pinning (F-035):** the hostname's
   resolved public IPs are pinned at registration (`pinned_ips`) and must still match at
