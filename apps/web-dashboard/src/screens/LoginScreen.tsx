@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, saveSession } from '../lib/api';
+import { api, getStoredUser, saveSession, switchTenant, type SessionUser } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
 // dash-01: the real sign-in screen, rendered outside the owner shell.
@@ -14,6 +14,15 @@ export default function LoginScreen({ onAuthed, notice }: { onAuthed: () => void
   const [codeSent, setCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // dash-21: a stored user from a previous session lets us render the shop
+  // picker BEFORE the OTP round-trip and send the tenant_id hint on verify.
+  const [knownUser] = useState<SessionUser | null>(() => getStoredUser());
+  const [preTenant, setPreTenant] = useState<string>(() => getStoredUser()?.tenant_id ?? '');
+  // Post-verify chooser: the OTP is already consumed, so a different pick is
+  // materialized by rotating the fresh refresh token with the tenant hint.
+  const [pending, setPending] = useState<{ access: string; refresh: string | null; user: SessionUser } | null>(null);
+  const [chosen, setChosen] = useState('');
+  const [switchErr, setSwitchErr] = useState('');
 
   const errText = (e: unknown, fallback: string): string => {
     const err = e as Error & { code?: string; status?: number };
@@ -43,15 +52,45 @@ export default function LoginScreen({ onAuthed, notice }: { onAuthed: () => void
     try {
       const body: Record<string, string> = { phone, purpose: 'login', code };
       if (totp) body.totp = totp;
-      const res = await api<{ access_token: string; refresh_token?: string }>(
+      // dash-21: hint the server when we already know the owner's shops, so
+      // the minted token is scoped to the last-used shop on the first try.
+      if (knownUser && knownUser.memberships.length > 1 && preTenant) body.tenant_id = preTenant;
+      const res = await api<{ access_token: string; refresh_token?: string; user?: SessionUser }>(
         '/auth/otp/verify',
         'POST',
         body
       );
-      saveSession(res.access_token, res.refresh_token ?? null);
+      const user = res.user ?? null;
+      if (user && user.memberships.length > 1 && user.tenant_id !== preTenant) {
+        // First login, or the stored hint was not honored (membership status
+        // changed server-side). Nothing is persisted until a shop is chosen.
+        setPending({ access: res.access_token, refresh: res.refresh_token ?? null, user });
+        return;
+      }
+      saveSession(res.access_token, res.refresh_token ?? null, user);
       onAuthed();
     } catch (e) {
       setError(errText(e, t('login.signInFailed')));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const continueToShop = async () => {
+    if (!pending || !chosen) return;
+    setSwitchErr('');
+    setBusy(true);
+    try {
+      if (chosen === pending.user.tenant_id) {
+        saveSession(pending.access, pending.refresh, pending.user);
+        onAuthed();
+        return;
+      }
+      // dash-21 review fix: rotate the FRESH verify-issued refresh token
+      // (nothing is persisted yet, so getStoredRefreshToken would be stale);
+      // the server re-checks active membership, so this cannot cross tenants.
+      if (await switchTenant(chosen, pending.refresh ?? undefined)) onAuthed();
+      else setSwitchErr(t('login.switchFailed'));
     } finally {
       setBusy(false);
     }
@@ -67,6 +106,45 @@ export default function LoginScreen({ onAuthed, notice }: { onAuthed: () => void
         padding: 20
       }}
     >
+      {pending ? (
+        <div className="card" style={{ width: 380, maxWidth: '100%' }}>
+          <h3>{t('login.chooseShopTitle')}</h3>
+          <p className="muted" style={{ marginTop: 4 }}>{t('login.chooseShopHint')}</p>
+          <div className="form" style={{ marginTop: 12 }}>
+            {pending.user.memberships.map((m) => (
+              <label key={m.tenantId} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  type="radio"
+                  name="shop"
+                  value={m.tenantId}
+                  checked={chosen === m.tenantId}
+                  onChange={() => setChosen(m.tenantId)}
+                />
+                <span>
+                  <b>{m.tenantName ?? m.tenantSlug ?? m.tenantId}</b>
+                  <span className="small"> {m.role}</span>
+                </span>
+              </label>
+            ))}
+            <button className="btn big" disabled={!chosen || busy} onClick={() => void continueToShop()}>
+              {busy ? t('login.signingIn') : t('login.continue')}
+            </button>
+            {switchErr && <p className="error" style={{ marginTop: 8 }}>{switchErr}</p>}
+            <button
+              className="btn small"
+              onClick={() => {
+                // dash-21 review note: returning to the form after a consumed
+                // OTP means the old code can no longer be reused — the user
+                // must request a fresh one (server returns PIN_INVALID).
+                setPending(null);
+                setChosen('');
+              }}
+            >
+              {t('login.changeAccount')}
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="card" style={{ width: 380, maxWidth: '100%' }}>
         <h3>{t('login.title')}</h3>
         <p className="muted" style={{ marginTop: 4 }}>
@@ -87,6 +165,18 @@ export default function LoginScreen({ onAuthed, notice }: { onAuthed: () => void
               autoComplete="tel"
             />
           </label>
+          {knownUser && knownUser.memberships.length > 1 && (
+            <label>
+              {t('login.shopLabel')}
+              <select value={preTenant} onChange={(e) => setPreTenant(e.target.value)}>
+                {knownUser.memberships.map((m) => (
+                  <option key={m.tenantId} value={m.tenantId}>
+                    {m.tenantName ?? m.tenantSlug ?? m.tenantId}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button className="btn" disabled={!phone.trim() || busy} onClick={() => void requestOtp()}>
             {busy ? t('login.sending') : t('login.sendCode')}
           </button>
@@ -134,6 +224,7 @@ export default function LoginScreen({ onAuthed, notice }: { onAuthed: () => void
           </p>
         )}
       </div>
+      )}
     </div>
   );
 }

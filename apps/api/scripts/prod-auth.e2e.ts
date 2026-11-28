@@ -38,6 +38,17 @@ function hashOtpCode(code: string): string {
   return createHash('sha256').update('cm_otp_v1:' + code).digest('hex');
 }
 
+function decodeJwt(token: string | undefined): Record<string, unknown> | null {
+  if (!token) return null;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    return JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 let passed = 0;
 let failed = 0;
 function check(name: string, cond: boolean, detail?: unknown): void {
@@ -140,6 +151,9 @@ async function main(): Promise<void> {
     check('access_token issued', typeof verifyJson.access_token === 'string', verifyJson);
     check('refresh_token issued', typeof verifyJson.refresh_token === 'string', verifyJson);
     check('identity resolved server-side (tenant claim)', !!verifyJson.user?.tenant_id, verifyJson.user);
+    // dash-21: the verify response carries the full multi-membership contract.
+    const memberships = Array.isArray(verifyJson.user?.memberships) ? verifyJson.user.memberships : [];
+    check('verify returns memberships[] containing the active tenant', memberships.length > 0 && memberships.some((m: { tenantId?: string }) => m.tenantId === verifyJson.user?.tenant_id), memberships);
 
     const access = verifyJson.access_token as string;
     const refresh = verifyJson.refresh_token as string;
@@ -162,6 +176,73 @@ async function main(): Promise<void> {
     });
     const refJson = await refRes.json().catch(() => ({}));
     check('refresh 200/201 and new access token', (refRes.status === 200 || refRes.status === 201) && typeof refJson.access_token === 'string', refRes.status);
+
+    // 6b. dash-21: a second approved membership + tenant_id hint must win.
+    if (SUPER_URL) {
+      // Distinct from the e2e suite's TENANT (22222222-…) so the cleanup
+      // DELETE below can never destroy e2e data on a shared dev DB.
+      const SECOND_TENANT = '22222222-2222-4222-8222-999999999999';
+      const code2 = '111222';
+      const s = new Client({ connectionString: SUPER_URL });
+      await s.connect();
+      try {
+        await s.query(
+          `INSERT INTO tenants (id, name, slug, status)
+           VALUES ($1, 'ProdAuth Second Shop', 'prod-auth-second', 'approved')
+           ON CONFLICT (id) DO UPDATE SET status = 'approved', deleted_at = NULL`,
+          [SECOND_TENANT]
+        );
+        await s.query(
+          `INSERT INTO role_assignments (user_id, tenant_id, role, invite_status)
+           SELECT id, $2, 'owner', 'active' FROM users WHERE phone = $1 OR phone = $3
+           ON CONFLICT DO NOTHING`,
+          [PHONE, SECOND_TENANT, PHONE_LOCAL]
+        );
+        await s.query(
+          `INSERT INTO otp_challenges (phone, purpose, code_hash, expires_at, attempts, created_at)
+           VALUES ($1, 'login', $2, now() + interval '5 minutes', 0, now())
+           ON CONFLICT (phone, purpose) DO UPDATE
+             SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, attempts = 0, created_at = now()`,
+          [PHONE_LOCAL, hashOtpCode(code2)]
+        );
+      } finally {
+        await s.end();
+      }
+      try {
+        const hinted = await fetch(BASE + '/auth/otp/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: PHONE, purpose: 'login', code: code2, tenant_id: SECOND_TENANT })
+        });
+        const hintedJson = await hinted.json().catch(() => ({}));
+        check('verify with tenant_id hint 201', hinted.status === 201, hinted.status);
+        const hintedPayload = decodeJwt(hintedJson.access_token);
+        check('hinted token scoped to the chosen tenant', hintedPayload?.tenant_id === SECOND_TENANT, hintedPayload);
+        check('hinted user.tenant_id matches the hint', hintedJson.user?.tenant_id === SECOND_TENANT, hintedJson.user);
+        const hintedMemberships = Array.isArray(hintedJson.user?.memberships) ? hintedJson.user.memberships : [];
+        check('hint is ordered first in memberships[]', hintedMemberships[0]?.tenantId === SECOND_TENANT, hintedMemberships);
+        check('both memberships are listed', hintedMemberships.length >= 2, hintedMemberships);
+        const switchRef = await fetch(BASE + '/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: hintedJson.refresh_token, tenant_id: SECOND_TENANT })
+        });
+        const switchJson = await switchRef.json().catch(() => ({}));
+        check('refresh with tenant_id hint keeps the chosen tenant',
+          (switchRef.status === 200 || switchRef.status === 201) &&
+          decodeJwt(switchJson.access_token)?.tenant_id === SECOND_TENANT, switchJson);
+      } finally {
+        const c = new Client({ connectionString: SUPER_URL });
+        await c.connect();
+        try {
+          await c.query('DELETE FROM otp_challenges WHERE phone = $1', [PHONE_LOCAL]);
+          await c.query('DELETE FROM role_assignments WHERE tenant_id = $1', [SECOND_TENANT]);
+          await c.query('DELETE FROM tenants WHERE id = $1', [SECOND_TENANT]);
+        } finally {
+          await c.end();
+        }
+      }
+    }
 
     // 7. DB-001 / adm-01: forced TOTP enrollment for platform admins.
     if (SUPER_URL) {

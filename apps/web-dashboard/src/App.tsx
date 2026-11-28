@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import NotificationBell from './components/NotificationBell';
 import PlanPill from './components/PlanPill';
-import { isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken } from './lib/api';
+import { getStoredUser, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken, switchTenant, type SessionUser } from './lib/api';
 import { useI18n } from './lib/i18n';
 import { getSessionRole } from './lib/role';
 import CatalogScreen from './screens/CatalogScreen';
@@ -22,6 +22,16 @@ export default function App() {
   const [supportActive, setSupportActive] = useState(false);
   const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
   const [reauthNotice, setReauthNotice] = useState(false);
+  // dash-21: the active session user (name + memberships) drives the sidebar
+  // shop name and the shop switcher. Review fix: a support-session URL never
+  // picks up a previously stored owner identity.
+  const [user, setUser] = useState<SessionUser | null>(() =>
+    new URLSearchParams(window.location.search).get('support_token') ? null : getStoredUser()
+  );
+  const [switchErr, setSwitchErr] = useState('');
+  // dash-21 review fix: single-flight switch — two rapid <select> changes
+  // must not fire concurrent rotations on the same refresh token.
+  const switchInFlightRef = { current: null as Promise<SessionUser | null> | null };
 
   useEffect(() => {
     // dash-01: the shell is gated on a valid session. A valid (unexpired) JWT
@@ -34,6 +44,9 @@ export default function App() {
     if (supportToken) {
       setAuthToken(supportToken);
       setSupportActive(true);
+      // dash-21 review fix: a support session must never render a stored
+      // owner identity or switcher from a previous login on this browser.
+      setUser(null);
       window.history.replaceState({}, '', window.location.pathname);
     }
     void (async () => {
@@ -58,6 +71,7 @@ export default function App() {
   useEffect(() => onSessionExpired(() => {
     setSupportActive(false);
     setReauthNotice(true);
+    setUser(null);
     setSession('anon');
   }), []);
 
@@ -88,7 +102,10 @@ export default function App() {
   if (session === 'anon') {
     return (
       <LoginScreen
-        onAuthed={() => setSession('authed')}
+        onAuthed={() => {
+          setUser(getStoredUser());
+          setSession('authed');
+        }}
         notice={reauthNotice ? t('login.sessionExpired') : undefined}
       />
     );
@@ -98,6 +115,24 @@ export default function App() {
   // scoped claims signed at login; the server re-validates them per request,
   // so this is a UI-hiding aid only (see lib/role.ts).
   const { isOwner, canMutate } = getSessionRole();
+
+  // dash-21: the active membership drives the sidebar shop name.
+  const activeMembership =
+    user && user.memberships.length > 0
+      ? user.memberships.find((m) => m.tenantId === (user.tenant_id ?? '')) ?? user.memberships[0]
+      : undefined;
+
+  const switchShop = async (nextTenantId: string) => {
+    setSwitchErr('');
+    if (!switchInFlightRef.current) {
+      switchInFlightRef.current = switchTenant(nextTenantId).finally(() => {
+        switchInFlightRef.current = null;
+      });
+    }
+    const nextUser = await switchInFlightRef.current;
+    if (nextUser) setUser(nextUser);
+    else setSwitchErr(t('app.switchFailed'));
+  };
 
   return (
     <div className="shell">
@@ -114,7 +149,7 @@ export default function App() {
         {isOwner && (
           <button className={'side-link' + (tab === 'settings' ? ' active' : '')} onClick={() => setTab('settings')}>🛠 {t('nav.settings')}</button>
         )}
-        <div className="side-foot">
+        <div className="side-foot" key={'foot-' + (user?.tenant_id ?? 'none')}>
           <PlanPill />
           <div className="lang-toggle" role="group" aria-label={t('nav.language')}>
             <button
@@ -148,13 +183,32 @@ export default function App() {
           <button className="side-link" onClick={signOut}>
             {t('app.signOut')}
           </button>
+          {user && user.memberships.length > 1 && (
+            <div className="form" style={{ marginTop: 8 }}>
+              <select
+                value={user.tenant_id ?? ''}
+                aria-label={t('app.switchShop')}
+                onChange={(e) => void switchShop(e.target.value)}
+              >
+                {user.memberships.map((m) => (
+                  <option key={m.tenantId} value={m.tenantId}>
+                    {m.tenantName ?? m.tenantSlug ?? m.tenantId}
+                  </option>
+                ))}
+              </select>
+              {switchErr && <p className="error small" style={{ marginTop: 4 }}>{switchErr}</p>}
+            </div>
+          )}
           <div className="row2 side-user">
-            <span className="avatar">A</span>
-            <span><b className="side-name">{t('app.ownerName')}</b><span className="small">{t('app.demoShopName')}</span></span>
+            <span className="avatar">{(user?.name || 'A').charAt(0).toUpperCase()}</span>
+            <span>
+              <b className="side-name">{user?.name?.trim() || t('app.ownerName')}</b>
+              <span className="small">{activeMembership?.tenantName ?? t('app.demoShopName')}</span>
+            </span>
           </div>
         </div>
       </aside>
-      <main className="content">
+      <main className="content" key={user?.tenant_id ?? 'no-tenant'}>
         {supportActive && (
           <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="small">{t('app.supportBanner')}</span>

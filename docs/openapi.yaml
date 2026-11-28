@@ -67,6 +67,7 @@ paths:
                 purpose: { type: string, enum: [login, reset, staff_invite, pos_sensitive] }
                 code: { type: string }
                 totp: { type: string, description: "6-digit TOTP code when 2FA is enabled (FR-AUTH-007)" }
+                tenant_id: { type: string, format: uuid, description: "Optional tenant hint when the user belongs to multiple approved tenants; the minted token and user.memberships[0] are scoped to it (dash-21)" }
       responses:
         "200":
           description: Authenticated
@@ -1601,6 +1602,19 @@ components:
         email: { type: string, nullable: true }
         name: { type: string }
         locale: { type: string, enum: [en, ur] }
+        role: { type: string }
+        tenant_id: { type: string, format: uuid, nullable: true }
+        is_platform_admin: { type: boolean }
+        memberships:
+          type: array
+          items: { $ref: "#/components/schemas/TenantMembership" }
+    TenantMembership:
+      type: object
+      properties:
+        tenantId: { type: string, format: uuid }
+        role: { type: string }
+        tenantName: { type: string }
+        tenantSlug: { type: string }
     Tokens:
       type: object
       properties:

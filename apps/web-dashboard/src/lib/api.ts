@@ -5,6 +5,28 @@ export const DEFAULT_TENANT_ID = '11111111-1111-4111-8111-111111111111';
 // sent by Vite dev builds; production builds always carry a Bearer JWT instead.
 export const HEADERS = { 'Content-Type': 'application/json', 'X-Dev-Tenant-Id': DEFAULT_TENANT_ID, 'X-Dev-User-Id': 'owner-1' };
 export const REFRESH_KEY = 'cm-dashboard-refresh';
+export const USER_KEY = 'cm-dashboard-user';
+
+// dash-21: the multi-shop membership contract from POST /auth/otp/verify and
+// POST /auth/refresh (camelCase exactly as auth.controller.ts returns it).
+export interface TenantMembership {
+  tenantId: string;
+  role: string;
+  tenantName?: string;
+  tenantSlug?: string;
+}
+
+export interface SessionUser {
+  id: string;
+  phone: string;
+  name: string;
+  email: string | null;
+  locale: string;
+  role: string;
+  tenant_id: string | null;
+  is_platform_admin: boolean;
+  memberships: TenantMembership[];
+}
 
 export function getActiveTenantId(): string {
   if (typeof window !== 'undefined') {
@@ -47,11 +69,32 @@ export function getStoredRefreshToken(): string | null {
   return localStorage.getItem(REFRESH_KEY);
 }
 
-export function saveSession(accessToken: string, refreshToken: string | null): void {
+export function getStoredUser(): SessionUser | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionUser;
+    if (!parsed || typeof parsed.id !== 'string' || !Array.isArray(parsed.memberships)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(
+  accessToken: string,
+  refreshToken: string | null,
+  user?: SessionUser | null
+): void {
   if (typeof window === 'undefined') return;
   localStorage.setItem('cm-dashboard-token', accessToken);
   if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
   else localStorage.removeItem(REFRESH_KEY);
+  // dash-21 review fix: an explicit null user argument REMOVES the stored
+  // identity (rotation responses without `user` must not leave a stale one).
+  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
+  else if (user === null) localStorage.removeItem(USER_KEY);
   // dash-03: saving a new session re-arms the once-per-expiry notification.
   expiryNotified = false;
 }
@@ -60,6 +103,7 @@ export function clearSession(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem('cm-dashboard-token');
   localStorage.removeItem(REFRESH_KEY);
+  localStorage.removeItem(USER_KEY);
 }
 
 /** A session is valid while its access JWT decodes and has not expired (30s skew margin). */
@@ -91,9 +135,13 @@ export function refreshAccessToken(): Promise<boolean> {
           body: JSON.stringify(body)
         });
         if (!res.ok) return false;
-        const json = (await res.json()) as { access_token?: string; refresh_token?: string };
+        const json = (await res.json()) as { access_token?: string; refresh_token?: string; user?: SessionUser };
         if (typeof json.access_token !== 'string') return false;
-        saveSession(json.access_token, typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken);
+        saveSession(
+          json.access_token,
+          typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken,
+          json.user ?? null
+        );
         return true;
       } catch {
         return false;
@@ -103,6 +151,42 @@ export function refreshAccessToken(): Promise<boolean> {
     });
   }
   return refreshInFlight;
+}
+
+/**
+ * dash-21: rotate the session into another shop by passing the tenant hint to
+ * POST /auth/refresh. The server resolves the hint against the user's ACTIVE
+ * memberships only (platform_user_memberships), so a stale/forged hint can
+ * never mint a token for a tenant the user does not belong to. On success the
+ * rotated tokens + user (with memberships) are persisted and returned.
+ * refreshTokenOverride lets the post-verify chooser rotate the FRESH token
+ * issued by /auth/otp/verify before anything was persisted.
+ */
+export async function switchTenant(tenantId: string, refreshTokenOverride?: string): Promise<SessionUser | null> {
+  if (refreshInFlight) {
+    const ok = await refreshInFlight;
+    if (!ok) return null;
+  }
+  const refreshToken = refreshTokenOverride ?? getStoredRefreshToken();
+  if (!refreshToken) return null;
+  try {
+    const res = await fetch(API + '/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken, tenant_id: tenantId })
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { access_token?: string; refresh_token?: string; user?: SessionUser };
+    if (typeof json.access_token !== 'string' || !json.user) return null;
+    saveSession(
+      json.access_token,
+      typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken,
+      json.user
+    );
+    return json.user;
+  } catch {
+    return null;
+  }
 }
 
 /** Revoke the refresh token server-side (best effort) and clear local session state. */

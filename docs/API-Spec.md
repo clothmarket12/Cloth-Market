@@ -21,9 +21,9 @@
 | Endpoint | Purpose |
 | --- | --- |
 | POST /auth/otp/request | { phone, purpose: login|reset|staff_invite } → { expires_in }; 502 SMS_SEND_FAILED when the SMS gateway cannot deliver the code |
-| POST /auth/otp/verify | { phone, code, session_token } → { access_token, refresh_token, user } |
+| POST /auth/otp/verify | { phone, code, purpose, totp?, tenant_id? } → { access_token, refresh_token, user{ …, memberships[] } } |
 | POST /auth/login | { email, password } → tokens |
-| POST /auth/refresh | { refresh_token } → new tokens |
+| POST /auth/refresh | { refresh_token, tenant_id? } → new tokens + user{ …, memberships[] } |
 | POST /auth/logout | revoke session |
 | POST /auth/staff/invite | owner only: { phone, role: staff, permissions[] } (FR-AUTH-003) |
 | POST /auth/pin/set | owner/manager/admin: { pin, phone? } → { ok: true } (BR-10) |
