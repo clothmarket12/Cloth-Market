@@ -5,9 +5,14 @@
 //
 //   pnpm --filter @clothmarket/api test:openapi
 
+import 'reflect-metadata';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
+import { getMetadataStorage } from 'class-validator';
+import { CatalogListQueryDto } from '../src/modules/catalog/dto/catalog.dto';
+import { OrdersListQueryDto } from '../src/modules/orders/dto/orders.dto';
+import { StorefrontProductsQueryDto } from '../src/modules/storefront/dto/storefront.dto';
 
 const API_SRC = join(__dirname, '..', 'src');
 const DOCS_DIR = join(__dirname, '..', '..', '..', 'docs');
@@ -227,6 +232,44 @@ function layerCSecurityAnnotations(): void {
   }
 }
 
+// --- Layer D: query DTO whitelists match the documented query params (APIDB-004) ---
+
+const QUERY_DTO_BY_ROUTE: Record<string, new () => object> = {
+  ['GET|' + PREFIX + '/orders']: OrdersListQueryDto,
+  ['GET|' + PREFIX + '/s/{slug}/products']: StorefrontProductsQueryDto,
+  ['GET|' + PREFIX + '/products']: CatalogListQueryDto
+};
+
+function layerDQueryWhitelists(): void {
+  console.log('--- Layer D: GET query params <-> whitelisted query DTOs (APIDB-004) ---');
+  const doc: any = load(fs.readFileSync(OPENAPI_PATH, 'utf8'));
+  const paths: Record<string, any> = doc.paths ?? {};
+  for (const [routeKey, dto] of Object.entries(QUERY_DTO_BY_ROUTE)) {
+    const specPath = routeKey.slice(routeKey.indexOf(PREFIX) + PREFIX.length);
+    const op = paths[specPath]?.get;
+    if (!op) {
+      check('Layer D: ' + routeKey + ' has a documented GET operation', false, specPath);
+      continue;
+    }
+    const documented = new Set<string>();
+    for (const param of op.parameters ?? []) {
+      if (param?.in !== 'query') continue;
+      if (param.$ref) continue; // path params like Slug resolve via $ref and are skipped
+      documented.add(param.name);
+    }
+    const props = getMetadataStorage()
+      .getTargetValidationMetadatas(dto, '', false, false)
+      .map((m) => m.propertyName)
+      .filter((name): name is string => typeof name === 'string');
+    const dtoProps = new Set(props);
+    // Both directions: any future spec or DTO drift fails CI.
+    const undocumented = [...dtoProps].filter((p) => !documented.has(p));
+    const undeclared = [...documented].filter((p) => !dtoProps.has(p));
+    check('Layer D: ' + routeKey + ' documents every DTO query prop', undocumented.length === 0, undocumented);
+    check('Layer D: ' + routeKey + ' DTO whitelists every documented query param', undeclared.length === 0, undeclared);
+  }
+}
+
 // --- Main ---
 
 function main(): void {
@@ -241,6 +284,7 @@ function main(): void {
   check('sanity: sentinel GET /api/v1/health has a controller route', appRoutes.some((r) => r.key === 'GET|' + PREFIX + '/health'));
   layerBApiSpecRows(specOps);
   layerCSecurityAnnotations();
+  layerDQueryWhitelists();
 
   console.log('\n' + appRoutes.length + ' controller routes vs ' + specOps.size + ' openapi operations');
   console.log(passed + ' passed, ' + failed + ' failed');

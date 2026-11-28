@@ -41,18 +41,18 @@ const ONBOARDING_HINT: Record<OnboardingStep['key'], string> = {
 };
 
 interface Kpis {
-  sales_paisa: number;
+  salesPaisa: number;
   orders: number;
-  avg_order_paisa: number;
-  refunds_paisa: number;
-  low_stock_count: number;
-  low_stock_items: { sku: string; stock: number; threshold: number; product_name: string }[];
-  payment_mix: Record<string, number>;
+  avgOrderPaisa: number;
+  refundsPaisa: number;
+  lowStockCount: number;
+  lowStockItems: { sku: string; stock: number; threshold: number; productName: string }[];
+  paymentMix: Record<string, number>;
 }
 
 interface TrendPoint {
   date: string;
-  sales_paisa: number;
+  salesPaisa: number;
   orders: number;
 }
 
@@ -248,11 +248,11 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
     );
 
   const cards = [
-    { label: t('today.salesToday'), value: formatPaisa(kpis.sales_paisa) },
+    { label: t('today.salesToday'), value: formatPaisa(kpis.salesPaisa) },
     { label: t('today.orders'), value: String(kpis.orders) },
-    { label: t('today.avgOrder'), value: formatPaisa(kpis.avg_order_paisa) },
-    { label: t('today.lowStockItems'), value: String(kpis.low_stock_count), warn: kpis.low_stock_count > 0 },
-    { label: t('today.refunds'), value: formatPaisa(kpis.refunds_paisa) }
+    { label: t('today.avgOrder'), value: formatPaisa(kpis.avgOrderPaisa) },
+    { label: t('today.lowStockItems'), value: String(kpis.lowStockCount), warn: kpis.lowStockCount > 0 },
+    { label: t('today.refunds'), value: formatPaisa(kpis.refundsPaisa) }
   ];
 
   return (
@@ -268,11 +268,11 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
         ))}
       </div>
       <h3>{t('today.lowStock')}</h3>
-      {kpis.low_stock_items.length === 0 && <p className="muted">{t('today.allStockedUp')}</p>}
-      {kpis.low_stock_items.map((i) => (
+      {kpis.lowStockItems.length === 0 && <p className="muted">{t('today.allStockedUp')}</p>}
+      {kpis.lowStockItems.map((i) => (
         <div className="line" key={i.sku}>
           <span>
-            <strong>{i.product_name}</strong> · {i.sku}
+            <strong>{i.productName}</strong> · {i.sku}
           </span>
           <span className={'kpi warn'}>
             {t('today.stockLeft', { stock: String(i.stock), threshold: String(i.threshold) })}
@@ -280,7 +280,7 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
         </div>
       ))}
       <h3>{t('today.paymentMix')}</h3>
-      {Object.entries(kpis.payment_mix).map(([method, paisa]) => (
+      {Object.entries(kpis.paymentMix).map(([method, paisa]) => (
         <div className="line" key={method}>
           <span>{method}</span>
           <strong><Ltr>{formatPaisa(paisa)}</Ltr></strong>
@@ -291,14 +291,14 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
           <h3>{t('today.salesTrend', { days: String(trend.length) })}</h3>
           <div className="bars">
             {trend.map((p) => {
-              const max = Math.max(...trend.map((x) => x.sales_paisa), 1);
-              const h = Math.max(4, Math.round((p.sales_paisa / max) * 120));
+              const max = Math.max(...trend.map((x) => x.salesPaisa), 1);
+              const h = Math.max(4, Math.round((p.salesPaisa / max) * 120));
               return (
                 <div className="bar-col" key={p.date}>
                   <div
                     className="bar"
                     style={{ height: h }}
-                    title={t('today.barTitle', { date: p.date, sales: formatPaisa(p.sales_paisa), orders: String(p.orders) })}
+                    title={t('today.barTitle', { date: p.date, sales: formatPaisa(p.salesPaisa), orders: String(p.orders) })}
                   />
                   <span className="bar-label">{p.date.slice(5).replace('-', '/')}</span>
                 </div>

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ShippingRepository } from '../shipping/shipping.repository';
-import { ReturnByTokenCreateDto, ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontProfileDto, StorefrontReportDto } from './dto/storefront.dto';
+import { ReturnByTokenCreateDto, ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontProductsQueryDto, StorefrontProfileDto, StorefrontReportDto } from './dto/storefront.dto';
 import { StorefrontService } from './storefront.service';
 
 // Public routes (no tenant middleware; tenant resolves from the slug).
@@ -25,15 +25,13 @@ export class StorefrontController {
   }
 
   @Get('s/:slug/products')
-  products(
-    @Param('slug') slug: string,
-    @Query('search') search?: string,
-    @Query('q') q?: string,
-    @Query('category') category?: string,
-    @Query('page') page?: string,
-    @Query('page_size') pageSize?: string
-  ) {
-    return this.storefront.products(slug, { search: search ?? q, category, page, page_size: pageSize });
+  products(@Param('slug') slug: string, @Query() query: StorefrontProductsQueryDto) {
+    return this.storefront.products(slug, {
+      search: query.q,
+      category: query.category,
+      page: query.page,
+      page_size: query.page_size
+    });
   }
 
   @Get('s/:slug/products/:productId')
@@ -53,7 +51,6 @@ export class StorefrontController {
       {
         customer: dto.customer,
         payment: dto.payment,
-        gatewayRef: dto.gateway_ref,
         items: dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
         zoneId: dto.zone_id,
         redeemPoints: dto.redeem_points ?? 0,

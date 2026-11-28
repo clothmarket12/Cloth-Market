@@ -45,13 +45,13 @@ function shellFetchMock(): void {
     const url = String(input);
     if (url.includes('/dashboard/kpis')) {
       return jsonResponse(200, {
-        sales_paisa: 0,
+        salesPaisa: 0,
         orders: 0,
-        avg_order_paisa: 0,
-        low_stock_count: 0,
-        refunds_paisa: 0,
-        low_stock_items: [],
-        payment_mix: {}
+        avgOrderPaisa: 0,
+        lowStockCount: 0,
+        refundsPaisa: 0,
+        lowStockItems: [],
+        paymentMix: {}
       });
     }
     if (url.includes('/reports/sales/trend')) return jsonResponse(200, []);
@@ -142,13 +142,13 @@ describe('App session gate (dash-01)', () => {
 function shellResponseFor(url: string): Response {
   if (url.includes('/dashboard/kpis')) {
     return jsonResponse(200, {
-      sales_paisa: 0,
+      salesPaisa: 0,
       orders: 0,
-      avg_order_paisa: 0,
-      low_stock_count: 0,
-      refunds_paisa: 0,
-      low_stock_items: [],
-      payment_mix: {}
+      avgOrderPaisa: 0,
+      lowStockCount: 0,
+      refundsPaisa: 0,
+      lowStockItems: [],
+      paymentMix: {}
     });
   }
   if (url.includes('/reports/sales/trend')) return jsonResponse(200, []);

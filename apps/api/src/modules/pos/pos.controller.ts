@@ -68,7 +68,7 @@ export class PosController {
     const response = await this.pos.checkout(
       ctx.tenantId,
       cartId,
-      dto.payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa, gatewayRef: p.gatewayRef })),
+      dto.payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa })),
       dto.customer?.phone,
       idempotencyKey,
       ctx.userId,

@@ -189,7 +189,7 @@ export default function CheckoutPage() {
       const { access_token } = await verifyCustomerOtp(slug, normalizedPhone, otpCode);
       setLoyaltyToken(access_token);
       const me = await getCustomerMe(access_token);
-      setLoyaltyBalance(typeof me.profile.loyalty_balance === 'number' ? me.profile.loyalty_balance : 0);
+      setLoyaltyBalance(typeof me.profile.loyaltyBalance === 'number' ? me.profile.loyaltyBalance : 0);
     } catch (e) {
       setLoyaltyError(e instanceof Error ? e.message : t('checkout.loyaltyVerifyFailed'));
     } finally {
@@ -242,7 +242,7 @@ export default function CheckoutPage() {
       setOrder({
         number: body.order.number,
         totalPaisa: body.order.totalPaisa,
-        trackingToken: typeof body.tracking_token === 'string' ? body.tracking_token : ''
+        trackingToken: typeof body.trackingToken === 'string' ? body.trackingToken : ''
       });
       clearCart(slug);
     } catch {

@@ -281,7 +281,7 @@ export async function checkoutPosCart(
     discount?: { type: 'percent' | 'amount'; value: number; reason?: string };
     customerPhone?: string;
     redeemPoints?: number;
-    payments?: Array<{ method: 'cash' | 'card' | 'jazzcash' | 'easypaisa'; amountPaisa: number; gatewayRef?: string }>;
+    payments?: Array<{ method: 'cash'; amountPaisa: number }>;
     elevationToken?: string;
     idempotencyKey?: string;
     deviceId?: string;
@@ -347,13 +347,13 @@ export async function checkoutStorefrontOrder(
     customerPhone?: string;
     address?: string;
     zoneId?: string;
-    payment?: 'cod' | 'prepaid';
+    payment?: 'cod';
     idempotencyKey?: string;
   }
 ): Promise<{ order: { id: string; number: string; totalPaisa: number; status: string; items: Array<{ id: string; variantId: string; qty: number }> }; track_url: string }> {
   const res = await publicClient.post<{
     order: { id: string; number: string; totalPaisa: number; status: string; items: Array<{ id: string; variantId: string; qty: number }> };
-    track_url: string;
+    trackUrl: string;
   }>(
     `/s/${opts.slug}/checkout`,
     {

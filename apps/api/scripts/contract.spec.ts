@@ -401,6 +401,28 @@ async function layer2OpenapiSchemas(): Promise<void> {
   }
 }
 
+// Layer 4: whitelisted query DTOs reject unknown params under
+// FORBID_NON_WHITELISTED (APIDB-004). Skipped locally when the flag is off;
+// CI sets it (ci.yml). The /orders and /products checks must carry the seeded
+// dev-tenant headers so tenant.middleware lets the request reach the pipe —
+// only the public /s/{slug}/products route is header-free.
+async function layer4UnknownQueryParams(): Promise<void> {
+  if (process.env.FORBID_NON_WHITELISTED !== 'true') {
+    console.log('  [SKIP] FORBID_NON_WHITELISTED is not set — Layer 4 cannot prove the');
+    console.log('         server rejects unknown query params. CI sets it.');
+    return;
+  }
+  console.log('--- Layer 4: unknown query params are rejected (APIDB-004) ---');
+  const { headers } = await seedTenant();
+  const ordersRes = await api('/orders?source=pos', 'GET', undefined, headers);
+  check('Layer 4: GET /orders?source=pos rejected 400', ordersRes.status === 400, ordersRes.status);
+  const productsRes = await api('/products?foo=1', 'GET', undefined, headers);
+  check('Layer 4: GET /products?foo=1 rejected 400', productsRes.status === 400, productsRes.status);
+  // Public route: the ValidationPipe runs before slug resolution.
+  const sfRes = await api('/s/any-slug/products?size=M', 'GET');
+  check('Layer 4: GET /s/{slug}/products?size=M rejected 400', sfRes.status === 400, sfRes.status);
+}
+
 async function main(): Promise<void> {
   console.log('================================================================');
   console.log('API DOC CONTRACT SUITE (APIDB-002)');
@@ -413,6 +435,7 @@ async function main(): Promise<void> {
   await layer3WebhookContract();
   await layer2OpenapiSchemas();
   await layer2bPhoneGateUnification();
+  await layer4UnknownQueryParams();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed > 0 ? 1 : 0;
 }

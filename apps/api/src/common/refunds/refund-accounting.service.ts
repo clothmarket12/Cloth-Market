@@ -1,0 +1,106 @@
+// ARCH-014: single refund/return accounting domain — refund proration, spend
+// reversal, loyalty clawback + full-return redeemed-points credit, credit note
+// and refund webhook. Used by ReturnsService.approve (online returns) and
+// PosService.returnItems (in-store) so partial/full and prepaid/COD rules
+// cannot diverge again. Follow-up candidates not covered here (different
+// semantics — always-full, no refundMethod, no webhook): admin dispute
+// refunds (admin.service.ts) and order cancel / invoice void (orders.service.ts).
+import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { CustomerRepository } from '../../modules/customers/customer.repository';
+import { WebhooksService } from '../../modules/integrations/webhooks.service';
+import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../../modules/loyalty/loyalty.repository';
+import { CreditNoteRecord, OrdersRepository } from '../../modules/orders/orders.repository';
+
+export interface RefundLineProration {
+  lineGrossPaisa: number;
+  lineDiscountPaisa: number;
+  lineTaxPaisa: number;
+  lineQty: number;
+  returnQty: number;
+}
+
+// Shared per-line refund proration (returns and POS used the same shape with
+// different sourcing — the arithmetic itself now lives in one place).
+export function prorateLineRefundPaisa(l: RefundLineProration): number {
+  const qty = Math.max(1, l.lineQty);
+  const linePaidTotal = Math.max(0, l.lineGrossPaisa - l.lineDiscountPaisa + l.lineTaxPaisa);
+  return Math.round((linePaidTotal * l.returnQty) / qty);
+}
+
+// A refund can never exceed what was actually paid (COD/prepaid handled once).
+export function clampRefundToPaid(paidPaisa: number, rawRefundPaisa: number): number {
+  return Math.min(Math.max(0, paidPaisa), Math.max(0, rawRefundPaisa));
+}
+
+export interface RefundAccountingInput {
+  tenantId: string;
+  orderId: string;
+  orderNumber: string;
+  invoiceNumber: string;
+  amountPaisa: number; // already clamped to paid by the caller
+  refundMethod: 'cash' | 'original';
+  clawbackReason: string; // 'return_refund' | 'pos_return' (history/reporting label)
+  isFullReturn: boolean;
+  customerPhone?: string;
+  loyaltyRedeemedPaisa: number; // order.loyaltyRedeemedPaisa ?? 0
+}
+
+@Injectable()
+export class RefundAccountingService {
+  constructor(
+    private readonly orders: OrdersRepository,
+    private readonly customers: CustomerRepository,
+    private readonly loyalty: LoyaltyRepository,
+    private readonly webhooks: WebhooksService
+  ) {}
+
+  async applyRefund(input: RefundAccountingInput): Promise<CreditNoteRecord> {
+    // Credit note first (both channels), then corrections, then the webhook.
+    const note = await this.orders.addCreditNote({
+      id: randomUUID(),
+      tenantId: input.tenantId,
+      orderId: input.orderId,
+      number: await this.orders.nextNumber(input.tenantId, 'CN'),
+      invoiceNumber: input.invoiceNumber,
+      amountPaisa: input.amountPaisa,
+      refundMethod: input.refundMethod,
+      createdAt: new Date().toISOString()
+    });
+
+    if (input.customerPhone && input.amountPaisa > 0) {
+      // P4-H03: reverse spend; decrement order count only on a full return.
+      await this.customers.reverseOnRefund(input.tenantId, input.customerPhone, input.amountPaisa, input.isFullReturn);
+      // loy-02: corrections run even while the program is disabled. The
+      // fallback is belt-and-braces only — both repository implementations
+      // always return a config (in-memory returns DEFAULT when unset;
+      // typeorm's parseLoyaltyConfig falls back to DEFAULT on null).
+      const cfg = (await this.loyalty.getConfig(input.tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+      const points = Math.floor(input.amountPaisa / cfg.earnDivisorPaisa);
+      if (points > 0) {
+        await this.loyalty.clawback(input.tenantId, input.customerPhone, points, input.clawbackReason, input.orderId);
+      }
+      // loy-01 / ARCH-014: credit redeemed points back only when the FULL
+      // order is returned — kept items still carry the redemption discount.
+      // (Previously POS credited on partial returns and skipped full returns
+      // whose refund earned zero points.)
+      if (input.isFullReturn && input.loyaltyRedeemedPaisa > 0) {
+        await this.loyalty.redeemReversal(
+          input.tenantId,
+          input.customerPhone,
+          Math.floor(input.loyaltyRedeemedPaisa / cfg.paisaPerPoint),
+          input.orderId
+        );
+      }
+    }
+
+    // Refund webhook for BOTH channels (online returns previously missed it).
+    if (input.amountPaisa > 0) {
+      await this.webhooks.dispatch(input.tenantId, 'order.refunded', {
+        order: input.orderNumber,
+        amount_paisa: input.amountPaisa
+      });
+    }
+    return note;
+  }
+}

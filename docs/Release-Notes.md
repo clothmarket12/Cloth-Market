@@ -2,9 +2,10 @@
 
 ## Release stance
 
-- **Cash & COD only.** No live payment gateway is wired. POS `method: card |
-  jazzcash | easypaisa` are treated as *recorded* payments (adapter seam ready;
-  provider contract is SRS open question #2).
+- **Cash & COD only.** No live payment gateway is wired. The POS and storefront
+  request contracts accept only `cash` / `cod` (cs-11); `card`, `jazzcash`,
+  `easypaisa` and DB `split` are reserved in the DB enum until a client
+  implements them (provider contract is SRS open question #2, FR-PAY-001).
 - **OTP SMS goes through the HTTP gateway adapter** (`SMS_GATEWAY_URL`, aliases
   `SMS_API_URL`/`SMS_WEBHOOK_URL`, optional `SMS_API_KEY` bearer). Development
   and test fall back to console logging; production refuses to boot without a

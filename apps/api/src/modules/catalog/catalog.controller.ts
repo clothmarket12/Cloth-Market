@@ -28,6 +28,7 @@ import { CatalogRepository } from './catalog.repository';
 import { CatalogService } from './catalog.service';
 import {
   AdjustStockDto,
+  CatalogListQueryDto,
   CategoryDto,
   CreateProductDto,
   PresignedMediaUrlDto,
@@ -49,13 +50,8 @@ export class CatalogController {
   ) {}
 
   @Get()
-  async list(
-    @Query('search') search?: string,
-    @Query('category') category?: string,
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('page_size') pageSize?: string
-  ) {
+  async list(@Query() query: CatalogListQueryDto) {
+    const { search, category, status, page, page_size: pageSize } = query;
     const ctx = requireTenant();
     const rawSize = Number(pageSize);
     const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);

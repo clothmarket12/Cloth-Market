@@ -1147,21 +1147,28 @@ async function main(): Promise<void> {
     );
     // F-035-TOKEN: unguessable per-order tracking token in the checkout response.
     check(
-      'storefront checkout returns a 32-char tracking_token',
-      typeof idemJ1?.tracking_token === 'string' && idemJ1.tracking_token.length >= 16,
-      idemJ1?.tracking_token
+      'storefront checkout returns a 32-char trackingToken',
+      typeof idemJ1?.trackingToken === 'string' && idemJ1.trackingToken.length >= 16,
+      idemJ1?.trackingToken
     );
     check(
-      'track_url points at the token route',
-      typeof idemJ1?.track_url === 'string' && idemJ1.track_url.includes('/track/by-token/'),
-      idemJ1?.track_url
+      'trackUrl points at the token route',
+      typeof idemJ1?.trackUrl === 'string' && idemJ1.trackUrl.includes('/track/by-token/'),
+      idemJ1?.trackUrl
     );
-    const tokTrack = await fetch(BASE + '/track/by-token/' + encodeURIComponent(idemJ1?.tracking_token ?? ''));
+    const tokTrack = await fetch(BASE + '/track/by-token/' + encodeURIComponent(idemJ1?.trackingToken ?? ''));
     const tokJson = await tokTrack.json().catch(() => ({}));
     check(
       'token tracking resolves the same order (no phone needed)',
       tokTrack.status === 200 && tokJson?.number === idemJ1?.order?.number,
       tokTrack.status
+    );
+    // trackingNo is null until fulfillment, so assert presence + absence of
+    // the old snake_case key rather than a string value.
+    check(
+      'token track returns camelCase fields',
+      'trackingNo' in (tokJson ?? {}) && tokJson?.tracking_no === undefined,
+      tokJson
     );
     const badTok = await fetch(BASE + '/track/by-token/00000000000000000000000000000000');
     check('unknown tracking token rejected 404', badTok.status === 404, badTok.status);
@@ -1169,7 +1176,8 @@ async function main(): Promise<void> {
       ?.data?.[0]?.variants?.[0]?.stock;
     check('idempotent replay deducts stock once (4)', idemStock === 4, idemStock);
 
-    // SEC-03: prepaid is rejected while no gateway is configured.
+    // cs-11: prepaid was removed from the storefront contract (no client or
+    // live gateway implements it) — it now fails DTO validation (400).
     const prepaid = await fetch(BASE + '/s/demo-shop/checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1181,9 +1189,9 @@ async function main(): Promise<void> {
     });
     const prepaidJson = await prepaid.json();
     check(
-      'prepaid checkout rejected without gateway',
-      prepaid.status === 400 && prepaidJson?.code === 'PREPAID_UNAVAILABLE',
-      prepaid.status
+      'prepaid checkout rejected by validation (removed from contract)',
+      prepaid.status === 400 && prepaidJson?.code === 'VALIDATION_ERROR',
+      [prepaid.status, prepaidJson?.code]
     );
 
     // cs-07: address-less and too-short checkout payloads are rejected by DTO
@@ -1799,8 +1807,8 @@ async function main(): Promise<void> {
     await deliver(orderA, 'E2E-TRK-RET-A');
     const track = await fetch(BASE + '/track/' + orderA.number + '?phone=03008881111');
     const trackJson = await track.json();
-    const itemId = trackJson?.items?.[0]?.order_item_id ?? '';
-    check('track includes items with order_item_id', track.status === 200 && !!itemId, itemId);
+    const itemId = trackJson?.items?.[0]?.orderItemId ?? '';
+    check('track includes items with orderItemId', track.status === 200 && !!itemId, itemId);
 
     const badPhone = await api('/returns', 'POST', {
       order_number: orderA.number,
@@ -1854,7 +1862,7 @@ async function main(): Promise<void> {
 
     const track2 = await fetch(BASE + '/track/' + orderA.number + '?phone=03008881111');
     const track2Json = await track2.json();
-    check('track shows pending return quantity', track2Json?.items?.[0]?.pending_qty === 1, track2Json?.items?.[0]);
+    check('track shows pending return quantity', track2Json?.items?.[0]?.pendingQty === 1, track2Json?.items?.[0]);
 
     const list = await api('/returns?status=pending', 'GET', undefined, demHeaders);
     const reqRow = list.json?.data?.find((r: { customer_phone: string }) => r.customer_phone === '03008881111');
@@ -1892,7 +1900,7 @@ async function main(): Promise<void> {
     const orderB = await makeOrder('03008881112', 1);
     await deliver(orderB, 'E2E-TRK-RET-B');
     const trackB = await fetch(BASE + '/track/' + orderB.number + '?phone=03008881112');
-    const itemB = (await trackB.json())?.items?.[0]?.order_item_id ?? '';
+    const itemB = (await trackB.json())?.items?.[0]?.orderItemId ?? '';
     await api('/returns', 'POST', {
       order_number: orderB.number,
       phone: '03008881112',
@@ -1963,7 +1971,7 @@ async function main(): Promise<void> {
     await api('/orders/' + orderCId + '/fulfill', 'POST', { courier: 'tcs', tracking_no: 'E2E-TRK-ACC' }, demHeaders);
     await api('/orders/' + orderCId + '/cod-delivered', 'POST', { cod_amount_paisa: 90000 }, demHeaders);
     const trackC = await fetch(BASE + '/track/' + orderC.order.number + '?phone=' + acctPhone);
-    const itemC = (await trackC.json())?.items?.[0]?.order_item_id ?? '';
+    const itemC = (await trackC.json())?.items?.[0]?.orderItemId ?? '';
     const retC = await api('/returns', 'POST', {
       order_number: orderC.order.number,
       phone: acctPhone,
@@ -1999,6 +2007,11 @@ async function main(): Promise<void> {
       'me lists my order',
       me.status === 200 && me.json?.orders?.some((o: { number: string }) => o.number === orderC.order.number),
       [me.status, me.json?.orders]
+    );
+    check(
+      'me orders use camelCase',
+      typeof me.json?.orders?.[0]?.totalPaisa === 'number' && me.json?.orders?.[0]?.total_paisa === undefined,
+      me.json?.orders
     );
     const myRet = me.json?.returns?.find((r: { status: string }) => r.status === 'pending');
     check('me lists my pending return', me.status === 200 && !!myRet, myRet);
@@ -2057,14 +2070,14 @@ async function main(): Promise<void> {
 
     const kpis = await api('/dashboard/kpis', 'GET', undefined, demHeaders);
     check(
-      'kpis report low_stock_count',
-      kpis.status === 200 && kpis.json?.low_stock_count >= 1,
-      [kpis.status, kpis.json?.low_stock_count]
+      'kpis report lowStockCount',
+      kpis.status === 200 && kpis.json?.lowStockCount >= 1,
+      [kpis.status, kpis.json?.lowStockCount]
     );
     check(
       'kpis list the low-stock item',
-      kpis.json?.low_stock_items?.some((i: { sku: string }) => i.sku === lowSku),
-      kpis.json?.low_stock_items
+      kpis.json?.lowStockItems?.some((i: { sku: string }) => i.sku === lowSku),
+      kpis.json?.lowStockItems
     );
 
     // Restocking above the threshold must NOT emit another alert.
@@ -2211,7 +2224,8 @@ async function main(): Promise<void> {
     const deliveredViaStatus = await api('/orders/' + secOrder.order.id + '/status', 'POST', { to: 'delivered' }, demHeaders);
     check('generic delivered transition rejected 409', deliveredViaStatus.status === 409, deliveredViaStatus.status);
 
-    // Non-cash POS payments are rejected without a gateway (H-2).
+    // cs-11: non-cash methods were removed from the POS contract (no client or
+    // live gateway implements them) — 'card' now fails DTO validation (400).
     const cart = await api('/pos/carts', 'POST', { device_id: 'e2e-sec-device' }, demHeaders);
     await api('/pos/carts/' + cart.json.id + '/items', 'POST', { variantId: secVariant, qty: 1 }, demHeaders);
     const cardCheckout = await api(
@@ -2221,8 +2235,8 @@ async function main(): Promise<void> {
       demHeaders
     );
     check(
-      'card POS payment rejected without gateway',
-      cardCheckout.status === 400 && cardCheckout.json?.code === 'GATEWAY_UNAVAILABLE',
+      'card POS payment rejected by validation (non-cash removed from contract)',
+      cardCheckout.status === 400 && cardCheckout.json?.code === 'VALIDATION_ERROR',
       [cardCheckout.status, cardCheckout.json?.code]
     );
   }
@@ -2743,12 +2757,17 @@ async function main(): Promise<void> {
       [sfQueryRes.status, sfQueryRes.json?.data?.length]
     );
 
-    // P3-M04: Dashboard KPIs include net_sales_paisa (ARCH-006: /reports/kpis collapsed)
+    // P3-M04: Dashboard KPIs include netSalesPaisa (ARCH-006: /reports/kpis collapsed)
     const p3Kpis = await api('/dashboard/kpis', 'GET');
     check(
-      'P3-M04: GET /dashboard/kpis includes net_sales_paisa',
-      p3Kpis.status === 200 && typeof p3Kpis.json?.net_sales_paisa === 'number',
-      [p3Kpis.status, p3Kpis.json?.net_sales_paisa]
+      'P3-M04: GET /dashboard/kpis includes netSalesPaisa',
+      p3Kpis.status === 200 && typeof p3Kpis.json?.netSalesPaisa === 'number',
+      [p3Kpis.status, p3Kpis.json?.netSalesPaisa]
+    );
+    check(
+      'cs-09: KPI snake_case keys are gone',
+      p3Kpis.json?.net_sales_paisa === undefined && p3Kpis.json?.payment_mix === undefined,
+      Object.keys(p3Kpis.json ?? {})
     );
     const p3LegacyKpis = await api('/reports/kpis', 'GET');
     check('P3-M04: legacy GET /reports/kpis removed (404)', p3LegacyKpis.status === 404, [p3LegacyKpis.status]);
@@ -3098,7 +3117,7 @@ async function main(): Promise<void> {
     // 6. R2: Return Requests API Lifecycle & Status Filtering
     const trackRes = await fetch(BASE + '/track/' + p5OrderNumber + '?phone=' + p5CustPhone);
     const trackJson = await trackRes.json();
-    const orderItemId = trackJson.items?.[0]?.order_item_id;
+    const orderItemId = trackJson.items?.[0]?.orderItemId;
 
     const p5RetReq = await fetch(BASE + '/returns', {
       method: 'POST',
@@ -3164,7 +3183,7 @@ async function main(): Promise<void> {
     await api('/orders/' + p5OrderId2 + '/cod-delivered', 'POST', { cod_amount_paisa: 250000 });
     const trackRes2 = await fetch(BASE + '/track/' + p5OrderNumber2 + '?phone=' + p5CustPhone);
     const trackJson2 = await trackRes2.json();
-    const orderItemId2 = trackJson2.items?.[0]?.order_item_id;
+    const orderItemId2 = trackJson2.items?.[0]?.orderItemId;
 
     const p5RetReq2 = await fetch(BASE + '/returns', {
       method: 'POST',
@@ -5002,6 +5021,9 @@ async function main(): Promise<void> {
         invertedRange.status === 400,
         invertedRange.status
       );
+
+      const badStatus = await api('/orders?status=bogus');
+      check('APIDB-004: unknown order status is rejected 400', badStatus.status === 400, badStatus.status);
 
       const invRes = await api('/orders/' + first.id + '/invoice');
       check(

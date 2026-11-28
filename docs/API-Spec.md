@@ -12,6 +12,7 @@
 | Idempotency | Idempotency-Key header (UUID) REQUIRED on POST checkout, refund, and payment endpoints; replayed responses cached 24 h (NFR-013). |
 | Pagination | page (1-based) and page_size (max 100) → envelope { data: [], meta: { page, page_size, total } }. |
 | Errors | RFC 7807 problem+json: { type, title, status, detail, code, field }. |
+| Field names | JSON bodies use **camelCase** (Database-Schema.md: "snake_case in DB, camelCase in API/TS"). snake_case remains only in: DB columns and SQL function outputs; CSV/PDF export headers (sales, statements, COD, Z-report shapes); webhook payloads (outbox contract); the public dispute/report and return-request bodies (`order_number`, `order_item_id`, `target_type`, `target_id`); the checkout request body (`zone_id`, `redeem_points`); tenant request bodies (`tracking_no` on status/fulfill, `charge_paisa` on zones); public OTP responses (`expires_in`, `dev_code`, `access_token`); the pack list response; the tenant /returns list; and /reports/sales, /reports/statements and /reports/cod JSON (they share row shapes with the pinned CSV exports). |
 | Rate limits | 429 + Retry-After; per-tenant quotas (NFR-008). The Public API uses the standard per-IP fixed window. |
 
 **Error codes:** TENANT_SCOPE_VIOLATION, VALIDATION_ERROR, NOT_FOUND, PERMISSION_DENIED, PIN_REQUIRED, PIN_INVALID, IDEMPOTENCY_CONFLICT, STOCK_INSUFFICIENT, LIMIT_REACHED, GATEWAY_ERROR, SHOP_SUSPENDED, SLUG_TAKEN, INVALID_TRANSITION, ORDER_NOT_FOUND, PENDING_EXISTS, QTY_EXCEEDS, ITEM_NOT_IN_ORDER, RETURN_NOT_FOUND, ALREADY_RESOLVED, AUTH_REQUIRED, REFRESH_INVALID, TOTP_REQUIRED, TOTP_INVALID, TOTP_REPLAYED, API_KEY_REQUIRED, API_KEY_INVALID, API_KEY_SCOPE_FORBIDDEN, TENANT_UNAVAILABLE, TENANT_CHECK_UNAVAILABLE, MEMBERSHIP_REVOKED, USER_BLOCKED, RATE_LIMITED, INVOICE_NOT_FOUND, ALREADY_VOIDED, CANNOT_VOID_CREDIT_NOTE, IDEMPOTENCY_KEY_REUSED, LABEL_UNKNOWN_CODE, LABEL_BATCH_TOO_LARGE, NOTIFICATION_NOT_FOUND, OWNER_REQUIRED, PLAN_NOT_FOUND, NO_SUBSCRIPTION, ALREADY_CANCELLED, PAYMENT_REQUIRED.
@@ -82,7 +83,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /pos/carts/{id}/customer | { phone } — attaches or quick-creates customer (FR-CRM-003) |
 | POST /pos/carts/{id}/hold | hold cart; POST /pos/carts/{id}/resume restores |
 | POST /pos/carts/{id}/checkout | full payload in example A; returns order, invoice, receipt_url, change_due_paisa |
-| POST /pos/checkout | atomic single-call checkout (mobile dead-letter flow): { items: [{ barcode?, sku?, variantId?, qty }], payments: [{ method: cash|card|jazzcash|easypaisa, amountPaisa, gatewayRef? }], discount?: { type, value, reason? }, customer?: { phone?, name? }, redeem_points?, device_id? } + Idempotency-Key |
+| POST /pos/checkout | atomic single-call checkout (mobile dead-letter flow): { items: [{ barcode?, sku?, variantId?, qty }], payments: [{ method: cash, amountPaisa }], discount?: { type, value, reason? }, customer?: { phone?, name? }, redeem_points?, device_id? } + Idempotency-Key |
 | POST /pos/quote | read-only totals preview: { items: [{ variantId, qty }], discount? } — same tax/discount math as checkout, no stock or PIN side effects |
 | GET /pos/checkout/idempotency/{key} | read-only probe, always 200: { status: completed|in_progress|not_found, receipt } |
 | POST /pos/returns | { invoiceId, items: [{ variantId, qty, reason }], refundMethod: cash|original } → credit_note (FR-POS-006) |
@@ -94,7 +95,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 
 | Endpoint | Notes |
 | --- | --- |
-| GET /orders?status&from&to&source&q | q = order number, customer phone, SKU |
+| GET /orders?status&from&to&q | q = order number, customer phone, SKU |
 | GET /orders/{id} | full order + timeline |
 | POST /orders/{id}/status | { to: confirmed|processing|shipped|delivered|cancelled, tracking_no?, reason? } — validated against BR-11 |
 | GET /orders/{id}/invoice | invoice record (JSON); print-ready A4 PDF at GET /invoices/{id}/pdf |
@@ -136,9 +137,9 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /storefront/reports | { target_type: shop|product, target_id (≤120), reason (≤1000) } + optional customer Bearer token → content report; anonymous allowed; 404 TARGET_NOT_FOUND (E14/CM-077). UI: shop hero + product cards (public) |
 | GET /s/{slug} | public shop + categories + featured (FR-STF-001) |
 | GET /s/{slug}/zones | public shop delivery zones |
-| GET /s/{slug}/products?category&size&color&price_min&price_max&q&sort | public catalog (FR-STF-002) |
+| GET /s/{slug}/products?category&q&page&page_size | public catalog (FR-STF-002) |
 | GET /s/{slug}/products/{id} | public product detail |
-| POST /s/{slug}/checkout | { customer: {name, phone, address (min 3)} | customer_token, zone_id?, payment: cod|prepaid, redeem_points?, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + tracking_token + track_url (FR-STF-004) |
+| POST /s/{slug}/checkout | { customer: {name, phone, address (min 3)} | customer_token, zone_id?, payment: cod, redeem_points?, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + trackingToken + trackUrl (FR-STF-004) |
 | GET /track/{orderNumber}?phone=&slug= | public order status timeline (FR-STF-005); strict rate tier — prefer /track/by-token/{token} |
 | GET /track/by-token/{token} | public order status timeline by unguessable per-order token — no phone/number in the URL (F-035-TOKEN) |
 | POST /returns | public return request { order_number, phone, order_item_id, qty, reason } (FR-ORD-008) |
@@ -353,10 +354,10 @@ Response 201: product object with generated variant IDs and auto-assigned intern
 | --- | --- |
 | Money | integer paisa |
 | OrderStatus | pending, confirmed, processing, shipped, delivered, cancelled, returned |
-| PaymentMethod | cash, card, jazzcash, easypaisa, split |
+| PaymentMethod | accepted: cash (POS), cod (storefront). card, jazzcash, easypaisa, split are DB-reserved — no API accepts them until a client implements them (cs-11) |
 | PaymentStatus | pending, paid, failed, refunded, partially_refunded |
 | TaxClass | platform + per-shop configurable (e.g., zero, textile, std) with rate_bps |
 | FulfillmentStatus | unfulfilled, packed, shipped, delivered, picked_up, returned |
 | Variant | id, sku, barcode, size, color, pricePaisa, compareAtPaisa, stock, lowStockThreshold |
-| Order | id, number, source, status, totals (subtotal/discount/tax/shipping), customer snapshot, items[], timeline[], tracking_token (storefront) |
+| Order | id, number, source, status, totals (subtotal/discount/tax/shipping), customer snapshot, items[], timeline[], trackingToken (storefront checkout), trackingNo (fulfilled) |
 | Invoice | id, number, type (sale|credit|subscription), totals, taxBreakdown[], pdfUrl |

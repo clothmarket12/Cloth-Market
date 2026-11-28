@@ -254,3 +254,28 @@ export class PresignedMediaUrlDto {
   sizeBytes?: number;
 }
 
+// APIDB-004: GET /products binds a whitelisted query DTO so undocumented
+// params are rejected under FORBID_NON_WHITELISTED instead of silently
+// returning unfiltered data.
+export class CatalogListQueryDto {
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @IsOptional()
+  @IsIn(['draft', 'active', 'archived'])
+  status?: string;
+
+  @IsOptional()
+  @IsString()
+  page?: string;
+
+  @IsOptional()
+  @IsString()
+  page_size?: string;
+}
+

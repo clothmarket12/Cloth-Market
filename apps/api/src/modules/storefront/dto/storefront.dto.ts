@@ -52,12 +52,10 @@ export class StorefrontCheckoutDto {
   @IsString()
   zone_id?: string;
 
-  @IsIn(['cod', 'prepaid'])
-  payment!: 'cod' | 'prepaid';
-
-  @IsOptional()
-  @IsString()
-  gateway_ref?: string;
+  // cs-11: prepaid removed from the contract — no storefront UI sends it and
+  // no live gateway exists (FR-PAY-001, SRS open question #2).
+  @IsIn(['cod'])
+  payment!: 'cod';
 
   // loy-04: loyalty points redeemed as an order discount (FR-CRM-005),
   // mirroring pos.dto.ts CheckoutDto.redeem_points. The service validates the
@@ -177,6 +175,30 @@ export class StorefrontDisputeDto {
   @IsOptional()
   @IsString()
   slug?: string;
+}
+
+// APIDB-004: GET /s/:slug/products binds a whitelisted query DTO so the
+// retired size/color/price_min/price_max params are rejected under
+// FORBID_NON_WHITELISTED instead of silently returning unfiltered data.
+// Note: 'search' is NOT whitelisted — no client sends it (the storefront
+// sends q; the controller maps q into the search filter), so ?search= is
+// rejected in CI and stripped in prod.
+export class StorefrontProductsQueryDto {
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  page?: string;
+
+  @IsOptional()
+  @IsString()
+  page_size?: string;
 }
 
 // E14 (CM-077): public content report for a shop or product.

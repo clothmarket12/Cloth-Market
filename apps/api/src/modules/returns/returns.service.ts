@@ -1,11 +1,13 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { AuditService } from '../../common/audit/audit.service';
+import {
+  clampRefundToPaid,
+  prorateLineRefundPaisa,
+  RefundAccountingService
+} from '../../common/refunds/refund-accounting.service';
 import { withTx } from '../../database/tx-context';
 import { CatalogRepository } from '../catalog/catalog.repository';
-import { CustomerRepository } from '../customers/customer.repository';
-import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository } from '../orders/orders.repository';
 
@@ -18,9 +20,8 @@ export class ReturnsService {
     private readonly catalog: CatalogRepository,
     private readonly notifications: NotificationService,
     private readonly audit: AuditService,
+    private readonly refundAccounting: RefundAccountingService,
     @Optional() private readonly orders?: OrdersRepository,
-    @Optional() private readonly customers?: CustomerRepository,
-    @Optional() private readonly loyalty?: LoyaltyRepository,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
@@ -185,8 +186,8 @@ export class ReturnsService {
         [requestId, tenantId, input.resolution ?? 'refund', resolvedByUuid]
       );
 
-      // H-08 / F-019 / F-021: When resolution is refund AND payment was actually collected (paid > 0),
-      // compute the exact per-line refund and record a credit note + spend/loyalty reversal.
+      // H-08 / F-019 / F-021 / ARCH-014: shared proration + refund accounting
+      // (credit note, spend/loyalty reversal, full-return redeem credit, webhook).
       const paid = Number(req.paid_paisa ?? 0);
       if ((input.resolution ?? 'refund') === 'refund' && this.orders && paid > 0) {
         const subtotal = Number(req.subtotal_paisa ?? 0);
@@ -196,47 +197,32 @@ export class ReturnsService {
         const itemDiscount =
           Number(req.item_discount_paisa ?? 0) ||
           (subtotal > 0 ? Math.round((lineGross * discount) / subtotal) : 0);
-        const itemTax = Number(req.item_tax_paisa ?? 0);
-        const linePaidTotal = Math.max(0, lineGross - itemDiscount + itemTax);
-        const rawRefund = Math.round((linePaidTotal * Number(req.qty ?? 1)) / itemQty);
-        const refundAmountPaisa = Math.min(paid, rawRefund);
+        const refundAmountPaisa = clampRefundToPaid(
+          paid,
+          prorateLineRefundPaisa({
+            lineGrossPaisa: lineGross,
+            lineDiscountPaisa: itemDiscount,
+            lineTaxPaisa: Number(req.item_tax_paisa ?? 0),
+            lineQty: itemQty,
+            returnQty: Number(req.qty ?? 1)
+          })
+        );
         if (refundAmountPaisa > 0) {
           const saleInvoice = await this.orders.findInvoiceByOrder(tenantId, req.order_id);
-          const cnNumber = await this.orders.nextNumber(tenantId, 'CN');
-          await this.orders.addCreditNote({
-            id: randomUUID(),
+          const order = await this.orders.findOrder(tenantId, req.order_id);
+          await this.refundAccounting.applyRefund({
             tenantId,
             orderId: req.order_id,
-            number: cnNumber,
+            orderNumber: req.order_number,
             invoiceNumber: saleInvoice?.number ?? req.order_number,
             amountPaisa: refundAmountPaisa,
             refundMethod: 'original',
-            createdAt: new Date().toISOString()
+            clawbackReason: 'return_refund',
+            isFullReturn: Number(remRows[0]?.remaining ?? 1) <= 0,
+            customerPhone: req.customer_phone,
+            loyaltyRedeemedPaisa: order?.loyaltyRedeemedPaisa ?? 0
           });
           await this.orders.setPaidPaisa(tenantId, req.order_id, Math.max(0, paid - refundAmountPaisa));
-          // P4-H03: Reverse customer spend and claw back earned loyalty points on refunded return.
-          if (req.customer_phone) {
-            const isFullOrderReturn = Number(remRows[0]?.remaining ?? 1) <= 0;
-            await this.customers?.reverseOnRefund(tenantId, req.customer_phone, refundAmountPaisa, isFullOrderReturn);
-            const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
-            const points = Math.floor(refundAmountPaisa / loyaltyCfg.earnDivisorPaisa);
-            if (points > 0) {
-              await this.loyalty?.clawback(tenantId, req.customer_phone, points, 'return_refund', req.order_id);
-            }
-            // loy-01: credit redeemed points back when the full order is returned.
-            if (isFullOrderReturn) {
-              const order = await this.orders?.findOrder(tenantId, req.order_id);
-              const redeemedPaisa = order?.loyaltyRedeemedPaisa ?? 0;
-              if (redeemedPaisa > 0) {
-                await this.loyalty?.redeemReversal(
-                  tenantId,
-                  req.customer_phone,
-                  Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint),
-                  req.order_id
-                );
-              }
-            }
-          }
         }
       }
       // FR-NTF-002: customer-facing resolution notification (dev SMS log).

@@ -5,7 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { WebhooksService } from '../integrations/webhooks.service';
 import { NotificationService } from '../notifications/notifications.service';
-import { OrderStatusDto } from './dto/orders.dto';
+import { OrdersListQueryDto, OrderStatusDto } from './dto/orders.dto';
 import { OrdersRepository } from './orders.repository';
 import { OrdersService } from './orders.service';
 
@@ -34,14 +34,8 @@ export class OrdersController {
   }
 
   @Get()
-  async list(
-    @Query('status') status?: string,
-    @Query('q') q?: string,
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('page') page?: string,
-    @Query('page_size') pageSize?: string
-  ) {
+  async list(@Query() query: OrdersListQueryDto) {
+    const { status, q, from, to, page, page_size: pageSize } = query;
     const ctx = requireTenant();
     // dash-10: inclusive date filters, YYYY-MM-DD, UTC-anchored calendar days
     // (no shop timezone exists; the repositories anchor boundaries at UTC

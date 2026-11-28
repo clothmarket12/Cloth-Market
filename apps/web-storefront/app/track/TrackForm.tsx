@@ -236,7 +236,7 @@ export default function TrackForm() {
             >
               {t('status.' + result.status)}
             </span>
-            {result.tracking_no ? ' · ' + t('track.trackingNo', { no: result.tracking_no }) : ''}
+            {result.trackingNo ? ' · ' + t('track.trackingNo', { no: result.trackingNo }) : ''}
           </p>
           <ol className="timeline">
             {result.timeline.map((ev, i) => (
@@ -299,7 +299,7 @@ export default function TrackForm() {
               <span>{returnMsg}</span>
             </div>
           )}
-          {result.status === 'delivered' && result.return_eligible === false && (
+          {result.status === 'delivered' && result.returnEligible === false && (
             <div className="notice warn" style={{ marginTop: 16 }}>
               <span>{t('track.returnExpired')}</span>
             </div>
@@ -308,34 +308,34 @@ export default function TrackForm() {
             <div className="items">
               <h2>{t('track.items')}</h2>
               {result.items.map((item) => {
-                const remaining = Math.max(item.qty - item.returned_qty - item.pending_qty, 0);
-                const open = returnFor === item.order_item_id;
+                const remaining = Math.max(item.qty - item.returnedQty - item.pendingQty, 0);
+                const open = returnFor === item.orderItemId;
                 // cms-002: number+phone mode cannot submit without the phone;
                 // token mode identifies the order by the token instead.
                 const canRequestReturn =
                   result.status === 'delivered' &&
-                  result.return_eligible !== false &&
+                  result.returnEligible !== false &&
                   remaining > 0 &&
                   (tokenMode || phone.trim() !== '');
                 return (
-                  <div className="item-row" key={item.order_item_id}>
+                  <div className="item-row" key={item.orderItemId}>
                     <div>
                       <strong>{item.name}</strong>
                       <span className="muted">
                         {' '}
-                        · {item.sku} · {item.qty} × <Ltr>{formatPaisa(item.unit_price_paisa)}</Ltr>
+                        · {item.sku} · {item.qty} × <Ltr>{formatPaisa(item.unitPricePaisa)}</Ltr>
                       </span>
                       <div>
-                        {item.returned_qty > 0 && (
-                          <span className="badge ok">{t('track.returnedCount', { count: item.returned_qty })}</span>
+                        {item.returnedQty > 0 && (
+                          <span className="badge ok">{t('track.returnedCount', { count: item.returnedQty })}</span>
                         )}
-                        {item.pending_qty > 0 && (
-                          <span className="badge info">{t('track.pendingCount', { count: item.pending_qty })}</span>
+                        {item.pendingQty > 0 && (
+                          <span className="badge info">{t('track.pendingCount', { count: item.pendingQty })}</span>
                         )}
-                        {item.request_status === 'rejected' && item.pending_qty === 0 && (
+                        {item.requestStatus === 'rejected' && item.pendingQty === 0 && (
                           <span className="badge err">
-                            {item.rejection_note
-                              ? t('track.declinedNote', { note: item.rejection_note })
+                            {item.rejectionNote
+                              ? t('track.declinedNote', { note: item.rejectionNote })
                               : t('track.declined')}
                           </span>
                         )}
@@ -346,7 +346,7 @@ export default function TrackForm() {
                         type="button"
                         className="btn ghost"
                         onClick={() => {
-                          setReturnFor(item.order_item_id);
+                          setReturnFor(item.orderItemId);
                           setReturnQtyInput('1');
                           setReturnError('');
                           setReturnMsg('');
@@ -386,7 +386,7 @@ export default function TrackForm() {
                             type="button"
                             className="btn"
                             disabled={returnBusy || !returnReason.trim()}
-                            onClick={() => void submitReturn(item.order_item_id, remaining)}
+                            onClick={() => void submitReturn(item.orderItemId, remaining)}
                           >
                             {returnBusy ? t('track.submitting') : t('track.submit')}
                           </button>

@@ -53,25 +53,25 @@ export interface ShopInfo {
 }
 
 export interface ReturnItem {
-  order_item_id: string;
+  orderItemId: string;
   name: string;
   sku: string;
   qty: number;
-  unit_price_paisa: number;
-  returned_qty: number;
-  pending_qty: number;
-  request_id: string | null;
-  request_status: string | null;
-  rejection_note?: string | null;
+  unitPricePaisa: number;
+  returnedQty: number;
+  pendingQty: number;
+  requestId: string | null;
+  requestStatus: string | null;
+  rejectionNote?: string | null;
 }
 
 export interface TrackResult {
   number: string;
   status: string;
   timeline: { status: string; at: string }[];
-  tracking_no: string | null;
-  delivered_at?: string | null;
-  return_eligible?: boolean;
+  trackingNo: string | null;
+  deliveredAt?: string | null;
+  returnEligible?: boolean;
   items: ReturnItem[];
 }
 
@@ -174,11 +174,11 @@ export async function getShopProduct(slug: string, productId: string): Promise<P
 export interface AccountOrder {
   number: string;
   status: string;
-  total_paisa: number;
-  cod_flag: boolean;
-  created_at: string;
-  customer_name: string;
-  tracking_token: string | null;
+  totalPaisa: number;
+  codFlag: boolean;
+  createdAt: string;
+  customerName: string | null;
+  trackingToken: string | null;
   timeline: { status: string; at: string }[];
 }
 
@@ -186,12 +186,12 @@ export interface AccountReturn {
   id: string;
   status: string;
   reason: string;
-  requested_qty: number;
+  requestedQty: number;
   resolution: string | null;
-  rejection_note?: string | null;
-  created_at: string;
-  order_number: string;
-  item_name: string;
+  rejectionNote?: string | null;
+  createdAt: string;
+  orderNumber: string;
+  itemName: string;
   sku: string;
 }
 
@@ -202,7 +202,7 @@ export interface CustomerMe {
     addresses: string[];
     email?: string | null;
     city?: string | null;
-    loyalty_balance?: number;
+    loyaltyBalance?: number;
   };
   orders: AccountOrder[];
   returns: AccountReturn[];

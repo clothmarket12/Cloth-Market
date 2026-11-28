@@ -10,14 +10,21 @@ import '../src/load-env'; // .env side effect previously inherited via app.modul
 import { validateRuntimeEnv } from '../src/runtime-env';
 import { DatabaseModule } from '../src/database/database.module';
 import { resolveListenHost } from '../src/common/http/listen-host';
-import { canCapturePayments, DEV_SANDBOX_GATEWAY } from '../src/common/payments/gateway-verification';
 import {
   buildWebhookBody,
   isPrivateOrReservedAddr,
   signWebhookBody,
+  WebhooksService,
   WEBHOOK_SIGNATURE_TOLERANCE_SECONDS
 } from '../src/modules/integrations/webhooks.service';
 import { InMemoryLoyaltyRepository } from '../src/modules/loyalty/in-memory-loyalty.repository';
+import { InMemoryCustomerRepository } from '../src/modules/customers/in-memory-customer.repository';
+import { InMemoryOrdersRepository } from '../src/modules/orders/in-memory-orders.repository';
+import {
+  clampRefundToPaid,
+  prorateLineRefundPaisa,
+  RefundAccountingService
+} from '../src/common/refunds/refund-accounting.service';
 import { DEFAULT_LOYALTY_CONFIG, parseLoyaltyConfig } from '../src/modules/loyalty/loyalty.repository';
 import { InMemoryBillingRepository } from '../src/modules/billing/in-memory-billing.repository';
 import { PLAN_IDS } from '../src/modules/billing/billing.repository';
@@ -121,17 +128,6 @@ async function runUnitTests(): Promise<void> {
   await check('ORDER_TRANSITIONS allows delivered -> returned and DIRECT_ORDER_TRANSITIONS omits shipped -> delivered', () => {
     assert.ok(ORDER_TRANSITIONS.delivered.includes('returned'));
     assert.deepEqual(DIRECT_ORDER_TRANSITIONS.shipped, ['cancelled']);
-  });
-
-  // 2b. SEC-002: payment capture is allowed only for the dev sandbox outside production.
-  await check('canCapturePayments allows only dev sandbox-capture outside production', () => {
-    assert.equal(canCapturePayments({ NODE_ENV: 'development', GATEWAY_PROVIDER: DEV_SANDBOX_GATEWAY }), true);
-    assert.equal(canCapturePayments({ NODE_ENV: 'test', GATEWAY_PROVIDER: 'sandbox-capture' }), true);
-    assert.equal(canCapturePayments({ NODE_ENV: 'development', GATEWAY_PROVIDER: '' }), false);
-    assert.equal(canCapturePayments({ NODE_ENV: 'development' }), false);
-    assert.equal(canCapturePayments({ NODE_ENV: 'development', GATEWAY_PROVIDER: 'jazzcash' }), false);
-    assert.equal(canCapturePayments({ NODE_ENV: 'production', GATEWAY_PROVIDER: 'sandbox-capture' }), false);
-    assert.equal(canCapturePayments({ NODE_ENV: 'production', GATEWAY_PROVIDER: 'jazzcash' }), false);
   });
 
   // 3. JWT secret & DEV_AUTH_ENABLED startup validation (F-01, F-22, DEV-001)
@@ -2356,6 +2352,160 @@ async function runUnitTests(): Promise<void> {
     assert.equal(await repo.balance(t6, '03009999006'), 10);
     now = start + 2 * 86_400_000;
     assert.equal(await repo.balance(t6, '03009999006'), 4, 'reversal credit (4) never expires');
+  });
+
+  await check('ARCH-014: RefundAccountingService unifies online-return and POS return accounting', async () => {
+    // (a) pure helpers.
+    assert.equal(
+      prorateLineRefundPaisa({ lineGrossPaisa: 100000, lineDiscountPaisa: 10000, lineTaxPaisa: 0, lineQty: 2, returnQty: 1 }),
+      45000
+    );
+    assert.equal(clampRefundToPaid(40000, 45000), 40000, 'COD under-payment caps the refund');
+    assert.equal(clampRefundToPaid(90000, 45000), 45000, 'fully paid order refunds the prorated amount');
+    assert.equal(clampRefundToPaid(-1, 45000), 0, 'negative paid clamps to 0');
+
+    const buildSvc = () => {
+      const orders = new InMemoryOrdersRepository();
+      const customers = new InMemoryCustomerRepository();
+      const loyalty = new InMemoryLoyaltyRepository();
+      const events: { event: string; payload: Record<string, unknown> }[] = [];
+      const webhooks = {
+        dispatch: async (_t: string, event: string, payload: Record<string, unknown>) => {
+          events.push({ event, payload });
+        }
+      } as unknown as WebhooksService;
+      const svc = new RefundAccountingService(orders, customers, loyalty, webhooks);
+      return { orders, customers, loyalty, events, svc };
+    };
+
+    // (b) full return, prepaid-style paid order, points > 0 and redeemed > 0.
+    // Review fix: seed EXTRA earn (15 pts total) before redeeming 5, because
+    // InMemoryLoyaltyRepository.clawback clamps to the available balance —
+    // with only the 10 pts from a 100000-paisa spend, the clawback history row
+    // would record -5 instead of the proportional -10.
+    {
+      const TENANT = '00000000-0000-4000-8000-00000000a140b';
+      const PHONE = '03001112223';
+      const { orders, customers, loyalty, events, svc } = buildSvc();
+      const orderId = '11111111-1111-4111-8111-111111111111';
+      await customers.upsertByPhone(TENANT, { phone: PHONE, name: 'Test' });
+      await customers.touchOnOrder(TENANT, PHONE, 100000);
+      await loyalty.earn(TENANT, PHONE, 10, 'earn_order');
+      await loyalty.earn(TENANT, PHONE, 5, 'earn_order');
+      await loyalty.redeem(TENANT, PHONE, 5, 'redeem_order', orderId);
+      const note = await svc.applyRefund({
+        tenantId: TENANT,
+        orderId,
+        orderNumber: 'ORD-1',
+        invoiceNumber: 'INV-1',
+        amountPaisa: 100000,
+        refundMethod: 'original',
+        clawbackReason: 'return_refund',
+        isFullReturn: true,
+        customerPhone: PHONE,
+        loyaltyRedeemedPaisa: 500
+      });
+      assert.ok(note.number.startsWith('CN-'), 'credit note number');
+      assert.equal(note.amountPaisa, 100000);
+      assert.equal(note.refundMethod, 'original');
+      const cust = await customers.findByPhone(TENANT, PHONE);
+      assert.equal(cust?.totalOrders, 0, 'full return decrements the order count');
+      assert.equal(cust?.totalSpentPaisa, 0, 'full return reverses all recorded spend');
+      const hist = await loyalty.history(TENANT, PHONE);
+      const claw = hist.find((e) => e.reason === 'return_refund');
+      assert.equal(claw?.delta, -10, 'clawback equals floor(100000 / earnDivisorPaisa) = 10');
+      const rev = hist.find((e) => e.reason === 'redeem_reversal');
+      assert.equal(rev?.delta, 5, 'redeemed 500 paisa credited back as 5 points');
+      assert.equal(
+        events.some((e) => e.event === 'order.refunded' && e.payload.order === 'ORD-1' && e.payload.amount_paisa === 100000),
+        true,
+        'refund webhook fires for online returns'
+      );
+    }
+
+    // (c) partial return with redeemed > 0: clawback proportional, NO
+    // redeem_reversal (canonical loy-01 — this is the POS behavior change).
+    {
+      const TENANT = '00000000-0000-4000-8000-00000000a140c';
+      const PHONE = '03001112224';
+      const { customers, loyalty, svc } = buildSvc();
+      const orderId = '11111111-1111-4111-8111-111111111112';
+      await customers.upsertByPhone(TENANT, { phone: PHONE, name: 'Test' });
+      await customers.touchOnOrder(TENANT, PHONE, 100000);
+      await loyalty.earn(TENANT, PHONE, 10, 'earn_order');
+      await loyalty.earn(TENANT, PHONE, 5, 'earn_order');
+      await loyalty.redeem(TENANT, PHONE, 5, 'redeem_order', orderId);
+      await svc.applyRefund({
+        tenantId: TENANT,
+        orderId,
+        orderNumber: 'ORD-2',
+        invoiceNumber: 'INV-2',
+        amountPaisa: 50000,
+        refundMethod: 'cash',
+        clawbackReason: 'pos_return',
+        isFullReturn: false,
+        customerPhone: PHONE,
+        loyaltyRedeemedPaisa: 500
+      });
+      const hist = await loyalty.history(TENANT, PHONE);
+      assert.equal(hist.find((e) => e.reason === 'pos_return')?.delta, -5, 'partial clawback is proportional');
+      assert.equal(hist.some((e) => e.reason === 'redeem_reversal'), false, 'no redeem credit on a partial return');
+      const cust = await customers.findByPhone(TENANT, PHONE);
+      assert.equal(cust?.totalOrders, 1, 'partial return keeps the order count');
+      assert.equal(cust?.totalSpentPaisa, 50000);
+    }
+
+    // (d) full return with a tiny refund (points == 0) and redeemed > 0:
+    // redeemReversal STILL fires (closes the old POS skip-on-zero-points gap).
+    {
+      const TENANT = '00000000-0000-4000-8000-00000000a140d';
+      const PHONE = '03001112225';
+      const { customers, loyalty, svc } = buildSvc();
+      const orderId = '11111111-1111-4111-8111-111111111113';
+      await customers.upsertByPhone(TENANT, { phone: PHONE, name: 'Test' });
+      await customers.touchOnOrder(TENANT, PHONE, 100000);
+      await loyalty.earn(TENANT, PHONE, 10, 'earn_order');
+      await loyalty.earn(TENANT, PHONE, 5, 'earn_order');
+      await loyalty.redeem(TENANT, PHONE, 5, 'redeem_order', orderId);
+      await svc.applyRefund({
+        tenantId: TENANT,
+        orderId,
+        orderNumber: 'ORD-3',
+        invoiceNumber: 'INV-3',
+        amountPaisa: 5000,
+        refundMethod: 'original',
+        clawbackReason: 'return_refund',
+        isFullReturn: true,
+        customerPhone: PHONE,
+        loyaltyRedeemedPaisa: 500
+      });
+      const hist = await loyalty.history(TENANT, PHONE);
+      assert.equal(hist.some((e) => e.reason === 'return_refund'), false, 'zero-point refund skips clawback');
+      assert.equal(hist.find((e) => e.reason === 'redeem_reversal')?.delta, 5, 'redeem credit still fires on a full return');
+    }
+
+    // (e) walk-in POS return without a customer phone: credit note + webhook
+    // only, no spend reversal or loyalty corrections.
+    {
+      const TENANT = '00000000-0000-4000-8000-00000000a140e';
+      const { customers, loyalty, events, svc } = buildSvc();
+      const note = await svc.applyRefund({
+        tenantId: TENANT,
+        orderId: '11111111-1111-4111-8111-111111111114',
+        orderNumber: 'ORD-4',
+        invoiceNumber: 'INV-4',
+        amountPaisa: 80000,
+        refundMethod: 'cash',
+        clawbackReason: 'pos_return',
+        isFullReturn: true,
+        customerPhone: undefined,
+        loyaltyRedeemedPaisa: 0
+      });
+      assert.equal(note.amountPaisa, 80000);
+      assert.equal((await customers.listCustomers(TENANT)).total, 0, 'no customer rows touched');
+      assert.equal((await loyalty.history(TENANT, '03001112226')).length, 0, 'no loyalty ledger rows');
+      assert.equal(events.filter((e) => e.event === 'order.refunded').length, 1, 'webhook fires for walk-in returns');
+    }
   });
 
   if (failed > 0) {

@@ -71,11 +71,11 @@ class _TodayScreenState extends State<TodayScreen> {
               return const Center(child: CircularProgressIndicator());
             }
             final k = snapshot.data!;
-            final mix = (k['payment_mix'] as Map<String, dynamic>? ?? const {});
+            final mix = (k['paymentMix'] as Map<String, dynamic>? ?? const {});
             final cards = <({String label, String value, int? navTab, bool highlight})>[
               (
                 label: l10n.salesToday,
-                value: formatPaisa((k['sales_paisa'] as num).toInt()),
+                value: formatPaisa((k['salesPaisa'] as num).toInt()),
                 navTab: null,
                 highlight: false,
               ),
@@ -87,19 +87,19 @@ class _TodayScreenState extends State<TodayScreen> {
               ),
               (
                 label: l10n.avgOrder,
-                value: formatPaisa((k['avg_order_paisa'] as num).toInt()),
+                value: formatPaisa((k['avgOrderPaisa'] as num).toInt()),
                 navTab: null,
                 highlight: false,
               ),
               (
                 label: l10n.lowStock,
-                value: k['low_stock_count'].toString(),
+                value: k['lowStockCount'].toString(),
                 navTab: 1,
-                highlight: (k['low_stock_count'] as num) > 0,
+                highlight: (k['lowStockCount'] as num) > 0,
               ),
               (
                 label: l10n.refunds,
-                value: formatPaisa((k['refunds_paisa'] as num).toInt()),
+                value: formatPaisa((k['refundsPaisa'] as num).toInt()),
                 navTab: 3,
                 highlight: false,
               ),
@@ -160,15 +160,15 @@ class _TodayScreenState extends State<TodayScreen> {
                       title: Text(e.key),
                       trailing: LtrText(formatPaisa((e.value as num).toInt())),
                     )),
-                if ((k['low_stock_items'] as List<dynamic>? ?? const []).isNotEmpty) ...[
+                if ((k['lowStockItems'] as List<dynamic>? ?? const []).isNotEmpty) ...[
                   const SizedBox(height: 16),
                   Text(l10n.lowStockAlerts, style: Theme.of(context).textTheme.titleMedium),
-                  ...(k['low_stock_items'] as List<dynamic>).map((item) {
+                  ...(k['lowStockItems'] as List<dynamic>).map((item) {
                     final m = item as Map<String, dynamic>;
                     return ListTile(
                       dense: true,
                       title: Text(l10n.cartLineTitle(
-                          '${m['product_name'] ?? ''}', '${m['sku'] ?? ''}')),
+                          '${m['productName'] ?? ''}', '${m['sku'] ?? ''}')),
                       trailing: LtrText(l10n.stockLeftMin(
                           (m['stock'] as num?)?.toInt() ?? 0,
                           (m['threshold'] as num?)?.toInt() ?? 0)),

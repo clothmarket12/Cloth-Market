@@ -3,7 +3,6 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { calculateOrderTotals, normalizePhone, TaxClassConfig } from '@clothmarket/shared';
-import { canCapturePayments } from '../../common/payments/gateway-verification';
 import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { OtpService } from '../auth/otp.service';
@@ -160,13 +159,12 @@ export class StorefrontService {
     return p;
   }
 
-  // FR-STF-004: guest/registered checkout, COD or prepaid.
+  // FR-STF-004: guest/registered checkout, COD only (prepaid removed from the contract, cs-11).
   async checkout(
     slug: string,
     input: {
       customer: { name: string; phone: string; address: string };
-      payment: 'cod' | 'prepaid';
-      gatewayRef?: string;
+      payment: 'cod'; // cs-11: prepaid removed from the contract
       items: { variantId: string; qty: number }[];
       zoneId?: string;
       redeemPoints?: number;
@@ -176,19 +174,6 @@ export class StorefrontService {
   ): Promise<unknown> {
     const shop = await this.resolveShop(slug);
     await this.assertTenantActive(shop.tenantId);
-
-    if (input.payment === 'prepaid') {
-      // SEC-002: no server-to-server gateway verification adapter exists yet.
-      // Prepaid is only allowed with the dev sandbox outside production; any
-      // real GATEWAY_PROVIDER value is rejected here instead of trusting a
-      // client gatewayRef length check as proof of payment.
-      if (!canCapturePayments()) {
-        throw new HttpException(
-          { code: 'PREPAID_UNAVAILABLE', message: 'Prepaid checkout is not enabled' },
-          400
-        );
-      }
-    }
 
     // F-40: Aggregate duplicate variantId entries so stock validation cannot be bypassed
     // by splitting quantities across multiple lines.
@@ -306,7 +291,6 @@ export class StorefrontService {
 
     const totalPaisa = subtotalPaisa + taxPaisa + shippingPaisa;
     const now = new Date().toISOString();
-    const isCod = input.payment === 'cod';
     // Unguessable public tracking token (migration 035): lets the customer
     // track without exposing phone+number in the URL.
     const trackingToken = randomBytes(16).toString('hex');
@@ -322,7 +306,18 @@ export class StorefrontService {
           const owned = await this.orders.tryClaimCheckout(shop.tenantId, idempotencyKey, requestHash);
           if (!owned) {
             const replay = await this.orders.getCheckoutReplay(shop.tenantId, idempotencyKey, requestHash);
-            if (replay) return replay as { order: unknown; invoice?: unknown; track_url: string };
+            // cs-09: new rows store camelCase; rows written before the rename
+            // still carry the old snake_case keys (single-use per checkout, so
+            // pre-deploy keys drain naturally — no migration).
+            if (replay) {
+              return replay as {
+                order: unknown;
+                invoice?: unknown;
+                track_url?: string;
+                trackingToken?: string;
+                trackUrl?: string;
+              };
+            }
             throw new HttpException(
               { code: 'CHECKOUT_IN_PROGRESS', message: 'A checkout with this idempotency key is already in progress' },
               409
@@ -391,20 +386,13 @@ export class StorefrontService {
           }
         }
 
-        // F-017: Only increment total_spent_paisa immediately on prepaid orders; COD orders
-        // record spend when payment is collected on delivery (codDelivered / verifyPickup).
-        await this.customers.touchOnOrder(shop.tenantId, normalizedPhone, isCod ? 0 : finalTotalPaisa);
+        // F-017: COD orders record spend when payment is collected on delivery
+        // (codDelivered / verifyPickup); cs-11 removed the prepaid branch.
+        await this.customers.touchOnOrder(shop.tenantId, normalizedPhone, 0);
 
-        // F-27: Only award loyalty points immediately on prepaid orders; COD orders
-        // earn points when payment is collected at delivery (ShippingService.codDelivered).
-        // loy-04: points accrue on the NET total after redemption.
-        if (!isCod) {
-          const loyaltyCfg = await this.loyalty.getConfig(shop.tenantId);
-          const earned = loyaltyCfg.enabled ? Math.floor(finalTotalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
-          if (earned > 0) {
-            await this.loyalty.earn(shop.tenantId, normalizedPhone, earned, 'earn_order', undefined);
-          }
-        }
+        // F-27: COD orders earn points when payment is collected at delivery
+        // (ShippingService.codDelivered); the prepaid immediate-earn branch
+        // left with the prepaid contract (cs-11).
 
         const created = await this.orders.addOrder({
           id: orderId,
@@ -425,9 +413,9 @@ export class StorefrontService {
           taxPaisa,
           shippingPaisa,
           totalPaisa: finalTotalPaisa,
-          paidPaisa: isCod ? 0 : finalTotalPaisa,
-          codFlag: isCod,
-          payments: isCod || finalTotalPaisa <= 0 ? [] : [{ method: 'card', amountPaisa: finalTotalPaisa, gatewayRef: input.gatewayRef ?? 'sandbox-capture' }],
+          paidPaisa: 0,
+          codFlag: true,
+          payments: [],
           items: lines,
           timeline: [{ status: 'pending', at: now, by: 'customer' }],
           createdAt: now
@@ -452,9 +440,8 @@ export class StorefrontService {
           voided: false,
           createdAt: now
         });
-        if (!isCod && finalTotalPaisa > 0) {
-          await this.orders.attachInvoiceToPayments(shop.tenantId, created.id, invoice.id);
-        }
+        // cs-11: COD orders have no payment lines, so there is nothing to
+        // attach the invoice to (the prepaid branch left with the contract).
 
         // F-35: Emit order.created webhook and order_placed notification atomically inside UoW.
         await this.webhooks.dispatch(shop.tenantId, 'order.created', {
@@ -481,9 +468,8 @@ export class StorefrontService {
         const response = {
           order: created,
           invoice,
-          tracking_token: trackingToken,
-          track_url:
-            '/api/v1/track/by-token/' + encodeURIComponent(trackingToken)
+          trackingToken,
+          trackUrl: '/api/v1/track/by-token/' + encodeURIComponent(trackingToken)
         };
         if (idempotencyKey) {
           await this.orders.completeCheckout(shop.tenantId, idempotencyKey, created.number, response, requestHash);
@@ -511,6 +497,34 @@ export class StorefrontService {
     return result;
   }
 
+  // cs-09: public wire format is camelCase (Database-Schema.md: 'snake_case in DB,
+  // camelCase in API/TS'). The SQL row stays snake_case; only the JSON is mapped.
+  private mapPublicItem(row: {
+    order_item_id: string;
+    name: string;
+    sku: string;
+    qty: number;
+    unit_price_paisa: number;
+    returned_qty: number;
+    pending_qty: number;
+    request_id: string | null;
+    request_status: string | null;
+    rejection_note: string | null;
+  }) {
+    return {
+      orderItemId: row.order_item_id,
+      name: row.name,
+      sku: row.sku,
+      qty: Number(row.qty),
+      unitPricePaisa: Number(row.unit_price_paisa),
+      returnedQty: Number(row.returned_qty),
+      pendingQty: Number(row.pending_qty),
+      requestId: row.request_id ?? null,
+      requestStatus: row.request_status ?? null,
+      rejectionNote: row.rejection_note ?? null
+    };
+  }
+
   // FR-STF-005 / F-019 / F-030: public tracking by order number + phone (+ optional shop slug).
   async track(orderNumber: string, phone?: string, slug?: string): Promise<unknown> {
     if (!phone) throw new HttpException('PHONE_REQUIRED', 400);
@@ -533,10 +547,10 @@ export class StorefrontService {
       number: order.number,
       status: order.status,
       timeline: order.timeline.map((t) => ({ status: t.status, at: t.at })),
-      tracking_no: order.trackingNo ?? null,
-      delivered_at: deliveredAt,
-      return_eligible: returnEligible,
-      items
+      trackingNo: order.trackingNo ?? null,
+      deliveredAt: deliveredAt,
+      returnEligible: returnEligible,
+      items: items.map((i) => this.mapPublicItem(i as Parameters<typeof this.mapPublicItem>[0]))
     };
   }
 
@@ -559,11 +573,11 @@ export class StorefrontService {
     ]);
     if (!rows.length) throw new HttpException('ORDER_NOT_FOUND', 404);
     const o = rows[0];
-    const items = await this.dataSource.query('SELECT * FROM public_order_items($1, $2, $3)', [
+    const items = (await this.dataSource.query('SELECT * FROM public_order_items($1, $2, $3)', [
       o.number,
       o.phone ?? '',
       o.slug ?? null
-    ]);
+    ])) as Parameters<typeof this.mapPublicItem>[0][];
     const deliveredAt = o.delivered_at ? new Date(o.delivered_at).toISOString() : null;
     const withinWindow =
       !deliveredAt || Date.now() - new Date(deliveredAt).getTime() <= 7 * 24 * 3600 * 1000;
@@ -572,10 +586,10 @@ export class StorefrontService {
       number: o.number,
       status: o.status,
       timeline: (o.timeline ?? []).map((t) => ({ status: t.status, at: t.at })),
-      tracking_no: o.tracking_no ?? null,
-      delivered_at: deliveredAt,
-      return_eligible: returnEligible,
-      items
+      trackingNo: o.tracking_no ?? null,
+      deliveredAt: deliveredAt,
+      returnEligible: returnEligible,
+      items: items.map((i) => this.mapPublicItem(i as Parameters<typeof this.mapPublicItem>[0]))
     };
   }
 
@@ -839,7 +853,7 @@ export class StorefrontService {
 
   private async mePayload(tenantId: string, phone: string): Promise<unknown> {
     if (!this.dataSource) {
-      return { profile: { phone, name: '', addresses: [], email: null, city: null, loyalty_balance: 0 }, orders: [], returns: [] };
+      return { profile: { phone, name: '', addresses: [], email: null, city: null, loyaltyBalance: 0 }, orders: [], returns: [] };
     }
     // F-012: Enforce shop status on customer account reads/writes.
     await this.assertTenantActive(tenantId);
@@ -867,12 +881,19 @@ export class StorefrontService {
         [tenantId, phone]
       );
       // F-43: Strip internal staff `by` identifier from customer-facing timeline.
+      // cs-09: map SQL rows to the camelCase public wire format explicitly.
       const orders = rawOrders.map((o) => ({
-        ...o,
+        number: o.number,
+        status: o.status,
+        totalPaisa: Number(o.total_paisa),
+        codFlag: o.cod_flag,
+        createdAt: o.created_at,
+        customerName: o.customer_name ?? null,
+        trackingToken: o.tracking_token ?? null,
         timeline: (o.timeline ?? []).map((t) => ({ status: t.status, at: t.at }))
       }));
 
-      const returns = await em.query(
+      const returns = (await em.query(
         `SELECT rr.id::text AS id, rr.status, rr.reason, rr.requested_qty, rr.resolution, rr.rejection_note,
                 rr.created_at::text AS created_at, o.number AS order_number,
                 i.name_snapshot AS item_name, i.sku_snapshot AS sku
@@ -884,7 +905,31 @@ export class StorefrontService {
           ORDER BY rr.created_at DESC
           LIMIT 50`,
         [tenantId, phone]
-      );
+      )) as {
+        id: string;
+        status: string;
+        reason: string;
+        requested_qty: number;
+        resolution: string | null;
+        rejection_note: string | null;
+        created_at: string;
+        order_number: string;
+        item_name: string;
+        sku: string;
+      }[];
+      // cs-09: map SQL rows to the camelCase public wire format.
+      const mappedReturns = returns.map((r) => ({
+        id: r.id,
+        status: r.status,
+        reason: r.reason,
+        requestedQty: Number(r.requested_qty),
+        resolution: r.resolution,
+        rejectionNote: r.rejection_note ?? null,
+        createdAt: r.created_at,
+        orderNumber: r.order_number,
+        itemName: r.item_name,
+        sku: r.sku
+      }));
       const custRows: {
         addresses: string[] | null;
         name: string | null;
@@ -898,7 +943,7 @@ export class StorefrontService {
         [tenantId, phone]
       );
       const loyaltyBalance = await this.loyalty.balance(tenantId, phone).catch(() => 0);
-      const name: string = custRows[0]?.name || orders[0]?.customer_name || '';
+      const name: string = custRows[0]?.name || orders[0]?.customerName || '';
       return {
         profile: {
           phone,
@@ -906,10 +951,10 @@ export class StorefrontService {
           addresses: custRows[0]?.addresses ?? [],
           email: custRows[0]?.email ?? null,
           city: custRows[0]?.city ?? null,
-          loyalty_balance: loyaltyBalance
+          loyaltyBalance
         },
         orders,
-        returns
+        returns: mappedReturns
       };
     });
   }

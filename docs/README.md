@@ -75,5 +75,6 @@ push/PR.
 ## Payment gateway status
 
 See `docs/Release-Notes.md`. In short: **cash and COD only**; `card`,
-`jazzcash`, and `easypaisa` are recorded-payment methods with an adapter seam —
-no live gateway is wired (SRS open question #2).
+`jazzcash`, and `easypaisa` are reserved in the DB enum and rejected by every
+API until a client implements checkout for them — no live gateway is wired
+(SRS open question #2).

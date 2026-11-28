@@ -249,7 +249,7 @@ export default function AccountForm() {
               )}
               <div style={{ marginTop: 4 }}>
                 <span className="badge info">
-                  {t('account.loyalty', { pts: me.profile.loyalty_balance ?? 0 })}
+                  {t('account.loyalty', { pts: me.profile.loyaltyBalance ?? 0 })}
                 </span>
               </div>
             </div>
@@ -267,20 +267,20 @@ export default function AccountForm() {
               <div>
                 <strong>{o.number}</strong>
                 <div className="muted">
-                  {formatPktDateTime(o.created_at)} · {o.cod_flag ? t('checkout.cod') : t('account.prepaid')}
+                  {formatPktDateTime(o.createdAt)} · {o.codFlag ? t('checkout.cod') : t('account.prepaid')}
                 </div>
               </div>
               <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
                 <span className={'badge ' + badgeClass(o.status)}>{t('status.' + o.status)}</span>
                 <strong>
-                  <Ltr>{formatPaisa(o.total_paisa)}</Ltr>
+                  <Ltr>{formatPaisa(o.totalPaisa)}</Ltr>
                 </strong>
                 <Link
                   className="btn small ghost"
                   href={
-                    o.tracking_token
+                    o.trackingToken
                       ? '/track?t=' +
-                        encodeURIComponent(o.tracking_token) +
+                        encodeURIComponent(o.trackingToken) +
                         '&phone=' +
                         encodeURIComponent(me.profile.phone) +
                         '&slug=' +
@@ -446,12 +446,12 @@ export default function AccountForm() {
           {me.returns.map((r) => (
             <div key={r.id} className="item-row">
               <div>
-                <strong>{r.item_name}</strong>
+                <strong>{r.itemName}</strong>
                 <div className="muted">
-                  {r.order_number} · {t('account.qty', { qty: r.requested_qty })} · {r.reason}
+                  {r.orderNumber} · {t('account.qty', { qty: r.requestedQty })} · {r.reason}
                 </div>
                 {r.resolution && <div className="muted">{t('account.resolution', { text: r.resolution })}</div>}
-                {r.rejection_note && <div className="err">{t('account.note', { text: r.rejection_note })}</div>}
+                {r.rejectionNote && <div className="err">{t('account.note', { text: r.rejectionNote })}</div>}
               </div>
               <span className={'badge ' + badgeClass(r.status)}>{t('status.' + r.status)}</span>
             </div>

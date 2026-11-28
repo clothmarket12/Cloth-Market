@@ -59,16 +59,15 @@ export class CustomerDto {
 }
 
 export class PaymentLineDto {
-  @IsIn(['cash', 'card', 'jazzcash', 'easypaisa'])
-  method!: 'cash' | 'card' | 'jazzcash' | 'easypaisa';
+  // cs-11: only cash is accepted until a client implements card/e-wallet
+  // checkout (FR-PAY-001, SRS open question #2). Non-cash values remain
+  // reserved in the DB enum (001_initial_schema.sql) only.
+  @IsIn(['cash'])
+  method!: 'cash';
 
   @IsInt()
   @Min(0)
   amountPaisa!: number;
-
-  @IsOptional()
-  @IsString()
-  gatewayRef?: string;
 }
 
 export class CheckoutDto {

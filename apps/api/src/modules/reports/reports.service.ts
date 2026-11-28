@@ -60,22 +60,24 @@ export class ReportsService {
     const lowStockCount = await this.catalog.countLowStock(tenantId);
     const lowStockItems = await this.catalog.listLowStock(tenantId, 20);
     const refundsPaisa = creditNotes.reduce((sum, c) => sum + c.amountPaisa, 0);
+    // cs-09: KPI JSON uses camelCase (Database-Schema.md: 'snake_case in DB,
+    // camelCase in API/TS'). CSV/PDF export headers stay snake_case.
     return {
       from: fromDate.toISOString(),
       to: toDate.toISOString(),
-      sales_paisa: salesPaisa,
-      net_sales_paisa: Math.max(0, salesPaisa - refundsPaisa),
+      salesPaisa,
+      netSalesPaisa: Math.max(0, salesPaisa - refundsPaisa),
       orders: sales.length,
-      avg_order_paisa: sales.length ? Math.round(salesPaisa / sales.length) : 0,
-      refunds_paisa: refundsPaisa,
-      low_stock_count: lowStockCount,
-      low_stock_items: lowStockItems.map((i) => ({
+      avgOrderPaisa: sales.length ? Math.round(salesPaisa / sales.length) : 0,
+      refundsPaisa,
+      lowStockCount,
+      lowStockItems: lowStockItems.map((i) => ({
         sku: i.sku,
         stock: i.stock,
         threshold: i.threshold,
-        product_name: i.productName
+        productName: i.productName
       })),
-      payment_mix: mix
+      paymentMix: mix
     };
   }
 
@@ -175,17 +177,17 @@ export class ReportsService {
     const to = new Date();
     const from = new Date(to.getTime() - (safeDays - 1) * 24 * 3600 * 1000);
     const { orders, creditNotes } = await this.orders.report(tenantId, new Date(from.getTime() - 24 * 3600 * 1000), to);
-    const buckets = new Map<string, { sales_paisa: number; orders: number }>();
+    const buckets = new Map<string, { salesPaisa: number; orders: number }>();
     for (let i = safeDays - 1; i >= 0; i--) {
       const d = new Date(to.getTime() - i * 24 * 3600 * 1000);
-      buckets.set(toPktDateKey(d), { sales_paisa: 0, orders: 0 });
+      buckets.set(toPktDateKey(d), { salesPaisa: 0, orders: 0 });
     }
     for (const o of orders) {
       if (o.status === 'cancelled') continue;
       const key = toPktDateKey(new Date(o.createdAt));
       const bucket = buckets.get(key);
       if (bucket) {
-        bucket.sales_paisa += o.totalPaisa;
+        bucket.salesPaisa += o.totalPaisa;
         bucket.orders += 1;
       }
     }
@@ -193,7 +195,7 @@ export class ReportsService {
       const key = toPktDateKey(new Date(cn.createdAt));
       const bucket = buckets.get(key);
       if (bucket) {
-        bucket.sales_paisa = Math.max(0, bucket.sales_paisa - cn.amountPaisa);
+        bucket.salesPaisa = Math.max(0, bucket.salesPaisa - cn.amountPaisa);
       }
     }
     return Array.from(buckets.entries()).map(([date, v]) => ({ date, ...v }));

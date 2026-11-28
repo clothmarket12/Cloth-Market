@@ -574,9 +574,8 @@ paths:
       summary: List orders with filters and search
       parameters:
         - { name: status, in: query, schema: { $ref: "#/components/schemas/OrderStatus" } }
-        - { name: from, in: query, schema: { type: string, format: date-time } }
-        - { name: to, in: query, schema: { type: string, format: date-time } }
-        - { name: source, in: query, schema: { type: string, enum: [pos, storefront, marketplace] } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
         - { name: q, in: query, schema: { type: string, description: "Order number, customer phone, or SKU" } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
         - { name: page_size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
@@ -1005,11 +1004,8 @@ paths:
         - { $ref: "#/components/parameters/Slug" }
         - { name: q, in: query, schema: { type: string } }
         - { name: category, in: query, schema: { type: string } }
-        - { name: size, in: query, schema: { type: string } }
-        - { name: color, in: query, schema: { type: string } }
-        - { name: price_min, in: query, schema: { type: integer } }
-        - { name: price_max, in: query, schema: { type: integer } }
         - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20, maximum: 100 } }
       responses:
         "200":
           description: Paged public products
@@ -1019,7 +1015,7 @@ paths:
   /s/{slug}/checkout:
     post:
       tags: [Storefront (public)]
-      summary: Guest or registered checkout (COD or prepaid)
+      summary: Guest or registered checkout (COD)
       security: []
       parameters:
         - { $ref: "#/components/parameters/Slug" }
@@ -1040,8 +1036,7 @@ paths:
                     phone: { type: string }
                     address: { type: string, minLength: 3 }
                 zone_id: { type: string }
-                payment: { type: string, enum: [cod, prepaid] }
-                gateway_ref: { type: string }
+                payment: { type: string, enum: [cod] }
                 redeem_points:
                   type: integer
                   minimum: 0
@@ -1067,10 +1062,10 @@ paths:
                 type: object
                 properties:
                   order: { $ref: "#/components/schemas/Order" }
-                  tracking_token:
+                  trackingToken:
                     type: string
                     description: Unguessable per-order tracking token (F-035-TOKEN)
-                  track_url: { type: string }
+                  trackUrl: { type: string }
   /track/{orderNumber}:
     get:
       tags: [Storefront (public)]
@@ -1097,21 +1092,24 @@ paths:
                         status: { type: string }
                         at: { type: string, format: date-time }
                   trackingNo: { type: string, nullable: true }
+                  deliveredAt: { type: string, format: date-time, nullable: true }
+                  returnEligible: { type: boolean }
                   items:
                     type: array
                     description: Per-line return state (FR-ORD-008)
                     items:
                       type: object
                       properties:
-                        order_item_id: { type: string, format: uuid }
+                        orderItemId: { type: string, format: uuid }
                         name: { type: string }
                         sku: { type: string }
                         qty: { type: integer }
-                        unit_price_paisa: { type: integer }
-                        returned_qty: { type: integer }
-                        pending_qty: { type: integer }
-                        request_id: { type: string, format: uuid, nullable: true }
-                        request_status: { type: string, nullable: true }
+                        unitPricePaisa: { type: integer }
+                        returnedQty: { type: integer }
+                        pendingQty: { type: integer }
+                        requestId: { type: string, format: uuid, nullable: true }
+                        requestStatus: { type: string, nullable: true }
+                        rejectionNote: { type: string, nullable: true }
   /track/by-token/{token}:
     get:
       tags: [Storefront (public)]
@@ -1294,6 +1292,9 @@ paths:
                       addresses:
                         type: array
                         items: { type: string }
+                      email: { type: string, nullable: true }
+                      city: { type: string, nullable: true }
+                      loyaltyBalance: { type: integer }
                   orders:
                     type: array
                     items: { $ref: "#/components/schemas/AccountOrder" }
@@ -1359,12 +1360,13 @@ paths:
               schema:
                 type: object
                 properties:
-                  sales_paisa: { type: integer }
+                  salesPaisa: { type: integer }
+                  netSalesPaisa: { type: integer }
                   orders: { type: integer }
-                  avg_order_paisa: { type: integer }
-                  refunds_paisa: { type: integer }
-                  low_stock_count: { type: integer }
-                  low_stock_items:
+                  avgOrderPaisa: { type: integer }
+                  refundsPaisa: { type: integer }
+                  lowStockCount: { type: integer }
+                  lowStockItems:
                     type: array
                     items:
                       type: object
@@ -1372,8 +1374,8 @@ paths:
                         sku: { type: string }
                         stock: { type: integer }
                         threshold: { type: integer }
-                        product_name: { type: string }
-                  payment_mix:
+                        productName: { type: string }
+                  paymentMix:
                     type: object
                     additionalProperties: { type: integer }
   /reports/sales:
@@ -1874,9 +1876,8 @@ paths:
                     type: object
                     required: [method, amountPaisa]
                     properties:
-                      method: { type: string, enum: [cash, card, jazzcash, easypaisa] }
+                      method: { type: string, enum: [cash] }
                       amountPaisa: { type: integer, minimum: 0 }
-                      gatewayRef: { type: string }
       responses:
         "201": { description: "Order + invoice + change (see /pos/carts/{cartId}/checkout response)" }
         "409": { description: IDEMPOTENCY_KEY_REUSED or IDEMPOTENCY_CONFLICT }
@@ -2755,10 +2756,11 @@ components:
       properties:
         number: { type: string }
         status: { type: string }
-        total_paisa: { type: integer }
-        cod_flag: { type: boolean }
-        created_at: { type: string, format: date-time }
-        customer_name: { type: string }
+        totalPaisa: { type: integer }
+        codFlag: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        customerName: { type: string, nullable: true }
+        trackingToken: { type: string, nullable: true }
         timeline:
           type: array
           items:
@@ -2772,11 +2774,12 @@ components:
         id: { type: string, format: uuid }
         status: { type: string, enum: [pending, approved, rejected] }
         reason: { type: string }
-        requested_qty: { type: integer }
+        requestedQty: { type: integer }
         resolution: { type: string, nullable: true }
-        created_at: { type: string, format: date-time }
-        order_number: { type: string }
-        item_name: { type: string }
+        rejectionNote: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        orderNumber: { type: string }
+        itemName: { type: string }
         sku: { type: string }
     User:
       type: object
@@ -2937,9 +2940,8 @@ components:
       type: object
       required: [method, amountPaisa]
       properties:
-        method: { type: string, enum: [cash, card, jazzcash, easypaisa] }
+        method: { type: string, enum: [cash] }
         amountPaisa: { type: integer }
-        gatewayRef: { type: string }
     CheckoutRequest:
       type: object
       required: [payments]

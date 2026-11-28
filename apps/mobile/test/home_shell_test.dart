@@ -32,13 +32,13 @@ void main() {
       if (request.url.path.endsWith('/dashboard/kpis')) {
         return http.Response(
           jsonEncode({
-            'sales_paisa': 1000000,
+            'salesPaisa': 1000000,
             'orders': 5,
-            'avg_order_paisa': 200000,
-            'low_stock_count': 1,
-            'refunds_paisa': 50000,
-            'payment_mix': {'cash': 1000000},
-            'low_stock_items': [],
+            'avgOrderPaisa': 200000,
+            'lowStockCount': 1,
+            'refundsPaisa': 50000,
+            'paymentMix': {'cash': 1000000},
+            'lowStockItems': [],
           }),
           200,
           headers: {'content-type': 'application/json'},

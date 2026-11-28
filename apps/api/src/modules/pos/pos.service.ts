@@ -7,7 +7,10 @@ import {
   normalizePhone,
   TaxClassConfig
 } from '@clothmarket/shared';
-import { canCapturePayments } from '../../common/payments/gateway-verification';
+import {
+  prorateLineRefundPaisa,
+  RefundAccountingService
+} from '../../common/refunds/refund-accounting.service';
 import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { PinService } from '../auth/pin.service';
@@ -47,9 +50,9 @@ export interface Cart {
 }
 
 interface PaymentLine {
-  method: 'cash' | 'card' | 'jazzcash' | 'easypaisa';
+  // cs-11: narrowed to cash until a client implements non-cash checkout.
+  method: 'cash';
   amountPaisa: number;
-  gatewayRef?: string;
 }
 
 // Default tax rates in basis points (17% for std, 0% for textile/zero).
@@ -74,6 +77,7 @@ export class PosService {
     private readonly loyalty: LoyaltyRepository,
     private readonly webhooks: WebhooksService,
     private readonly pin: PinService,
+    private readonly refundAccounting: RefundAccountingService,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
@@ -390,21 +394,6 @@ export class PosService {
     };
   }
 
-  private validateGatewayPayments(payments: PaymentLine[]): void {
-    const nonCash = payments.filter((p) => p.method !== 'cash');
-    if (nonCash.length === 0) return;
-    // SEC-002: no server-to-server gateway verification adapter exists yet.
-    // Card/e-wallet payments are only allowed with the dev sandbox outside
-    // production; a client gatewayRef length check is not verification and
-    // must never gate payment acceptance.
-    if (!canCapturePayments()) {
-      throw new HttpException(
-        { code: 'GATEWAY_UNAVAILABLE', message: 'Card and e-wallet payments are not enabled' },
-        400
-      );
-    }
-  }
-
   // mob-10: server-side totals preview for the dead-letter Modify Items flow.
   // Computes the EXACT total checkout() will require (current variant prices,
   // tenant tax classes, order discount) via the same private totals() helper.
@@ -532,8 +521,6 @@ export class PosService {
     const { subtotalPaisa, discountPaisa, taxPaisa, totalPaisa: baseTotalPaisa, lines: calculatedLines, taxBreakdown } =
       this.totals(cart, taxClasses);
     const tenderedPaisa = payments.reduce((sum, p) => sum + p.amountPaisa, 0);
-
-    this.validateGatewayPayments(payments);
 
     let response: unknown = null;
     try {
@@ -884,7 +871,7 @@ export class PosService {
     return this.checkout(
       tenantId,
       virtualCart.id,
-      dto.payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa, gatewayRef: p.gatewayRef })),
+      dto.payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa })),
       dto.customer?.phone,
       idempotencyKey,
       userId,
@@ -996,8 +983,14 @@ export class PosService {
           !allLineDiscountsZero || order.discountPaisa <= 0 || order.subtotalPaisa <= 0
             ? (line.discountPaisa ?? 0)
             : Math.round((lineGrossPaisa * order.discountPaisa) / order.subtotalPaisa);
-        const linePaidTotalPaisa = Math.max(0, lineGrossPaisa - lineDiscountPaisa + (line.taxPaisa ?? 0));
-        totalLineRefundPaisa += Math.round((linePaidTotalPaisa * item.qty) / line.qty);
+        // ARCH-014: same per-line proration as ReturnsService.approve.
+        totalLineRefundPaisa += prorateLineRefundPaisa({
+          lineGrossPaisa,
+          lineDiscountPaisa,
+          lineTaxPaisa: line.taxPaisa ?? 0,
+          lineQty: line.qty,
+          returnQty: item.qty
+        });
       }
 
       // Order-eligibility is checked AFTER quantity validation so an
@@ -1053,36 +1046,21 @@ export class PosService {
         }
       }
 
-      // P4-H03 / F-021: Reverse customer spend and claw back loyalty points proportionally on partial and full returns.
-      // loy-02: clawback/reversal keep running even when the program is
-      // disabled — they are corrections of previously earned/redeemed points.
-      const custPhone = order.customerSnapshot?.phone;
-      if (custPhone && amountPaisa > 0) {
-        await this.customers.reverseOnRefund(tenantId, custPhone, amountPaisa, isFullReturn);
-        const loyaltyCfg = await this.loyalty.getConfig(tenantId);
-        const points = Math.floor(amountPaisa / loyaltyCfg.earnDivisorPaisa);
-        if (points > 0) {
-          await this.loyalty.clawback(tenantId, custPhone, points, 'pos_return', order.id);
-          const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
-          if (redeemedPaisa > 0) {
-            await this.loyalty.redeemReversal(tenantId, custPhone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
-          }
-        }
-      }
-
-      const note = await this.orders.addCreditNote({
-        id: randomUUID(),
+      // P4-H03 / F-021 / ARCH-014: shared refund accounting — spend reversal
+      // and clawback are proportional on partial and full returns; redeemed
+      // points are credited back only on a FULL return (loy-01). loy-02:
+      // corrections keep running even while the program is disabled.
+      const note = await this.refundAccounting.applyRefund({
         tenantId,
         orderId: order.id,
-        number: await this.orders.nextNumber(tenantId, 'CN'),
+        orderNumber: order.number,
         invoiceNumber: invoice.number,
         amountPaisa,
         refundMethod,
-        createdAt: new Date().toISOString()
-      });
-      await this.webhooks.dispatch(tenantId, 'order.refunded', {
-        order: order.number,
-        amount_paisa: amountPaisa
+        clawbackReason: 'pos_return',
+        isFullReturn,
+        customerPhone: order.customerSnapshot?.phone,
+        loyaltyRedeemedPaisa: order.loyaltyRedeemedPaisa ?? 0
       });
       const result = { credit_note: note, restored: true };
       if (nsKey) {

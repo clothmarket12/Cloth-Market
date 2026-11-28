@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { RefundAccountingModule } from '../../common/refunds/refund-accounting.module';
 import { AuthModule } from '../auth/auth.module';
 import { CatalogModule } from '../catalog/catalog.module';
 import { CustomersModule } from '../customers/customers.module';
@@ -11,7 +12,7 @@ import { PosService } from './pos.service';
 
 // Owns carts and the checkout transaction (FR-POS-*, BR-04/05/09/10, NFR-013).
 @Module({
-  imports: [AuthModule, CatalogModule, OrdersModule, NotificationsModule, CustomersModule, LoyaltyModule, IntegrationsModule],
+  imports: [AuthModule, CatalogModule, OrdersModule, NotificationsModule, CustomersModule, LoyaltyModule, IntegrationsModule, RefundAccountingModule],
   controllers: [PosController],
   providers: [PosService]
 })
