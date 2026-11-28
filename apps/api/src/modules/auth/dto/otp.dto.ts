@@ -1,6 +1,5 @@
+import { PHONE_PATTERN } from '@clothmarket/shared';
 import { IsIn, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
-
-const PHONE_PATTERN = /^\+?[0-9]{10,15}$/;
 
 export class OtpRequestDto {
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })

@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpException, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { PHONE_PATTERN } from '@clothmarket/shared';
 import { IsArray, IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateIf } from 'class-validator';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
@@ -17,7 +18,7 @@ export class MergeDto {
 
 // cus-01: explicit lifecycle DTOs (FR-CRM-001/003).
 export class CreateCustomerDto {
-  @Matches(/^\+?[0-9\s-]{10,18}$/, { message: 'phone must be 10-15 digits' })
+  @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   @IsNotEmpty()
   phone!: string;
 

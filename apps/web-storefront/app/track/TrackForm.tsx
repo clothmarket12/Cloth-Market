@@ -8,6 +8,7 @@ import {
   createDispute,
   CustomerAuthError,
   formatPaisa,
+  formatPktDateTime,
   getStoredCustomerToken,
   normalizePhone,
   requestReturn,
@@ -241,7 +242,7 @@ export default function TrackForm() {
             {result.timeline.map((ev, i) => (
               <li key={ev.status + '-' + ev.at + '-' + i}>
                 <span>{t('status.' + ev.status)}</span>
-                <span className="muted">{new Date(ev.at).toLocaleString()}</span>
+                <span className="muted"><Ltr>{formatPktDateTime(ev.at)}</Ltr></span>
               </li>
             ))}
           </ol>

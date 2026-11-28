@@ -1996,6 +1996,40 @@ async function runUnitTests(): Promise<void> {
     );
   });
 
+  // 12e. cs-07: checkout DTO requires customer.address with min 3 chars.
+  {
+    const { plainToInstance } = await import('class-transformer');
+    const { validate } = await import('class-validator');
+    const { StorefrontCheckoutDto } = await import('../src/modules/storefront/dto/storefront.dto');
+
+    await check('cs-07: DTO rejects missing address', async () => {
+      const dto = plainToInstance(StorefrontCheckoutDto, {
+        customer: { name: 'A', phone: '03001234567' },
+        payment: 'cod',
+        items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }]
+      });
+      const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+      assert.ok(errors.some((e) => e.property === 'customer' && e.children?.some((c) => c.property === 'address')));
+    });
+    await check('cs-07: DTO rejects 2-char address', async () => {
+      const dto = plainToInstance(StorefrontCheckoutDto, {
+        customer: { name: 'A', phone: '03001234567', address: 'ab' },
+        payment: 'cod',
+        items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }]
+      });
+      const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+      assert.ok(errors.some((e) => e.property === 'customer' && e.children?.some((c) => c.property === 'address' && c.constraints?.minLength)));
+    });
+    await check('cs-07: DTO accepts 3-char address', async () => {
+      const dto = plainToInstance(StorefrontCheckoutDto, {
+        customer: { name: 'A', phone: '03001234567', address: 'abc' },
+        payment: 'cod',
+        items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }]
+      });
+      assert.equal((await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).length, 0);
+    });
+  }
+
   // 12. Fail-closed DATABASE_URL boot (DEV-002)
   const withDbEnv = (setup: () => void, fn: () => void) => {
     const keys = ['NODE_ENV', 'DATABASE_URL', 'ALLOW_IN_MEMORY_DB'] as const;

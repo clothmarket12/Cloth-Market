@@ -1,6 +1,7 @@
 import {
   calculateOrderTotals,
   formatPaisa as sharedFormatPaisa,
+  formatPktDateTime as sharedFormatPktDateTime,
   normalizePhone,
   TaxClassConfig
 } from '@clothmarket/shared';
@@ -76,6 +77,11 @@ export interface TrackResult {
 
 export function formatPaisa(paisa: number): string {
   return sharedFormatPaisa(paisa);
+}
+
+// cs-05: shop timestamps render in PKT, matching the server's business day.
+export function formatPktDateTime(iso: string | Date | number): string {
+  return sharedFormatPktDateTime(iso);
 }
 
 export async function requestReturn(input: {

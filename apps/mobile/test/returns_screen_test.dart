@@ -80,6 +80,8 @@ void main() {
     expect(find.text('Formal Kameez'), findsOneWidget);
     expect(find.text('SKU: KAM-01'), findsOneWidget);
     expect(find.text('Reason: Damaged embroidery'), findsOneWidget);
+    // cs-05: created-at renders in PKT (fixture created_at 2026-11-15T10:00:00Z).
+    expect(find.text('Created: 15 Nov 2026, 03:00 pm PKT'), findsOneWidget);
 
     // Verify pending action buttons exist
     expect(find.text('Refund'), findsOneWidget);

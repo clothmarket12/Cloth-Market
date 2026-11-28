@@ -18,7 +18,7 @@ import {
   TaxClassConfig,
   verifyCustomerOtp
 } from '@/lib/api';
-import { applyLoyaltyRedemption, PAISA_PER_POINT } from '@clothmarket/shared';
+import { applyLoyaltyRedemption, PAISA_PER_POINT, PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 
 export default function CheckoutPage() {
   const { t } = useI18n();
@@ -154,7 +154,7 @@ export default function CheckoutPage() {
   };
 
   const normalizedPhone = normalizePhone(phone);
-  const isPhoneValid = /^\+?[0-9]{10,15}$/.test(normalizedPhone);
+  const isPhoneValid = PHONE_NORMALIZED_PATTERN.test(normalizedPhone);
 
   const resetLoyalty = () => {
     setLoyaltyToken(null);

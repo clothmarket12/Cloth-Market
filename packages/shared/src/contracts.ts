@@ -98,6 +98,15 @@ export function normalizePhone(raw: string | undefined | null): string {
   return trimmed;
 }
 
+// ARCH-013: the single raw-input phone gate shared by every API DTO and web
+// form. Accepts +92, 0092, 03XX with optional spaces/hyphens; callers
+// canonicalize via normalizePhone before persisting or looking up.
+export const PHONE_PATTERN = /^\+?[0-9\s-]{10,18}$/;
+
+// ARCH-013: gate applied to normalizePhone() output (storefront client
+// checks, audit actor matching): 03XXXXXXXXX or international +10-15 digits.
+export const PHONE_NORMALIZED_PATTERN = /^\+?[0-9]{10,15}$/;
+
 export function isValidPkPhone(raw: string | undefined | null): boolean {
   return /^03[0-9]{9}$/.test(normalizePhone(raw));
 }

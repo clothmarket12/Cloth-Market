@@ -250,6 +250,11 @@ test.describe('t4-storefront', () => {
         `&phone=${encodeURIComponent(phone)}&slug=${encodeURIComponent(shop.slug)}`;
       await page.goto(trackUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
       await expect(page.getByRole('heading', { name: 'Items' })).toBeVisible({ timeout: 60_000 });
+      // cs-05: timeline renders in PKT, not the browser's local timezone.
+      await expect(page.locator('ol.timeline span.muted').first()).toHaveText(
+        /\d{2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} (am|pm) PKT$/,
+        { timeout: 30_000 }
+      );
       await page.getByRole('button', { name: 'Report a problem' }).click();
       await page.getByLabel('What went wrong?').fill('Item arrived damaged');
       await page.getByRole('button', { name: 'Submit request' }).click();

@@ -55,7 +55,7 @@ Numbering uses tenant_sequences + next_tenant_seq():
 
 ## 5. Stock Consistency (BR-05, FR-ORD-003)
 
-- order_items.status implements the reservation state machine: reserved → deducted, or reserved → restored, or deducted → refunded.
+- order_items.status reflects immediate deduction (no reservation window): both checkout flows insert items `deducted`; a fully returned/cancelled line becomes `restored`. The enum members `reserved` and `refunded` exist only for compatibility and are never written by the API.
 - The POS checkout runs in one transaction: row-locked stock decrement, order insert, invoice sequence consumption, payment insert, outbox rows (Architecture.md §6).
 - Negative stock is allowed only via the PIN-gated override path (BR-05); the stock_movements ledger records every delta with reason, reference, and staff.
 

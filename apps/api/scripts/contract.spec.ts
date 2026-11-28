@@ -48,6 +48,7 @@ import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders
 import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
 import {
   StorefrontCheckoutDto,
+  StorefrontCustomerDto,
   ReturnCreateDto,
   ReturnByTokenCreateDto,
   StorefrontOtpRequestDto,
@@ -326,6 +327,30 @@ function buildBody(schema: any, refs: any): Record<string, unknown> {
   return body;
 }
 
+async function layer2bPhoneGateUnification(): Promise<void> {
+  console.log('--- Layer 2b: one shared phone gate across DTOs (ARCH-013) ---');
+  type DtoConstructor = new () => object;
+  const cases: Array<[string, DtoConstructor, Record<string, unknown>]> = [
+    ['OtpRequestDto', OtpRequestDto, { phone: '0300-1234567', purpose: 'login' }],
+    ['CustomerDto', CustomerDto, { phone: '0300-1234567' }],
+    ['CreateCustomerDto', CreateCustomerDto, { phone: '+92 300-1234567' }],
+    ['StorefrontCustomerDto', StorefrontCustomerDto, { name: 'Test', phone: '0300 1234567', address: 'Test Town' }],
+    ['StorefrontOtpRequestDto', StorefrontOtpRequestDto, { slug: 'demo', phone: '+92 300-1234567' }],
+    ['InviteStaffDto', InviteStaffDto, { phone: '0300-1234567', role: 'staff' }]
+  ];
+  for (const [name, dto, body] of cases) {
+    const errors = await validate(plainToInstance(dto, body), {
+      whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: true
+    });
+    check('Layer 2b: ' + name + ' accepts formatted phone', errors.length === 0,
+      errors.map((e) => ({ property: e.property, constraints: e.constraints })));
+  }
+  const bad = await validate(plainToInstance(OtpRequestDto, { phone: '123', purpose: 'login' }), {
+    whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: true
+  });
+  check('Layer 2b: OtpRequestDto rejects too-short phone', bad.length > 0);
+}
+
 async function layer3WebhookContract(): Promise<void> {
   console.log('--- Layer 3: webhook delivery contract (APIDB-014) ---');
   const md = fs.readFileSync(join(DOCS_DIR, 'API-Spec.md'), 'utf8');
@@ -387,6 +412,7 @@ async function main(): Promise<void> {
   await layer1WorkedExamples();
   await layer3WebhookContract();
   await layer2OpenapiSchemas();
+  await layer2bPhoneGateUnification();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed > 0 ? 1 : 0;
 }

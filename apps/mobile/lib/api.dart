@@ -578,6 +578,29 @@ String formatPaisa(num paisa) {
   return '${sign}Rs $wholeStr.$frac';
 }
 
+// cs-05: shop timestamps render in Asia/Karachi (UTC+5, no DST) — exact port
+// of packages/shared/src/format.ts formatPktDateTime; golden vectors live in
+// packages/shared/golden-vectors.json. Empty/invalid input renders as ''.
+// Strings-only signature is deliberate: both call sites pass ISO strings.
+const _pktOffset = Duration(hours: 5);
+const _pktMonths = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+String formatPktDateTime(String iso) {
+  if (iso.isEmpty) return '';
+  final parsed = DateTime.tryParse(iso);
+  if (parsed == null) return '';
+  // toUtc() normalises the instant (mirrors JS Date epoch shift + UTC getters).
+  final p = parsed.toUtc().add(_pktOffset);
+  final h24 = p.hour;
+  final ampm = h24 >= 12 ? 'pm' : 'am';
+  final h12 = h24 % 12 == 0 ? 12 : h24 % 12;
+  return '${p.day.toString().padLeft(2, '0')} ${_pktMonths[p.month - 1]} ${p.year}, '
+      '${h12.toString().padLeft(2, '0')}:${p.minute.toString().padLeft(2, '0')} $ampm PKT';
+}
+
 /// Global client instance.
 final ApiClient api = ApiClient();
 

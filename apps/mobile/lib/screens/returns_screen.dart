@@ -388,7 +388,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
             if (r.createdAt.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                l10n.createdLine(r.createdAt),
+                l10n.createdLine(formatPktDateTime(r.createdAt)),
                 style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
               ),
             ],

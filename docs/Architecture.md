@@ -98,7 +98,7 @@ Maintenance loops run in-process: the audit flusher and the outbox poller always
 - **POS checkout is one database transaction:** stock deduction with row locks, order insert, invoice sequence allocation, payment records, audit events — all-or-nothing (FR-POS-005, BR-04/05).
 - **Invoice numbering:** per-tenant sequence with gap tolerance for voids; a consumed number is never reused (BR-09).
 - **Idempotency:** Idempotency-Key header required on checkout/payment/refund; stored responses are replayed on retry (NFR-013).
-- **Online order stock:** per-line-item reservation state machine reserved → deducted → restored (FR-ORD-003, BR-05).
+- **Online order stock:** stock deducts immediately at checkout (line status `deducted`) and is `restored` when a line is fully returned/cancelled; no reservation window exists in the built system (FR-ORD-003; the built system deviates from BR-05's reservation wording).
 - **Outbox pattern** for every external effect, so a crashed request never loses a notification or webhook (BR-18).
 
 ## 7. Barcode & Printing Subsystem

@@ -2,12 +2,14 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 import { Ltr, useI18n } from '@/lib/i18n';
 import {
   API_BASE,
   CustomerAuthError,
   CustomerMe,
   formatPaisa,
+  formatPktDateTime,
   getCustomerMe,
   normalizePhone,
   requestCustomerOtp,
@@ -99,7 +101,7 @@ export default function AccountForm() {
 
   async function sendCode() {
     const normPhone = normalizePhone(phone);
-    if (!/^\+?[0-9]{10,15}$/.test(normPhone)) {
+    if (!PHONE_NORMALIZED_PATTERN.test(normPhone)) {
       setError(t('account.phoneInvalid'));
       return;
     }
@@ -265,7 +267,7 @@ export default function AccountForm() {
               <div>
                 <strong>{o.number}</strong>
                 <div className="muted">
-                  {new Date(o.created_at).toLocaleString()} · {o.cod_flag ? t('checkout.cod') : t('account.prepaid')}
+                  {formatPktDateTime(o.created_at)} · {o.cod_flag ? t('checkout.cod') : t('account.prepaid')}
                 </div>
               </div>
               <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>

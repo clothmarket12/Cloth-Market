@@ -682,7 +682,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                           contentPadding: EdgeInsets.zero,
                           title: Text(l10n.pendingSaleLine(
                               s.items.length, formatPaisa(s.totalAmountPaisa))),
-                          subtitle: Text(l10n.queuedAt(s.createdAt)),
+                          subtitle: Text(l10n.queuedAt(formatPktDateTime(s.createdAt))),
                           trailing: IconButton(
                             icon: const Icon(Icons.refresh),
                             onPressed: () => pendingSales.syncNow(),

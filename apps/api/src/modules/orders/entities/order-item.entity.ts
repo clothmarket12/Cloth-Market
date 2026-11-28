@@ -38,7 +38,10 @@ export class OrderItemEntity {
   @Column({ type: 'bigint', default: 0, transformer: bigintNumber })
   taxPaisa!: number;
 
-  @Column({ type: 'varchar', default: 'reserved' })
+  // cs-10: both checkout flows insert items 'deducted'; a fully returned or
+  // cancelled line becomes 'restored'. 'reserved'/'refunded' exist only in
+  // the order_item_status enum for compatibility and are never written.
+  @Column({ type: 'varchar', default: 'deducted' })
   status!: string;
 
   @Column({ type: 'int', default: 0 })

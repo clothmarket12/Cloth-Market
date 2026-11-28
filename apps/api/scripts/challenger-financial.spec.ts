@@ -736,6 +736,13 @@ async function runAtomicVoidTests() {
     assert.equal(ret.status, 409);
     assert.equal(ret.json?.code, 'INVOICE_VOIDED');
   });
+
+  await test('Order Item Status', 'DB default for order_items.status is deducted (cs-10)', async () => {
+    const def = await pgQuery(
+      "SELECT column_default FROM information_schema.columns WHERE table_name = 'order_items' AND column_name = 'status'"
+    );
+    assert.ok(String(def.rows[0]?.column_default ?? '').includes("'deducted'"));
+  });
 }
 
 // ============================================================================

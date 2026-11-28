@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { formatPktDateTime } from '@clothmarket/shared';
 import { api, getActiveTenantId } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -133,7 +134,7 @@ export default function ReturnsScreen() {
               <strong>{r.item_name}</strong> <span className="muted">({r.sku})</span>
             </p>
             <p className="muted">
-              {t('returns.orderLine', { order: r.order_number, phone: r.customer_phone, date: new Date(r.created_at).toLocaleString() })}
+              {t('returns.orderLine', { order: r.order_number, phone: r.customer_phone, date: formatPktDateTime(r.created_at) })}
             </p>
             <p>{t('returns.qtyLine', { qty: String(r.requested_qty), reason: r.reason })}</p>
             <span className={'badge ' + (r.status === 'pending' ? '' : r.status === 'approved' ? 'ok' : 'warn')}>{statusLabel(r.status)}</span>

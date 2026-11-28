@@ -1,11 +1,10 @@
 import { Body, Controller, Delete, Get, HttpException, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { PHONE_PATTERN } from '@clothmarket/shared';
 import { IsIn, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { StaffService } from './staff.service';
-
-const PHONE_PATTERN = /^\+?[0-9\s-]{10,18}$/;
 
 export class InviteStaffDto {
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })

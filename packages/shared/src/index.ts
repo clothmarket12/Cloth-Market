@@ -9,6 +9,8 @@ export {
   DIRECT_ORDER_TRANSITIONS,
   normalizePhone,
   isValidPkPhone,
+  PHONE_PATTERN,
+  PHONE_NORMALIZED_PATTERN,
 } from './contracts.js';
 
 export {

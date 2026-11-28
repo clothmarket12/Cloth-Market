@@ -164,7 +164,7 @@ export class StorefrontService {
   async checkout(
     slug: string,
     input: {
-      customer: { name: string; phone: string; address?: string };
+      customer: { name: string; phone: string; address: string };
       payment: 'cod' | 'prepaid';
       gatewayRef?: string;
       items: { variantId: string; qty: number }[];

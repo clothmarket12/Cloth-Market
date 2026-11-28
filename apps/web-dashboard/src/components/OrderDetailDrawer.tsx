@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatPktDateTime } from '@clothmarket/shared';
 import { API, api, formatPaisa, getAuthHeaders, isSessionValid, refreshAccessToken, type InvoiceLookup, type OrderDetail } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
@@ -187,7 +188,7 @@ export default function OrderDetailDrawer({ orderId, statusLabel, onClose }: Pro
                   <span className="v">{detail.source}</span>
                   <span className="k">{t('orders.detailCreated')}</span>
                   <span className="v">
-                    <Ltr>{new Date(detail.createdAt).toLocaleString()}</Ltr>
+                    <Ltr>{formatPktDateTime(detail.createdAt)}</Ltr>
                   </span>
                   {detail.trackingNo && (
                     <>
@@ -325,7 +326,7 @@ export default function OrderDetailDrawer({ orderId, statusLabel, onClose }: Pro
                         {statusLabel(ev.status)}
                         {ev.by ? <span className="tl-by"> · {ev.by}</span> : null}
                         {/* dash-10 review fix: dates render LTR like the other kv dates. */}
-                        <span className="tl-time"><Ltr>{new Date(ev.at).toLocaleString()}</Ltr></span>
+                        <span className="tl-time"><Ltr>{formatPktDateTime(ev.at)}</Ltr></span>
                       </li>
                     ))}
                   </ul>

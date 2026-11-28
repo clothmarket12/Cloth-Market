@@ -11,6 +11,8 @@ import {
   SHIPMENT_STATUSES,
   isValidPkPhone,
   normalizePhone,
+  PHONE_PATTERN,
+  PHONE_NORMALIZED_PATTERN,
 } from '../index.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -74,5 +76,19 @@ describe('contracts & enums', () => {
     expect(isValidPkPhone('abc03001234567xyz')).toBe(false);
     expect(normalizePhone('abc03001234567xyz')).toBe('abc03001234567xyz');
     expect(normalizePhone('+44 7700 900077')).toBe('+447700900077');
+  });
+
+  it('gates raw and normalized phones with the shared patterns (ARCH-013)', () => {
+    for (const ok of ['03001234567', '+92 300-1234567', '0092 300 1234567', '0300 1234567', '+447700900077']) {
+      expect(PHONE_PATTERN.test(ok)).toBe(true);
+    }
+    for (const bad of ['123', 'abc', '03001234567 03001234567 0']) {
+      expect(PHONE_PATTERN.test(bad)).toBe(false);
+    }
+    expect(PHONE_NORMALIZED_PATTERN.test(normalizePhone('+92 300-1234567'))).toBe(true);
+    expect(PHONE_NORMALIZED_PATTERN.test(normalizePhone('0092 300 1234567'))).toBe(true);
+    expect(PHONE_NORMALIZED_PATTERN.test(normalizePhone('03001234567'))).toBe(true);
+    expect(PHONE_NORMALIZED_PATTERN.test(normalizePhone('0300 1234567'))).toBe(true);
+    expect(PHONE_NORMALIZED_PATTERN.test(normalizePhone('0300 123 456'))).toBe(false);
   });
 });

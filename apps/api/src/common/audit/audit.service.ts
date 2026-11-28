@@ -6,7 +6,7 @@ import {
   type OnApplicationShutdown
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { normalizePhone } from '@clothmarket/shared';
+import { normalizePhone, PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 import { getTxEntityManager, runWithoutTx } from '../../database/tx-context';
 
 // Append-only audit sink (BR-03, NFR-019, F-05). Persists to audit_log inside
@@ -133,7 +133,7 @@ export class AuditService implements OnApplicationBootstrap, OnApplicationShutdo
     if (actor.startsWith('admin')) return ADMIN_FALLBACK_UUID;
     if (actor === 'api-key' || actor === 'system' || actor === 'customer') return null;
     const norm = normalizePhone(actor);
-    if (/^\+?[0-9]{10,15}$/.test(actor) || /^\+?[0-9]{10,15}$/.test(norm)) {
+    if (PHONE_NORMALIZED_PATTERN.test(actor) || PHONE_NORMALIZED_PATTERN.test(norm)) {
       try {
         const rows: { id: string }[] = await runner.query(
           'SELECT id::text AS id FROM users WHERE phone = $1 OR phone = $2 LIMIT 1',

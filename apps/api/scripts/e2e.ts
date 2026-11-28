@@ -1174,7 +1174,7 @@ async function main(): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        customer: { name: 'T', phone: '03009997777' },
+        customer: { name: 'T', phone: '03009997777', address: 'Lahore' },
         payment: 'prepaid',
         items: [{ variantId: idemVariant, qty: 1 }]
       })
@@ -1185,6 +1185,31 @@ async function main(): Promise<void> {
       prepaid.status === 400 && prepaidJson?.code === 'PREPAID_UNAVAILABLE',
       prepaid.status
     );
+
+    // cs-07: address-less and too-short checkout payloads are rejected by DTO
+    // validation before any stock or order side effect (400 VALIDATION_ERROR).
+    const noAddr = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Test', phone: '03009995555' },
+        payment: 'cod',
+        items: [{ variantId: idemVariant, qty: 1 }]
+      })
+    });
+    const noAddrJson = await noAddr.json();
+    check('cs-07: checkout without address rejected 400 VALIDATION_ERROR', noAddr.status === 400 && noAddrJson?.code === 'VALIDATION_ERROR', [noAddr.status, noAddrJson?.code]);
+    const shortAddr = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Test', phone: '03009995555', address: 'ab' },
+        payment: 'cod',
+        items: [{ variantId: idemVariant, qty: 1 }]
+      })
+    });
+    const shortAddrJson = await shortAddr.json();
+    check('cs-07: 2-char address rejected 400 VALIDATION_ERROR', shortAddr.status === 400 && shortAddrJson?.code === 'VALIDATION_ERROR', [shortAddr.status, shortAddrJson?.code]);
 
     // T9: cancelling an order restores stock atomically.
     const cancelR = await fetch(BASE + '/s/demo-shop/checkout', {
@@ -1339,7 +1364,7 @@ async function main(): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        customer: { name: 'T', phone: '03009994444' },
+        customer: { name: 'T', phone: '03009994444', address: 'Lahore' },
         payment: 'cod',
         zone_id: '99999999-9999-4999-8999-999999999999',
         items: [{ variantId: demoVariant, qty: 1 }]
@@ -4637,7 +4662,7 @@ async function main(): Promise<void> {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          customer: { name: 'T', phone: '03009994444' },
+          customer: { name: 'T', phone: '03009994444', address: 'Lahore' },
           payment: 'cod',
           items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }]
         })

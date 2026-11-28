@@ -138,7 +138,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | GET /s/{slug}/zones | public shop delivery zones |
 | GET /s/{slug}/products?category&size&color&price_min&price_max&q&sort | public catalog (FR-STF-002) |
 | GET /s/{slug}/products/{id} | public product detail |
-| POST /s/{slug}/checkout | { customer: {name, phone, address} | customer_token, zone_id?, payment: cod|prepaid, redeem_points?, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + tracking_token + track_url (FR-STF-004) |
+| POST /s/{slug}/checkout | { customer: {name, phone, address (min 3)} | customer_token, zone_id?, payment: cod|prepaid, redeem_points?, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + tracking_token + track_url (FR-STF-004) |
 | GET /track/{orderNumber}?phone=&slug= | public order status timeline (FR-STF-005); strict rate tier — prefer /track/by-token/{token} |
 | GET /track/by-token/{token} | public order status timeline by unguessable per-order token — no phone/number in the URL (F-035-TOKEN) |
 | POST /returns | public return request { order_number, phone, order_item_id, qty, reason } (FR-ORD-008) |
