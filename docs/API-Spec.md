@@ -106,6 +106,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /s/{slug}/checkout | { customer: {name, phone, address} | customer_token, zone_id?, payment: cod|prepaid, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + tracking_token + track_url (FR-STF-004) |
 | GET /track/{orderNumber}?phone=&slug= | public order status timeline (FR-STF-005); strict rate tier — prefer /track/by-token/{token} |
 | GET /track/by-token/{token} | public order status timeline by unguessable per-order token — no phone/number in the URL (F-035-TOKEN) |
+| POST /storefront/disputes | { order_number, reason (≤1000), phone?, slug? } + optional customer Bearer token → open dispute in the platform moderation queue; 409 DISPUTE_EXISTS, 404 ORDER_NOT_FOUND (E14/CM-076). UI: track + account screens |
+| POST /storefront/reports | { target_type: shop\|product, target_id (≤120), reason (≤1000) } + optional customer Bearer token → content report; anonymous allowed; 404 TARGET_NOT_FOUND (E14/CM-077). UI: shop hero + product cards |
 
 ## 8. Reports (FR-RPT-001…003)
 

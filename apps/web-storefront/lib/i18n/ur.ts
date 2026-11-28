@@ -147,6 +147,10 @@ export const ur: Messages = {
   'account.resendIn': 'دوبارہ بھیجیں ({s} سیکنڈ)',
   'account.resend': 'کوڈ دوبارہ بھیجیں',
   'account.changePhone': 'فون تبدیل کریں',
+  'account.reportProblem': 'مسئلہ رپورٹ کریں',
+  'account.disputeReason': 'کیا مسئلہ ہوا؟',
+  'account.disputeReasonPh': 'آئٹم نہیں پہنچا / خراب / غلط آئٹم…',
+  'account.disputeSubmitted': 'رپورٹ جمع ہو گئی — ہماری ٹیم اس کا جائزہ لے گی۔',
 
   // Shop page
   'shop.notFound': 'یہ دکان نہیں مل سکی۔',
@@ -165,6 +169,11 @@ export const ur: Messages = {
   'shop.outOfStock': 'اسٹاک ختم',
   'shop.addToCart': 'کارٹ میں شامل کریں',
   'shop.loadMore': 'مزید لوڈ کریں ({shown} از {total})',
+  'shop.reportShop': 'اس دکان کی شکایت کریں',
+  'shop.reportProduct': 'پروڈکٹ رپورٹ کریں',
+  'shop.reportReason': '{target} میں کیا مسئلہ ہے؟',
+  'shop.reportReasonPh': 'گمراہ کن لسٹنگ / نقلی / نامناسب مواد',
+  'shop.reportThanks': 'شکریہ — آپ کی رپورٹ جمع ہو گئی۔',
 
   // Checkout
   'checkout.title': 'چیک آؤٹ',
@@ -241,6 +250,12 @@ export const ur: Messages = {
   'track.submit': 'درخواست جمع کریں',
   'track.cancel': 'منسوخ کریں',
   'track.tracking': 'ٹریک ہو رہا ہے…',
+  'track.reportProblem': 'مسئلہ رپورٹ کریں',
+  'track.disputeReason': 'کیا مسئلہ ہوا؟',
+  'track.disputeReasonPh': 'آئٹم نہیں پہنچا / خراب / غلط آئٹم…',
+  'track.disputePhoneRequired':
+    'مسئلہ رپورٹ کرنے کے لیے چیک آؤٹ والا فون نمبر درج کریں، یا اکاؤنٹ صفحے پر سائن اِن کریں۔',
+  'track.disputeSubmitted': 'رپورٹ جمع ہو گئی — ہماری ٹیم اس کا جائزہ لے گی۔',
   'track.track': 'ٹریک کریں',
 
   // Language toggle

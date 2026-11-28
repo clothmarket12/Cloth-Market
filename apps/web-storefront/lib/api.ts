@@ -311,3 +311,96 @@ export async function updateCustomerProfile(
   }
   return res.json() as Promise<CustomerMe>;
 }
+
+// E14 (CM-076/CM-077): client helpers for the dispute and content-report
+// endpoints. The endpoints themselves already exist (storefront.controller.ts
+// POST /storefront/disputes, POST /storefront/reports); these are the first
+// storefront UI call sites for them.
+export const CUSTOMER_TOKEN_KEY = 'clothmarket_customer_token';
+
+export function getStoredCustomerToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(CUSTOMER_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export interface DisputeResult {
+  id: string;
+  order_number: string;
+  status: string;
+}
+
+export async function createDispute(input: {
+  order_number: string;
+  reason: string;
+  phone?: string;
+  slug?: string;
+  token?: string;
+}): Promise<DisputeResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (input.token) headers.Authorization = 'Bearer ' + input.token;
+  const body: Record<string, string> = {
+    order_number: input.order_number.trim(),
+    reason: input.reason.trim()
+  };
+  if (input.phone) body.phone = normalizePhone(input.phone);
+  if (input.slug && input.slug.trim()) body.slug = input.slug.trim();
+  const res = await fetch(API_BASE + '/storefront/disputes', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new CustomerAuthError('Session expired — please sign in again', res.status);
+    }
+    const json = await res.json().catch(() => ({}));
+    const message =
+      typeof json === 'object' && json !== null && 'message' in json
+        ? String((json as { message: unknown }).message)
+        : 'Could not submit your report';
+    throw new Error(message);
+  }
+  return res.json() as Promise<DisputeResult>;
+}
+
+export interface ContentReportResult {
+  id: string;
+  target_type: string;
+  target_id: string;
+  status: string;
+}
+
+export async function createContentReport(input: {
+  target_type: 'shop' | 'product';
+  target_id: string;
+  reason: string;
+  token?: string;
+}): Promise<ContentReportResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (input.token) headers.Authorization = 'Bearer ' + input.token;
+  const res = await fetch(API_BASE + '/storefront/reports', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      target_type: input.target_type,
+      target_id: input.target_id.trim(),
+      reason: input.reason.trim()
+    })
+  });
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new CustomerAuthError('Session expired — please sign in again', res.status);
+    }
+    const json = await res.json().catch(() => ({}));
+    const message =
+      typeof json === 'object' && json !== null && 'message' in json
+        ? String((json as { message: unknown }).message)
+        : 'Could not submit your report';
+    throw new Error(message);
+  }
+  return res.json() as Promise<ContentReportResult>;
+}

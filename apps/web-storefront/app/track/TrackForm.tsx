@@ -3,7 +3,17 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Ltr, useI18n } from '@/lib/i18n';
-import { API_BASE, formatPaisa, normalizePhone, requestReturn, requestReturnByToken, TrackResult } from '@/lib/api';
+import {
+  API_BASE,
+  createDispute,
+  CustomerAuthError,
+  formatPaisa,
+  getStoredCustomerToken,
+  normalizePhone,
+  requestReturn,
+  requestReturnByToken,
+  TrackResult
+} from '@/lib/api';
 
 export default function TrackForm() {
   const { t } = useI18n();
@@ -25,6 +35,13 @@ export default function TrackForm() {
   const [returnMsg, setReturnMsg] = useState('');
   const [returnBusy, setReturnBusy] = useState(false);
 
+  // E14 (CM-076): order-level dispute from the tracking screen.
+  const [disputeOpen, setDisputeOpen] = useState(false);
+  const [disputeReason, setDisputeReason] = useState('');
+  const [disputeError, setDisputeError] = useState('');
+  const [disputeMsg, setDisputeMsg] = useState('');
+  const [disputeBusy, setDisputeBusy] = useState(false);
+
   const track = async () => {
     const cleanNumber = number.trim();
     const normPhone = normalizePhone(phone);
@@ -32,6 +49,8 @@ export default function TrackForm() {
     setBusy(true);
     setError('');
     setReturnFor(null);
+    setDisputeOpen(false);
+    setDisputeMsg('');
     try {
       const qs = new URLSearchParams({ phone: normPhone });
       if (slug.trim()) qs.set('slug', slug.trim());
@@ -67,6 +86,8 @@ export default function TrackForm() {
     setError('');
     setTokenMode(true);
     setReturnFor(null);
+    setDisputeOpen(false);
+    setDisputeMsg('');
     try {
       const res = await fetch(
         API_BASE + '/track/by-token/' + encodeURIComponent(token.trim())
@@ -136,6 +157,47 @@ export default function TrackForm() {
     }
   };
 
+  // E14 (CM-076): order-level dispute. Identity: stored customer session
+  // token when present, otherwise the phone typed on this page. A stale
+  // token is retried once as a guest with the phone.
+  const submitDispute = async () => {
+    if (!result) return;
+    const normPhone = phone.trim() ? normalizePhone(phone) : '';
+    const storedToken = getStoredCustomerToken();
+    if (!storedToken && !normPhone) {
+      setDisputeError(t('track.disputePhoneRequired'));
+      return;
+    }
+    setDisputeBusy(true);
+    setDisputeError('');
+    setDisputeMsg('');
+    try {
+      const input = {
+        order_number: result.number,
+        reason: disputeReason.trim(),
+        ...(slug.trim() ? { slug: slug.trim() } : {})
+      };
+      try {
+        await createDispute(storedToken ? { ...input, token: storedToken } : { ...input, phone: normPhone });
+      } catch (err) {
+        // E14: invalid customer tokens are rejected (401) rather than
+        // silently downgraded — retry once as a guest with the phone.
+        if (err instanceof CustomerAuthError && normPhone) {
+          await createDispute({ ...input, phone: normPhone });
+        } else {
+          throw err;
+        }
+      }
+      setDisputeMsg(t('track.disputeSubmitted'));
+      setDisputeOpen(false);
+      setDisputeReason('');
+    } catch (e) {
+      setDisputeError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDisputeBusy(false);
+    }
+  };
+
   return (
     <section className="hero">
       <h1>{t('track.title')}</h1>
@@ -183,6 +245,53 @@ export default function TrackForm() {
               </li>
             ))}
           </ol>
+          {/* E14 (CM-076): order-level dispute — customer entry point into
+              the admin moderation queue. */}
+          {!disputeOpen && !disputeMsg && (
+            <button
+              type="button"
+              className="btn ghost small"
+              style={{ marginTop: 16 }}
+              onClick={() => {
+                setDisputeOpen(true);
+                setDisputeError('');
+              }}
+            >
+              {t('track.reportProblem')}
+            </button>
+          )}
+          {disputeOpen && (
+            <div className="return-form" style={{ marginTop: 12 }}>
+              <label>
+                {t('track.disputeReason')}
+                <input
+                  value={disputeReason}
+                  onChange={(e) => setDisputeReason(e.target.value)}
+                  placeholder={t('track.disputeReasonPh')}
+                  maxLength={1000}
+                />
+              </label>
+              {disputeError && <p className="error">{disputeError}</p>}
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={disputeBusy || !disputeReason.trim()}
+                  onClick={() => void submitDispute()}
+                >
+                  {disputeBusy ? t('track.submitting') : t('track.submit')}
+                </button>
+                <button type="button" className="btn ghost" onClick={() => setDisputeOpen(false)}>
+                  {t('track.cancel')}
+                </button>
+              </div>
+            </div>
+          )}
+          {disputeMsg && (
+            <div className="notice ok" style={{ marginTop: 16 }}>
+              <span>{disputeMsg}</span>
+            </div>
+          )}
           {/* F-030: Render return submission confirmation outside the collapsible form so it remains visible after closing. */}
           {returnMsg && (
             <div className="notice ok" style={{ marginTop: 16 }}>

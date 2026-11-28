@@ -6,6 +6,7 @@ import LangToggle from '../../components/LangToggle';
 import { Ltr, useI18n } from '@/lib/i18n';
 import { addToCart, loadCart } from '@/lib/cart';
 import { formatPaisa, getShop, getShopProduct, getShopProducts, Product, ShopInfo } from '@/lib/api';
+import ReportForm from './ReportForm';
 
 const PAGE_SIZE = 24;
 
@@ -209,6 +210,15 @@ export default function ShopBrowser(props: {
             : t('shop.fallback', { city: shop.city ?? t('shop.local') })}
           {shop.deliveryNote ? ' · ' + shop.deliveryNote : ''}
         </p>
+        {/* E14 (CM-077): shop-level content report. */}
+        <div style={{ marginTop: 2, marginBottom: 8 }}>
+          <ReportForm
+            targetType="shop"
+            targetId={slug}
+            targetLabel={shop.name}
+            triggerLabel={t('shop.reportShop')}
+          />
+        </div>
         <form
           className="search-row"
           style={{ marginTop: 14, maxWidth: 420 }}
@@ -338,6 +348,13 @@ export default function ShopBrowser(props: {
               >
                 {t('shop.addToCart')}
               </button>
+              {/* E14 (CM-077): product-level content report. */}
+              <ReportForm
+                targetType="product"
+                targetId={p.id}
+                targetLabel={p.name}
+                triggerLabel={t('shop.reportProduct')}
+              />
             </div>
           );
         })}

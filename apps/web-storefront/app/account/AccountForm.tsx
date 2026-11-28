@@ -12,6 +12,7 @@ import {
   normalizePhone,
   requestCustomerOtp,
   updateCustomerAddresses,
+  createDispute,
   updateCustomerProfile,
   verifyCustomerOtp
 } from '../../lib/api';
@@ -42,6 +43,13 @@ export default function AccountForm() {
   const [newAddress, setNewAddress] = useState('');
   const [savingAddresses, setSavingAddresses] = useState(false);
   const [addressMsg, setAddressMsg] = useState('');
+
+  // E14 (CM-076): order dispute from the signed-in account screen.
+  const [disputeFor, setDisputeFor] = useState<string | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
+  const [disputeError, setDisputeError] = useState('');
+  const [disputeMsg, setDisputeMsg] = useState('');
+  const [disputeBusy, setDisputeBusy] = useState(false);
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('');
   const [savingContact, setSavingContact] = useState(false);
@@ -135,6 +143,10 @@ export default function AccountForm() {
     setEmail('');
     setCity('');
     setContactMsg('');
+    setDisputeFor(null);
+    setDisputeReason('');
+    setDisputeError('');
+    setDisputeMsg('');
     setStep('request');
   }
 
@@ -186,6 +198,35 @@ export default function AccountForm() {
     }
   }
 
+  // E14 (CM-076): dispute an order using the customer session token (the
+  // slug disambiguates the order number across tenants).
+  async function submitDispute(orderNumber: string) {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    setDisputeBusy(true);
+    setDisputeError('');
+    setDisputeMsg('');
+    try {
+      await createDispute({
+        order_number: orderNumber,
+        reason: disputeReason.trim(),
+        token,
+        ...(slug.trim() ? { slug: slug.trim() } : {})
+      });
+      setDisputeMsg(t('account.disputeSubmitted'));
+      setDisputeFor(null);
+      setDisputeReason('');
+    } catch (err) {
+      if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
+        signOut();
+        return;
+      }
+      setDisputeError(err instanceof Error ? err.message : t('account.saveFailed'));
+    } finally {
+      setDisputeBusy(false);
+    }
+  }
+
   if (step === 'signed-in' && me) {
     return (
       <section className="account">
@@ -227,7 +268,7 @@ export default function AccountForm() {
                   {new Date(o.created_at).toLocaleString()} · {o.cod_flag ? t('checkout.cod') : t('account.prepaid')}
                 </div>
               </div>
-              <div className="row" style={{ gap: 10 }}>
+              <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
                 <span className={'badge ' + badgeClass(o.status)}>{t('status.' + o.status)}</span>
                 <strong>
                   <Ltr>{formatPaisa(o.total_paisa)}</Ltr>
@@ -252,9 +293,56 @@ export default function AccountForm() {
                 >
                   {t('account.trackReturn')}
                 </Link>
+                {/* E14 (CM-076): per-order dispute entry point. */}
+                {disputeFor !== o.number && (
+                  <button
+                    type="button"
+                    className="btn ghost small"
+                    onClick={() => {
+                      setDisputeFor(o.number);
+                      setDisputeReason('');
+                      setDisputeError('');
+                      setDisputeMsg('');
+                    }}
+                  >
+                    {t('account.reportProblem')}
+                  </button>
+                )}
               </div>
+              {disputeFor === o.number && (
+                <div className="return-form" style={{ flexBasis: '100%' }}>
+                  <label>
+                    {t('account.disputeReason')}
+                    <input
+                      value={disputeReason}
+                      onChange={(e) => setDisputeReason(e.target.value)}
+                      placeholder={t('account.disputeReasonPh')}
+                      maxLength={1000}
+                    />
+                  </label>
+                  {disputeError && <p className="error">{disputeError}</p>}
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={disputeBusy || !disputeReason.trim()}
+                      onClick={() => void submitDispute(o.number)}
+                    >
+                      {disputeBusy ? t('track.submitting') : t('track.submit')}
+                    </button>
+                    <button type="button" className="btn ghost small" onClick={() => setDisputeFor(null)}>
+                      {t('track.cancel')}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ))}
+          {disputeMsg && (
+            <div className="notice ok" style={{ marginTop: 12 }}>
+              <span>{disputeMsg}</span>
+            </div>
+          )}
         </div>
 
         <div className="items">

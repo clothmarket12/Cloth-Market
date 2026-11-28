@@ -146,6 +146,10 @@ export const en: Messages = {
   'account.resendIn': 'Resend ({s}s)',
   'account.resend': 'Resend code',
   'account.changePhone': 'Change phone',
+  'account.reportProblem': 'Report problem',
+  'account.disputeReason': 'What went wrong?',
+  'account.disputeReasonPh': 'Item not delivered / damaged / wrong item…',
+  'account.disputeSubmitted': 'Report submitted — our team will review it.',
 
   // Shop page
   'shop.notFound': 'This shop could not be found.',
@@ -164,6 +168,11 @@ export const en: Messages = {
   'shop.outOfStock': 'Out of stock',
   'shop.addToCart': 'Add to cart',
   'shop.loadMore': 'Load more ({shown} of {total})',
+  'shop.reportShop': 'Report this shop',
+  'shop.reportProduct': 'Report product',
+  'shop.reportReason': 'What is wrong with {target}?',
+  'shop.reportReasonPh': 'Misleading listing / counterfeit / inappropriate content',
+  'shop.reportThanks': 'Thanks — your report was submitted.',
 
   // Checkout
   'checkout.title': 'Checkout',
@@ -241,6 +250,12 @@ export const en: Messages = {
   'track.submit': 'Submit request',
   'track.cancel': 'Cancel',
   'track.tracking': 'Tracking…',
+  'track.reportProblem': 'Report a problem',
+  'track.disputeReason': 'What went wrong?',
+  'track.disputeReasonPh': 'Item not delivered / damaged / wrong item…',
+  'track.disputePhoneRequired':
+    'Enter the phone number used at checkout, or sign in on the Account page, to report a problem.',
+  'track.disputeSubmitted': 'Report submitted — our team will review it.',
   'track.track': 'Track',
 
   // Language toggle

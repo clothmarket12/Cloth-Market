@@ -10,6 +10,7 @@ import { expect, test } from '@playwright/test';
 import { ApiClient } from '../harness/api-client.ts';
 import { clearAdminLoginCache, loginAdmin } from '../harness/auth.ts';
 import {
+  checkoutStorefrontOrder,
   createApprovedShop,
   createProductWithVariant,
   createShippingZone,
@@ -211,6 +212,90 @@ test.describe('t4-storefront', () => {
       await expect(link).toBeVisible({ timeout: 30_000 });
       const href = await link.getAttribute('href');
       expect(href).toContain(`/s/${shop.slug}/p/${product.id}`);
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
+  test('customer files an order dispute and content reports through the UI', async ({
+    page
+  }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `Dispute Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 349000,
+      stock: 5
+    });
+    const zone = await createShippingZone(shop.ownerClient, { city: 'Lahore' });
+    const phone = uniquePhone('0322');
+    const order = await checkoutStorefrontOrder(client, {
+      slug: shop.slug,
+      items: [{ variantId: product.variants[0].id, qty: 1 }],
+      customerPhone: phone,
+      zoneId: zone.id
+    });
+
+    try {
+      // 1) Order dispute from the tracking screen (number + phone flow —
+      //    the query params trigger the auto-track on first paint).
+      const trackUrl =
+        `${state.storeUrl}/track?number=${encodeURIComponent(order.order.number)}` +
+        `&phone=${encodeURIComponent(phone)}&slug=${encodeURIComponent(shop.slug)}`;
+      await page.goto(trackUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { name: 'Items' })).toBeVisible({ timeout: 60_000 });
+      await page.getByRole('button', { name: 'Report a problem' }).click();
+      await page.getByLabel('What went wrong?').fill('Item arrived damaged');
+      await page.getByRole('button', { name: 'Submit request' }).click();
+      await expect(page.getByText(/Report submitted/)).toBeVisible({ timeout: 30_000 });
+
+      // 2) Shop-level content report from the shop page hero.
+      const shopUrl = `${state.storeUrl}/s/${shop.slug}`;
+      await page.goto(shopUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { level: 1, name: shop.name })).toBeVisible({
+        timeout: 60_000
+      });
+      await page.getByRole('button', { name: 'Report this shop' }).click();
+      await page.getByLabel(/What is wrong with/).fill('Misleading listing');
+      await page.getByRole('button', { name: 'Submit request' }).click();
+      await expect(
+        page.locator('section.hero').getByText(/your report was submitted/)
+      ).toBeVisible({ timeout: 30_000 });
+
+      // 3) Product-level content report from a product card.
+      await page.getByRole('button', { name: 'Report product' }).first().click();
+      await page.getByLabel(/What is wrong with/).fill('Counterfeit item');
+      await page.getByRole('button', { name: 'Submit request' }).click();
+      await expect(
+        page.locator('#product-' + product.id).getByText(/your report was submitted/)
+      ).toBeVisible({ timeout: 30_000 });
+
+      // All three submissions must land in the platform moderation queue
+      // (GET /admin/reports defaults to all kinds).
+      const list = await admin.client.get<{
+        data: Array<{ kind: string; targetType: string; targetId: string; status: string }>;
+      }>('/admin/reports');
+      expect(list.status).toBe(200);
+      const rows = list.data.data ?? [];
+      expect(
+        rows.find(
+          (r) => r.kind === 'dispute' && r.targetId === order.order.number && r.status === 'open'
+        )
+      ).toBeTruthy();
+      expect(
+        rows.find((r) => r.kind === 'content' && r.targetType === 'shop' && r.targetId === shop.slug)
+      ).toBeTruthy();
+      expect(
+        rows.find(
+          (r) => r.kind === 'content' && r.targetType === 'product' && r.targetId === product.id
+        )
+      ).toBeTruthy();
     } finally {
       clearAdminLoginCache(state.apiUrl);
     }
