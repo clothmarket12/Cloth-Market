@@ -160,6 +160,11 @@ const urStrings = {
   'pos.counterReturnProcessed': 'کسٹمر واپسی پراسیس ہو گئی: {invoice}',
   'pos.decrement': 'مقدار کم کریں',
   'pos.increment': 'مقدار بڑھائیں',
+  'pos.loyaltyRedeem': 'پوائنٹس استعمال کریں',
+  'pos.loyaltyCheck': 'پوائنٹس دیکھیں',
+  'pos.loyaltyBalance': 'بیلنس: {points} پوائنٹس ({amount})',
+  'pos.loyaltyLine': 'پوائنٹس: −{amount}',
+  'pos.loyaltyNeedsCustomer': 'پوائنٹس استعمال کرنے کے لیے گاہک کا فون درج کریں',
 
   /* ---------- Catalog ---------- */
   'catalog.title': 'کیٹلاگ',

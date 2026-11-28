@@ -222,6 +222,17 @@ export const en: Messages = {
   'checkout.sms': "You'll get an order-confirmation SMS and a live tracking link.",
   'checkout.placing': 'Placing order…',
   'checkout.placeCod': 'Place COD order · {total}',
+  'checkout.loyaltyTitle': 'Loyalty points',
+  'checkout.loyaltyCheck': 'Verify phone & check balance',
+  'checkout.loyaltyNeedPhone': 'Enter a valid phone number first',
+  'checkout.loyaltyOtpSent': 'We sent a 6-digit code by SMS. Enter it below.',
+  'checkout.loyaltyDevCode': 'dev code: {code}',
+  'checkout.loyaltyVerify': 'Verify code',
+  'checkout.loyaltyVerifyFailed': 'Could not verify your points. Please try again.',
+  'checkout.loyaltyBalance': 'Available balance: {points} points ({amount})',
+  'checkout.loyaltyInput': 'Points to redeem (max {max})',
+  'checkout.loyaltyDiscount': 'Points discount',
+  'checkout.loyaltyRemove': 'Remove',
   'checkout.agree': "By ordering you agree to the shop's return policy (7 days from delivery).",
 
   // Order tracking

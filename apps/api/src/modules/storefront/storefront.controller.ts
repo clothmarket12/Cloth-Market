@@ -42,7 +42,12 @@ export class StorefrontController {
   }
 
   @Post('s/:slug/checkout')
-  checkout(@Param('slug') slug: string, @Body() dto: StorefrontCheckoutDto, @Headers('idempotency-key') idempotencyKey?: string) {
+  checkout(
+    @Param('slug') slug: string,
+    @Body() dto: StorefrontCheckoutDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+    @Headers('authorization') authorization?: string
+  ) {
     return this.storefront.checkout(
       slug,
       {
@@ -50,7 +55,9 @@ export class StorefrontController {
         payment: dto.payment,
         gatewayRef: dto.gateway_ref,
         items: dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
-        zoneId: dto.zone_id
+        zoneId: dto.zone_id,
+        redeemPoints: dto.redeem_points ?? 0,
+        authorization
       },
       idempotencyKey
     );

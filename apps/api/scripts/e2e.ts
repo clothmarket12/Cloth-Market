@@ -794,6 +794,111 @@ async function main(): Promise<void> {
     check('loyalty config restored to defaults', restore.status === 200 && restore.json?.loyalty_config?.enabled === true && restore.json?.loyalty_config?.earnDivisorPaisa === 10000, restore.json?.loyalty_config);
   }
 
+  console.log('\n=== 11c. Storefront loyalty redemption (loy-04) ===');
+  {
+    // Review fixes: taxClass 'zero' keeps the arithmetic clean (std adds 17%),
+    // and every api() call carries DEMO headers so the earn/balance reads
+    // agree with the demo-shop storefront tenant.
+    const demH = { 'X-Dev-Tenant-Id': DEMO };
+    // Per-run phone: the fixed-phone balance accumulated across reruns.
+    const loyPhone = '0300999' + String(1000 + Math.floor(Math.random() * 8999));
+    const loySku = 'E2E-SFLOY-' + Date.now();
+    // A zero-charge zone keeps the grand total exactly Rs 1,000 (no shipping
+    // surprise — the demo shop's default zone charged 4500).
+    const loyZone = await api(
+      '/shipping/zones',
+      'POST',
+      { city: 'LoyZone', areas: ['LoyArea'], charge_paisa: 0, delivery_days: 1 },
+      demH
+    );
+    const loyZoneId = loyZone.json?.id ?? '';
+    const loyProd = await api(
+      '/products',
+      'POST',
+      { name: 'E2E Storefront Loyalty Product', taxClass: 'zero', status: 'active', variants: [{ sku: loySku, pricePaisa: 100000, stock: 5 }] },
+      demH
+    );
+    const loyVariant = loyProd.json?.variants?.[0]?.id ?? '';
+    // Earn: a POS sale of the Rs 1000 variant awards 10 points.
+    const earnCart = await api('/pos/carts', 'POST', { device_id: 'e2e-sf-loy-earn' }, demH);
+    await api('/pos/carts/' + earnCart.json?.id + '/items', 'POST', { variantId: loyVariant, qty: 1 }, demH);
+    await api('/pos/carts/' + earnCart.json?.id + '/customer', 'POST', { phone: loyPhone }, demH);
+    const earnCo = await api('/pos/carts/' + earnCart.json?.id + '/checkout', 'POST', {
+      payments: [{ method: 'cash', amountPaisa: 100000 }]
+    }, { ...demH, 'Idempotency-Key': uuid() });
+    check('loy-04: earn sale succeeded (10 pts)', earnCo.status === 201, earnCo.status);
+
+    // Redemption requires the verified customer session (review fix #8):
+    // obtain a customer token via the dev-code OTP flow first.
+    const otpReq = await fetch(BASE + '/storefront/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug: 'demo-shop', phone: loyPhone })
+    });
+    const otpReqJson = await otpReq.json().catch(() => ({}));
+    const otpVerify = await fetch(BASE + '/storefront/otp/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug: 'demo-shop', phone: loyPhone, code: otpReqJson.dev_code ?? '123456' })
+    });
+    const otpVerifyJson = await otpVerify.json().catch(() => ({}));
+    check('loy-04: customer session issued for the OTP phone', otpVerify.status === 201 && typeof otpVerifyJson.access_token === 'string', otpVerify.status);
+
+    // Storefront COD checkout redeeming 5 of the 10 points, authorized.
+    const sfCo = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + otpVerifyJson.access_token
+      },
+      body: JSON.stringify({
+        customer: { name: 'Loyal SF', phone: loyPhone, address: 'LoyArea' },
+        payment: 'cod',
+        zone_id: loyZoneId,
+        items: [{ variantId: loyVariant, qty: 1 }],
+        redeem_points: 5
+      })
+    });
+    const sfJson = await sfCo.json();
+    // 5 points x 100 paisa = 500 paisa off Rs 1,000 (zero tax, zero shipping).
+    check('loy-04: storefront redeem 5 pts -> total 99500', sfCo.status === 201 && sfJson?.order?.totalPaisa === 99500, [sfCo.status, sfJson?.order?.totalPaisa]);
+    const sfOrder = await api('/orders/' + encodeURIComponent(sfJson?.order?.id ?? ''), 'GET', undefined, demH);
+    check('loy-04: loyalty_redeemed_paisa persisted (500)', sfOrder.json?.loyaltyRedeemedPaisa === 500, sfOrder.json?.loyaltyRedeemedPaisa);
+    const loyBal = await api('/loyalty?phone=' + loyPhone, 'GET', undefined, demH);
+    check('loy-04: balance after redeem is 5 (COD earns nothing yet)', loyBal.json?.balance === 5, loyBal.json?.balance);
+
+    // Unauthenticated redemption is rejected (review fix #8).
+    const anonCo = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Thief', phone: loyPhone, address: 'Lahore' },
+        payment: 'cod',
+        items: [{ variantId: loyVariant, qty: 1 }],
+        redeem_points: 5
+      })
+    });
+    const anonJson = await anonCo.json().catch(() => ({}));
+    check('loy-04: guest redemption rejected (401/403)', anonCo.status === 401 || anonCo.status === 403, anonCo.status);
+
+    // Overspend: balance check rejects with 409 INSUFFICIENT_POINTS.
+    const overR = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + otpVerifyJson.access_token
+      },
+      body: JSON.stringify({
+        customer: { name: 'Loyal SF', phone: loyPhone, address: 'Lahore' },
+        payment: 'cod',
+        items: [{ variantId: loyVariant, qty: 1 }],
+        redeem_points: 999999
+      })
+    });
+    const overJson = await overR.json();
+    check('loy-04: storefront overspend rejected 409 INSUFFICIENT_POINTS', overR.status === 409 && overJson?.code === 'INSUFFICIENT_POINTS', overR.status);
+  }
+
   console.log('\n=== 12. Public API keys + signed webhooks (P2) ===');
   {
     // Local receiver for webhook deliveries

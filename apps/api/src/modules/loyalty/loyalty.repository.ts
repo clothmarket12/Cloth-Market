@@ -3,8 +3,11 @@
 // economics are per-tenant now — tenants.loyalty_config holds rates, the
 // enabled flag and point expiry; these constants are the defaults and stay
 // exported as legacy aliases.
-export const EARN_DIVISOR_PAISA = 10000; // Rs 100
-export const PAISA_PER_POINT = 100; // Rs 1
+// loy-04: the single source of truth lives in @clothmarket/shared so POS,
+// storefront and mobile clients use the exact server rates. Imported locally
+// so DEFAULT_LOYALTY_CONFIG below can reference the values.
+import { EARN_DIVISOR_PAISA, PAISA_PER_POINT } from '@clothmarket/shared';
+export { EARN_DIVISOR_PAISA, PAISA_PER_POINT };
 
 export interface LoyaltyConfig {
   enabled: boolean;            // false: earn is a no-op and redeem is rejected

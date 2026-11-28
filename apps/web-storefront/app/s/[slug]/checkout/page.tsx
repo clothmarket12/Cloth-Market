@@ -10,11 +10,15 @@ import {
   API_BASE,
   calculateOrderTotals,
   formatPaisa,
+  getCustomerMe,
   getShop,
   getShopProducts,
   normalizePhone,
-  TaxClassConfig
+  requestCustomerOtp,
+  TaxClassConfig,
+  verifyCustomerOtp
 } from '@/lib/api';
+import { applyLoyaltyRedemption, PAISA_PER_POINT } from '@clothmarket/shared';
 
 export default function CheckoutPage() {
   const { t } = useI18n();
@@ -42,6 +46,17 @@ export default function CheckoutPage() {
     trackingToken: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  // loy-04: optional loyalty redemption (FR-CRM-005). The balance is fetched
+  // through the existing OTP customer session so a phone's point balance is
+  // never exposed anonymously; the server remains authoritative at checkout.
+  const [loyaltyBusy, setLoyaltyBusy] = useState(false);
+  const [loyaltyError, setLoyaltyError] = useState('');
+  const [loyaltyToken, setLoyaltyToken] = useState<string | null>(null);
+  const [loyaltyBalance, setLoyaltyBalance] = useState<number | null>(null);
+  const [redeemPoints, setRedeemPoints] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [devCode, setDevCode] = useState<string | undefined>(undefined);
 
   const loadCheckoutData = useCallback(async () => {
     if (!slug) return;
@@ -128,6 +143,10 @@ export default function CheckoutPage() {
   const zone = zones.find((z) => z.id === zoneId);
   const shippingPaisa = zone ? (zone.freeAbovePaisa && total >= zone.freeAbovePaisa ? 0 : zone.chargePaisa) : 0;
   const grandTotalPaisa = total + taxPaisa + shippingPaisa;
+  // loy-04: client mirror of the server cap (StorefrontService.checkout).
+  // The server recomputes authoritatively; this drives the displayed total.
+  const loyalty = applyLoyaltyRedemption(grandTotalPaisa, Number(redeemPoints) || 0);
+  const payableTotalPaisa = loyalty.payableTotalPaisa;
 
   const changeQty = (variantId: string, qty: number) => {
     setCart(updateCartQty(variantId, qty, slug));
@@ -136,6 +155,47 @@ export default function CheckoutPage() {
 
   const normalizedPhone = normalizePhone(phone);
   const isPhoneValid = /^\+?[0-9]{10,15}$/.test(normalizedPhone);
+
+  const resetLoyalty = () => {
+    setLoyaltyToken(null);
+    setLoyaltyBalance(null);
+    setRedeemPoints('');
+    setOtpSent(false);
+    setOtpCode('');
+    setDevCode(undefined);
+    setLoyaltyError('');
+    setIdemKey(crypto.randomUUID()); // payload (redeem_points) changes
+  };
+
+  const requestLoyaltyOtp = async () => {
+    if (!isPhoneValid) return;
+    setLoyaltyBusy(true);
+    setLoyaltyError('');
+    try {
+      const res = await requestCustomerOtp(slug, normalizedPhone);
+      setOtpSent(true);
+      setDevCode(res.dev_code);
+    } catch (e) {
+      setLoyaltyError(e instanceof Error ? e.message : t('checkout.loyaltyVerifyFailed'));
+    } finally {
+      setLoyaltyBusy(false);
+    }
+  };
+
+  const verifyLoyaltyOtp = async () => {
+    setLoyaltyBusy(true);
+    setLoyaltyError('');
+    try {
+      const { access_token } = await verifyCustomerOtp(slug, normalizedPhone, otpCode);
+      setLoyaltyToken(access_token);
+      const me = await getCustomerMe(access_token);
+      setLoyaltyBalance(typeof me.profile.loyalty_balance === 'number' ? me.profile.loyalty_balance : 0);
+    } catch (e) {
+      setLoyaltyError(e instanceof Error ? e.message : t('checkout.loyaltyVerifyFailed'));
+    } finally {
+      setLoyaltyBusy(false);
+    }
+  };
 
   const submit = async () => {
     if (!isPhoneValid) {
@@ -147,12 +207,18 @@ export default function CheckoutPage() {
     try {
       const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/checkout', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idemKey },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idemKey,
+          // loy-04: the OTP customer session authorizes the redemption server-side.
+          ...(loyaltyToken ? { Authorization: 'Bearer ' + loyaltyToken } : {})
+        },
         body: JSON.stringify({
           customer: { name: name.trim(), phone: normalizedPhone, address: address.trim() },
           payment: 'cod',
           zone_id: zoneId || undefined,
-          items: cart.map((l) => ({ variantId: l.variantId, qty: l.qty }))
+          items: cart.map((l) => ({ variantId: l.variantId, qty: l.qty })),
+          ...(loyalty.effectivePoints > 0 ? { redeem_points: loyalty.effectivePoints } : {})
         })
       });
       const body = await res.json().catch(() => ({}));
@@ -301,7 +367,10 @@ export default function CheckoutPage() {
               {t('checkout.phone')}
               <input
                 value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  resetLoyalty();
+                }}
                 placeholder={t('checkout.phonePh')}
                 inputMode="tel"
                 required
@@ -339,6 +408,74 @@ export default function CheckoutPage() {
               </select>
             </label>
             {error && <p className="error">{error}</p>}
+          </div>
+
+          <div className="form" style={{ maxWidth: 'none', marginTop: 16 }}>
+            <h3 style={{ marginBottom: 4 }}>{t('checkout.loyaltyTitle')}</h3>
+            {!loyaltyToken && (
+              <>
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  disabled={!isPhoneValid || loyaltyBusy}
+                  onClick={() => void requestLoyaltyOtp()}
+                >
+                  {t('checkout.loyaltyCheck')}
+                </button>
+                {!isPhoneValid && <p className="muted">{t('checkout.loyaltyNeedPhone')}</p>}
+                {otpSent && (
+                  <>
+                    <p className="muted">{t('checkout.loyaltyOtpSent')}</p>
+                    {devCode && <p className="muted">{t('checkout.loyaltyDevCode', { code: devCode })}</p>}
+                    <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                      <input
+                        value={otpCode}
+                        onChange={(e) => setOtpCode(e.target.value)}
+                        placeholder="------"
+                        inputMode="numeric"
+                        maxLength={6}
+                        style={{ width: 140 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={loyaltyBusy || otpCode.trim().length === 0}
+                        onClick={() => void verifyLoyaltyOtp()}
+                      >
+                        {t('checkout.loyaltyVerify')}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+            {loyaltyToken && (
+              <>
+                <p className="ok">
+                  {t('checkout.loyaltyBalance', {
+                    points: String(loyaltyBalance ?? 0),
+                    amount: formatPaisa((loyaltyBalance ?? 0) * PAISA_PER_POINT)
+                  })}
+                </p>
+                <label>
+                  {t('checkout.loyaltyInput', { max: String(loyalty.maxNeededPoints) })}
+                  <input
+                    type="number"
+                    min={0}
+                    max={Math.min(loyaltyBalance ?? loyalty.maxNeededPoints, loyalty.maxNeededPoints)}
+                    value={redeemPoints || ''}
+                    onChange={(e) => {
+                      setRedeemPoints(e.target.value);
+                      setIdemKey(crypto.randomUUID()); // payload changes with redemption
+                    }}
+                  />
+                </label>
+                <button type="button" className="btn small ghost" onClick={resetLoyalty}>
+                  {t('checkout.loyaltyRemove')}
+                </button>
+              </>
+            )}
+            {loyaltyError && <p className="error">{loyaltyError}</p>}
           </div>
 
           <div className="form" style={{ maxWidth: 'none', marginTop: 16 }}>
@@ -411,10 +548,18 @@ export default function CheckoutPage() {
               </span>
             </div>
           )}
+          {loyalty.redeemedPaisa > 0 && (
+            <div className="sum-row">
+              <span>{t('checkout.loyaltyDiscount')}</span>
+              <span>
+                <Ltr>-{formatPaisa(loyalty.redeemedPaisa)}</Ltr>
+              </span>
+            </div>
+          )}
           <div className="sum-row grand">
             <span>{t('checkout.total')}</span>
             <span>
-              <Ltr>{formatPaisa(grandTotalPaisa)}</Ltr>
+              <Ltr>{formatPaisa(payableTotalPaisa)}</Ltr>
             </span>
           </div>
           <div className="notice info" style={{ margin: '12px 0' }}>
@@ -435,7 +580,7 @@ export default function CheckoutPage() {
               (zones.length > 0 && !zoneId)
             }
           >
-            {busy ? t('checkout.placing') : t('checkout.placeCod', { total: formatPaisa(grandTotalPaisa) })}
+            {busy ? t('checkout.placing') : t('checkout.placeCod', { total: formatPaisa(payableTotalPaisa) })}
           </button>
           <p className="muted" style={{ textAlign: 'center', marginTop: 10 }}>
             {t('checkout.agree')}

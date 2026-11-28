@@ -300,4 +300,56 @@ test.describe('t4-storefront', () => {
       clearAdminLoginCache(state.apiUrl);
     }
   });
+
+  test('checkout redeems loyalty points through the OTP-gated balance flow', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, { adminClient: admin.client, superUrl: state.superUrl });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `Loyal Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 100000,
+      stock: 5,
+      taxClass: 'zero' // keeps the grand-total arithmetic clean (std adds 17%)
+    });
+    // chargePaisa 0 keeps the grand total exactly Rs 1,000 (5 points -> Rs 950).
+    await createShippingZone(shop.ownerClient, { city: 'Lahore', chargePaisa: 0 });
+    const phone = uniquePhone('0333');
+
+    // Award 10 points: a POS sale of the Rs 1000 variant for this phone.
+    // Review fix: ApiClient.post returns ParsedResponse — read .data.
+    const cart = await shop.ownerClient.post('/pos/carts', { device_id: 't4-loyalty' });
+    const cartId = (cart.data as { id: string }).id;
+    await shop.ownerClient.post(`/pos/carts/${cartId}/items`, { variantId: product.variant.id, qty: 1 });
+    await shop.ownerClient.post(`/pos/carts/${cartId}/customer`, { phone });
+    await shop.ownerClient.post(`/pos/carts/${cartId}/checkout`, { payments: [{ method: 'cash', amountPaisa: 100000 }] }, { 'Idempotency-Key': crypto.randomUUID() });
+
+    try {
+      const shopUrl = `${state.storeUrl}/s/${shop.slug}`;
+      await page.goto(shopUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { level: 3, name: product.name })).toBeVisible({ timeout: 60_000 });
+      await page.getByRole('button', { name: 'Add to cart' }).first().click();
+      await page.goto(`${shopUrl}/checkout`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await page.getByLabel('Name').fill('Loyal Browser');
+      await page.getByLabel('Phone').fill(phone);
+      await page.getByLabel('Delivery address').fill('12-B Gulberg III, Lahore');
+
+      // Loyalty: request OTP, read the dev code the page renders, verify,
+      // redeem 5 points, expect the reduced grand total.
+      await page.getByRole('button', { name: /Verify phone & check balance/ }).click();
+      await expect(page.getByText(/dev code: \d{6}/)).toBeVisible({ timeout: 30_000 });
+      const devCode = (await page.getByText(/dev code: \d{6}/).textContent())?.match(/\d{6}/)?.[0] ?? '';
+      await page.getByPlaceholder('------').fill(devCode);
+      await page.getByRole('button', { name: /Verify code/ }).click();
+      await expect(page.getByText(/Available balance: 10 points/)).toBeVisible({ timeout: 30_000 });
+      await page.getByLabel(/Points to redeem/).fill('5');
+      // 5 points x Rs 1 = Rs 5 off the Rs 1,000 grand total (zero tax/shipping).
+      await expect(page.getByText('Rs 995.00')).toBeVisible();
+
+      await page.getByRole('button', { name: /Place COD order/ }).click();
+      await expect(page.getByRole('heading', { name: /Order placed/ })).toBeVisible({ timeout: 30_000 });
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
 });

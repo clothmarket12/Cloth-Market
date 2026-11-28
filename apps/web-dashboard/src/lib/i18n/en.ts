@@ -159,6 +159,11 @@ export const en = {
   'pos.counterReturnProcessed': 'Counter return processed for {invoice}',
   'pos.decrement': 'Decrease quantity',
   'pos.increment': 'Increase quantity',
+  'pos.loyaltyRedeem': 'Redeem points',
+  'pos.loyaltyCheck': 'Check points',
+  'pos.loyaltyBalance': 'Balance: {points} pts ({amount})',
+  'pos.loyaltyLine': 'Points: −{amount}',
+  'pos.loyaltyNeedsCustomer': 'Enter the customer phone to redeem points',
 
   /* ---------- Catalog ---------- */
   'catalog.title': 'Catalog',

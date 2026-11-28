@@ -54,11 +54,15 @@ export class OrdersService {
           const points = Math.floor(unrefundedPaisa / loyaltyCfg.earnDivisorPaisa);
           if (points > 0) {
             await this.loyalty?.clawback(tenantId, phone, points, 'order_cancelled', order.id);
-            const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
-            if (redeemedPaisa > 0) {
-              await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
-            }
           }
+        }
+        // loy-04 review fix: COD orders paid 0 paisa at checkout but their
+        // redeemed points were spent — reverse them on cancel regardless of
+        // paidPaisa so redemption is never stranded on unpaid orders.
+        const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
+        if (redeemedPaisa > 0) {
+          const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+          await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
         }
       }
       return { order, restoredItems };
@@ -119,10 +123,12 @@ export class OrdersService {
             const points = Math.floor(priorPaidPaisa / loyaltyCfg.earnDivisorPaisa);
             if (points > 0) {
               await this.loyalty?.clawback(tenantId, phone, points, 'invoice_voided', order.id);
-              const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
-              if (redeemedPaisa > 0) {
-                await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
-              }
+            }
+            // loy-04 review fix: redeemed points reverse on void regardless of
+            // the paid amount (COD orders carry redeemed points too).
+            const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
+            if (redeemedPaisa > 0) {
+              await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
             }
           }
           const targetStatus = order.status === 'delivered' ? 'returned' : 'cancelled';

@@ -30,7 +30,14 @@ export {
   parseApiResponse,
 } from './http.js';
 
+export {
+  EARN_DIVISOR_PAISA,
+  PAISA_PER_POINT,
+  applyLoyaltyRedemption,
+} from './loyalty.js';
+
 export type * from './contracts.js';
 export type * from './tax.js';
 export type * from './format.js';
 export type * from './http.js';
+export type * from './loyalty.js';

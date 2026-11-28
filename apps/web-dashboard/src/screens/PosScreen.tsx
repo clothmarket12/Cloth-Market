@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { applyLoyaltyRedemption, PAISA_PER_POINT } from '@clothmarket/shared';
 import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
@@ -56,6 +57,12 @@ export default function PosScreen() {
   const [returnIdemKey, setReturnIdemKey] = useState('');
   const [opsNotice, setOpsNotice] = useState('');
   const [printBusy, setPrintBusy] = useState(false);
+  // loy-04: loyalty redemption (FR-CRM-005). The server (PosService.checkout)
+  // validates the balance and caps points; these states drive the displayed
+  // total only. loyaltyBalance is null until the cashier checks it.
+  const [redeemPoints, setRedeemPoints] = useState('');
+  const [loyaltyBalance, setLoyaltyBalance] = useState<number | null>(null);
+  const [loyaltyBusy, setLoyaltyBusy] = useState(false);
 
   const search = async () => {
     try {
@@ -236,10 +243,33 @@ export default function PosScreen() {
     return sum + Math.round((l.unitPricePaisa * l.qty * 1700) / 10000);
   }, 0);
   const total = subtotal - discountPaisa + taxPaisa;
+  // loy-04: client mirror of the server cap in PosService.checkout
+  // (loyalty.repository PAISA_PER_POINT = 100). The server recomputes
+  // authoritatively — this only drives the displayed total/change/tendered.
+  const loyalty = applyLoyaltyRedemption(total, Number(redeemPoints) || 0);
+  const payableTotal = loyalty.payableTotalPaisa;
   // F-31: round rupee float input to integer paisa
   const receivedPaisa = Math.round((Number(received) || 0) * 100);
 
+  const lookupLoyalty = async () => {
+    if (!customer.trim()) return;
+    setError('');
+    setLoyaltyBusy(true);
+    try {
+      const res = await api<{ balance: number }>('/loyalty?phone=' + encodeURIComponent(customer.trim()));
+      setLoyaltyBalance(typeof res.balance === 'number' ? res.balance : 0);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoyaltyBusy(false);
+    }
+  };
+
   const checkout = async () => {
+    if (Number(redeemPoints) > 0 && !customer.trim()) {
+      setError(t('pos.loyaltyNeedsCustomer'));
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -287,13 +317,20 @@ export default function PosScreen() {
       const co = await api<CheckoutResult>(
         '/pos/carts/' + cartRes.id + '/checkout',
         'POST',
-        { payments: [{ method: 'cash', amountPaisa: Math.max(receivedPaisa, total) }] },
+        {
+          payments: [{ method: 'cash', amountPaisa: Math.max(receivedPaisa, payableTotal) }],
+          // A 100%-redeemed sale sends one 0-paisa cash line (DTO @Min(0));
+          // PosService F-29 netPayments drops it before persisting.
+          ...(loyalty.effectivePoints > 0 ? { redeem_points: loyalty.effectivePoints } : {})
+        },
         { 'Idempotency-Key': crypto.randomUUID() }
       );
       setDone(co);
       setCart([]);
       setReceived('');
       setDiscount({ type: 'percent', value: 0 });
+      setRedeemPoints('');
+      setLoyaltyBalance(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -346,7 +383,7 @@ export default function PosScreen() {
   };
 
   const quickCash = [500, 1000, 2000, 5000].map((n) => n * 100);
-  const change = receivedPaisa - total;
+  const change = receivedPaisa - payableTotal;
 
   if (done) {
     return (
@@ -367,6 +404,8 @@ export default function PosScreen() {
             setDone(null);
             setError('');
             setOpsNotice('');
+            setRedeemPoints('');
+            setLoyaltyBalance(null);
           }}
         >
           {t('pos.newSale')}
@@ -443,19 +482,55 @@ export default function PosScreen() {
         </div>
         {discountPaisa > 0 && <p>{t('pos.discountLine', { amount: formatPaisa(discountPaisa) })}</p>}
         {taxPaisa > 0 && <p>{t('pos.taxLine', { amount: formatPaisa(taxPaisa) })}</p>}
-        <input placeholder={t('pos.customerPhoneOptional')} value={customer} onChange={(e) => setCustomer(e.target.value)} />
+        <input
+          placeholder={t('pos.customerPhoneOptional')}
+          value={customer}
+          onChange={(e) => {
+            setCustomer(e.target.value);
+            // Balance and points belong to the previous phone.
+            setLoyaltyBalance(null);
+            setRedeemPoints('');
+          }}
+        />
+        <div className="row2" style={{ marginTop: 8 }}>
+          <input
+            type="number"
+            min={0}
+            aria-label={t('pos.loyaltyRedeem')}
+            placeholder={t('pos.loyaltyRedeem')}
+            value={redeemPoints || ''}
+            disabled={!customer.trim()}
+            onChange={(e) => setRedeemPoints(e.target.value)}
+          />
+          <button
+            className="btn small"
+            disabled={!customer.trim() || loyaltyBusy}
+            onClick={() => void lookupLoyalty()}
+          >
+            {t('pos.loyaltyCheck')}
+          </button>
+        </div>
+        {loyaltyBalance !== null && (
+          <p>
+            {t('pos.loyaltyBalance', {
+              points: String(loyaltyBalance),
+              amount: formatPaisa(loyaltyBalance * PAISA_PER_POINT)
+            })}
+          </p>
+        )}
+        {loyalty.redeemedPaisa > 0 && <p>{t('pos.loyaltyLine', { amount: formatPaisa(loyalty.redeemedPaisa) })}</p>}
         <h2>{t('pos.paymentCash')}</h2>
         <div className="chips">
           {quickCash.map((paisa) => (
             <button key={paisa} className="btn small" onClick={() => setReceived(String(paisa / 100))}><Ltr>{formatPaisa(paisa)}</Ltr></button>
           ))}
-          <button className="btn small" onClick={() => setReceived(String(total / 100))}>{t('pos.exact')}</button>
+          <button className="btn small" onClick={() => setReceived(String(payableTotal / 100))}>{t('pos.exact')}</button>
         </div>
         <input placeholder={t('pos.cashReceived')} value={received} onChange={(e) => setReceived(e.target.value)} />
         {change >= 0 && received !== '' && <p>{t('pos.change', { amount: formatPaisa(change) })}</p>}
         {error && <p className="error">{error}</p>}
-        <button className="btn big" disabled={busy || cart.length === 0 || receivedPaisa < total} onClick={() => void checkout()}>
-          {t('pos.charge', { total: formatPaisa(total) })}
+        <button className="btn big" disabled={busy || cart.length === 0 || receivedPaisa < payableTotal} onClick={() => void checkout()}>
+          {t('pos.charge', { total: formatPaisa(payableTotal) })}
         </button>
         {opsNotice && <p className="ok" style={{ marginTop: 12 }}>{opsNotice}</p>}
         <hr style={{ margin: '20px 0', border: 'none', borderTop: '1px solid var(--line)' }} />

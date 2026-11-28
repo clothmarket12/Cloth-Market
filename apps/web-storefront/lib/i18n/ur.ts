@@ -222,6 +222,17 @@ export const ur: Messages = {
   'checkout.sms': 'آپ کو آرڈر کی تصدیق کا SMS اور لائیو ٹریکنگ لنک ملے گا۔',
   'checkout.placing': 'آرڈر ہو رہا ہے…',
   'checkout.placeCod': 'COD آرڈر دیں · {total}',
+  'checkout.loyaltyTitle': 'لائلٹی پوائنٹس',
+  'checkout.loyaltyCheck': 'فون کی تصدیق کریں اور بیلنس دیکھیں',
+  'checkout.loyaltyNeedPhone': 'پہلے درست فون نمبر درج کریں',
+  'checkout.loyaltyOtpSent': 'SMS پر 6 ہندسوں کا کوڈ بھیجا گیا ہے۔ نیچے درج کریں۔',
+  'checkout.loyaltyDevCode': 'dev code: {code}',
+  'checkout.loyaltyVerify': 'کوڈ کی تصدیق کریں',
+  'checkout.loyaltyVerifyFailed': 'پوائنٹس کی تصدیق نہیں ہو سکی۔ دوبارہ کوشش کریں۔',
+  'checkout.loyaltyBalance': 'دستیاب بیلنس: {points} پوائنٹس ({amount})',
+  'checkout.loyaltyInput': 'استعمال کرنے کے پوائنٹس (زیادہ سے زیادہ {max})',
+  'checkout.loyaltyDiscount': 'پوائنٹس رعایت',
+  'checkout.loyaltyRemove': 'ہٹائیں',
   'checkout.agree': 'آرڈر دیتے ہی آپ دکان کی ریٹرن پالیسی (ڈیلیوری سے 7 دن) سے اتفاق کرتے ہیں۔',
 
   // Order tracking

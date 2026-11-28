@@ -10,7 +10,7 @@ import { OtpService } from '../auth/otp.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
-import { LoyaltyRepository } from '../loyalty/loyalty.repository';
+import { LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrderLineRecord, OrdersRepository } from '../orders/orders.repository';
 import { ShippingRepository } from '../shipping/shipping.repository';
@@ -169,6 +169,8 @@ export class StorefrontService {
       gatewayRef?: string;
       items: { variantId: string; qty: number }[];
       zoneId?: string;
+      redeemPoints?: number;
+      authorization?: string;
     },
     idempotencyKey?: string
   ): Promise<unknown> {
@@ -203,6 +205,7 @@ export class StorefrontService {
           payment: input.payment,
           zoneId: input.zoneId ?? null,
           phone: normalizedPhone,
+          redeemPoints: input.redeemPoints ?? 0,
           items: [...mergedItems.entries()].sort((a, b) => a[0].localeCompare(b[0]))
         })
       )
@@ -307,6 +310,10 @@ export class StorefrontService {
     // Unguessable public tracking token (migration 035): lets the customer
     // track without exposing phone+number in the URL.
     const trackingToken = randomBytes(16).toString('hex');
+    // loy-04: generated up front so the loyalty redemption ledger entry is
+    // keyed by the order id — cancel/void/return reversal paths credit points
+    // back idempotently per refId == order.id.
+    const orderId = randomUUID();
 
     let result: unknown;
     try {
@@ -330,22 +337,77 @@ export class StorefrontService {
           name: input.customer.name,
           address: input.customer.address
         });
+
+        // loy-04: loyalty redemption (FR-CRM-005) — same balance check, cap
+        // and ledger semantics as PosService.checkout. Runs inside the UoW so
+        // the point spend commits or rolls back with the order.
+        // Review fix (#8): redemption is AUTHENTICATED — the caller must hold
+        // a valid customer session whose profile phone matches the order
+        // phone, so a guest cannot spend another customer's points.
+        let finalTotalPaisa = totalPaisa;
+        let loyaltyRedeemedPaisa = 0;
+        const redeemPoints = Math.max(0, Math.floor(input.redeemPoints ?? 0));
+        if (redeemPoints > 0) {
+          // Review fix (#8): redemption requires the verified customer
+          // session — the JWT resolves the phone authoritatively (401 on
+          // missing/invalid), and it must match the order phone so a guest
+          // cannot spend another customer's points by supplying their number.
+          const tokenIdentity = this.resolveCustomerToken(input.authorization);
+          if (normalizePhone(tokenIdentity.phone) !== normalizedPhone) {
+            throw new HttpException(
+              { code: 'CUSTOMER_AUTH_REQUIRED', message: 'Redeeming loyalty points requires the verified customer session for this phone' },
+              401
+            );
+          }
+          try {
+            const currentPoints = await this.loyalty.balance(shop.tenantId, normalizedPhone);
+            if (currentPoints < redeemPoints) {
+              throw new HttpException(
+                { code: 'INSUFFICIENT_POINTS', message: 'Not enough loyalty points to redeem ' + redeemPoints },
+                409
+              );
+            }
+            // F-005: cap at the order total so excess points are never burned.
+            const maxNeededPoints = Math.ceil(totalPaisa / PAISA_PER_POINT);
+            const effectivePoints = Math.min(redeemPoints, maxNeededPoints);
+            if (effectivePoints > 0) {
+              await this.loyalty.redeem(shop.tenantId, normalizedPhone, effectivePoints, 'redeem_order', orderId);
+            }
+            loyaltyRedeemedPaisa = Math.min(totalPaisa, effectivePoints * PAISA_PER_POINT);
+            finalTotalPaisa = Math.max(0, totalPaisa - loyaltyRedeemedPaisa);
+          } catch (err) {
+            // Review fix (#10): the repository-level guard raises plain errors
+            // (e.g. loyalty disabled / insufficient balance at the ledger) —
+            // map them to 409 instead of an unhandled 500.
+            if (err instanceof HttpException) throw err;
+            const message = err instanceof Error ? err.message : String(err);
+            if (message.includes('INSUFFICIENT_POINTS') || message.includes('LOYALTY_DISABLED')) {
+              throw new HttpException(
+                { code: 'INSUFFICIENT_POINTS', message: 'Not enough loyalty points to redeem ' + redeemPoints },
+                409
+              );
+            }
+            throw err;
+          }
+        }
+
         // F-017: Only increment total_spent_paisa immediately on prepaid orders; COD orders
         // record spend when payment is collected on delivery (codDelivered / verifyPickup).
-        await this.customers.touchOnOrder(shop.tenantId, normalizedPhone, isCod ? 0 : totalPaisa);
+        await this.customers.touchOnOrder(shop.tenantId, normalizedPhone, isCod ? 0 : finalTotalPaisa);
 
         // F-27: Only award loyalty points immediately on prepaid orders; COD orders
         // earn points when payment is collected at delivery (ShippingService.codDelivered).
+        // loy-04: points accrue on the NET total after redemption.
         if (!isCod) {
           const loyaltyCfg = await this.loyalty.getConfig(shop.tenantId);
-          const earned = loyaltyCfg.enabled ? Math.floor(totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
+          const earned = loyaltyCfg.enabled ? Math.floor(finalTotalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(shop.tenantId, normalizedPhone, earned, 'earn_order', undefined);
           }
         }
 
         const created = await this.orders.addOrder({
-          id: randomUUID(),
+          id: orderId,
           tenantId: shop.tenantId,
           number: await this.orders.nextNumber(shop.tenantId, 'ORD'),
           source: 'storefront',
@@ -357,17 +419,25 @@ export class StorefrontService {
             address: input.customer.address
           },
           subtotalPaisa,
-          discountPaisa: 0,
+          // loy-04: the loyalty discount keeps subtotal + tax + shipping -
+          // discount = total, mirroring PosService.checkout's orderDiscountPaisa.
+          discountPaisa: loyaltyRedeemedPaisa,
           taxPaisa,
           shippingPaisa,
-          totalPaisa,
-          paidPaisa: isCod ? 0 : totalPaisa,
+          totalPaisa: finalTotalPaisa,
+          paidPaisa: isCod ? 0 : finalTotalPaisa,
           codFlag: isCod,
-          payments: isCod || totalPaisa <= 0 ? [] : [{ method: 'card', amountPaisa: totalPaisa, gatewayRef: input.gatewayRef ?? 'sandbox-capture' }],
+          payments: isCod || finalTotalPaisa <= 0 ? [] : [{ method: 'card', amountPaisa: finalTotalPaisa, gatewayRef: input.gatewayRef ?? 'sandbox-capture' }],
           items: lines,
           timeline: [{ status: 'pending', at: now, by: 'customer' }],
           createdAt: now
         });
+
+        // loy-01: durable linkage so reversal paths credit the points back
+        // idempotently (reuses migration 040's column — no new migration).
+        if (loyaltyRedeemedPaisa > 0) {
+          await this.orders.setLoyaltyRedeemedPaisa(shop.tenantId, created.id, loyaltyRedeemedPaisa);
+        }
 
         // F-017: Issue a sale invoice for storefront orders so GET /orders/:id/invoice
         // and invoice/return workflows operate consistently across POS and Storefront.
@@ -377,12 +447,12 @@ export class StorefrontService {
           orderId: created.id,
           type: 'sale',
           number: await this.orders.nextNumber(shop.tenantId, 'INV'),
-          totalPaisa,
+          totalPaisa: finalTotalPaisa,
           taxBreakdown,
           voided: false,
           createdAt: now
         });
-        if (!isCod && totalPaisa > 0) {
+        if (!isCod && finalTotalPaisa > 0) {
           await this.orders.attachInvoiceToPayments(shop.tenantId, created.id, invoice.id);
         }
 

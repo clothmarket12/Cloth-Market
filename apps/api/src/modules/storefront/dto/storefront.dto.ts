@@ -53,6 +53,14 @@ export class StorefrontCheckoutDto {
   @IsString()
   gateway_ref?: string;
 
+  // loy-04: loyalty points redeemed as an order discount (FR-CRM-005),
+  // mirroring pos.dto.ts CheckoutDto.redeem_points. The service validates the
+  // balance (409 INSUFFICIENT_POINTS) and caps at ceil(total / PAISA_PER_POINT).
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  redeem_points?: number;
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })
