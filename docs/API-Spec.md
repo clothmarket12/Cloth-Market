@@ -97,7 +97,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | GET /orders?status&from&to&source&q | q = order number, customer phone, SKU |
 | GET /orders/{id} | full order + timeline |
 | POST /orders/{id}/status | { to: confirmed|processing|shipped|delivered|cancelled, tracking_no?, reason? } — validated against BR-11 |
-| GET /orders/{id}/invoice | PDF (or thermal format via ?format=thermal) |
+| GET /orders/{id}/invoice | invoice record (JSON); print-ready A4 PDF at GET /invoices/{id}/pdf |
 | POST /orders/{id}/fulfill | { courier?, tracking_no } → marks shipped (FR-SHP-002) |
 | POST /orders/{id}/cod-delivered | { cod_amount_paisa } → delivered + COD reconciliation (FR-SHP-003) |
 | POST /orders/{id}/pickup-code | issue a pickup OTP, or verify with { code } (FR-SHP-004) |

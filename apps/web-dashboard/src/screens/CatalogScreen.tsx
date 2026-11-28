@@ -77,12 +77,16 @@ export default function CatalogScreen() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCatName, setNewCatName] = useState('');
-  const [newCatSlug, setNewCatSlug] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  // dash-13 / cs-08 (3.24): the products list is paged like Customers/Orders
+  // (replaces the silent page_size=100 cap); the count shown in the UI comes
+  // from meta.total, never products.length.
+  const [page, setPage] = useState(1);
+  const [meta, setMeta] = useState({ page: 1, page_size: 20, total: 0 });
 
   // E5 label printing: per-variant single-label dialog + batch selection.
   const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
@@ -124,26 +128,39 @@ export default function CatalogScreen() {
   // focus) on every change.
   const variantEditOpen = variantEdit !== null;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (targetPage?: number) => {
+    const p = targetPage ?? page;
     setBusy(true);
     setError('');
     try {
       const qs = new URLSearchParams();
       if (search) qs.set('search', search);
       if (statusFilter) qs.set('status', statusFilter);
-      qs.set('page_size', '100');
+      qs.set('page', String(p));
+      qs.set('page_size', '20');
       const [res, cats] = await Promise.all([
-        api<{ data: Product[] }>('/products?' + qs.toString()),
+        api<{ data: Product[]; meta: { page: number; page_size: number; total: number } }>(
+          '/products?' + qs.toString()
+        ),
         api<Category[]>('/categories').catch(() => [] as Category[])
       ]);
+      // dash-13: after a mutation empties the current page (e.g. archiving the
+      // last product on page N), step back instead of showing a phantom page.
+      const lastPage = Math.max(1, Math.ceil(res.meta.total / res.meta.page_size));
+      if (res.meta.page > lastPage) {
+        setCategories(cats);
+        setPage(lastPage); // load identity changes -> the mount effect refetches
+        return;
+      }
       setProducts(res.data);
+      setMeta(res.meta);
       setCategories(cats);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
-  }, [search, statusFilter]);
+  }, [search, statusFilter, page]);
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
@@ -325,7 +342,11 @@ export default function CatalogScreen() {
       setImages('');
       setVariants([emptyVariant()]);
       setNotice(t('catalog.productCreated'));
-      void load();
+      // dash-13 review fix: new products land on page 1 (createdAt DESC), so
+      // reset the page before reloading — otherwise a create from page 2+
+      // would refetch the old page and hide the new product.
+      setPage(1);
+      void load(1);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -337,10 +358,10 @@ export default function CatalogScreen() {
     if (!newCatName.trim()) return;
     setError('');
     try {
-      const slug = (newCatSlug.trim() || newCatName.trim()).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
-      await api('/categories', 'POST', { name: newCatName.trim(), slug });
+      // dash-13: the API derives the category slug from the name (the
+      // categories table has no slug column) — send only the name.
+      await api('/categories', 'POST', { name: newCatName.trim() });
       setNewCatName('');
-      setNewCatSlug('');
       setNotice(t('catalog.categoryCreated'));
       void load();
     } catch (e) {
@@ -790,6 +811,7 @@ export default function CatalogScreen() {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [archiveTarget]);
 
+  const totalPages = Math.max(1, Math.ceil(meta.total / meta.page_size));
   const totalStock = (p: Product) => p.variants.reduce((s, v) => s + v.stock, 0);
   const lowStock = (p: Product) => p.variants.filter((v) => v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold).length;
   const imageUrls = images.split(',').map((s) => s.trim()).filter(Boolean);
@@ -798,8 +820,8 @@ export default function CatalogScreen() {
     <div>
       <h2>{t('catalog.title')}</h2>
       <div className="search-row">
-        <input placeholder={t('catalog.searchPlaceholder')} value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void load()} />
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+        <input placeholder={t('catalog.searchPlaceholder')} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} onKeyDown={(e) => e.key === 'Enter' && void load()} />
+        <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
           <option value="">{t('common.allStatuses')}</option>
           <option value="draft">{t('status.draft')}</option>
           <option value="active">{t('status.active')}</option>
@@ -814,7 +836,6 @@ export default function CatalogScreen() {
       <h3>{t('catalog.categories')} <Ltr>({categories.length})</Ltr></h3>
       <div className="search-row" style={{ marginBottom: 10 }}>
         <input placeholder={t('catalog.categoryNamePlaceholder')} value={newCatName} onChange={(e) => setNewCatName(e.target.value)} />
-        <input placeholder={t('catalog.slugOptional')} value={newCatSlug} onChange={(e) => setNewCatSlug(e.target.value)} />
         <button className="btn small" disabled={!newCatName.trim()} onClick={() => void createCategory()}>{t('catalog.addCategory')}</button>
       </div>
       {categories.length > 0 && (
@@ -974,7 +995,7 @@ export default function CatalogScreen() {
         )}
       </div>
 
-      <h3>{t('catalog.products')} <Ltr>({products.length})</Ltr></h3>
+      <h3>{t('catalog.products')}</h3>
       <div className="batch-row">
         <button
           className="btn small"
@@ -1060,6 +1081,11 @@ export default function CatalogScreen() {
           ))}
         </tbody>
       </table>
+      <div className="row">
+        <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('common.previous')}</button>
+        <span className="muted">{t('catalog.pageInfo', { page: String(meta.page), pages: String(totalPages), total: String(meta.total) })}</span>
+        <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>{t('common.next')}</button>
+      </div>
       {!busy && products.length === 0 && <p className="muted">{t('catalog.noProducts')}</p>}
 
       {labelDialog && (

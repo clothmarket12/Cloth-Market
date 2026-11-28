@@ -22,6 +22,9 @@ interface Shop {
   planName: string;
   subscriptionCycle?: string;
   subscriptionStatus?: string;
+  // adm-11 (3.16): server-computed MRR and renewal date from listShops.
+  subscriptionPeriodEnd?: string | null;
+  mrrPaisa: number;
   suspendedReason: string | null;
   createdAt: string;
 }
@@ -1241,14 +1244,10 @@ export default function App() {
   const totalPages = Math.max(1, Math.ceil(usersMeta.total / usersMeta.page_size));
   const reportTotalPages = Math.max(1, Math.ceil(reportsMeta.total / reportsMeta.page_size));
   const blockedOnPage = users ? users.filter((u) => u.status === 'blocked').length : 0;
-  // F-52 / M-12: Only count approved shops with active/trial/dunning subscriptions, amortized by cycle
-  const mrr = shops
-    .filter((s) => s.status === 'approved' && (!s.subscriptionStatus || ['active', 'trial', 'dunning'].includes(s.subscriptionStatus)))
-    .reduce((sum, s) => {
-      const plan = plans.find((p) => p.name === s.planName);
-      if (!plan) return sum;
-      return sum + (s.subscriptionCycle === 'yearly' ? Math.round(plan.yearlyPricePaisa / 12) : plan.monthlyPricePaisa);
-    }, 0);
+  // adm-11 (3.16): MRR is computed server-side per shop (approved + active only, F-070).
+  // Summing the server value keeps Shops/Billing in agreement with the Ops
+  // kpis.mrr_paisa. (Ops renders it compact()'ed — cosmetic only.)
+  const mrr = shops.reduce((sum, s) => sum + (s.mrrPaisa || 0), 0);
 
   return (
     <>
@@ -1326,7 +1325,7 @@ export default function App() {
           <div className="kpis">
             <div className="kpi-card"><span className="label">Plans active</span><span className="num">{plans.filter((p) => p.active).length}</span></div>
             <div className="kpi-card"><span className="label">Plans inactive</span><span className={'num' + (plans.some((p) => !p.active) ? ' warn' : '')}>{plans.filter((p) => !p.active).length}</span></div>
-            <div className="kpi-card"><span className="label">Subscribed shops</span><span className="num">{shops.filter((s) => s.planName && s.planName !== 'None').length}</span></div>
+            <div className="kpi-card"><span className="label">Subscribed shops</span><span className="num">{shops.filter((s) => s.subscriptionStatus === 'active').length}</span></div>
             <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">Rs {Math.round(mrr / 100)}</span></div>
           </div>
           <div className="row2" style={{ marginBottom: 10 }}>
@@ -1369,7 +1368,7 @@ export default function App() {
           <h2>Shop subscriptions</h2>
           <table>
             <thead>
-              <tr><th>Shop</th><th>Current plan</th><th>Cycle</th><th>Status</th><th>Action</th></tr>
+              <tr><th>Shop</th><th>Current plan</th><th>Cycle</th><th>Status</th><th>Renewal</th><th>Action</th></tr>
             </thead>
             <tbody>
               {shops.map((s) => (
@@ -1395,6 +1394,7 @@ export default function App() {
                       '—'
                     )}
                   </td>
+                  <td>{s.subscriptionPeriodEnd ? new Date(s.subscriptionPeriodEnd).toLocaleDateString() : '—'}</td>
                   <td>
                     <button className="btn small" onClick={() => void subscribe(s.id)}>Subscribe / change plan</button>{' '}
                     {s.subscriptionStatus === 'pending_payment' && (

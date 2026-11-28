@@ -203,4 +203,126 @@ void main() {
     expect(pinVerifyCalled, isTrue);
     expect(adjustCalled, isTrue);
   });
+
+  testWidgets('StockScreen pages through the catalog via meta.total (cs-08)', (WidgetTester tester) async {
+    final page2 = [
+      {
+        'id': 'prod-2',
+        'name': 'Lawn Suit',
+        'brand': 'Gul Ahmed',
+        'taxClass': 'std',
+        'status': 'active',
+        'variants': [
+          {
+            'id': 'var-3',
+            'sku': 'LAWN-S',
+            'pricePaisa': 250000,
+            'stock': 8,
+            'lowStockThreshold': 5,
+            'size': 'S',
+            'color': 'Green',
+          },
+        ],
+      },
+    ];
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/products')) {
+        final page = request.url.queryParameters['page'] ?? '1';
+        return http.Response(
+          jsonEncode({
+            'data': page == '1' ? mockProducts : page2,
+            'meta': {'page': int.parse(page), 'page_size': 20, 'total': 21},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+    await tester.pumpWidget(localizedApp(const StockScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('Page 1 (21 products)'), findsOneWidget);
+    await tester.tap(find.text('Next'));
+    await tester.pumpAndSettle();
+    expect(find.text('Lawn Suit'), findsOneWidget);
+    expect(find.text('Page 2 (21 products)'), findsOneWidget);
+  });
+
+  final statusProducts = [
+    ...mockProducts,
+    {
+      'id': 'prod-2',
+      'name': 'Draft Shirt',
+      'brand': null,
+      'taxClass': 'std',
+      'status': 'draft',
+      'variants': [
+        {
+          'id': 'var-3',
+          'sku': 'SHIRT-D',
+          'pricePaisa': 90000,
+          'stock': 4,
+          'lowStockThreshold': 0,
+          'size': 'M',
+          'color': 'Red',
+        },
+      ],
+    },
+  ];
+
+  testWidgets('StockScreen renders Draft badge only on non-active products (cs-13)', (WidgetTester tester) async {
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode({'data': statusProducts, 'total': 2}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+    await tester.pumpWidget(localizedApp(const StockScreen()));
+    await tester.pumpAndSettle();
+    // cs-13 review fix: the status ChoiceChips also render 'Draft'/'Active'
+    // labels, so scope the badge assertions to the product cards.
+    expect(
+      find.descendant(of: find.byType(Card), matching: find.text('Draft')),
+      findsOneWidget, // badge on 'Draft Shirt'
+    );
+    expect(
+      find.descendant(of: find.byType(Card), matching: find.text('Active')),
+      findsNothing, // no badge on the active product
+    );
+    expect(find.text('Draft Shirt'), findsOneWidget);
+  });
+
+  testWidgets('StockScreen status filter sends status param and filters list (cs-13)', (WidgetTester tester) async {
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/products')) {
+        // cs-13 review fix: the initial load has no status param — only
+        // assert/filter once the chip tap actually sends one.
+        final hasStatus = request.url.queryParameters.containsKey('status');
+        if (hasStatus) {
+          expect(request.url.queryParameters['status'], 'draft');
+        }
+        return http.Response(
+          jsonEncode({
+            'data': hasStatus
+                ? statusProducts.where((p) => p['status'] == 'draft').toList()
+                : statusProducts,
+            'total': hasStatus ? 1 : 2,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+    await tester.pumpWidget(localizedApp(const StockScreen()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Draft'));
+    await tester.pumpAndSettle();
+    expect(find.text('Draft Shirt'), findsOneWidget);
+    expect(find.text('Cotton Kurti'), findsNothing);
+  });
 }

@@ -628,16 +628,15 @@ paths:
   /orders/{orderId}/invoice:
     get:
       tags: [Invoices]
-      summary: Download the order invoice PDF
-      parameters:
-        - { $ref: "#/components/parameters/OrderId" }
-        - { name: format, in: query, schema: { type: string, enum: [pdf, thermal], default: pdf } }
+      summary: Invoice record for an order (print-ready PDF is GET /invoices/{invoiceId}/pdf)
+      parameters: [ { $ref: "#/components/parameters/OrderId" } ]
       responses:
         "200":
-          description: Binary PDF
+          description: Invoice
           content:
-            application/pdf:
-              schema: { type: string, format: binary }
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "404": { description: Order not found or invoice not found }
   /orders/{orderId}/fulfill:
     post:
       tags: [Shipping]

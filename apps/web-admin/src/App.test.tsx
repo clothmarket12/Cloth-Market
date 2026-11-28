@@ -1,5 +1,5 @@
 // Smoke test for the web-admin console (cycle-5: frontend coverage).
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
@@ -471,6 +471,39 @@ describe('web-admin App', () => {
       (c) => String(c[0]).includes('/admin/plans') && ((c[1] as RequestInit | undefined)?.method ?? 'GET') === 'GET'
     );
     expect(gets.length).toBe(1); // only the initial refresh() fetch
+  });
+
+  it('adm-11 (3.16): Shops/Billing MRR sums server mrrPaisa and counts active subs only', async () => {
+    const periodEnd = '2026-12-15T00:00:00.000Z';
+    const shops = [
+      { id: 's-1', slug: 'a', name: 'Active Shop', city: '', status: 'approved', planName: 'Pro',
+        subscriptionCycle: 'monthly', subscriptionStatus: 'active', subscriptionPeriodEnd: periodEnd,
+        mrrPaisa: 499000, suspendedReason: null, createdAt: '2026-11-01T00:00:00Z' },
+      { id: 's-2', slug: 'b', name: 'Trial Shop', city: '', status: 'approved', planName: 'Pro',
+        subscriptionCycle: 'monthly', subscriptionStatus: 'trial', subscriptionPeriodEnd: null,
+        mrrPaisa: 0, suspendedReason: null, createdAt: '2026-11-02T00:00:00Z' }
+    ];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/shops')) return jsonResponse(200, shops);
+      if (url.includes('/admin/plans')) return jsonResponse(200, [{ id: 'p', name: 'Pro', monthlyPricePaisa: 499000, yearlyPricePaisa: 4990000 }]);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    // The old client rule would add the trial shop -> Rs 9980. Server value
+    // only -> Rs 4990. The plans table also renders 'Rs 4990', so scope the
+    // assertion to the MRR KPI card.
+    const mrrCard = (await screen.findByText('Subscription MRR')).closest('.kpi-card') as HTMLElement;
+    expect(within(mrrCard).getByText('Rs 4990')).toBeTruthy();
+    expect(screen.queryByText('Rs 9980')).toBeFalsy();
+    // Subscribed shops counts active subscriptions only (1, not the old rule's 2).
+    const subsCard = (await screen.findByText('Subscribed shops')).closest('.kpi-card') as HTMLElement;
+    expect(within(subsCard).getByText('1')).toBeTruthy();
+    // Renewal column renders the period end.
+    expect(await screen.findByText(new Date(periodEnd).toLocaleDateString())).toBeTruthy();
   });
 });
 

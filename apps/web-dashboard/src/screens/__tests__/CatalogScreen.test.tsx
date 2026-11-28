@@ -45,8 +45,10 @@ const fetchMock = vi.fn();
 function routeList(impl?: (url: string, init?: RequestInit) => Promise<Response>) {
   fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    if (url.includes('/products?')) return jsonResponse(200, { data: [PRODUCT], meta: { page: 1, page_size: 100, total: 1 } });
-    if (url.endsWith('/categories')) return jsonResponse(200, [CATEGORY]);
+    if (url.includes('/products?')) return jsonResponse(200, { data: [PRODUCT], meta: { page: 1, page_size: 20, total: 1 } });
+    // dash-13 review fix: only the GET list is answered here — POST /categories
+    // must fall through to the per-test impl (api() always passes a method).
+    if (url.endsWith('/categories') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, [CATEGORY]);
     if (impl) return impl(url, init);
     throw new Error('unexpected fetch: ' + url);
   });
@@ -253,7 +255,7 @@ describe('CatalogScreen (dash-12)', () => {
         return jsonResponse(200, { tax_classes: [{ code: 'luxury', rate_bps: 2500 }] });
       }
       if (url.includes('/categories')) return jsonResponse(200, []);
-      if (url.includes('/products')) return jsonResponse(200, { data: [] });
+      if (url.includes('/products')) return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
       throw new Error('unexpected fetch: ' + url);
     });
     renderCatalog();
@@ -268,7 +270,7 @@ describe('CatalogScreen (dash-12)', () => {
       const url = String(input);
       if (url.includes('/shop/settings')) return jsonResponse(500, { message: 'down' });
       if (url.includes('/categories')) return jsonResponse(200, []);
-      if (url.includes('/products')) return jsonResponse(200, { data: [] });
+      if (url.includes('/products')) return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
       throw new Error('unexpected fetch: ' + url);
     });
     renderCatalog();
@@ -288,5 +290,49 @@ describe('CatalogScreen (dash-12)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Embroidered Kameez' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('Product not found')).toBeTruthy();
+  });
+
+  it('creates a category with only the name (no discarded slug field)', async () => {
+    let createBody: Record<string, unknown> | null = null;
+    routeList(async (url, init) => {
+      if (url.endsWith('/categories') && init?.method === 'POST') {
+        createBody = JSON.parse(String(init.body));
+        return jsonResponse(201, { id: 'c-2', name: 'Kids', slug: 'kids' });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    await screen.findByText('Embroidered Kameez');
+    expect(screen.queryByPlaceholderText('Slug (optional)')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('Category name (e.g. Unstitched Lawn)'), { target: { value: 'Kids' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add category' }));
+    await waitFor(() => expect(createBody).not.toBeNull());
+    expect(createBody).toEqual({ name: 'Kids' });
+  });
+
+  it('pages products with a truthful meta.total count', async () => {
+    const SECOND = { ...PRODUCT, id: 'p-2', name: 'Second Kameez' };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/categories')) return jsonResponse(200, []);
+      if (url.includes('/products?')) {
+        const isPage2 = url.includes('page=2');
+        return jsonResponse(200, {
+          data: isPage2 ? [SECOND] : [PRODUCT],
+          meta: { page: isPage2 ? 2 : 1, page_size: 20, total: 25 }
+        });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    expect(await screen.findByText('Page 1 of 2 · 25 products')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Previous' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Second Kameez')).toBeTruthy();
+    expect(await screen.findByText('Page 2 of 2 · 25 products')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true);
+    const productCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/products?'));
+    expect(String(productCalls[1][0])).toContain('page=2');
+    expect(String(productCalls[1][0])).toContain('page_size=20');
   });
 });

@@ -17,6 +17,10 @@ class ApiClient {
 
   static const Duration requestTimeout = Duration(seconds: 15);
 
+  /// cs-08: upper bound for the offline catalog cache (browsed pages are
+  /// unioned into it, so it must not grow without limit).
+  static const int kMaxCachedCatalog = 200;
+
   http.Client? _client;
   http.Client get client => _client ??= http.Client();
   set client(http.Client? c) => _client = c;
@@ -429,31 +433,57 @@ class ApiClient {
     );
   }
 
-  Future<List<Product>> getProducts({String? search, String? status}) async {
-    final params = <String>[];
-    if (search != null && search.trim().isNotEmpty) {
-      params.add('search=${Uri.encodeComponent(search.trim())}');
-    }
-    if (status != null && status.trim().isNotEmpty && status.toLowerCase() != 'all') {
-      params.add('status=${Uri.encodeComponent(status.trim())}');
-    }
-    final qs = params.isNotEmpty ? '?${params.join('&')}' : '';
-    final res = await get('/products$qs');
+  /// cs-08: one page of the shop catalog plus the server meta.total so
+  /// browsing surfaces can page through every product (server default was a
+  /// silent 20).
+  Future<ProductPage> getProductsPage({
+    String? search,
+    String? status,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final hasSearch = search != null && search.trim().isNotEmpty;
+    final hasStatusFilter =
+        status != null && status.trim().isNotEmpty && status.toLowerCase() != 'all';
+    final params = <String>[
+      'page=$page',
+      'page_size=$pageSize',
+      if (hasSearch) 'search=${Uri.encodeComponent(search.trim())}',
+      if (hasStatusFilter) 'status=${Uri.encodeComponent(status.trim())}',
+    ];
+    final res = await get('/products?${params.join('&')}');
     if (res is Map && res['data'] is List) {
       final list = (res['data'] as List<dynamic>)
           .map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
-      await cacheCatalog(list);
-      return list;
+      final meta = res['meta'];
+      final total = meta is Map && meta['total'] is num
+          ? (meta['total'] as num).toInt()
+          : list.length;
+      // Only unfiltered browses seed the offline catalog: search lookups
+      // (dead-letter SKU resolution) and status-filtered fetches must not
+      // pollute it. Browsed pages are unioned (deduped by id, capped at
+      // [kMaxCachedCatalog]) so loadCachedCatalog still sees the whole
+      // browsed catalog offline.
+      if (!hasSearch && !hasStatusFilter) {
+        final cached = await loadCachedCatalog();
+        final seen = cached.map((p) => p.id).toSet();
+        final union = [...cached, ...list.where((p) => !seen.contains(p.id))];
+        await cacheCatalog(
+          union.length > kMaxCachedCatalog
+              ? union.sublist(union.length - kMaxCachedCatalog)
+              : union,
+        );
+      }
+      return ProductPage(items: list, total: total);
     }
-    if (res is List) {
-      final list = res
-          .map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map)))
-          .toList();
-      await cacheCatalog(list);
-      return list;
-    }
-    return [];
+    return const ProductPage(items: [], total: 0);
+  }
+
+  /// First-page lookup convenience (e.g. dead-letter SKU resolution);
+  /// browsing surfaces use [getProductsPage] for full paging (cs-08).
+  Future<List<Product>> getProducts({String? search, String? status}) async {
+    return (await getProductsPage(search: search, status: status)).items;
   }
 
   Future<void> cacheCatalog(List<Product> products) async {
@@ -532,6 +562,14 @@ class CheckoutIdempotencyProbe {
 
   bool get completed => status == 'completed';
   bool get inProgress => status == 'in_progress';
+}
+
+/// cs-08: one page of the shop catalog plus the server meta.total so
+/// browsing surfaces can page through every product (server default was 20).
+class ProductPage {
+  const ProductPage({required this.items, required this.total});
+  final List<Product> items;
+  final int total;
 }
 
 /// mob-10: server-computed totals for a POS quote (POST /pos/quote).

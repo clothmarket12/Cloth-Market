@@ -149,6 +149,7 @@ export class AdminService {
       planName: string;
       subscriptionCycle: 'monthly' | 'yearly' | null;
       subscriptionStatus: string | null;
+      subscriptionPeriodEnd: string | null;
       mrrPaisa: number;
     })[]
   > {
@@ -174,6 +175,7 @@ export class AdminService {
         planName: sub?.planName ?? 'None',
         subscriptionCycle: sub?.cycle ?? null,
         subscriptionStatus: sub?.status ?? null,
+        subscriptionPeriodEnd: sub?.currentPeriodEnd ?? null,
         mrrPaisa
       };
     });

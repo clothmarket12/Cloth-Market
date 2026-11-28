@@ -2538,6 +2538,22 @@ async function main(): Promise<void> {
       [archCartAdd.status, archCartAdd.json?.code]
     );
 
+    // cs-13 (3.12): draft products blocked from POS cart add (parity with storefront F-22)
+    const draftProd = await api('/products', 'POST', {
+      name: 'Draft Block Test',
+      taxClass: 'std',
+      status: 'draft',
+      variants: [{ sku: 'DRAFT-' + Date.now(), pricePaisa: 50000, stock: 5 }]
+    }, demHeaders);
+    const draftVarId = draftProd.json?.variants?.[0]?.id ?? '';
+    const draftCart = await api('/pos/carts', 'POST', { device_id: 'e2e-draft-cart' }, demHeaders);
+    const draftAdd = await api('/pos/carts/' + draftCart.json.id + '/items', 'POST', { variantId: draftVarId, qty: 1 }, demHeaders);
+    check(
+      'draft product blocked from POS cart add (409 PRODUCT_UNAVAILABLE cs-13)',
+      draftAdd.status === 409 && draftAdd.json?.code === 'PRODUCT_UNAVAILABLE',
+      [draftAdd.status, draftAdd.json?.code]
+    );
+
     // M-04: duplicate category name/slug returns 409 DUPLICATE_RESOURCE (not 500)
     const dupSlug = 'dup-cat-' + Date.now();
     await api('/categories', 'POST', { name: dupSlug, slug: dupSlug }, demHeaders);

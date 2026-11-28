@@ -26,6 +26,11 @@ class StockScreen extends StatefulWidget {
 class _StockScreenState extends State<StockScreen> {
   late bool _lowStockOnly = widget.initialLowStockFilter;
   String _searchQuery = '';
+  // cs-13 (3.12): server-side status filter (null = all statuses).
+  String? _statusFilter;
+  // cs-08: paged catalog browsing (server default was a silent 20 products).
+  int _page = 1;
+  int _total = 0;
   late Future<List<Product>> _future = _load();
 
   @override
@@ -48,15 +53,33 @@ class _StockScreenState extends State<StockScreen> {
 
   Future<List<Product>> _load() async {
     try {
-      return await api.getProducts(search: _searchQuery);
+      // cs-08: paged browsing (page size 20). The low-stock filter is
+      // client-side, so while it is active we fetch the server max (100,
+      // bounded) to see beyond page 1 — the pager is hidden in that mode.
+      final page = await api.getProductsPage(
+        search: _searchQuery,
+        status: _statusFilter,
+        page: _lowStockOnly ? 1 : _page,
+        pageSize: _lowStockOnly ? 100 : 20,
+      );
+      // cs-08 review fix: assign under a mounted guard — the FutureBuilder
+      // only rebuilds its own subtree, so the pager row (a Column sibling)
+      // needs this parent-level rebuild to appear on first load.
+      if (mounted) setState(() => _total = page.total);
+      return page.items;
     } catch (_) {
-      // Fallback to local cached catalog if offline
-      return await api.loadCachedCatalog(query: _searchQuery);
+      // Fallback to local cached catalog if offline (filter applied client-side)
+      final cached = await api.loadCachedCatalog(query: _searchQuery);
+      final s = _statusFilter;
+      // Hide the pager offline — the cached union has no page boundaries.
+      if (mounted) setState(() => _total = 0);
+      return s == null ? cached : cached.where((p) => p.status == s).toList();
     }
   }
 
   void _refresh() {
     setState(() {
+      _page = 1;
       _future = _load();
     });
   }
@@ -103,6 +126,7 @@ class _StockScreenState extends State<StockScreen> {
                             onPressed: () {
                               setState(() {
                                 _searchQuery = '';
+                                _page = 1;
                                 _future = _load();
                               });
                             },
@@ -114,6 +138,7 @@ class _StockScreenState extends State<StockScreen> {
                   onSubmitted: (v) {
                     setState(() {
                       _searchQuery = v.trim();
+                      _page = 1;
                       _future = _load();
                     });
                   },
@@ -125,7 +150,14 @@ class _StockScreenState extends State<StockScreen> {
                       label: Text(l10n.allItems),
                       selected: !_lowStockOnly,
                       onSelected: (val) {
-                        setState(() => _lowStockOnly = false);
+                        // cs-08: toggling the filter refetches — low-stock
+                        // mode needs the bounded 100-product fetch to see
+                        // beyond page 1.
+                        setState(() {
+                          _lowStockOnly = false;
+                          _page = 1;
+                          _future = _load();
+                        });
                       },
                     ),
                     const SizedBox(width: 8),
@@ -134,8 +166,56 @@ class _StockScreenState extends State<StockScreen> {
                       label: Text(l10n.lowStockOnly),
                       selected: _lowStockOnly,
                       onSelected: (val) {
-                        setState(() => _lowStockOnly = true);
+                        setState(() {
+                          _lowStockOnly = true;
+                          _page = 1;
+                          _future = _load();
+                        });
                       },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // cs-13 (3.12): server-side status filter (Wrap so the four
+                // chips never overflow on narrow screens).
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: Text(l10n.allStatuses),
+                      selected: _statusFilter == null,
+                      onSelected: (_) => setState(() {
+                        _statusFilter = null;
+                        _page = 1;
+                        _future = _load();
+                      }),
+                    ),
+                    ChoiceChip(
+                      label: Text(l10n.statusActive),
+                      selected: _statusFilter == 'active',
+                      onSelected: (_) => setState(() {
+                        _statusFilter = 'active';
+                        _page = 1;
+                        _future = _load();
+                      }),
+                    ),
+                    ChoiceChip(
+                      label: Text(l10n.statusDraft),
+                      selected: _statusFilter == 'draft',
+                      onSelected: (_) => setState(() {
+                        _statusFilter = 'draft';
+                        _page = 1;
+                        _future = _load();
+                      }),
+                    ),
+                    ChoiceChip(
+                      label: Text(l10n.statusArchived),
+                      selected: _statusFilter == 'archived',
+                      onSelected: (_) => setState(() {
+                        _statusFilter = 'archived';
+                        _page = 1;
+                        _future = _load();
+                      }),
                     ),
                   ],
                 ),
@@ -221,6 +301,53 @@ class _StockScreenState extends State<StockScreen> {
                                       visualDensity: VisualDensity.compact,
                                       label: Text(product.brand!, style: const TextStyle(fontSize: 11)),
                                     ),
+                                  // cs-13 (3.12): badge non-active products so
+                                  // drafts/archived are visibly distinct.
+                                  if (product.status != 'active') ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: (product.status == 'draft'
+                                                ? const Color(0xFFC47F17)
+                                                : Colors.grey.shade600)
+                                            .withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: product.status == 'draft'
+                                              ? const Color(0xFFC47F17)
+                                              : Colors.grey.shade600,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            product.status == 'draft'
+                                                ? Icons.edit_note
+                                                : Icons.archive_outlined,
+                                            size: 13,
+                                            color: product.status == 'draft'
+                                                ? const Color(0xFFC47F17)
+                                                : Colors.grey.shade600,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            product.status == 'draft'
+                                                ? l10n.statusDraft
+                                                : l10n.statusArchived,
+                                            style: TextStyle(
+                                              color: product.status == 'draft'
+                                                  ? const Color(0xFFC47F17)
+                                                  : Colors.grey.shade600,
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 8),
@@ -235,6 +362,37 @@ class _StockScreenState extends State<StockScreen> {
               ),
             ),
           ),
+          // cs-08: paged browsing pager. Hidden while the client-side
+          // low-stock filter is active (that mode fetches a bounded 100
+          // products and has no page semantics).
+          if (_total > 20 && !_lowStockOnly)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: _page > 1
+                        ? () => setState(() {
+                              _page -= 1;
+                              _future = _load();
+                            })
+                        : null,
+                    child: Text(l10n.previous),
+                  ),
+                  Text(l10n.stockPageInfo(_page, _total)),
+                  TextButton(
+                    onPressed: _page * 20 < _total
+                        ? () => setState(() {
+                              _page += 1;
+                              _future = _load();
+                            })
+                        : null,
+                    child: Text(l10n.next),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );

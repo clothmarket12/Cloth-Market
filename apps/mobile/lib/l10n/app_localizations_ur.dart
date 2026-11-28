@@ -361,6 +361,11 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String stockPageInfo(int page, int total) {
+    return 'صفحہ $page ($total پروڈکٹس)';
+  }
+
+  @override
   String get returnRequests => 'واپسی کی درخواستیں';
 
   @override
@@ -552,6 +557,18 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get noLowStock => 'اس وقت کوئی پروڈکٹ کم اسٹاک پر نہیں ہے۔';
+
+  @override
+  String get allStatuses => 'تمام';
+
+  @override
+  String get statusActive => 'فعال';
+
+  @override
+  String get statusDraft => 'ڈرافٹ';
+
+  @override
+  String get statusArchived => 'آرکائیو شدہ';
 
   @override
   String get noProducts => 'کوئی پروڈکٹ نہیں ملا۔';

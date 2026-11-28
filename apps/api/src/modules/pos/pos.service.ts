@@ -240,9 +240,11 @@ export class PosService {
     else if (by.barcode) lookup = await this.catalog.findVariantByCode(tenantId, by.barcode);
     else if (by.sku) lookup = await this.catalog.findVariantBySku(tenantId, by.sku);
     if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
-    if (lookup.product.status === 'archived') {
+    // F-22 / cs-13 (3.12): draft and archived products cannot be sold via POS
+    // (parity with storefront checkout, storefront.service.ts F-22).
+    if (lookup.product.status !== 'active') {
       throw new HttpException(
-        { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is archived' },
+        { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
         409
       );
     }
@@ -430,9 +432,11 @@ export class PosService {
     for (const item of items) {
       const lookup = await this.catalog.findVariant(tenantId, item.variantId);
       if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
-      if (lookup.product.status === 'archived') {
+      // F-22 / cs-13 (3.12): draft and archived products cannot be quoted
+      // (same decision as addItem and storefront checkout).
+      if (lookup.product.status !== 'active') {
         throw new HttpException(
-          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is archived' },
+          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
           409
         );
       }
@@ -609,6 +613,15 @@ export class PosService {
               409
             );
           }
+          // F-22 / cs-13 (3.12): re-check the product status at checkout so a
+          // line added while active (or persisted pre-deploy) cannot be sold
+          // after the product moves to draft/archived.
+          if (lookup.product.status !== 'active') {
+            throw new HttpException(
+              { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
+              409
+            );
+          }
         }
         for (const line of cart.lines) {
           await this.catalog.adjustStock(tenantId, line.variantId, -line.qty, 'sale', 'pos checkout', userId);
@@ -780,9 +793,11 @@ export class PosService {
       else if (item.barcode) lookup = await this.catalog.findVariantByCode(tenantId, item.barcode);
       else if (item.sku) lookup = await this.catalog.findVariantBySku(tenantId, item.sku);
       if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
-      if (lookup.product.status === 'archived') {
+      // F-22 / cs-13 (3.12): draft and archived products cannot be sold via
+      // direct checkout (same decision as addItem and storefront checkout).
+      if (lookup.product.status !== 'active') {
         throw new HttpException(
-          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is archived' },
+          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
           409
         );
       }

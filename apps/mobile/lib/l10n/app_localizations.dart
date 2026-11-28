@@ -691,6 +691,12 @@ abstract class AppLocalizations {
   /// **'Page {page} ({total} orders)'**
   String pageInfo(int page, int total);
 
+  /// No description provided for @stockPageInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Page {page} ({total} products)'**
+  String stockPageInfo(int page, int total);
+
   /// No description provided for @returnRequests.
   ///
   /// In en, this message translates to:
@@ -1026,6 +1032,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No products are currently low on stock.'**
   String get noLowStock;
+
+  /// No description provided for @allStatuses.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get allStatuses;
+
+  /// No description provided for @statusActive.
+  ///
+  /// In en, this message translates to:
+  /// **'Active'**
+  String get statusActive;
+
+  /// No description provided for @statusDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Draft'**
+  String get statusDraft;
+
+  /// No description provided for @statusArchived.
+  ///
+  /// In en, this message translates to:
+  /// **'Archived'**
+  String get statusArchived;
 
   /// No description provided for @noProducts.
   ///

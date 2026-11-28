@@ -233,6 +233,13 @@
       "total": {"type": "int"}
     }
   },
+  "stockPageInfo": "Page {page} ({total} products)",
+  "@stockPageInfo": {
+    "placeholders": {
+      "page": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
 
   "returnRequests": "Return Requests",
   "posReturnTooltip": "In-Store POS Return",
@@ -339,6 +346,10 @@
   "allItems": "All Items",
   "lowStockOnly": "Low Stock Only",
   "noLowStock": "No products are currently low on stock.",
+  "allStatuses": "All",
+  "statusActive": "Active",
+  "statusDraft": "Draft",
+  "statusArchived": "Archived",
   "noProducts": "No products found.",
   "inStock": "{count} in stock",
   "@inStock": {

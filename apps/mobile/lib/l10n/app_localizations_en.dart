@@ -361,6 +361,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String stockPageInfo(int page, int total) {
+    return 'Page $page ($total products)';
+  }
+
+  @override
   String get returnRequests => 'Return Requests';
 
   @override
@@ -552,6 +557,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noLowStock => 'No products are currently low on stock.';
+
+  @override
+  String get allStatuses => 'All';
+
+  @override
+  String get statusActive => 'Active';
+
+  @override
+  String get statusDraft => 'Draft';
+
+  @override
+  String get statusArchived => 'Archived';
 
   @override
   String get noProducts => 'No products found.';

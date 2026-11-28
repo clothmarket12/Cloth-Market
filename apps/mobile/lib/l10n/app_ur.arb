@@ -102,6 +102,7 @@
   "previous": "پچھلا",
   "next": "اگلا",
   "pageInfo": "صفحہ {page} ({total} آرڈرز)",
+  "stockPageInfo": "صفحہ {page} ({total} پروڈکٹس)",
 
   "returnRequests": "واپسی کی درخواستیں",
   "posReturnTooltip": "دکان پر پوس واپسی",
@@ -171,6 +172,10 @@
   "allItems": "تمام آئٹمز",
   "lowStockOnly": "صرف کم اسٹاک",
   "noLowStock": "اس وقت کوئی پروڈکٹ کم اسٹاک پر نہیں ہے۔",
+  "allStatuses": "تمام",
+  "statusActive": "فعال",
+  "statusDraft": "ڈرافٹ",
+  "statusArchived": "آرکائیو شدہ",
   "noProducts": "کوئی پروڈکٹ نہیں ملا۔",
   "inStock": "{count} اسٹاک میں",
   "outOfStock": "اسٹاک ختم",
