@@ -1,0 +1,250 @@
+// APIDB-011 route-coverage gate — static diff of the Nest route table against
+// docs/openapi.yaml in BOTH directions, a cross-check of every endpoint row in
+// docs/API-Spec.md, and public-path security-annotation checks derived from
+// the tenant.middleware.ts bypass list. No server and no DB are needed.
+//
+//   pnpm --filter @clothmarket/api test:openapi
+
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { load } from 'js-yaml';
+
+const API_SRC = join(__dirname, '..', 'src');
+const DOCS_DIR = join(__dirname, '..', '..', '..', 'docs');
+const OPENAPI_PATH = join(DOCS_DIR, 'openapi.yaml');
+const API_SPEC_PATH = join(DOCS_DIR, 'API-Spec.md');
+const PREFIX = '/api/v1';
+
+const HTTP_METHODS = ['get', 'post', 'patch', 'put', 'delete', 'head', 'options'] as const;
+const METHOD_DECORATORS = ['Get', 'Post', 'Patch', 'Put', 'Delete', 'Head', 'Options', 'All'];
+
+let passed = 0;
+let failed = 0;
+
+function check(name: string, cond: boolean, detail?: unknown): void {
+  if (cond) {
+    passed += 1;
+    console.log('  [PASS] ' + name);
+  } else {
+    failed += 1;
+    console.error('  [FAIL] ' + name + (detail !== undefined ? ' — ' + JSON.stringify(detail).slice(0, 400) : ''));
+  }
+}
+
+interface AppRoute {
+  key: string; // METHOD|/api/v1/path  (Express :param normalized to {param})
+  where: string; // file:line
+}
+
+// --- Layer A input: every controller-decorated route, with completeness guards ---
+
+function listControllerFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...listControllerFiles(p));
+    else if (e.name.endsWith('.controller.ts')) out.push(p);
+  }
+  return out;
+}
+
+function scanControllers(): AppRoute[] {
+  const routes: AppRoute[] = [];
+  const parseFailures: string[] = [];
+  for (const file of listControllerFiles(API_SRC).sort()) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    let controller: string | null = null;
+    let controllerLine = 0;
+    lines.forEach((line, idx) => {
+      const lineno = idx + 1;
+      const controllerMatch = line.match(/@Controller\(\s*(['"])([^'"]*)\1\s*\)/) ?? line.match(/@Controller\(\s*\)/);
+      if (/@Controller\s*\(/.test(line)) {
+        if (!controllerMatch) {
+          parseFailures.push(file + ':' + lineno + ' (unparseable @Controller)');
+          return;
+        }
+        controller = controllerMatch[2] ?? '';
+        controllerLine = lineno;
+        return;
+      }
+      if (!/^\s*@(Get|Post|Patch|Put|Delete|Head|Options|All)\s*\(/.test(line)) return;
+      const withArg = line.match(/@(Get|Post|Patch|Put|Delete|Head|Options|All)\(\s*(['"])([^'"]*)\2\s*\)/);
+      const withoutArg = line.match(/@(Get|Post|Patch|Put|Delete|Head|Options|All)\(\s*\)/);
+      if (!withArg && !withoutArg) {
+        parseFailures.push(file + ':' + lineno + ' (unparseable method decorator)');
+        return;
+      }
+      const method = (withArg?.[1] ?? withoutArg![1]).toUpperCase();
+      const arg = withArg?.[3] ?? '';
+      const full = ('/' + (controller ? controller + '/' : '') + arg).replace(/\/+/g, '/').replace(/\/$/, '');
+      if (full === '/') return; // ignore the root route
+      const normalized = full.replace(/:(\w+)/g, '{$1}');
+      routes.push({ key: method + '|' + PREFIX + normalized, where: file + ':' + lineno });
+    });
+  }
+  check('scan: every @Controller and method decorator could be parsed', parseFailures.length === 0, parseFailures);
+  check('scan: at least 100 controller routes were found (sanity)', routes.length >= 100, routes.length);
+  return routes;
+}
+
+function loadSpecOps(): Map<string, string> {
+  const doc: any = load(fs.readFileSync(OPENAPI_PATH, 'utf8'));
+  const ops = new Map<string, string>(); // key -> spec path
+  for (const [specPath, methods] of Object.entries(doc.paths ?? {}) as [string, any][]) {
+    for (const m of HTTP_METHODS) {
+      if (methods[m]) ops.set(m.toUpperCase() + '|' + PREFIX + specPath, specPath);
+    }
+  }
+  return ops;
+}
+
+// --- Layer C input: public-path rules mirroring tenant.middleware.ts bypass list ---
+
+// (path, method) pairs the tenant middleware forwards without bearer auth or
+// tenant resolution; the spec must mark them security: [].
+const PUBLIC_EMPTY: Record<string, true> = {
+  'POST|/auth/otp/request': true,
+  'POST|/auth/otp/verify': true,
+  'POST|/auth/refresh': true,
+  'POST|/auth/logout': true,
+  'GET|/health': true,
+  'GET|/s/{slug}': true,
+  'GET|/s/{slug}/zones': true,
+  'GET|/s/{slug}/products': true,
+  'GET|/s/{slug}/products/{productId}': true,
+  'POST|/s/{slug}/checkout': true,
+  'GET|/track/{orderNumber}': true,
+  'GET|/track/by-token/{token}': true,
+  'POST|/returns': true,
+  'POST|/returns/by-token/{token}': true,
+  'POST|/storefront/otp/request': true,
+  'POST|/storefront/otp/verify': true,
+  'POST|/storefront/disputes': true,
+  'POST|/storefront/reports': true,
+  'POST|/shops/register': true,
+  'GET|/plans': true,
+  'GET|/marketplace/search': true,
+  'GET|/marketplace/shops': true
+};
+
+// Bypassed by the tenant middleware but authenticated by the handler itself
+// with a customer Bearer token — must stay bearerAuth.
+const BEARER_EXPLICIT: Record<string, true> = {
+  'GET|/storefront/me': true,
+  'PATCH|/storefront/me/addresses': true,
+  'PATCH|/storefront/me/profile': true
+};
+
+// --- Layer A: bidirectional route diff ---
+
+function layerARouteCoverage(appRoutes: AppRoute[], specOps: Map<string, string>): void {
+  console.log('--- Layer A: controller routes <-> docs/openapi.yaml (both directions) ---');
+  const appKeys = new Set(appRoutes.map((r) => r.key));
+  const specKeys = new Set(specOps.keys());
+
+  let missing = 0;
+  for (const r of appRoutes) {
+    if (!specKeys.has(r.key)) {
+      missing += 1;
+      check('coverage: ' + r.key.replace('|', ' ') + ' is documented in openapi.yaml', false, 'controller at ' + r.where);
+    }
+  }
+  check('coverage: no controller route is missing from openapi.yaml', missing === 0, missing + ' undocumented route(s)');
+
+  // Routes that legitimately have no controller decorator (e.g. routes
+  // registered directly in main.ts). Intentionally empty today.
+  const SPEC_ONLY_ALLOWLIST: string[] = [];
+  let stale = 0;
+  for (const key of specKeys) {
+    if (!appKeys.has(key) && !SPEC_ONLY_ALLOWLIST.includes(key)) {
+      stale += 1;
+      check('coverage: ' + key.replace('|', ' ') + ' in openapi.yaml has a matching controller route', false, specOps.get(key));
+    }
+  }
+  check('coverage: no openapi operation is stale (missing controller)', stale === 0, stale + ' stale operation(s)');
+}
+
+// --- Layer B: API-Spec.md endpoint rows must exist in openapi.yaml ---
+
+function layerBApiSpecRows(specOps: Map<string, string>): void {
+  console.log('--- Layer B: every docs/API-Spec.md endpoint row exists in openapi.yaml ---');
+  const md = fs.readFileSync(API_SPEC_PATH, 'utf8');
+  const normalizedSpec = new Set(
+    [...specOps.keys()].map((k) => k.replace(/\{[^}]+\}/g, '{}'))
+  );
+  let rows = 0;
+  let bad = 0;
+  for (const line of md.split('\n')) {
+    const m = line.match(/^\|\s*(GET|POST|PATCH|PUT|DELETE)\s+(\/[^\s|?]+)(?:\?[^\s|]*)?\s*\|/);
+    if (!m) continue;
+    rows += 1;
+    const key = m[1] + '|' + PREFIX + m[2].replace(/\{[^}]+\}/g, '{}');
+    const ok = normalizedSpec.has(key);
+    if (!ok) bad += 1;
+    check('apispec: ' + m[1] + ' ' + m[2] + ' row exists in openapi.yaml', ok, undefined);
+  }
+  check('apispec: every endpoint table row is a real openapi operation', bad === 0, bad + ' stale row(s)');
+  check('apispec: at least 20 endpoint rows were scanned (sanity)', rows >= 20, rows);
+}
+
+// --- Layer C: security annotations match the tenant.middleware bypass list ---
+
+function hasBearer(security: any): boolean {
+  return Array.isArray(security) && security.some((s: any) => s && typeof s === 'object' && 'bearerAuth' in s);
+}
+
+function isApiKeyOnly(security: any): boolean {
+  return (
+    Array.isArray(security) &&
+    security.length > 0 &&
+    security.every((s: any) => s && typeof s === 'object' && 'apiKey' in s)
+  );
+}
+
+function layerCSecurityAnnotations(): void {
+  console.log('--- Layer C: security annotations match tenant.middleware.ts bypass list ---');
+  const doc: any = load(fs.readFileSync(OPENAPI_PATH, 'utf8'));
+  for (const [specPath, methods] of Object.entries(doc.paths ?? {}) as [string, any][]) {
+    for (const m of HTTP_METHODS) {
+      const op = methods[m];
+      if (!op) continue;
+      const key = m.toUpperCase() + '|' + specPath;
+      const security = op.security ?? null;
+      if (specPath.startsWith('/pub/')) {
+        check('security: ' + key + ' uses the apiKey scheme', isApiKeyOnly(security), security);
+      } else if (PUBLIC_EMPTY[key]) {
+        check(
+          'security: ' + key + ' is public (tenant middleware bypass) and annotated security: []',
+          Array.isArray(security) && security.length === 0,
+          security
+        );
+      } else if (BEARER_EXPLICIT[key]) {
+        check('security: ' + key + ' keeps its customer bearerAuth', hasBearer(security), security);
+      } else if (security !== null && !hasBearer(security)) {
+        check('security: ' + key + ' does not claim to be public', false, security);
+      }
+    }
+  }
+}
+
+// --- Main ---
+
+function main(): void {
+  console.log('================================================================');
+  console.log('OPENAPI ROUTE-COVERAGE GATE (APIDB-011)');
+  console.log('================================================================\n');
+  const appRoutes = scanControllers();
+  const specOps = loadSpecOps();
+
+  layerARouteCoverage(appRoutes, specOps);
+  check('sanity: sentinel GET /api/v1/health is documented', specOps.has('GET|' + PREFIX + '/health'));
+  check('sanity: sentinel GET /api/v1/health has a controller route', appRoutes.some((r) => r.key === 'GET|' + PREFIX + '/health'));
+  layerBApiSpecRows(specOps);
+  layerCSecurityAnnotations();
+
+  console.log('\n' + appRoutes.length + ' controller routes vs ' + specOps.size + ' openapi operations');
+  console.log(passed + ' passed, ' + failed + ' failed');
+  process.exitCode = failed > 0 ? 1 : 0;
+}
+
+main();

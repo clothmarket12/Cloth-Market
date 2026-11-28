@@ -320,9 +320,13 @@ test.describe('t4-storefront', () => {
     // Review fix: ApiClient.post returns ParsedResponse — read .data.
     const cart = await shop.ownerClient.post('/pos/carts', { device_id: 't4-loyalty' });
     const cartId = (cart.data as { id: string }).id;
-    await shop.ownerClient.post(`/pos/carts/${cartId}/items`, { variantId: product.variant.id, qty: 1 });
+    await shop.ownerClient.post(`/pos/carts/${cartId}/items`, { variantId: product.variants[0].id, qty: 1 });
     await shop.ownerClient.post(`/pos/carts/${cartId}/customer`, { phone });
-    await shop.ownerClient.post(`/pos/carts/${cartId}/checkout`, { payments: [{ method: 'cash', amountPaisa: 100000 }] }, { 'Idempotency-Key': crypto.randomUUID() });
+    await shop.ownerClient.post(
+      `/pos/carts/${cartId}/checkout`,
+      { payments: [{ method: 'cash', amountPaisa: 100000 }] },
+      { idempotencyKey: crypto.randomUUID() }
+    );
 
     try {
       const shopUrl = `${state.storeUrl}/s/${shop.slug}`;

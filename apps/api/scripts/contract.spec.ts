@@ -22,21 +22,69 @@ import { load } from 'js-yaml';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { CreateProductDto, UpdateProductDto, AdjustStockDto, VariantInputDto, UpdateVariantDto, UpdateCategoryDto } from '../src/modules/catalog/dto/catalog.dto';
-import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, QuoteDto, ReturnDto } from '../src/modules/pos/dto/pos.dto';
-import { OtpRequestDto, OtpVerifyDto, PinVerifyDto, TwoFaEnrollDto, TwoFaDisableDto, TwoFaVerifyDto } from '../src/modules/auth/dto/otp.dto';
+import {
+  CreateProductDto,
+  UpdateProductDto,
+  AdjustStockDto,
+  VariantInputDto,
+  UpdateVariantDto,
+  UpdateCategoryDto,
+  CategoryDto,
+  PresignedMediaUrlDto
+} from '../src/modules/catalog/dto/catalog.dto';
+import { OpenCartDto, AddItemDto, DiscountDto, CustomerDto, CheckoutDto, QuoteDto, ReturnDto, SingleCheckoutDto } from '../src/modules/pos/dto/pos.dto';
+import {
+  OtpRequestDto,
+  OtpVerifyDto,
+  PinVerifyDto,
+  TwoFaEnrollDto,
+  TwoFaDisableDto,
+  TwoFaVerifyDto,
+  RefreshTokenDto,
+  LogoutDto,
+  PinSetDto
+} from '../src/modules/auth/dto/otp.dto';
 import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
 import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
-import { StorefrontCheckoutDto, ReturnCreateDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontAddressesDto, StorefrontProfileDto } from '../src/modules/storefront/dto/storefront.dto';
+import {
+  StorefrontCheckoutDto,
+  ReturnCreateDto,
+  ReturnByTokenCreateDto,
+  StorefrontOtpRequestDto,
+  StorefrontOtpVerifyDto,
+  StorefrontAddressesDto,
+  StorefrontProfileDto,
+  StorefrontDisputeDto,
+  StorefrontReportDto
+} from '../src/modules/storefront/dto/storefront.dto';
 import {
   ZoneDto,
+  UpdateZoneDto,
   FulfillDto,
   CodDeliveredDto,
   CourierProviderDto,
-  UpdateCourierProviderDto
+  UpdateCourierProviderDto,
+  PickupCodeDto
 } from '../src/modules/shipping/shipping.controller';
 import { CreateCustomerDto, MergeDto, UpdateCustomerDto } from '../src/modules/customers/customers.controller';
-import { SupportSessionDto, SuspendShopDto } from '../src/modules/admin/admin.controller';
+import {
+  SupportSessionDto,
+  SuspendShopDto,
+  SubscribeShopDto,
+  AdminPlanDto,
+  UpdateAdminPlanDto,
+  PlatformSettingDto,
+  UserStatusDto,
+  RegisterShopDto,
+  UpdateShopSettingsDto,
+  ResolveReportDto,
+  RemedyReportDto,
+  ModerateReportDto,
+  BulkReportsDto
+} from '../src/modules/admin/admin.controller';
+import { ApiKeyCreateDto, WebhookCreateDto } from '../src/modules/integrations/integrations.controller';
+import { InviteStaffDto, UpdateRoleDto } from '../src/modules/staff/staff.controller';
+import { SubscribeDto, CancelDto } from '../src/modules/billing/billing.controller';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -162,18 +210,24 @@ async function layer1WorkedExamples(): Promise<void> {
 const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }> = {
   'POST /auth/otp/request': { dto: OtpRequestDto },
   'POST /auth/otp/verify': { dto: OtpVerifyDto },
-  'POST /auth/login': { skip: 'documented endpoint does not exist (auth is OTP-based; separate endpoint-drift finding)' },
   'POST /auth/pin/verify': { dto: PinVerifyDto },
   'POST /auth/2fa/enroll': { dto: TwoFaEnrollDto },
   'POST /auth/2fa/disable': { dto: TwoFaDisableDto },
   'POST /auth/2fa/verify': { dto: TwoFaVerifyDto },
+  'POST /auth/refresh': { dto: RefreshTokenDto },
+  'POST /auth/logout': { dto: LogoutDto },
+  'POST /auth/pin/set': { dto: PinSetDto },
   'POST /products': { dto: CreateProductDto },
   'PATCH /products/{productId}': { dto: UpdateProductDto },
   'POST /products/{productId}/variants': { dto: VariantInputDto },
   'PATCH /products/{productId}/variants/{variantId}': { dto: UpdateVariantDto },
   'PATCH /categories/{categoryId}': { dto: UpdateCategoryDto },
   'POST /products/{productId}/variants/{variantId}/stock/adjust': { dto: AdjustStockDto },
-  'POST /labels/print': { skip: 'documented endpoint does not exist (real endpoint: POST /labels/batch {codes, format}); separate endpoint-drift finding' },
+  'POST /products/media/presigned-url': { dto: PresignedMediaUrlDto },
+  'POST /catalog/media/presigned-url': { dto: PresignedMediaUrlDto },
+  'POST /categories': { dto: CategoryDto },
+  // Inline { codes, format } body without a class-validator DTO on the controller.
+  'POST /labels/batch': { skip: 'inline {codes, format} body; controller has no class-validator DTO' },
   'POST /pos/carts': { dto: OpenCartDto },
   'POST /pos/carts/{cartId}/items': { dto: AddItemDto },
   'POST /pos/carts/{cartId}/discount': { dto: DiscountDto },
@@ -181,15 +235,18 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   // customer is an unvalidated passthrough object on CheckoutDto (no
   // @ValidateNested), so it is stripped before the DTO validation.
   'POST /pos/carts/{cartId}/checkout': { dto: CheckoutDto, strip: ['customer'] },
+  'POST /pos/checkout': { dto: SingleCheckoutDto },
   'POST /pos/quote': { dto: QuoteDto },
   'POST /pos/returns': { dto: ReturnDto },
   'POST /orders/{orderId}/status': { dto: OrderStatusDto },
   'POST /orders/{orderId}/fulfill': { dto: FulfillDto },
   'POST /orders/{orderId}/cod-delivered': { dto: CodDeliveredDto },
+  'POST /orders/{orderId}/pickup-code': { dto: PickupCodeDto },
   'POST /invoices/{invoiceId}/void': { dto: VoidInvoiceDto },
   'POST /shipping/zones': { dto: ZoneDto },
+  'PATCH /shipping/zones/{zoneId}': { dto: UpdateZoneDto },
   'POST /shipping/couriers': { dto: CourierProviderDto },
-  'PATCH /shipping/couriers/{courierId}': { dto: UpdateCourierProviderDto },
+  'PATCH /shipping/couriers/{providerId}': { dto: UpdateCourierProviderDto },
   'POST /customers/merge': { dto: MergeDto },
   'POST /customers': { dto: CreateCustomerDto },
   'PATCH /customers/{customerId}': { dto: UpdateCustomerDto },
@@ -197,12 +254,35 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /returns': { dto: ReturnCreateDto },
   'POST /returns/{id}/approve': { dto: ApproveReturnDto },
   'POST /returns/{id}/reject': { dto: RejectReturnDto },
+  'POST /returns/by-token/{token}': { dto: ReturnByTokenCreateDto },
   'POST /storefront/otp/request': { dto: StorefrontOtpRequestDto },
   'POST /storefront/otp/verify': { dto: StorefrontOtpVerifyDto },
   'PATCH /storefront/me/addresses': { dto: StorefrontAddressesDto },
   'PATCH /storefront/me/profile': { dto: StorefrontProfileDto },
+  'POST /storefront/disputes': { dto: StorefrontDisputeDto },
+  'POST /storefront/reports': { dto: StorefrontReportDto },
   'POST /admin/shops/{shopId}/support-session': { dto: SupportSessionDto },
-  'POST /admin/shops/{shopId}/suspend': { dto: SuspendShopDto }
+  'POST /admin/shops/{shopId}/suspend': { dto: SuspendShopDto },
+  'POST /admin/shops/{shopId}/reject': { dto: SuspendShopDto },
+  'POST /admin/shops/{shopId}/delete': { dto: SuspendShopDto },
+  'POST /admin/shops/{shopId}/subscribe': { dto: SubscribeShopDto },
+  'POST /admin/shops/{shopId}/subscription/cancel': { dto: SuspendShopDto },
+  'POST /admin/plans': { dto: AdminPlanDto },
+  'PATCH /admin/plans/{planId}': { dto: UpdateAdminPlanDto },
+  'PATCH /admin/platform/settings': { dto: PlatformSettingDto },
+  'POST /admin/users/{userId}/status': { dto: UserStatusDto },
+  'POST /admin/reports/{id}/resolve': { dto: ResolveReportDto },
+  'POST /admin/reports/{id}/remedy': { dto: RemedyReportDto },
+  'POST /admin/reports/{id}/moderate': { dto: ModerateReportDto },
+  'POST /admin/reports/bulk': { dto: BulkReportsDto },
+  'POST /shops/register': { dto: RegisterShopDto },
+  'PATCH /shop/settings': { dto: UpdateShopSettingsDto },
+  'POST /subscriptions/subscribe': { dto: SubscribeDto },
+  'POST /subscriptions/cancel': { dto: CancelDto },
+  'POST /staff/invite': { dto: InviteStaffDto },
+  'PATCH /staff/{userId}': { dto: UpdateRoleDto },
+  'POST /api-keys': { dto: ApiKeyCreateDto },
+  'POST /webhooks': { dto: WebhookCreateDto }
 };
 
 // Realistic values for decorator-constrained fields (everything else is
@@ -214,7 +294,8 @@ const VALUE_OVERRIDES: Record<string, unknown> = {
   pin: '1234',
   code: '123456',
   totp: '123456',
-  images: ['https://cdn.clothmarket.test/i/test.jpg']
+  images: ['https://cdn.clothmarket.test/i/test.jpg'],
+  url: 'https://example.com/hook'
 };
 
 function valueFor(spec: any, prop: string, refs: any): unknown {

@@ -6,7 +6,7 @@ import { requireTenant } from '../../common/tenant/tenant-context';
 import { ApiKeysService } from './api-keys.service';
 import { WebhooksService } from './webhooks.service';
 
-class ApiKeyCreateDto {
+export class ApiKeyCreateDto {
   @IsString()
   @IsNotEmpty()
   name!: string;
@@ -17,7 +17,7 @@ class ApiKeyCreateDto {
   scopes?: string[];
 }
 
-class WebhookCreateDto {
+export class WebhookCreateDto {
   @IsUrl({ require_protocol: true })
   url!: string;
 }

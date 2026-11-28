@@ -19,7 +19,7 @@ export class SuspendShopDto {
   reason?: string;
 }
 
-class SubscribeShopDto {
+export class SubscribeShopDto {
   @IsString()
   @IsNotEmpty()
   plan_id!: string;
@@ -28,7 +28,7 @@ class SubscribeShopDto {
   cycle!: 'monthly' | 'yearly';
 }
 
-class AdminPlanDto {
+export class AdminPlanDto {
   @IsString()
   @IsNotEmpty()
   name!: string;
@@ -61,7 +61,7 @@ class AdminPlanDto {
   active?: boolean;
 }
 
-class UpdateAdminPlanDto {
+export class UpdateAdminPlanDto {
   @IsOptional()
   @IsString()
   @IsNotEmpty()
@@ -97,7 +97,7 @@ class UpdateAdminPlanDto {
   active?: boolean;
 }
 
-class PlatformSettingDto {
+export class PlatformSettingDto {
   @IsString()
   @Matches(/^[a-z0-9._-]{1,64}$/)
   key!: string;
@@ -107,7 +107,7 @@ class PlatformSettingDto {
   value!: string;
 }
 
-class UserStatusDto {
+export class UserStatusDto {
   @IsIn(['active', 'blocked'])
   status!: 'active' | 'blocked';
 }
@@ -674,7 +674,7 @@ export class AdminController {
   }
 }
 
-class RegisterShopDto {
+export class RegisterShopDto {
   @IsString()
   @IsNotEmpty()
   slug!: string;
@@ -720,7 +720,7 @@ export class ShopPublicController {
   }
 }
 
-class UpdateShopSettingsDto {
+export class UpdateShopSettingsDto {
   @IsOptional()
   @IsString()
   @MaxLength(120)

@@ -10,6 +10,7 @@
     "test": "ts-node scripts/unit.spec.ts",
     "test:e2e": "ts-node scripts/e2e.ts",
     "test:contract": "ts-node scripts/contract.spec.ts",
+    "test:openapi": "ts-node scripts/openapi-coverage.spec.ts",
     "test:prod-auth": "ts-node scripts/prod-auth.e2e.ts",
     "test:challenger": "ts-node scripts/challenger.spec.ts",
     "test:financial": "ts-node scripts/challenger-financial.spec.ts",

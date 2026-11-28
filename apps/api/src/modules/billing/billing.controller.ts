@@ -6,7 +6,7 @@ import { requireTenant } from '../../common/tenant/tenant-context';
 import { NotificationService } from '../notifications/notifications.service';
 import { BillingRepository } from './billing.repository';
 
-class SubscribeDto {
+export class SubscribeDto {
   @IsString()
   @IsNotEmpty()
   plan_id!: string;
@@ -19,7 +19,7 @@ class SubscribeDto {
   payment_ref?: string;
 }
 
-class CancelDto {
+export class CancelDto {
   @IsOptional()
   @IsString()
   reason?: string;

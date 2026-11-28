@@ -139,6 +139,7 @@ jobs:
           fi
           pnpm test:e2e
           pnpm test:contract
+          pnpm test:openapi
           pnpm test:challenger
           pnpm test:financial
           pnpm test:financial-selfcheck

@@ -22,11 +22,20 @@ tags:
   - name: Storefront (public)
   - name: Reports
   - name: Admin
+  - name: Public API
+  - name: Integrations
+  - name: Notifications
+  - name: Loyalty
+  - name: Staff
+  - name: Subscriptions
+  - name: Shop
+  - name: Marketplace
 paths:
   /auth/otp/request:
     post:
       tags: [Auth]
       summary: Request a login OTP
+      security: []
       requestBody:
         required: true
         content:
@@ -55,6 +64,7 @@ paths:
     post:
       tags: [Auth]
       summary: Verify OTP and obtain tokens (TOTP required when 2FA is enabled)
+      security: []
       requestBody:
         required: true
         content:
@@ -79,26 +89,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-  /auth/login:
-    post:
-      tags: [Auth]
-      summary: Email + password login
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [email, password]
-              properties:
-                email: { type: string, format: email }
-                password: { type: string }
-      responses:
-        "200":
-          description: Authenticated
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Tokens" }
+
   /auth/pin/verify:
     post:
       tags: [Auth]
@@ -270,6 +261,13 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Product" }
+    delete:
+      tags: [Catalog]
+      summary: Delete product
+      parameters:
+        - { $ref: "#/components/parameters/ProductId" }
+      responses:
+        "200": { description: Deleted }
   /products/{productId}/variants:
     post:
       tags: [Catalog]
@@ -397,35 +395,6 @@ paths:
                 properties:
                   code: { type: string, example: "NOT_FOUND" }
                   suggest_create: { type: boolean, example: true }
-  /labels/print:
-    post:
-      tags: [Barcodes & Labels]
-      summary: Print barcode labels (FR-BAR-003/005)
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [variant_ids, copies, template]
-              properties:
-                variant_ids:
-                  type: array
-                  items: { type: string }
-                copies: { type: integer, minimum: 1, maximum: 500 }
-                template: { type: string, enum: [size_40x25, size_30x20, a4_sheet] }
-                target: { type: string, enum: [printer, pdf], default: pdf }
-                printer_id: { type: string }
-      responses:
-        "202":
-          description: Print job accepted
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  job_id: { type: string }
-                  pdf_url: { type: string, nullable: true }
   /pos/carts:
     post:
       tags: [POS]
@@ -776,23 +745,6 @@ paths:
               schema: { $ref: "#/components/schemas/Shipment" }
         "404":
           description: No shipment for this order yet
-  /invoices:
-    get:
-      tags: [Invoices]
-      summary: Invoice history
-      parameters:
-        - { name: from, in: query, schema: { type: string, format: date-time } }
-        - { name: to, in: query, schema: { type: string, format: date-time } }
-        - { name: customer, in: query, schema: { type: string } }
-        - { name: staff, in: query, schema: { type: string } }
-      responses:
-        "200":
-          description: Invoice list
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/Invoice" }
   /invoices/{invoiceId}/void:
     post:
       tags: [Invoices]
@@ -869,12 +821,12 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CourierProvider" }
-  /shipping/couriers/{courierId}:
+  /shipping/couriers/{providerId}:
     patch:
       tags: [Shipping]
       summary: Update or enable/disable a courier provider (owner)
       parameters:
-        - { name: courierId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: providerId, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
         required: true
         content:
@@ -998,6 +950,13 @@ paths:
           description: Updated category
         "404":
           description: Category not found
+    delete:
+      tags: [Catalog]
+      summary: Delete category
+      parameters:
+        - { name: categoryId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: "{ deleted: true }" }
   /customers/merge:
     post:
       tags: [Customers]
@@ -1022,6 +981,7 @@ paths:
     get:
       tags: [Storefront (public)]
       summary: Public shop page (no auth)
+      security: []
       parameters:
         - { $ref: "#/components/parameters/Slug" }
       responses:
@@ -1041,6 +1001,7 @@ paths:
     get:
       tags: [Storefront (public)]
       summary: Public catalog with filters
+      security: []
       parameters:
         - { $ref: "#/components/parameters/Slug" }
         - { name: q, in: query, schema: { type: string } }
@@ -1060,6 +1021,7 @@ paths:
     post:
       tags: [Storefront (public)]
       summary: Guest or registered checkout (COD or prepaid)
+      security: []
       parameters:
         - { $ref: "#/components/parameters/Slug" }
         - { $ref: "#/components/parameters/IdempotencyKey" }
@@ -1114,6 +1076,7 @@ paths:
     get:
       tags: [Storefront (public)]
       summary: Public order tracking by number + phone
+      security: []
       parameters:
         - { name: orderNumber, in: path, required: true, schema: { type: string } }
         - { name: phone, in: query, required: true, schema: { type: string } }
@@ -1154,6 +1117,7 @@ paths:
     get:
       tags: [Storefront (public)]
       summary: Public order tracking by unguessable per-order token (F-035-TOKEN)
+      security: []
       parameters:
         - { name: token, in: path, required: true, schema: { type: string } }
       responses:
@@ -1165,6 +1129,7 @@ paths:
     post:
       tags: [Storefront (public)]
       summary: Customer return request (FR-ORD-008)
+      security: []
       requestBody:
         required: true
         content:
@@ -1259,6 +1224,7 @@ paths:
     post:
       tags: [Storefront (public)]
       summary: Request an OTP for the customer account (FR-STF-006)
+      security: []
       requestBody:
         required: true
         content:
@@ -1283,6 +1249,7 @@ paths:
     post:
       tags: [Storefront (public)]
       summary: Exchange the OTP for a customer session token
+      security: []
       requestBody:
         required: true
         content:
@@ -1573,12 +1540,1193 @@ paths:
                     action: { type: string }
                     reason: { type: string, nullable: true }
                     at: { type: string, format: date-time }
+
+  # ============ Public API (X-Api-Key) ============
+  /pub/v1/products:
+    get:
+      tags: [Public API]
+      summary: List active products (X-Api-Key; scope products:read)
+      security:
+        - apiKey: []
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: Alias of search }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: "Envelope { data, total, meta: { page, page_size, total } }"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Product" } }
+                  total: { type: integer }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
+        "401": { description: API_KEY_REQUIRED or API_KEY_INVALID }
+        "403": { description: API_KEY_SCOPE_FORBIDDEN or TENANT_UNAVAILABLE }
+        "429": { description: RATE_LIMITED (standard per-IP tier) }
+        "503": { description: TENANT_CHECK_UNAVAILABLE }
+  /pub/v1/products/{productId}:
+    get:
+      tags: [Public API]
+      summary: One active product (X-Api-Key; scope products:read)
+      security:
+        - apiKey: []
+      parameters: [ { $ref: "#/components/parameters/ProductId" } ]
+      responses:
+        "200":
+          description: Product with variants and stock
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { description: NOT_FOUND (unknown or non-active product) }
+        "401": { description: API_KEY_REQUIRED or API_KEY_INVALID }
+        "403": { description: API_KEY_SCOPE_FORBIDDEN or TENANT_UNAVAILABLE }
+        "429": { description: RATE_LIMITED }
+  /pub/v1/orders:
+    get:
+      tags: [Public API]
+      summary: List orders (X-Api-Key; scope orders:read; PII requires orders:pii)
+      security:
+        - apiKey: []
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: >-
+            Bare array of orders (no envelope). Unless the key carries
+            orders:pii or '*': customerSnapshot.address is dropped,
+            customerSnapshot.phone is masked to its last 4 digits
+            (customerSnapshot.name is kept), and every timeline entry is
+            reduced to { status, at } — the timeline reduction applies even
+            when PII is granted.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Order" }
+        "401": { description: API_KEY_REQUIRED or API_KEY_INVALID }
+        "403": { description: API_KEY_SCOPE_FORBIDDEN or TENANT_UNAVAILABLE }
+        "429": { description: RATE_LIMITED }
+  /pub/v1/orders/{orderId}:
+    get:
+      tags: [Public API]
+      summary: One order (X-Api-Key; scope orders:read; PII requires orders:pii)
+      security:
+        - apiKey: []
+      parameters: [ { $ref: "#/components/parameters/OrderId" } ]
+      responses:
+        "200":
+          description: Order, PII-redacted unless orders:pii (same masking rules as the list)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "404": { description: NOT_FOUND }
+        "401": { description: API_KEY_REQUIRED or API_KEY_INVALID }
+        "403": { description: API_KEY_SCOPE_FORBIDDEN or TENANT_UNAVAILABLE }
+        "429": { description: RATE_LIMITED }
+
+  # ============ Auth ============
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh token (12h access tokens)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+                tenant_id: { type: string, nullable: true }
+      responses:
+        "200":
+          description: New access + refresh token pair
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tokens" }
+        "401": { description: REFRESH_INVALID }
+        "403": { description: TOTP_ENROLL_REQUIRED (platform admin must re-enroll TOTP) }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the refresh token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: "{ logged_out: true }"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logged_out: { type: boolean }
+        "403": { description: TOKEN_SCOPE_INVALID (TOTP enrollment tokens cannot revoke sessions) }
+  /auth/pin/set:
+    post:
+      tags: [Auth]
+      summary: Set or change the staff PIN (owner/manager/admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pin]
+              properties:
+                pin: { type: string }
+                phone: { type: string }
+      responses:
+        "200":
+          description: "{ updated: true, ok: true }"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated: { type: boolean }
+                  ok: { type: boolean }
+        "400": { description: VALIDATION_ERROR }
+  /auth/pin/status:
+    get:
+      tags: [Auth]
+      summary: Whether a PIN is set for the current user
+      responses:
+        "200":
+          description: PIN status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean }
+
+  # ============ Catalog ============
+  /categories:
+    get:
+      tags: [Catalog]
+      summary: List categories
+      responses:
+        "200":
+          description: Category list
+          content:
+            application/json:
+              schema: { type: array, items: { type: object } }
+    post:
+      tags: [Catalog]
+      summary: Create category (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CategoryInput" }
+      responses:
+        "201": { description: Created category }
+  /products/media/presigned-url:
+    post:
+      tags: [Catalog]
+      summary: Presigned upload URL for product images (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, contentType]
+              properties:
+                filename: { type: string, maxLength: 255 }
+                contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+                sizeBytes: { type: integer, minimum: 1, maximum: 5242880 }
+      responses:
+        "201": { description: Presigned URL payload }
+  /catalog/media/presigned-url:
+    post:
+      tags: [Catalog]
+      summary: Presigned upload URL (alias of /products/media/presigned-url; owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [filename, contentType]
+              properties:
+                filename: { type: string, maxLength: 255 }
+                contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+                sizeBytes: { type: integer, minimum: 1, maximum: 5242880 }
+      responses:
+        "201": { description: Presigned URL payload }
+  /catalog/media/upload:
+    post:
+      tags: [Catalog]
+      summary: Local media upload (owner; single multipart field "file", 5MB cap)
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201": { description: Saved media record }
+        "413": { description: File exceeds 5MB cap }
+
+  # ============ Barcodes & Labels ============
+  /barcodes/{code}:
+    get:
+      tags: [Barcodes & Labels]
+      summary: Look up a variant by EAN/barcode
+      parameters: [ { name: code, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Variant + product }
+        "404": { description: LABEL_UNKNOWN_CODE }
+  /labels/{code}:
+    get:
+      tags: [Barcodes & Labels]
+      summary: Print label PDF/SVG for one SKU/barcode (FR-BAR-005/006)
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: count, in: query, schema: { type: integer, minimum: 1, maximum: 10, default: 1 } }
+        - { name: format, in: query, schema: { type: string, enum: [pdf, svg], default: pdf } }
+      responses:
+        "200":
+          description: PDF (application/pdf) or SVG (image/svg+xml)
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+        "404": { description: LABEL_UNKNOWN_CODE }
+  /labels/batch:
+    post:
+      tags: [Barcodes & Labels]
+      summary: Print a batch of labels (owner; max 50 codes)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [codes]
+              properties:
+                codes: { type: array, maxItems: 50, items: { type: string } }
+                format: { type: string, enum: [pdf, svg], default: pdf }
+      responses:
+        "200": { description: PDF or SVG sheet }
+        "400": { description: VALIDATION_ERROR or LABEL_BATCH_TOO_LARGE }
+        "404": { description: LABEL_UNKNOWN_CODE }
+
+  # ============ POS ============
+  /pos/carts/{cartId}/hold:
+    post:
+      tags: [POS]
+      summary: Hold a cart
+      parameters: [ { $ref: "#/components/parameters/CartId" } ]
+      responses:
+        "200": { description: Held cart }
+  /pos/carts/{cartId}/resume:
+    post:
+      tags: [POS]
+      summary: Resume a held cart
+      parameters: [ { $ref: "#/components/parameters/CartId" } ]
+      responses:
+        "200": { description: Resumed cart }
+  /pos/checkout:
+    post:
+      tags: [POS]
+      summary: Atomic single-call checkout (mobile dead-letter flow); Idempotency-Key required
+      parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/PosElevation" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, payments]
+              properties:
+                device_id: { type: string }
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [qty]
+                    properties:
+                      barcode: { type: string }
+                      sku: { type: string }
+                      variantId: { type: string, format: uuid }
+                      qty: { type: integer, minimum: 1 }
+                discount:
+                  type: object
+                  required: [type, value]
+                  properties:
+                    type: { type: string, enum: [percent, amount] }
+                    value: { type: integer, minimum: 0 }
+                    reason: { type: string }
+                customer:
+                  type: object
+                  properties:
+                    phone: { type: string }
+                    name: { type: string }
+                redeem_points: { type: integer, minimum: 0 }
+                payments:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [method, amountPaisa]
+                    properties:
+                      method: { type: string, enum: [cash, card, jazzcash, easypaisa] }
+                      amountPaisa: { type: integer, minimum: 0 }
+                      gatewayRef: { type: string }
+      responses:
+        "201": { description: "Order + invoice + change (see /pos/carts/{cartId}/checkout response)" }
+        "409": { description: IDEMPOTENCY_KEY_REUSED or IDEMPOTENCY_CONFLICT }
+  /pos/quote:
+    post:
+      tags: [POS]
+      summary: Read-only totals preview (same tax/discount math as checkout; no stock or PIN side effects)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [variantId, qty]
+                    properties:
+                      variantId: { type: string, format: uuid }
+                      qty: { type: integer, minimum: 1 }
+                discount:
+                  type: object
+                  required: [type, value]
+                  properties:
+                    type: { type: string, enum: [percent, amount] }
+                    value: { type: integer, minimum: 0 }
+                    reason: { type: string }
+      responses:
+        "200": { description: Totals preview (subtotal/discount/tax/total paisa) }
+  /pos/checkout/idempotency/{key}:
+    get:
+      tags: [POS]
+      summary: Replay a checkout response by Idempotency-Key (read-only probe; never 404s)
+      parameters: [ { name: key, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: Replay probe result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [completed, in_progress, not_found] }
+                  receipt: { type: object, nullable: true }
+
+  # ============ Orders, Invoices, Shipping ============
+  /orders/{orderId}/pickup-code:
+    post:
+      tags: [Orders]
+      summary: Issue a pickup OTP, or verify with { code } (FR-SHP-004)
+      parameters: [ { $ref: "#/components/parameters/OrderId" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code: { type: string }
+      responses:
+        "200": { description: Pickup code issued or verification result }
+  /invoices/{invoiceId}:
+    get:
+      tags: [Invoices]
+      summary: Invoice record
+      parameters: [ { $ref: "#/components/parameters/InvoiceId" } ]
+      responses:
+        "200":
+          description: Invoice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "404": { description: INVOICE_NOT_FOUND }
+  /invoices/{invoiceId}/pdf:
+    get:
+      tags: [Invoices]
+      summary: Print-ready A4 invoice PDF
+      parameters:
+        - { $ref: "#/components/parameters/InvoiceId" }
+        - { name: format, in: query, schema: { type: string, enum: [a4], default: a4 } }
+      responses:
+        "200":
+          description: PDF (application/pdf)
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+        "404": { description: INVOICE_NOT_FOUND }
+  /shipping/zones/{zoneId}:
+    patch:
+      tags: [Shipping]
+      summary: Update a delivery zone
+      parameters: [ { name: zoneId, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                city: { type: string }
+                areas: { type: array, items: { type: string } }
+                charge_paisa: { type: integer, minimum: 0 }
+                free_above_paisa: { type: integer, minimum: 0 }
+                delivery_days: { type: integer, minimum: 1 }
+                active: { type: boolean }
+      responses:
+        "200": { description: Updated zone }
+    delete:
+      tags: [Shipping]
+      summary: Delete a delivery zone
+      parameters: [ { name: zoneId, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Deleted zone }
+
+  # ============ Storefront (public) & Marketplace ============
+  /s/{slug}/zones:
+    get:
+      tags: [Storefront (public)]
+      summary: Shop delivery zones
+      security: []
+      parameters: [ { $ref: "#/components/parameters/Slug" } ]
+      responses:
+        "200": { description: Delivery zones }
+  /s/{slug}/products/{productId}:
+    get:
+      tags: [Storefront (public)]
+      summary: Public product detail
+      security: []
+      parameters: [ { $ref: "#/components/parameters/Slug" }, { $ref: "#/components/parameters/ProductId" } ]
+      responses:
+        "200":
+          description: Product
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+  /returns/by-token/{token}:
+    post:
+      tags: [Storefront (public)]
+      summary: Token-scoped return request from /track?t= links (no phone collected)
+      security: []
+      parameters: [ { name: token, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_item_id, qty, reason]
+              properties:
+                order_item_id: { type: string, format: uuid }
+                qty: { type: integer, minimum: 1 }
+                reason: { type: string }
+      responses:
+        "201": { description: Return request }
+  /storefront/disputes:
+    post:
+      tags: [Storefront (public)]
+      summary: Customer order dispute (optional customer session token, otherwise phone)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_number, reason]
+              properties:
+                order_number: { type: string }
+                reason: { type: string, maxLength: 1000 }
+                phone: { type: string }
+                slug: { type: string }
+      responses:
+        "201": { description: Dispute created }
+  /storefront/reports:
+    post:
+      tags: [Storefront (public)]
+      summary: Public content report (shop or product; anonymous allowed)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_type, target_id, reason]
+              properties:
+                target_type: { type: string, enum: [shop, product] }
+                target_id: { type: string, maxLength: 120 }
+                reason: { type: string, maxLength: 1000 }
+      responses:
+        "201": { description: Report created }
+  /marketplace/search:
+    get:
+      tags: [Marketplace]
+      summary: Public marketplace product search
+      security: []
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: city, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200": { description: Marketplace products }
+  /marketplace/shops:
+    get:
+      tags: [Marketplace]
+      summary: Public marketplace shop directory
+      security: []
+      responses:
+        "200": { description: Shop directory }
+
+  # ============ Reports ============
+  /reports/kpis:
+    get:
+      tags: [Reports]
+      summary: KPI payload for the reports page
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200": { description: KPI payload }
+  /reports/sales/trend:
+    get:
+      tags: [Reports]
+      summary: Sales trend series
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200": { description: Trend series }
+  /reports/statements:
+    get:
+      tags: [Reports]
+      summary: Financial statements
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        "200": { description: Statements }
+  /reports/cod:
+    get:
+      tags: [Reports]
+      summary: COD reconciliation report (Phase 1 D3 accuracy fixes)
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        "200": { description: COD report }
+
+  # ============ Admin ============
+  /admin/kpis:
+    get:
+      tags: [Admin]
+      summary: Platform KPIs
+      responses:
+        "200": { description: Platform KPIs }
+  /admin/plans:
+    get:
+      tags: [Admin]
+      summary: All plans (incl. inactive)
+      responses:
+        "200": { description: Plan list }
+    post:
+      tags: [Admin]
+      summary: Create plan (FR-SUB-002)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, monthly_price_paisa, yearly_price_paisa]
+              properties:
+                name: { type: string }
+                monthly_price_paisa: { type: integer, minimum: 0 }
+                yearly_price_paisa: { type: integer, minimum: 0 }
+                limits: { type: object }
+                commission_bps: { type: integer, minimum: 0, maximum: 10000 }
+                commission_cap_paisa: { type: integer, minimum: 0, nullable: true }
+                active: { type: boolean }
+      responses:
+        "201": { description: Created plan }
+  /admin/plans/{planId}:
+    patch:
+      tags: [Admin]
+      summary: Edit plan
+      parameters: [ { name: planId, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                monthly_price_paisa: { type: integer, minimum: 0 }
+                yearly_price_paisa: { type: integer, minimum: 0 }
+                limits: { type: object }
+                commission_bps: { type: integer, minimum: 0, maximum: 10000 }
+                commission_cap_paisa: { type: integer, minimum: 0, nullable: true }
+                active: { type: boolean }
+      responses:
+        "200": { description: Updated plan }
+  /admin/shops/{shopId}/reject:
+    post:
+      tags: [Admin]
+      summary: Reject shop onboarding (sets suspended with reason)
+      parameters: [ { $ref: "#/components/parameters/ShopId" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string } } }
+      responses:
+        "200": { description: Shop rejected }
+  /admin/shops/{shopId}/delete:
+    post:
+      tags: [Admin]
+      summary: Soft-delete shop (BR-13; optional { reason } is recorded in the audit log)
+      parameters: [ { $ref: "#/components/parameters/ShopId" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string } } }
+      responses:
+        "200": { description: Shop deleted }
+  /admin/shops/{shopId}/restore:
+    post:
+      tags: [Admin]
+      summary: Restore a deleted shop
+      parameters: [ { $ref: "#/components/parameters/ShopId" } ]
+      responses:
+        "200": { description: Shop restored }
+  /admin/shops/{shopId}/reactivate:
+    post:
+      tags: [Admin]
+      summary: Reactivate a suspended shop
+      parameters: [ { $ref: "#/components/parameters/ShopId" } ]
+      responses:
+        "200": { description: Shop reactivated }
+  /admin/shops/{shopId}/subscribe:
+    post:
+      tags: [Admin]
+      summary: "Admin-assigned plan activation (SEC-002: only path that activates paid plans)"
+      parameters: [ { $ref: "#/components/parameters/ShopId" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id, cycle]
+              properties:
+                plan_id: { type: string }
+                cycle: { type: string, enum: [monthly, yearly] }
+      responses:
+        "200": { description: Active subscription }
+  /admin/shops/{shopId}/subscription/cancel:
+    post:
+      tags: [Admin]
+      summary: Cancel a shop's subscription (optional { reason })
+      parameters: [ { $ref: "#/components/parameters/ShopId" } ]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string } } }
+      responses:
+        "200": { description: Cancelled subscription }
+  /admin/shops/{shopId}/subscription/verify:
+    post:
+      tags: [Admin]
+      summary: Verify a shop's captured payment and activate the pending plan (dash-08)
+      parameters: [ { $ref: "#/components/parameters/ShopId" } ]
+      responses:
+        "200": { description: Active subscription }
+  /admin/billing/run-dunning:
+    post:
+      tags: [Admin]
+      summary: Run a dunning pass
+      responses:
+        "200": { description: Dunning results }
+  /admin/outbox:
+    get:
+      tags: [Admin]
+      summary: Outbox event list
+      responses:
+        "200": { description: Outbox events }
+  /admin/outbox/{id}/retry:
+    post:
+      tags: [Admin]
+      summary: Reset a failed/dead/stuck outbox event to pending
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Event reset }
+  /admin/platform/settings:
+    get:
+      tags: [Admin]
+      summary: Platform settings (FR-ADM-007)
+      responses:
+        "200": { description: Platform settings }
+    patch:
+      tags: [Admin]
+      summary: Update a platform setting
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, value]
+              properties:
+                key: { type: string, pattern: "^[a-z0-9._-]{1,64}$" }
+                value: { type: string, maxLength: 512 }
+      responses:
+        "200": { description: Updated setting }
+  /admin/users:
+    get:
+      tags: [Admin]
+      summary: All users
+      parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 200 } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: User list }
+  /admin/users/{userId}/status:
+    post:
+      tags: [Admin]
+      summary: Block or unblock a user (FR-ADM-004)
+      parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [active, blocked] }
+      responses:
+        "200": { description: Updated user }
+  /admin/reports:
+    get:
+      tags: [Admin]
+      summary: Dispute & moderation queue (FR-ADM-005/006)
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [dispute, content] } }
+        - { name: status, in: query, schema: { type: string, enum: [open, resolved, dismissed] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200": { description: Report queue }
+  /admin/reports/{id}/resolve:
+    post:
+      tags: [Admin]
+      summary: Resolve a dispute/moderation report
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [resolve, dismiss] }
+                ruling: { type: string, enum: [ruled_buyer, ruled_shop] }
+                resolution: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Resolved report }
+  /admin/reports/{id}:
+    get:
+      tags: [Admin]
+      summary: Dispute/moderation case detail (report + reporter + target + case history)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Case detail }
+  /admin/reports/{id}/remedy:
+    post:
+      tags: [Admin]
+      summary: Financial/order remedy on a dispute (refund or cancel)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [refund, cancel] }
+                amount_paisa: { type: integer, minimum: 1 }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Remedy applied }
+  /admin/reports/{id}/moderate:
+    post:
+      tags: [Admin]
+      summary: Content moderation decision (approve/remove/ban) — resolves the report
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [approve, remove, ban] }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Moderated }
+  /admin/reports/bulk:
+    post:
+      tags: [Admin]
+      summary: Bulk resolve/dismiss/approve/remove/ban for both queues
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, action]
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string, format: uuid }
+                action: { type: string, enum: [resolve, dismiss, approve, remove, ban] }
+                resolution: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: Bulk results }
+
+  # ============ Shops (public) & Shop (owner) ============
+  /shops/register:
+    post:
+      tags: [Shop]
+      summary: Public shop registration
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slug, name, owner_phone]
+              properties:
+                slug: { type: string }
+                name: { type: string }
+                city: { type: string }
+                owner_phone: { type: string }
+                owner_name: { type: string }
+      responses:
+        "201": { description: Registered shop + owner user }
+  /shop/settings:
+    get:
+      tags: [Shop]
+      summary: Own shop settings (owner)
+      responses:
+        "200": { description: Shop settings }
+    patch:
+      tags: [Shop]
+      summary: Update own shop settings (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                city: { type: string }
+                phone: { type: string }
+                address: { type: string }
+                logo_url: { type: string }
+                banner_url: { type: string }
+                return_policy: { type: string }
+                invoice_prefix: { type: string, maxLength: 10 }
+                tax_classes: { type: object }
+                loyalty_config: { type: object }
+                extra: { type: object }
+      responses:
+        "200": { description: Updated settings }
+  /shop/onboarding:
+    get:
+      tags: [Shop]
+      summary: Read-only shop setup checklist (owner)
+      responses:
+        "200": { description: Onboarding checklist }
+
+  # ============ Subscriptions & Plans ============
+  /plans:
+    get:
+      tags: [Subscriptions]
+      summary: Public plan catalogue (FR-SUB-002)
+      security: []
+      responses:
+        "200": { description: Plan list }
+  /subscriptions/me:
+    get:
+      tags: [Subscriptions]
+      summary: Own subscription
+      responses:
+        "200": { description: Subscription }
+        "404": { description: NO_SUBSCRIPTION }
+  /subscriptions/subscribe:
+    post:
+      tags: [Subscriptions]
+      summary: >-
+        Subscribe (owner). Paid plans land as pending_payment — self-serve paid
+        activation is unavailable until an admin verifies the captured payment
+        via POST /admin/shops/{shopId}/subscription/verify (SEC-002)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan_id, cycle]
+              properties:
+                plan_id: { type: string }
+                cycle: { type: string, enum: [monthly, yearly] }
+                payment_ref: { type: string }
+      responses:
+        "200": { description: Subscription }
+        "404": { description: PLAN_NOT_FOUND }
+  /subscriptions/cancel:
+    post:
+      tags: [Subscriptions]
+      summary: Cancel own subscription (owner)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, properties: { reason: { type: string } } }
+      responses:
+        "200": { description: Cancelled subscription }
+        "404": { description: NO_SUBSCRIPTION }
+        "409": { description: ALREADY_CANCELLED }
+
+  # ============ Staff ============
+  /staff:
+    get:
+      tags: [Staff]
+      summary: Staff list (owner/manager/staff)
+      responses:
+        "200": { description: Staff list }
+        "403": { description: OWNER_REQUIRED }
+  /staff/invite:
+    post:
+      tags: [Staff]
+      summary: Invite staff (owner; FR-AUTH-003)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone, role]
+              properties:
+                phone: { type: string, pattern: "^\\+?[0-9\\s-]{10,18}$" }
+                role: { type: string, enum: [staff, manager, owner] }
+                name: { type: string }
+      responses:
+        "201": { description: Invitation result }
+  /staff/{userId}:
+    patch:
+      tags: [Staff]
+      summary: Change staff role (owner)
+      parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [staff, manager, owner] }
+      responses:
+        "200": { description: Updated staff member }
+    delete:
+      tags: [Staff]
+      summary: Remove staff (owner)
+      parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "{ removed: true }" }
+
+  # ============ Notifications ============
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: Inbox list (?unread=true|false&limit=N, max 100)
+      parameters:
+        - { name: unread, in: query, schema: { type: string, enum: ["true", "false"] } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        "200": { description: Notification array }
+        "400": { description: INVALID_UNREAD or INVALID_LIMIT }
+  /notifications/unread-count:
+    get:
+      tags: [Notifications]
+      summary: Unread count
+      responses:
+        "200":
+          description: Unread count
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unread: { type: integer }
+  /notifications/read-all:
+    post:
+      tags: [Notifications]
+      summary: Mark all notifications read
+      responses:
+        "200": { description: Marked }
+  /notifications/{id}/read:
+    post:
+      tags: [Notifications]
+      summary: Mark one notification read (idempotent)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses:
+        "200": { description: Notification }
+        "404": { description: NOTIFICATION_NOT_FOUND }
+
+  # ============ Loyalty ============
+  /loyalty:
+    get:
+      tags: [Loyalty]
+      summary: Customer loyalty balance + history (query param phone required)
+      parameters:
+        - { name: phone, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: "{ phone, balance, history, config }"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  phone: { type: string }
+                  balance: { type: integer }
+                  history: { type: array, items: { type: object } }
+                  config: { type: object }
+        "400": { description: phone query param is required }
+
+  # ============ Integrations ============
+  /api-keys:
+    post:
+      tags: [Integrations]
+      summary: Create a Public API key (owner; plain key returned once, only SHA-256 hash stored)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                scopes:
+                  type: array
+                  items: { type: string, enum: [products:read, orders:read, orders:pii] }
+      responses:
+        "201": { description: Key record incl. plaintext api_key (shown once) }
+    get:
+      tags: [Integrations]
+      summary: List API keys (owner; hashes only, no plaintext)
+      responses:
+        "200": { description: Key list }
+  /api-keys/{keyId}:
+    delete:
+      tags: [Integrations]
+      summary: Deactivate an API key (owner)
+      parameters: [ { name: keyId, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "{ deactivated: true }" }
+  /webhooks:
+    post:
+      tags: [Integrations]
+      summary: Register a webhook endpoint (owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  example: "https://example.com/hook"
+                  description: HTTPS webhook endpoint (https required outside dev loopback; DNS is pinned at registration)
+      responses:
+        "201": { description: Endpoint record (pinned_ips from DNS pinning) }
+    get:
+      tags: [Integrations]
+      summary: List webhook endpoints (owner)
+      responses:
+        "200": { description: Endpoint list }
+  /webhooks/{endpointId}:
+    delete:
+      tags: [Integrations]
+      summary: Deactivate a webhook endpoint (owner)
+      parameters: [ { name: endpointId, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: "{ deactivated: true }" }
+
+  # ============ Health ============
+  /health:
+    get:
+      tags: [Admin]
+      summary: Liveness/health probe (unauthenticated; exempt from rate limiting)
+      security: []
+      responses:
+        "200": { description: Healthy }
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: Per-shop Public API key (created via POST /api-keys; only the SHA-256 hash is stored server-side)
   parameters:
     ProductId: { name: productId, in: path, required: true, schema: { type: string } }
     VariantId: { name: variantId, in: path, required: true, schema: { type: string } }
@@ -1609,7 +2757,7 @@ components:
         detail: { type: string }
         code:
           type: string
-          enum: [TENANT_SCOPE_VIOLATION, VALIDATION_ERROR, NOT_FOUND, PERMISSION_DENIED, PIN_REQUIRED, PIN_INVALID, IDEMPOTENCY_CONFLICT, STOCK_INSUFFICIENT, LIMIT_REACHED, GATEWAY_ERROR, SHOP_SUSPENDED, SLUG_TAKEN, INVALID_TRANSITION, ORDER_NOT_FOUND, PENDING_EXISTS, QTY_EXCEEDS, ITEM_NOT_IN_ORDER, RETURN_NOT_FOUND, ALREADY_RESOLVED]
+          enum: [TENANT_SCOPE_VIOLATION, VALIDATION_ERROR, NOT_FOUND, PERMISSION_DENIED, PIN_REQUIRED, PIN_INVALID, IDEMPOTENCY_CONFLICT, STOCK_INSUFFICIENT, LIMIT_REACHED, GATEWAY_ERROR, SHOP_SUSPENDED, SLUG_TAKEN, INVALID_TRANSITION, ORDER_NOT_FOUND, PENDING_EXISTS, QTY_EXCEEDS, ITEM_NOT_IN_ORDER, RETURN_NOT_FOUND, ALREADY_RESOLVED, AUTH_REQUIRED, REFRESH_INVALID, TOTP_REQUIRED, TOTP_INVALID, TOTP_REPLAYED, API_KEY_REQUIRED, API_KEY_INVALID, API_KEY_SCOPE_FORBIDDEN, TENANT_UNAVAILABLE, TENANT_CHECK_UNAVAILABLE, MEMBERSHIP_REVOKED, USER_BLOCKED, RATE_LIMITED, INVOICE_NOT_FOUND, ALREADY_VOIDED, CANNOT_VOID_CREDIT_NOTE, IDEMPOTENCY_KEY_REUSED, LABEL_UNKNOWN_CODE, LABEL_BATCH_TOO_LARGE, NOTIFICATION_NOT_FOUND, OWNER_REQUIRED, PLAN_NOT_FOUND, NO_SUBSCRIPTION, ALREADY_CANCELLED, PAYMENT_REQUIRED]
         field: { type: string, nullable: true }
     ReturnRequest:
       type: object
@@ -1742,6 +2890,14 @@ components:
         taxClass: { type: string }
         status: { type: string, enum: [draft, active, archived] }
         images: { type: array, items: { type: string } }
+    CategoryInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        slug: { type: string }
+        parent_id: { type: string }
+        sort_order: { type: integer }
     PageMeta:
       type: object
       properties:
@@ -2052,4 +3208,6 @@ components:
         city: { type: string }
         created_at: { type: string, format: date-time }
 security:
+  # Default: shop/admin bearer auth. Public endpoints override with security: [];
+  # the third-party Public API (/pub/v1) uses the apiKey scheme instead.
   - bearerAuth: []

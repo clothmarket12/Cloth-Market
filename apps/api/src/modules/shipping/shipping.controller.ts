@@ -33,7 +33,7 @@ export class ZoneDto {
   active?: boolean;
 }
 
-class UpdateZoneDto {
+export class UpdateZoneDto {
   @IsOptional()
   @IsString()
   city?: string;
@@ -136,7 +136,7 @@ export class UpdateCourierProviderDto {
   tracking_url?: string;
 }
 
-class PickupCodeDto {
+export class PickupCodeDto {
   @IsOptional()
   @IsString()
   code?: string;

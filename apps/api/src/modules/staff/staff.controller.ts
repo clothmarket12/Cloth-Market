@@ -7,7 +7,7 @@ import { StaffService } from './staff.service';
 
 const PHONE_PATTERN = /^\+?[0-9\s-]{10,18}$/;
 
-class InviteStaffDto {
+export class InviteStaffDto {
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   phone!: string;
 
@@ -20,7 +20,7 @@ class InviteStaffDto {
   name?: string;
 }
 
-class UpdateRoleDto {
+export class UpdateRoleDto {
   @IsIn(['staff', 'manager', 'owner'])
   role!: 'staff' | 'manager' | 'owner';
 }
