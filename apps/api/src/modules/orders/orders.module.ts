@@ -45,6 +45,6 @@ const dbEnabled = !!process.env.DATABASE_URL;
           { provide: OrdersRepository, useClass: InMemoryOrdersRepository }
         ])
   ],
-  exports: [OrdersRepository]
+  exports: [OrdersRepository, OrdersService]
 })
 export class OrdersModule {}

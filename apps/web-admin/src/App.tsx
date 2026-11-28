@@ -381,8 +381,39 @@ interface AdminReport {
   reason: string;
   status: 'open' | 'resolved' | 'dismissed';
   resolution: string | null;
+  outcome: string | null;
+  remedyPaisa: number | null;
+  reporterName: string | null;
+  reporterPhone: string | null;
   createdAt: string;
   resolvedAt: string | null;
+}
+
+interface CaseOrder {
+  id: string; tenantId: string; number: string; status: string; source?: string;
+  subtotalPaisa: number; discountPaisa: number; taxPaisa: number; shippingPaisa: number;
+  totalPaisa: number; paidPaisa: number; codFlag: boolean; trackingNo: string | null;
+  timeline: { status: string; at?: string; by?: string; note?: string; amountPaisa?: number }[];
+  customerSnapshot: { name?: string; phone?: string; address?: string } | null;
+  items: { id: string; variantId: string; name: string; sku: string; qty: number; unitPricePaisa: number; discountPaisa: number; taxPaisa: number; status: string }[];
+  payments: { id: string; method: string; amountPaisa: number; status: string; gatewayRef: string | null; capturedAt: string | null; refunds: unknown[] }[];
+  saleInvoice: { number: string; totalPaisa: number; voided: boolean } | null;
+  creditNotes: { number: string; amountPaisa: number; createdAt: string }[];
+  shop: { id: string; slug: string; name: string } | null;
+  createdAt: string;
+}
+
+interface CaseTarget {
+  targetType: string;
+  order?: CaseOrder;
+  product?: { id: string; name: string; status: string; brand: string | null; shop: { name: string; slug: string; status: string; suspendedReason: string | null } | null; variants: { sku: string; pricePaisa: number; stock: number }[]; images: unknown[] };
+  shop?: { id: string; slug: string; name: string; status: string; suspendedReason: string | null };
+}
+
+interface ReportDetail extends AdminReport {
+  resolvedByName: string | null;
+  target: CaseTarget | null;
+  history: { at: string; actor: string | null; action: string; reason: string | null; after: unknown }[];
 }
 
 interface AdminReportsMeta {
@@ -421,6 +452,66 @@ async function api(path: string, method = 'GET', body?: unknown, token?: string)
   const json = await res.json();
   if (!res.ok) throw new ApiError(res.status, json);
   return json;
+}
+
+// adm-16: the order payload inside a dispute case (items/payments/timeline/
+// credit notes/customer/shop).
+function OrderCaseBlock({ order }: { order: CaseOrder }) {
+  const rs = (p: number) => 'Rs ' + (p / 100).toFixed(2);
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="row2" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
+        <span className={'badge ' + (order.status === 'cancelled' ? 'muted' : order.status === 'delivered' ? 'ok' : 'info')}>{order.status}</span>
+        <span className="small">{order.number}</span>
+        <span className="small">total {rs(order.totalPaisa)}</span>
+        <span className="small">paid {rs(order.paidPaisa)}</span>
+        <span className="small">{order.codFlag ? 'COD' : 'prepaid'}</span>
+        {order.trackingNo && <span className="small">tracking {order.trackingNo}</span>}
+        <span className="small">shop {order.shop?.name}</span>
+      </div>
+      {order.customerSnapshot && (
+        <p className="small" style={{ margin: '0 0 8px' }}>
+          Customer: {order.customerSnapshot.name ?? '—'} · {order.customerSnapshot.phone ?? '—'} · {order.customerSnapshot.address ?? '—'}
+        </p>
+      )}
+      {order.items.length > 0 && (
+        <table>
+          <thead><tr><th>SKU</th><th>Item</th><th>Qty</th><th>Unit</th><th>Disc</th><th>Tax</th><th>Status</th></tr></thead>
+          <tbody>
+            {order.items.map((i) => (
+              <tr key={i.id}>
+                <td className="small">{i.sku}</td><td className="small">{i.name}</td><td className="small">{i.qty}</td>
+                <td className="small">{rs(i.unitPricePaisa)}</td><td className="small">{rs(i.discountPaisa)}</td><td className="small">{rs(i.taxPaisa)}</td><td className="small">{i.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {order.payments.length > 0 && (
+        <table>
+          <thead><tr><th>Method</th><th>Amount</th><th>Status</th><th>Refunds</th></tr></thead>
+          <tbody>
+            {order.payments.map((p) => (
+              <tr key={p.id}>
+                <td className="small">{p.method}</td><td className="small">{rs(p.amountPaisa)}</td><td className="small">{p.status}</td>
+                <td className="small">{(p.refunds ?? []).length} record(s)</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {order.creditNotes.length > 0 && (
+        <p className="small" style={{ margin: '0 0 8px' }}>
+          Credit notes: {order.creditNotes.map((c) => c.number + ' (' + rs(c.amountPaisa) + ')').join(', ')}
+        </p>
+      )}
+      {order.timeline.length > 0 && (
+        <p className="small" style={{ margin: '0 0 8px', color: 'var(--muted)' }}>
+          Timeline: {order.timeline.map((t) => t.status + (t.at ? ' ' + new Date(t.at).toLocaleString() : '')).join(' → ')}
+        </p>
+      )}
+    </div>
+  );
 }
 
 // Compact number formatting for KPI cards: 999 → "999", 1200 → "1.2k", 3.4 L, 5.6 Cr.
@@ -477,6 +568,12 @@ export default function App() {
   const [reportKind, setReportKind] = useState<AdminReport['kind'] | ''>('');
   const [reportStatus, setReportStatus] = useState<AdminReport['status'] | ''>('');
   const [reportPage, setReportPage] = useState(1);
+  // adm-16: case workflow — selection for bulk actions, detail panel state,
+  // and a per-report (or 'bulk') in-flight guard.
+  const [reportSelection, setReportSelection] = useState<Set<string>>(new Set());
+  const [reportDetail, setReportDetail] = useState<ReportDetail | null>(null);
+  const [reportDetailLoading, setReportDetailLoading] = useState(false);
+  const [reportBusy, setReportBusy] = useState<string | null>(null);
   const [kpis, setKpis] = useState<PlatformKpis | null>(null);
   const [health, setHealth] = useState<{ data: ApiHealth | null; ok: boolean } | null>(null);
   const [opsLoading, setOpsLoading] = useState(false);
@@ -698,6 +795,126 @@ export default function App() {
       await loadReports();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // ---- adm-16: case detail + remedies + moderation + bulk ----
+
+  const openReportDetail = async (id: string) => {
+    setReportDetail(null);
+    setReportDetailLoading(true);
+    try {
+      setReportDetail((await api('/admin/reports/' + id)) as ReportDetail);
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportDetailLoading(false);
+    }
+  };
+
+  const reloadAfterAction = async () => {
+    await loadReports();
+    if (reportDetail) await openReportDetail(reportDetail.id);
+  };
+
+  const ruleOnReport = async (ruling: 'ruled_buyer' | 'ruled_shop') => {
+    const d = reportDetail;
+    if (!d) return;
+    const note = await askPrompt('Ruling note (recorded with the case):');
+    if (note === null) return;
+    setReportBusy(d.id);
+    try {
+      await api('/admin/reports/' + d.id + '/resolve', 'POST', { action: 'resolve', ruling, resolution: note.trim() || undefined });
+      setError('');
+      await reloadAfterAction();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportBusy(null);
+    }
+  };
+
+  const remedyOnReport = async (action: 'refund' | 'cancel') => {
+    const d = reportDetail;
+    if (!d) return;
+    let body: { action: 'refund' | 'cancel'; amount_paisa?: number; note?: string };
+    if (action === 'refund') {
+      const paid = d.target?.order?.paidPaisa ?? 0;
+      const raw = await askPrompt('Refund amount (PKR):', (paid / 100).toFixed(2));
+      if (raw === null) return;
+      const rupees = Number(raw.trim());
+      if (!Number.isFinite(rupees) || rupees <= 0) {
+        setError('Enter a positive refund amount.');
+        return;
+      }
+      const amountPaisa = Math.round(rupees * 100);
+      if (amountPaisa > paid) {
+        setError('Refund cannot exceed the collected amount (Rs ' + (paid / 100).toFixed(2) + ').');
+        return;
+      }
+      if (!(await askConfirm('Refund Rs ' + rupees.toFixed(2) + ' for order ' + (d.target?.order?.number ?? '') + '?'))) return;
+      body = { action, amount_paisa: amountPaisa, note: 'Admin dispute refund' };
+    } else {
+      if (!(await askConfirm('Cancel order ' + (d.target?.order?.number ?? '') + ' and restore its stock?'))) return;
+      body = { action, note: 'Cancelled via dispute case' };
+    }
+    setReportBusy(d.id);
+    try {
+      await api('/admin/reports/' + d.id + '/remedy', 'POST', body);
+      setError('');
+      await reloadAfterAction();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportBusy(null);
+    }
+  };
+
+  const moderateOnReport = async (action: 'approve' | 'remove' | 'ban') => {
+    const d = reportDetail;
+    if (!d) return;
+    const verb = action === 'approve' ? 'Approve' : action === 'remove' ? 'Remove' : 'Ban';
+    const warning =
+      action === 'ban'
+        ? ' Banning suspends the shop and blocks the owner account.'
+        : action === 'remove'
+          ? ' The reported content will be taken down (product archived / shop suspended).'
+          : '';
+    if (!(await askConfirm(verb + ' this report?' + warning))) return;
+    setReportBusy(d.id);
+    try {
+      await api('/admin/reports/' + d.id + '/moderate', 'POST', { action, note: verb + ' — content moderation' });
+      setError('');
+      await reloadAfterAction();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportBusy(null);
+    }
+  };
+
+  const bulkActOnReports = async (action: 'resolve' | 'dismiss') => {
+    const ids = [...reportSelection];
+    if (ids.length === 0) return;
+    const verb = action === 'resolve' ? 'Resolve' : 'Dismiss';
+    if (!(await askConfirm(verb + ' ' + ids.length + ' selected report(s)?'))) return;
+    const note = await askPrompt(verb + ' note for the batch (optional):');
+    if (note === null) return;
+    setReportBusy('bulk');
+    try {
+      const res = (await api('/admin/reports/bulk', 'POST', { ids, action, resolution: note.trim() || undefined })) as {
+        results: { id: string; ok: boolean; code?: string }[];
+      };
+      const failed = res.results.filter((r) => !r.ok);
+      setError(failed.length > 0 ? failed.length + ' report(s) skipped (' + [...new Set(failed.map((f) => f.code))].join(', ') + ')' : '');
+      setReportSelection(new Set());
+      setReportDetail(null);
+      await loadReports();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportBusy(null);
     }
   };
 
@@ -1345,6 +1562,97 @@ export default function App() {
           </select>
         </label>
       </div>
+      {/* adm-16: bulk bar + case-detail panel render even when the list is
+          empty (review fix — they must not sit inside the length>0 branch). */}
+      {reportSelection.size > 0 && (
+        <div className="card" style={{ marginBottom: 12, padding: 12 }}>
+          <strong className="small">{reportSelection.size} selected</strong>{' '}
+          <button className="btn small" disabled={reportBusy !== null} onClick={() => void bulkActOnReports('resolve')}>Bulk resolve</button>{' '}
+          <button className="btn small warn" disabled={reportBusy !== null} onClick={() => void bulkActOnReports('dismiss')}>Bulk dismiss</button>{' '}
+          <button className="btn small ghost" onClick={() => setReportSelection(new Set())}>Clear</button>
+          {reportBusy === 'bulk' && <span className="small muted">Working…</span>}
+        </div>
+      )}
+      {reportDetailLoading && <p className="muted">Loading case…</p>}
+      {!reportDetailLoading && reportDetail && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="row2" style={{ alignItems: 'center' }}>
+            <h3>Case {reportDetail.id.slice(0, 8)} · {reportDetail.kind} · {reportDetail.targetType} #{reportDetail.targetId}</h3>
+            <button className="btn small ghost" onClick={() => setReportDetail(null)}>Close</button>
+          </div>
+          <p className="small" style={{ margin: '0 0 8px' }}>
+            Reporter: {reportDetail.reporterName || '—'}{reportDetail.reporterPhone ? ' (' + reportDetail.reporterPhone + ')' : ''}
+            {' · '}Tenant: {reportDetail.tenantName || reportDetail.tenantId.slice(0, 8)}
+          </p>
+          <p className="small" style={{ margin: '0 0 8px' }}>“{reportDetail.reason}”</p>
+          <p className="small" style={{ margin: '0 0 8px' }}>
+            <span className={'badge ' + (reportDetail.status === 'open' ? 'warn' : reportDetail.status === 'resolved' ? 'ok' : 'muted')}>{reportDetail.status}</span>{' '}
+            {reportDetail.outcome && <span className="badge info">{reportDetail.outcome}</span>}{' '}
+            {reportDetail.remedyPaisa != null && <span className="small">refunded Rs {(reportDetail.remedyPaisa / 100).toFixed(2)}</span>}{' '}
+            <span className="small" style={{ color: 'var(--muted)' }}>
+              created {new Date(reportDetail.createdAt).toLocaleString()}
+              {reportDetail.resolvedAt ? ' · resolved ' + new Date(reportDetail.resolvedAt).toLocaleString() + (reportDetail.resolvedByName ? ' by ' + reportDetail.resolvedByName : '') : ''}
+            </span>
+          </p>
+          {reportDetail.resolution && <p className="small" style={{ margin: '0 0 8px' }}>Resolution: “{reportDetail.resolution}”</p>}
+          {reportDetail.target?.order && <OrderCaseBlock order={reportDetail.target.order} />}
+          {reportDetail.target?.product && (
+            <div className="small">
+              Product: {reportDetail.target.product.name} · status{' '}
+              <span className={'badge ' + (reportDetail.target.product.status === 'active' ? 'ok' : 'muted')}>{reportDetail.target.product.status}</span>
+              {' · '}variants: {reportDetail.target.product.variants.map((v) => v.sku + ' (Rs ' + (v.pricePaisa / 100).toFixed(0) + ', stock ' + v.stock + ')').join('; ')}
+              {' · '}shop: {reportDetail.target.product.shop?.name ?? '—'}
+            </div>
+          )}
+          {reportDetail.target?.shop && (
+            <div className="small">
+              Shop: {reportDetail.target.shop.name} (/{reportDetail.target.shop.slug}) · status{' '}
+              <span className={'badge ' + (reportDetail.target.shop.status === 'approved' ? 'ok' : 'warn')}>{reportDetail.target.shop.status}</span>
+              {reportDetail.target.shop.suspendedReason && <span style={{ color: 'var(--muted)' }}> — “{reportDetail.target.shop.suspendedReason}”</span>}
+            </div>
+          )}
+          {reportDetail.history.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <h4 className="small">Case history</h4>
+              <table>
+                <thead><tr><th>At</th><th>Actor</th><th>Action</th><th>Reason</th></tr></thead>
+                <tbody>
+                  {reportDetail.history.map((h, i) => (
+                    <tr key={i}>
+                      <td className="small">{new Date(h.at).toLocaleString()}</td>
+                      <td className="small">{h.actor ?? '—'}</td>
+                      <td className="small">{h.action}</td>
+                      <td className="small">{h.reason ?? ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {reportDetail.status === 'open' && (
+            <div className="row2" style={{ marginTop: 12 }}>
+              {reportDetail.kind === 'dispute' && (
+                <>
+                  <button className="btn small" disabled={reportBusy !== null} onClick={() => void actOnReport(reportDetail, 'resolve')}>Resolve</button>{' '}
+                  <button className="btn small" disabled={reportBusy !== null} onClick={() => void ruleOnReport('ruled_buyer')}>Rule for buyer</button>{' '}
+                  <button className="btn small" disabled={reportBusy !== null} onClick={() => void ruleOnReport('ruled_shop')}>Rule for shop</button>{' '}
+                  <button className="btn small" disabled={reportBusy !== null} onClick={() => void remedyOnReport('refund')}>Refund</button>{' '}
+                  <button className="btn small warn" disabled={reportBusy !== null} onClick={() => void remedyOnReport('cancel')}>Cancel order</button>{' '}
+                </>
+              )}
+              {reportDetail.kind === 'content' && (
+                <>
+                  <button className="btn small" disabled={reportBusy !== null} onClick={() => void moderateOnReport('approve')}>Approve</button>{' '}
+                  <button className="btn small warn" disabled={reportBusy !== null} onClick={() => void moderateOnReport('remove')}>Remove</button>{' '}
+                  <button className="btn small warn" disabled={reportBusy !== null} onClick={() => void moderateOnReport('ban')}>Ban</button>{' '}
+                </>
+              )}
+              <button className="btn small ghost" disabled={reportBusy !== null} onClick={() => void actOnReport(reportDetail, 'dismiss')}>Dismiss</button>
+              {reportBusy === reportDetail.id && <span className="small muted">Working…</span>}
+            </div>
+          )}
+        </div>
+      )}
       {reportsLoading && <p className="muted">Loading…</p>}
       {!reportsLoading && reports && reports.length === 0 && (
         <p className="muted">No reports found{reportKind || reportStatus ? ' for the selected filters' : ''}.</p>
@@ -1353,9 +1661,21 @@ export default function App() {
       <table>
         <thead>
           <tr>
+            <th>
+              <input
+                type="checkbox"
+                aria-label="Select all open reports"
+                checked={reports.filter((r) => r.status === 'open').length > 0 && reports.filter((r) => r.status === 'open').every((r) => reportSelection.has(r.id))}
+                onChange={(e) => {
+                  const open = reports.filter((r) => r.status === 'open');
+                  setReportSelection(e.target.checked ? new Set(open.map((r) => r.id)) : new Set());
+                }}
+              />
+            </th>
             <th>Kind</th>
             <th>Target</th>
             <th>Tenant</th>
+            <th>Reporter</th>
             <th>Reason</th>
             <th>Status</th>
             <th>Created</th>
@@ -1364,17 +1684,36 @@ export default function App() {
         </thead>
         <tbody>
           {reports.map((r) => (
-            <tr key={r.id}>
+            <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => void openReportDetail(r.id)}>
+              <td onClick={(e) => e.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  aria-label={'Select report ' + r.id}
+                  disabled={r.status !== 'open'}
+                  checked={reportSelection.has(r.id)}
+                  onChange={(e) => {
+                    const next = new Set(reportSelection);
+                    if (e.target.checked) next.add(r.id); else next.delete(r.id);
+                    setReportSelection(next);
+                  }}
+                />
+              </td>
               <td>
                 <span className={'badge ' + (r.kind === 'dispute' ? 'warn' : 'info')}>{r.kind}</span>
               </td>
               <td className="small truncate" title={r.targetType + ' #' + r.targetId}>{r.targetType} #{r.targetId}</td>
               <td>{r.tenantName || r.tenantId.slice(0, 8)}</td>
+              <td className="small">{r.reporterName || '—'}{r.reporterPhone ? ' (' + r.reporterPhone + ')' : ''}</td>
               <td className="small truncate" title={r.reason}>{r.reason}</td>
               <td>
                 <span className={'badge ' + (r.status === 'open' ? 'warn' : r.status === 'resolved' ? 'ok' : 'muted')}>
                   {r.status}
                 </span>
+                {r.outcome && (
+                  <div className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>
+                    {r.outcome}
+                  </div>
+                )}
                 {r.resolution && (
                   <div className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>
                     “{r.resolution}”
@@ -1385,8 +1724,8 @@ export default function App() {
               <td>
                 {r.status === 'open' && (
                   <>
-                    <button className="btn small" onClick={() => void actOnReport(r, 'resolve')}>Resolve</button>{' '}
-                    <button className="btn small warn" onClick={() => void actOnReport(r, 'dismiss')}>Dismiss</button>
+                    <button className="btn small" onClick={(e) => { e.stopPropagation(); void actOnReport(r, 'resolve'); }}>Resolve</button>{' '}
+                    <button className="btn small warn" onClick={(e) => { e.stopPropagation(); void actOnReport(r, 'dismiss'); }}>Dismiss</button>
                   </>
                 )}
               </td>

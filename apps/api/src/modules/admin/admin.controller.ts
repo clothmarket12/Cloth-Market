@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
-import { IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
+﻿import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
+import { IsArray, ArrayMaxSize, ArrayMinSize, IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
@@ -155,9 +155,56 @@ class ListReportsQueryDto {
   page_size?: number;
 }
 
-class ResolveReportDto {
+export class ResolveReportDto {
   @IsIn(['resolve', 'dismiss'])
   action!: 'resolve' | 'dismiss';
+
+  // adm-16: rule in favour of a party (FR-ADM-005) — recorded as the case outcome.
+  @IsOptional()
+  @IsIn(['ruled_buyer', 'ruled_shop'])
+  ruling?: 'ruled_buyer' | 'ruled_shop';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  resolution?: string;
+}
+
+export class RemedyReportDto {
+  @IsIn(['refund', 'cancel'])
+  action!: 'refund' | 'cancel';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  amount_paisa?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
+export class ModerateReportDto {
+  @IsIn(['approve', 'remove', 'ban'])
+  action!: 'approve' | 'remove' | 'ban';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  note?: string;
+}
+
+export class BulkReportsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsUUID('4', { each: true })
+  ids!: string[];
+
+  @IsIn(['resolve', 'dismiss', 'approve', 'remove', 'ban'])
+  action!: 'resolve' | 'dismiss' | 'approve' | 'remove' | 'ban';
 
   @IsOptional()
   @IsString()
@@ -560,16 +607,70 @@ export class AdminController {
   @Post('reports/:id/resolve')
   async resolveReport(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ResolveReportDto) {
     const ctx = this.requireAdmin();
-    const report = await this.admin.resolveReport(id, dto.action, dto.resolution ?? null, ctx.userId);
+    const report = await this.admin.resolveReport(id, dto.action, dto.resolution ?? null, ctx.userId, dto.ruling ?? null);
     this.audit.record({
       actor: ctx.userId,
       tenantId: report.tenantId,
       action: 'admin.report_resolve',
       resource: 'report/' + id,
-      after: { action: dto.action, resolution: dto.resolution ?? null }
+      after: { action: dto.action, resolution: dto.resolution ?? null, ruling: dto.ruling ?? null }
     });
     await this.notifyDisputeOutcome(report, dto.action);
     return report;
+  }
+
+  // adm-16: case detail — report row + reporter + target (order/product/shop)
+  // detail + case history from the audit log.
+  @Get('reports/:id')
+  async reportDetail(@Param('id', new ParseUUIDPipe()) id: string) {
+    this.requireAdmin();
+    return this.admin.getReportDetail(id);
+  }
+
+  // adm-16: financial/order remedies on a dispute (refund / cancel). Rule in
+  // favour of a party stays on the existing resolve endpoint via `ruling`.
+  @Post('reports/:id/remedy')
+  async remedyReport(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: RemedyReportDto) {
+    const ctx = this.requireAdmin();
+    const result = await this.admin.remedyReport(id, dto.action, dto.amount_paisa ?? null, dto.note ?? null, ctx.userId);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: (result as { tenantId?: string | null }).tenantId ?? null,
+      action: 'admin.report_remedy',
+      resource: 'report/' + id,
+      after: { action: dto.action, amountPaisa: (result as { remedyPaisa?: number | null }).remedyPaisa ?? null, note: dto.note ?? null }
+    });
+    return result;
+  }
+
+  // adm-16: content moderation (approve/remove/ban) — resolves the report.
+  @Post('reports/:id/moderate')
+  async moderateReport(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: ModerateReportDto) {
+    const ctx = this.requireAdmin();
+    const result = await this.admin.moderateReport(id, dto.action, dto.note ?? null, ctx.userId);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: (result as { tenantId?: string | null }).tenantId ?? null,
+      action: 'admin.report_moderate',
+      resource: 'report/' + id,
+      after: { action: dto.action, note: dto.note ?? null }
+    });
+    return result;
+  }
+
+  // adm-16: bulk resolve/dismiss/approve/remove/ban for both queues.
+  @Post('reports/bulk')
+  async bulkReports(@Body() dto: BulkReportsDto) {
+    const ctx = this.requireAdmin();
+    const result = await this.admin.bulkReports(dto.ids, dto.action, dto.resolution ?? null, ctx.userId);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: null,
+      action: 'admin.reports_bulk',
+      resource: 'reports/bulk',
+      after: { action: dto.action, count: dto.ids.length, failed: result.results.filter((r) => !r.ok).length }
+    });
+    return result;
   }
 }
 

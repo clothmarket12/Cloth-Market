@@ -473,3 +473,127 @@ describe('web-admin App', () => {
     expect(gets.length).toBe(1); // only the initial refresh() fetch
   });
 });
+
+describe('Reports case workflow (adm-16)', () => {
+  const baseReport = {
+    id: 'r-1', tenantId: 't-1', tenantName: 'Demo', kind: 'dispute' as const, targetType: 'order' as const,
+    targetId: 'INV-1', reason: 'Not delivered', status: 'open' as const, resolution: null, outcome: null,
+    remedyPaisa: null, reporterName: 'Ali', reporterPhone: '03001112222',
+    createdAt: '2026-11-01T00:00:00Z', resolvedAt: null
+  };
+
+  it('reports tab shows reporter and posts bulk actions for selected rows', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/reports/bulk')) return jsonResponse(200, { results: [{ id: 'r-1', ok: true }] });
+      if (url.includes('/admin/reports')) return jsonResponse(200, { data: [baseReport], meta: { page: 1, page_size: 20, total: 1 } });
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('⚖️ Reports'));
+    // adm-16 review fix: the reporter cell is one composite text node.
+    expect(await screen.findByText('Ali (03001112222)')).toBeTruthy();
+    fireEvent.click(await screen.findByLabelText('Select report r-1'));
+    fireEvent.click(await screen.findByText('Bulk resolve'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' })); // confirm modal
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' })); // prompt modal (note)
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/reports/bulk'));
+      expect(calls.length).toBe(1);
+      expect(JSON.parse(String((calls[0][1] as RequestInit).body)).ids).toEqual(['r-1']);
+    });
+  });
+
+  it('case detail renders the order target and rule actions post a ruling', async () => {
+    const detail = {
+      ...baseReport, id: 'r-2', resolvedByName: null,
+      target: {
+        targetType: 'order',
+        order: {
+          id: 'o-1', tenantId: 't-1', number: 'INV-1', status: 'delivered', totalPaisa: 120000, paidPaisa: 120000,
+          codFlag: true, trackingNo: null, subtotalPaisa: 120000, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+          customerSnapshot: { name: 'Buyer', phone: '03001112222', address: 'Lahore' },
+          timeline: [{ status: 'delivered', at: '2026-11-02T00:00:00Z' }],
+          items: [{ id: 'oi-1', variantId: 'v-1', name: 'Shirt', sku: 'SKU-1', qty: 1, unitPricePaisa: 120000, discountPaisa: 0, taxPaisa: 0, status: 'deducted' }],
+          payments: [{ id: 'p-1', method: 'cod', amountPaisa: 120000, status: 'paid', gatewayRef: null, capturedAt: null, refunds: [] }],
+          saleInvoice: { number: 'INV-1', totalPaisa: 120000, voided: false }, creditNotes: [],
+          shop: { id: 't-1', slug: 'demo', name: 'Demo' }, createdAt: '2026-11-01T00:00:00Z'
+        }
+      },
+      history: []
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/reports/r-2/resolve')) return jsonResponse(200, { id: 'r-2', status: 'resolved', outcome: 'ruled_buyer' });
+      if (url.includes('/admin/reports/r-2')) return jsonResponse(200, detail);
+      // The row must share the detail id so the row click fetches the case.
+      if (url.includes('/admin/reports')) return jsonResponse(200, { data: [{ ...baseReport, id: 'r-2' }], meta: { page: 1, page_size: 20, total: 1 } });
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('⚖️ Reports'));
+    // adm-16 review fix: the row target cell renders 'order #INV-1'.
+    fireEvent.click(await screen.findByText('order #INV-1')); // row click opens the detail
+    // The customer line is one composite node: 'Customer: Buyer · …'.
+    expect(await screen.findByText(/Buyer · 03001112222 · Lahore/)).toBeTruthy();
+    expect(await screen.findByText('SKU-1')).toBeTruthy();
+    fireEvent.click(await screen.findByText('Rule for buyer'));
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' })); // ruling note prompt
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/resolve'));
+      expect(calls.length).toBe(1);
+      const body = JSON.parse(String((calls[0][1] as RequestInit).body));
+      expect(body.ruling).toBe('ruled_buyer');
+    });
+  });
+
+  it('refund action prompts for PKR and posts amount_paisa to the remedy endpoint', async () => {
+    const detail = {
+      ...baseReport, id: 'r-3', resolvedByName: null,
+      target: {
+        targetType: 'order',
+        order: {
+          id: 'o-3', tenantId: 't-1', number: 'INV-1', status: 'delivered', totalPaisa: 120000, paidPaisa: 120000,
+          codFlag: true, trackingNo: null, subtotalPaisa: 120000, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+          customerSnapshot: { name: 'Buyer', phone: '03001112222', address: 'Lahore' },
+          timeline: [], items: [], payments: [], saleInvoice: null, creditNotes: [],
+          shop: { id: 't-1', slug: 'demo', name: 'Demo' }, createdAt: '2026-11-01T00:00:00Z'
+        }
+      },
+      history: []
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/reports/r-3/remedy')) return jsonResponse(200, { id: 'r-3', status: 'resolved', outcome: 'refunded', remedyPaisa: 50000 });
+      if (url.includes('/admin/reports/r-3')) return jsonResponse(200, detail);
+      // The row must share the detail id so the row click fetches the case.
+      if (url.includes('/admin/reports')) return jsonResponse(200, { data: [{ ...baseReport, id: 'r-3' }], meta: { page: 1, page_size: 20, total: 1 } });
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('⚖️ Reports'));
+    fireEvent.click(await screen.findByText('order #INV-1'));
+    fireEvent.click(await screen.findByText('Refund'));
+    const input = await screen.findByLabelText(/Refund amount/);
+    fireEvent.change(input, { target: { value: '500' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' })); // amount prompt
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' })); // confirm
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/remedy'));
+      expect(calls.length).toBe(1);
+      expect(JSON.parse(String((calls[0][1] as RequestInit).body)).amount_paisa).toBe(50000);
+    });
+  });
+});

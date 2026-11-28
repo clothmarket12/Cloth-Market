@@ -63,6 +63,15 @@ const TEMPLATES: Record<string, { en: string; ur: string }> = {
     en: 'Your return for order {order} was declined. {reason}',
     ur: 'آرڈر {order} کی واپسی مسترد کر دی گئی۔ {reason}'
   },
+  // adm-16: dispute case remedies.
+  dispute_refunded: {
+    en: 'Refund of {amount} for order {order} has been issued.',
+    ur: 'آرڈر {order} کی رقم {amount} واپس کر دی گئی۔'
+  },
+  dispute_ruling: {
+    en: 'Your dispute for order {order} was reviewed: {resolution}',
+    ur: 'آرڈر {order} کے تنازع کا فیصلہ: {resolution}'
+  },
   subscription_activated: {
     en: 'Your {plan} plan is active until {until}.',
     ur: 'آپ کا {plan} پلان {until} تک فعال ہے۔'

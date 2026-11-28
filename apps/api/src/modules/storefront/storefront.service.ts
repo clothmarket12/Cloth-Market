@@ -636,10 +636,10 @@ export class StorefrontService {
     let raw: any;
     try {
       raw = await this.dataSource.query(
-        `INSERT INTO reports (tenant_id, reporter_user_id, kind, target_type, target_id, reason)
-         VALUES ($1, $2, 'dispute', 'order', $3, $4)
+        `INSERT INTO reports (tenant_id, reporter_user_id, reporter_phone, kind, target_type, target_id, reason)
+         VALUES ($1, $2, $3, 'dispute', 'order', $4, $5)
          RETURNING id::text AS id`,
-        [order.tenantId, identity.reporterUserId, order.number, reason]
+        [order.tenantId, identity.reporterUserId, identity.phone, order.number, reason]
       );
     } catch (err) {
       if (this.isDisputeDedupeViolation(err)) {
@@ -709,10 +709,10 @@ export class StorefrontService {
     }
 
     const raw = await this.dataSource.query(
-      `INSERT INTO reports (tenant_id, reporter_user_id, kind, target_type, target_id, reason)
-       VALUES ($1, $2, 'content', $3, $4, $5)
+      `INSERT INTO reports (tenant_id, reporter_user_id, reporter_phone, kind, target_type, target_id, reason)
+       VALUES ($1, $2, $3, 'content', $4, $5, $6)
        RETURNING id::text AS id`,
-      [tenantId, reporterUserId, input.targetType, targetId, reason]
+      [tenantId, reporterUserId, identity?.phone ?? null, input.targetType, targetId, reason]
     );
     const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
     const id = rows?.[0]?.id as string | undefined;

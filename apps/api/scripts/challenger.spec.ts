@@ -13,6 +13,7 @@ import { PinService } from '../src/modules/auth/pin.service';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateProductDto, PresignedMediaUrlDto } from '../src/modules/catalog/dto/catalog.dto';
+import { BulkReportsDto, ModerateReportDto, RemedyReportDto, ResolveReportDto } from '../src/modules/admin/admin.controller';
 import { CatalogService } from '../src/modules/catalog/catalog.service';
 import { RateLimitMiddleware } from '../src/common/http/rate-limit.middleware';
 import { ShippingService } from '../src/modules/shipping/shipping.service';
@@ -1025,6 +1026,37 @@ async function runChallengerVerification() {
     });
     const badExtErrors = await validate(badExt);
     assert.ok(badExtErrors.some((e) => e.property === 'images'));
+  });
+
+  // 5.3b adm-16: dispute remedy / moderation / bulk DTO validation
+  await test('5.3b adm-16: remedy/moderate/bulk DTOs validate and reject bad payloads', async () => {
+    const goodRemedy = plainToInstance(RemedyReportDto, { action: 'refund', amount_paisa: 50000, note: 'x' });
+    assert.equal((await validate(goodRemedy)).length, 0);
+    const badRemedy = plainToInstance(RemedyReportDto, { action: 'delete', amount_paisa: 0 });
+    const badRemedyErrors = await validate(badRemedy);
+    assert.ok(badRemedyErrors.some((e) => e.property === 'action'));
+    assert.ok(badRemedyErrors.some((e) => e.property === 'amount_paisa'));
+
+    const goodRuling = plainToInstance(ResolveReportDto, { action: 'resolve', ruling: 'ruled_buyer' });
+    assert.equal((await validate(goodRuling)).length, 0);
+    const badRuling = plainToInstance(ResolveReportDto, { action: 'resolve', ruling: 'ruled_nobody' });
+    assert.ok((await validate(badRuling)).some((e) => e.property === 'ruling'));
+
+    const goodMod = plainToInstance(ModerateReportDto, { action: 'ban', note: 'x' });
+    assert.equal((await validate(goodMod)).length, 0);
+    const badMod = plainToInstance(ModerateReportDto, { action: 'nuke' });
+    assert.ok((await validate(badMod)).some((e) => e.property === 'action'));
+
+    const goodBulk = plainToInstance(BulkReportsDto, {
+      ids: ['00000000-0000-4000-8000-000000000001'], action: 'resolve'
+    });
+    assert.equal((await validate(goodBulk)).length, 0);
+    const badBulkIds = plainToInstance(BulkReportsDto, { ids: ['not-a-uuid'], action: 'resolve' });
+    assert.ok((await validate(badBulkIds)).some((e) => e.property === 'ids'));
+    const tooManyBulk = plainToInstance(BulkReportsDto, {
+      ids: Array.from({ length: 101 }, () => '00000000-0000-4000-8000-000000000001'), action: 'dismiss'
+    });
+    assert.ok((await validate(tooManyBulk)).some((e) => e.property === 'ids'));
   });
 
   // 5.4 Catalog Presigned URL Generation (P5-B05 / PR4-03)

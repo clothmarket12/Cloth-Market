@@ -104,6 +104,14 @@ async function ensureTenants(): Promise<void> {
            totp_secret = COALESCE(users.totp_secret, EXCLUDED.totp_secret),
            updated_at = now()`
   );
+  // P3-C01 hygiene: that check performs one failed PIN verify per run on
+  // 03005554444; reset the accumulated lock so reruns stay deterministic.
+  await client.query(
+    `UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL
+      WHERE phone IN ('03005554444', '+923005554444', '923005554444')
+         OR normalize_pk_phone(phone) = normalize_pk_phone('03005554444')`
+  );
+
   // adm-17: seed an owner user + role_assignment for TENANT up front
   // (idempotent; section 36 re-seeds the same rows) so the section-14
   // suspend triggers the owner SMS from the very first run.
@@ -3842,28 +3850,57 @@ async function main(): Promise<void> {
       [list.status, row]
     );
 
-    const resolve = await api(
-      '/admin/reports/' + row.id + '/resolve',
-      'POST',
-      { action: 'resolve', resolution: 'Refund issued' },
-      adminH
-    );
+    // adm-16 case detail: report row + reporter + full order target + history.
+    const detail = await api('/admin/reports/' + row.id, 'GET', undefined, adminH);
     check(
-      'E14 POST /admin/reports/:id/resolve → status resolved with resolution',
-      (resolve.status === 200 || resolve.status === 201) &&
-        resolve.json?.status === 'resolved' &&
-        resolve.json?.resolution === 'Refund issued',
-      [resolve.status, resolve.json]
+      'adm-16 GET /admin/reports/:id → order case detail (items/payments/timeline/shop)',
+      detail.status === 200 &&
+        detail.json?.target?.order?.number === dispOrder.number &&
+        detail.json?.target?.order?.items?.length === 1 &&
+        Array.isArray(detail.json?.target?.order?.payments) &&
+        Array.isArray(detail.json?.target?.order?.timeline) &&
+        detail.json?.target?.order?.shop?.name === 'E2E Test Shop',
+      [detail.status, detail.json]
     );
 
-    const resolveAgain = await api('/admin/reports/' + row.id + '/resolve', 'POST', { action: 'dismiss' }, adminH);
+    // adm-16 refund remedy on the delivered COD order (Rs 500.00 of the paid total).
+    const refund = await api('/admin/reports/' + row.id + '/remedy', 'POST',
+      { action: 'refund', amount_paisa: 50000, note: 'E2E dispute refund' }, adminH);
     check(
-      'E14 second resolve → 409 ALREADY_RESOLVED',
-      resolveAgain.status === 409 && resolveAgain.json?.code === 'ALREADY_RESOLVED',
-      [resolveAgain.status, resolveAgain.json]
+      'adm-16 POST /admin/reports/:id/remedy refund → outcome refunded',
+      (refund.status === 200 || refund.status === 201) &&
+        refund.json?.outcome === 'refunded' && refund.json?.remedyPaisa === 50000,
+      [refund.status, refund.json]
+    );
+    const detailAfter = await api('/admin/reports/' + row.id, 'GET', undefined, adminH);
+    check(
+      'adm-16 refund recorded on the order (paidPaisa, credit note, payment refund entry, case history)',
+      detailAfter.status === 200 &&
+        detailAfter.json?.status === 'resolved' && detailAfter.json?.outcome === 'refunded' &&
+        detailAfter.json?.target?.order?.paidPaisa === dispOrder.totalPaisa - 50000 &&
+        detailAfter.json?.target?.order?.creditNotes?.length === 1 &&
+        detailAfter.json?.target?.order?.payments?.[0]?.refunds?.length === 1 &&
+        Array.isArray(detailAfter.json?.history),
+      [detailAfter.status, detailAfter.json]
     );
 
-    // adm-17: dispute resolution notifies the shop (in_app) once.
+    // adm-16 rule in favour of a party (existing resolve endpoint + ruling).
+    const raise2 = await api('/storefront/disputes', 'POST', {
+      order_number: dispOrder.number, reason: 'Ruling check', phone: dispPhone
+    });
+    const list2 = await api('/admin/reports?kind=dispute&status=open', 'GET', undefined, adminH);
+    const ruleRow = list2.json?.data?.find((r: any) => r.targetId === dispOrder.number && r.reason === 'Ruling check');
+    const rule = await api('/admin/reports/' + ruleRow.id + '/resolve', 'POST',
+      { action: 'resolve', ruling: 'ruled_buyer', resolution: 'Ruled in favour of the buyer' }, adminH);
+    check(
+      'adm-16 rule in favour → outcome ruled_buyer',
+      (rule.status === 200 || rule.status === 201) &&
+        rule.json?.outcome === 'ruled_buyer' && rule.json?.status === 'resolved',
+      [rule.status, rule.json]
+    );
+
+    // adm-17 (retargeted at the ruling resolve): dispute resolution notifies
+    // the shop in_app and does not double-fire on a 409 retry.
     const dispNotifs = await pgRows<{ channel: string; template: string }>(
       "SELECT channel, template FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
       [TENANT]
@@ -3877,7 +3914,7 @@ async function main(): Promise<void> {
       "SELECT count(*)::text AS n FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
       [TENANT]
     );
-    const resolveAgain2 = await api('/admin/reports/' + row.id + '/resolve', 'POST', { action: 'dismiss' }, adminH);
+    const resolveAgain2 = await api('/admin/reports/' + ruleRow.id + '/resolve', 'POST', { action: 'dismiss' }, adminH);
     const dispCountAfter = await pgRows<{ n: string }>(
       "SELECT count(*)::text AS n FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
       [TENANT]
@@ -3887,6 +3924,51 @@ async function main(): Promise<void> {
       resolveAgain2.status === 409 && Number(dispCountAfter[0]?.n ?? 0) === Number(dispCountBefore[0]?.n ?? 0),
       [resolveAgain2.status, dispCountBefore, dispCountAfter]
     );
+
+    // adm-16 cancel remedy on a fresh pending order (restores its stock).
+    const cancelCheckout = await api('/s/e2e-shop/checkout', 'POST', {
+      customer: { name: 'E14 Buyer', phone: dispPhone, address: 'Lahore' },
+      payment: 'cod', items: [{ variantId: dispVariant, qty: 1 }]
+    });
+    const cancelOrder = cancelCheckout.json?.order ?? {};
+    const raise3 = await api('/storefront/disputes', 'POST', {
+      order_number: cancelOrder.number, reason: 'Cancel my order', phone: dispPhone
+    });
+    const list3 = await api('/admin/reports?kind=dispute&status=open', 'GET', undefined, adminH);
+    const cancelRow = list3.json?.data?.find((r: any) => r.targetId === cancelOrder.number);
+    const cancel = await api('/admin/reports/' + cancelRow.id + '/remedy', 'POST',
+      { action: 'cancel', note: 'E2E dispute cancel' }, adminH);
+    check('adm-16 cancel remedy → outcome cancelled',
+      (cancel.status === 200 || cancel.status === 201) && cancel.json?.outcome === 'cancelled',
+      [cancel.status, cancel.json]);
+    const cancelDetail = await api('/admin/reports/' + cancelRow.id, 'GET', undefined, adminH);
+    check('adm-16 cancel transitions the order',
+      cancelDetail.json?.target?.order?.status === 'cancelled', [cancelDetail.status, cancelDetail.json]);
+    const stockAfter = await api('/products?search=' + dispSku);
+    check('adm-16 cancelled order restored stock (2 = 3 - 1 delivered - 1 + 1 restored)',
+      stockAfter.json?.data?.[0]?.variants?.[0]?.stock === 2, [stockAfter.status, stockAfter.json]);
+
+    // adm-16 bulk resolve: one open dispute + the already-resolved ruling row.
+    const raise4 = await api('/storefront/disputes', 'POST', {
+      order_number: dispOrder.number, reason: 'Bulk check', phone: dispPhone
+    });
+    const list4 = await api('/admin/reports?kind=dispute&status=open', 'GET', undefined, adminH);
+    const bulkRow = list4.json?.data?.find((r: any) => r.targetId === dispOrder.number && r.reason === 'Bulk check');
+    const bulk = await api('/admin/reports/bulk', 'POST',
+      { ids: [bulkRow.id, ruleRow.id], action: 'resolve', resolution: 'Bulk resolved' }, adminH);
+    const bulkOk = bulk.json?.results?.find((r: any) => r.id === bulkRow.id);
+    const bulkSkipped = bulk.json?.results?.find((r: any) => r.id === ruleRow.id);
+    check('adm-16 bulk resolve → per-row results (ok + ALREADY_RESOLVED)',
+      (bulk.status === 200 || bulk.status === 201) &&
+        bulk.json?.results?.length === 2 && bulkOk?.ok === true &&
+        bulkSkipped?.ok === false && bulkSkipped?.code === 'ALREADY_RESOLVED',
+      [bulk.status, bulk.json]);
+
+    // Existing double-resolve guard still holds (refund already resolved row).
+    const resolveAgain = await api('/admin/reports/' + row.id + '/resolve', 'POST', { action: 'dismiss' }, adminH);
+    check('E14 second resolve → 409 ALREADY_RESOLVED',
+      resolveAgain.status === 409 && resolveAgain.json?.code === 'ALREADY_RESOLVED',
+      [resolveAgain.status, resolveAgain.json]);
 
     // DB-017: concurrent duplicate submits race the SELECT-then-INSERT dedupe;
     // the unique index (047_reports_dispute_dedupe) must let exactly one win.
@@ -3913,25 +3995,95 @@ async function main(): Promise<void> {
       [races.map((r) => [r.status, r.json?.code])]
     );
 
+    // adm-16 moderation: remove archives the reported product.
+    const modSku = 'E14-MOD-' + Date.now();
+    const modProd = await api('/products', 'POST', {
+      name: 'E14 Moderation Item', taxClass: 'zero', status: 'active',
+      variants: [{ sku: modSku, pricePaisa: 10000, stock: 1 }]
+    });
+    const repProd = await api('/storefront/reports', 'POST', {
+      target_type: 'product', target_id: modProd.json?.id ?? '', reason: 'Misleading product'
+    });
+    const modList = await api('/admin/reports?kind=content&status=open', 'GET', undefined, adminH);
+    const modRow = modList.json?.data?.find((r: any) => r.targetId === (modProd.json?.id ?? ''));
+    const remove = await api('/admin/reports/' + modRow.id + '/moderate', 'POST',
+      { action: 'remove', note: 'E2E removal' }, adminH);
+    check('adm-16 moderate remove → outcome removed',
+      (remove.status === 200 || remove.status === 201) && remove.json?.outcome === 'remove',
+      [remove.status, remove.json]);
+    const modDetail = await api('/admin/reports/' + modRow.id, 'GET', undefined, adminH);
+    check('adm-16 removed product archived',
+      modDetail.json?.target?.product?.status === 'archived', [modDetail.status, modDetail.json]);
+
+    // adm-16 moderation: approve dismisses without touching the shop.
     const repShop = await api('/storefront/reports', 'POST', {
-      target_type: 'shop',
-      target_id: 'e2e-shop',
-      reason: 'Misleading listing'
+      target_type: 'shop', target_id: 'e2e-shop', reason: 'Misleading listing'
     });
-    const repUnknown = await api('/storefront/reports', 'POST', {
-      target_type: 'shop',
-      target_id: 'no-such-shop-' + Date.now(),
-      reason: 'Not real'
+    const shopList = await api('/admin/reports?kind=content&status=open', 'GET', undefined, adminH);
+    const shopRow = shopList.json?.data?.find((r: any) => r.id === repShop.json?.id);
+    const approve = await api('/admin/reports/' + shopRow.id + '/moderate', 'POST',
+      { action: 'approve', note: 'Looks fine' }, adminH);
+    check('adm-16 moderate approve → outcome approved, status dismissed',
+      (approve.status === 200 || approve.status === 201) && approve.json?.outcome === 'approved',
+      [approve.status, approve.json]);
+
+    // adm-16 moderation: ban suspends a throwaway shop and blocks its owner.
+    const banSlug = 'e2e-ban-' + Date.now();
+    const banPhone = '0300555' + String(2000 + Math.floor(Math.random() * 7999));
+    const regBan = await fetch(BASE + '/shops/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug: banSlug, name: 'E2E Ban Target', owner_phone: banPhone })
     });
-    check(
-      'E14 POST /storefront/reports → 201 real slug, 404 TARGET_NOT_FOUND unknown slug',
-      repShop.status === 201 &&
-        repShop.json?.status === 'open' &&
-        typeof repShop.json?.id === 'string' &&
-        repUnknown.status === 404 &&
-        repUnknown.json?.code === 'TARGET_NOT_FOUND',
-      [repShop.status, repShop.json, repUnknown.status, repUnknown.json]
+    const regBanJson = await regBan.json();
+    await api('/admin/shops/' + regBanJson.tenant_id + '/approve', 'POST', undefined, adminH);
+    const repBan = await api('/storefront/reports', 'POST', {
+      target_type: 'shop', target_id: banSlug, reason: 'Fraudulent shop'
+    });
+    const banList = await api('/admin/reports?kind=content&status=open', 'GET', undefined, adminH);
+    const banRow = banList.json?.data?.find((r: any) => r.id === repBan.json?.id);
+    const ban = await api('/admin/reports/' + banRow.id + '/moderate', 'POST',
+      { action: 'ban', note: 'E2E ban' }, adminH);
+    check('adm-16 moderate ban → outcome banned + owner blocked',
+      (ban.status === 200 || ban.status === 201) &&
+        ban.json?.outcome === 'ban' && typeof ban.json?.blockedOwner === 'string',
+      [ban.status, ban.json]);
+    const bannedShop = await api('/admin/shops', 'GET', undefined, adminH);
+    check('adm-16 banned shop suspended',
+      bannedShop.json?.find((s: any) => s.slug === banSlug)?.status === 'suspended',
+      [bannedShop.status, bannedShop.json]);
+
+    // adm-16 moderation guard: disputes cannot be moderated.
+    // Rerun-safe: dismiss any open disputes a previous crashed run left on
+    // this order before raising a fresh one (dedupe is order+reporter).
+    const preList = await api('/admin/reports?kind=dispute&status=open', 'GET', undefined, adminH);
+    const preRows = (Array.isArray(preList.json?.data) ? preList.json.data : []).filter(
+      (r: any) => r.targetId === dispOrder.number
     );
+    if (preRows.length > 0) {
+      await api('/admin/reports/bulk', 'POST',
+        { ids: preRows.map((r: any) => r.id), action: 'dismiss', resolution: 'pre-run cleanup' }, adminH);
+    }
+    const raise5 = await api('/storefront/disputes', 'POST', {
+      order_number: dispOrder.number, reason: 'Moderation guard', phone: dispPhone
+    });
+    console.error('DEBUG raise5', raise5.status, JSON.stringify(raise5.json).slice(0, 200));
+    const list5 = await api('/admin/reports?kind=dispute&status=open', 'GET', undefined, adminH);
+    console.error('DEBUG list5 rows', JSON.stringify((list5.json?.data ?? []).map((r: any) => [r.id, r.targetId, r.reason])));
+    const guardRow = list5.json?.data?.find((r: any) => r.targetId === dispOrder.number && r.reason === 'Moderation guard');
+    const modOnDispute = await api('/admin/reports/' + guardRow.id + '/moderate', 'POST',
+      { action: 'remove' }, adminH);
+    check('adm-16 moderate on a dispute → 409 NOT_CONTENT_REPORT',
+      modOnDispute.status === 409 && modOnDispute.json?.code === 'NOT_CONTENT_REPORT',
+      [modOnDispute.status, modOnDispute.json]);
+
+    // Existing unknown-slug content report guard (unchanged).
+    const repUnknown = await api('/storefront/reports', 'POST', {
+      target_type: 'shop', target_id: 'no-such-shop-' + Date.now(), reason: 'Not real'
+    });
+    check('E14 POST /storefront/reports → 201 real slug, 404 TARGET_NOT_FOUND unknown slug',
+      repShop.status === 201 && repShop.json?.status === 'open' && typeof repShop.json?.id === 'string' &&
+      repUnknown.status === 404 && repUnknown.json?.code === 'TARGET_NOT_FOUND',
+      [repShop.status, repShop.json, repUnknown.status, repUnknown.json]);
   }
 
   console.log('\n=== 38b. Admin decision notifications (adm-17) ===');
@@ -4021,17 +4173,25 @@ async function main(): Promise<void> {
     check('adm-17 plan change sends subscription_activated in_app', subRows.some((r) => r.channel === 'in_app' && r.payload?.plan === 'Pro'), subRows);
 
     // Review fix: fixed report ids + ON CONFLICT DO NOTHING keep reruns idempotent.
-    const reporterId = randomUUID();
+    // The reporter id is FIXED too — a per-run randomUUID breaks the reports FK
+    // on reruns (the phone conflict keeps the old user row).
+    const reporterId = '77777777-7777-4777-8777-777777777778';
     const reporterPhone = '03019990002';
     const orderNo = 'E2E-DISP-' + freshTenantId.slice(0, 6);
-    await pg(
-      `INSERT INTO users (id, phone, name, status) VALUES ($1, $2, 'Dispute Reporter', 'active')
-       ON CONFLICT (phone) DO UPDATE SET status = 'active'`,
-      [reporterId, reporterPhone]
-    );
     // Fixed ids survive reruns on dev DBs — reset to 'open' before each run.
     await pg(
       `DELETE FROM reports WHERE id IN ('88888888-8888-4888-8888-888888888881', '88888888-8888-4888-8888-888888888882')`
+    );
+    // Clear any old-run reporter row holding the phone BEFORE the fixed insert
+    // (a stale random-id row would violate users_phone_key otherwise).
+    await pg(
+      `DELETE FROM users WHERE phone = $1 AND id <> $2`,
+      [reporterPhone, reporterId]
+    );
+    await pg(
+      `INSERT INTO users (id, phone, name, status) VALUES ($1, $2, 'Dispute Reporter', 'active')
+       ON CONFLICT (id) DO UPDATE SET phone = EXCLUDED.phone, status = 'active'`,
+      [reporterId, reporterPhone]
     );
     await pg(
       `INSERT INTO reports (id, tenant_id, reporter_user_id, kind, target_type, target_id, reason)
