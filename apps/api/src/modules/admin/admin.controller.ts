@@ -694,6 +694,12 @@ export class RegisterShopDto {
   @IsOptional()
   @IsString()
   owner_name?: string;
+
+  // APIDB-019: the shop_register OTP proving owner_phone possession
+  // (requested via POST /auth/otp/request with purpose=shop_register).
+  // @Matches alone is sufficient — an empty string fails /^\d{6}$/.
+  @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
+  code!: string;
 }
 
 @Controller('shops')
@@ -707,7 +713,8 @@ export class ShopPublicController {
       name: dto.name,
       city: dto.city,
       ownerPhone: dto.owner_phone,
-      ownerName: dto.owner_name
+      ownerName: dto.owner_name,
+      otpCode: dto.code
     });
     this.audit.record({
       actor: result.owner_user_id,
@@ -716,7 +723,9 @@ export class ShopPublicController {
       resource: 'shop/' + result.tenant_id,
       after: { slug: result.slug, name: result.name }
     });
-    return result;
+    // APIDB-019: never expose the owner user UUID to unauthenticated callers.
+    const { owner_user_id: _ownerUserId, ...publicResult } = result;
+    return publicResult;
   }
 }
 

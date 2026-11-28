@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'models.dart';
+import 'tax.dart';
 
 /// API client supporting Bearer JWT authentication (with refresh token)
 /// and optional dev identity headers when running against a local dev server.
@@ -32,6 +33,11 @@ class ApiClient {
   String? userPhone;
   String? accessToken;
   String? refreshToken;
+
+  /// cs-01: tenant tax classes for POS display totals. Starts at the shared
+  /// defaults; loadTaxClasses() replaces it with the tenant config (persisted
+  /// per tenant so offline sales keep the same rates).
+  List<TaxClassConfig> taxClasses = defaultTaxClasses;
 
   /// mob-15: invoked once per dead session when a request hits a 401 that no
   /// refresh could rescue (the tokens are cleared by [tryRefreshToken]).
@@ -59,6 +65,7 @@ class ApiClient {
   }
 
   String get _catalogCacheKey => 'cachedCatalogProducts_$tenantId';
+  String get _taxClassesCacheKey => 'cachedTaxClasses_$tenantId';
 
   Map<String, String> headersFor({String? overrideTenantId, String? overrideUserId}) {
     final headers = <String, String>{
@@ -518,6 +525,85 @@ class ApiClient {
       }).toList();
     } catch (_) {
       return [];
+    }
+  }
+
+  /// cs-01: fetch + cache the tenant tax classes for POS display totals.
+  /// Mirrors the cacheCatalog/loadCachedCatalog pattern. An EMPTY list from
+  /// the server is a successful answer (tenant cleared its config — the server
+  /// falls back to the shared defaults), so the stale persisted classes are
+  /// cleared and the shared defaults restored; the persisted cache is only
+  /// consulted when the fetch FAILS (offline).
+  Future<void> loadTaxClasses() async {
+    var fetched = false;
+    try {
+      final data = await get('/pos/tax-classes');
+      final list = data['tax_classes'];
+      if (list is List) {
+        fetched = true;
+        final classes = list
+            .whereType<Map>()
+            .map((c) => TaxClassConfig.fromJson(Map<String, dynamic>.from(c)))
+            .where((c) => c.code.isNotEmpty)
+            .toList();
+        if (classes.isNotEmpty) {
+          taxClasses = classes;
+          await cacheTaxClasses(classes);
+          return;
+        }
+        // Empty-list success: shared defaults + no persisted config.
+        taxClasses = defaultTaxClasses;
+        await clearCachedTaxClasses();
+        return;
+      }
+    } catch (_) {
+      // fall through to the persisted cache (offline)
+    }
+    if (fetched) return; // non-array body — keep the defaults
+    final cached = await loadCachedTaxClasses();
+    if (cached != null) taxClasses = cached;
+  }
+
+  Future<void> cacheTaxClasses(List<TaxClassConfig> classes) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _taxClassesCacheKey,
+        jsonEncode(classes
+            .map((c) => {
+                  'code': c.code,
+                  'rate_bps': c.rateBps,
+                  if (c.label != null) 'label': c.label,
+                })
+            .toList()),
+      );
+    } catch (_) {
+      // Ignore cache persistence errors
+    }
+  }
+
+  Future<void> clearCachedTaxClasses() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_taxClassesCacheKey);
+    } catch (_) {
+      // Ignore cache persistence errors
+    }
+  }
+
+  Future<List<TaxClassConfig>?> loadCachedTaxClasses() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_taxClassesCacheKey);
+      if (raw == null || raw.isEmpty) return null;
+      final classes = (jsonDecode(raw) as List<dynamic>)
+          .whereType<Map>()
+          .map((c) => TaxClassConfig.fromJson(Map<String, dynamic>.from(c)))
+          .where((c) => c.code.isNotEmpty)
+          .toList();
+      return classes.isEmpty ? null : classes;
+    } catch (_) {
+      return null;
     }
   }
 

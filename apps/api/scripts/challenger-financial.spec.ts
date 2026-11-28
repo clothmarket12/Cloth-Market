@@ -3,6 +3,7 @@ import { Client } from 'pg';
 import { createHmac } from 'node:crypto';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
+import { calculateOrderTotals, DEFAULT_TAX_CLASSES } from '@clothmarket/shared';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -108,7 +109,9 @@ function runTaxParityFuzzTests() {
   console.log('================================================================');
 
   // Math models:
-  // 1. Backend POS / Storefront:
+  // 1. Backend POS / Storefront (cs-02: for NO-discount carts only — net ==
+  //    gross, so this zero-discount model stays valid for the fuzz vectors;
+  //    discounted carts are covered by the shared calculateOrderTotals below).
   const backendTax = (taxClass: string, unitPricePaisa: number, qty: number): number => {
     const rateBps = taxClass === 'std' ? 1700 : 0;
     return Math.round((unitPricePaisa * qty * rateBps) / 10000);
@@ -130,7 +133,8 @@ function runTaxParityFuzzTests() {
     return taxClass === 'std' ? Math.round((totalPaisa * 1700) / 10000) : 0;
   };
 
-  // 4. Web POS (apps/web-dashboard/src/screens/PosScreen.tsx line 66-73):
+  // 4. Web POS (apps/web-dashboard/src/lib/pos-tax.ts posTotals — the shared
+  //    engine; zero-discount vector identical to the old hardcode):
   const webPosTax = (
     taxClass: string | undefined,
     unitPricePaisa: number,
@@ -190,35 +194,20 @@ function runTaxParityFuzzTests() {
     }
   });
 
-  test('Tax Parity', 'Web POS matches Backend when discount > 0 (tax assessed on gross items)', () => {
-    // When discount is applied, Web POS computes tax on gross item price:
-    // PosScreen.tsx lines 66-73:
-    //   const taxPaisa = cart.reduce((sum, l) => {
-    //     if ((l.taxClass ?? 'std') !== 'std') return sum;
-    //     return sum + Math.round((l.unitPricePaisa * l.qty * 1700) / 10000);
-    //   }, 0);
-    // Matching pos.service.ts:
-    //   existing.amountPaisa += Math.round((line.unitPricePaisa * line.qty * rateBps) / 10000);
-    //
-    // Test a realistic cart: 1 item @ 10,000 paisa (Rs 100), 20% discount (2,000 paisa):
-    const price = 10000;
-    const qty = 1;
-    const subtotal = 10000;
-    const discount = 2000;
-
-    const bTax = backendTax('std', price, qty); // 1,700 paisa
-    const bTotal = subtotal - discount + bTax; // 10000 - 2000 + 1700 = 9,700 paisa
-
-    const wTax = webPosTax('std', price, qty); // 1,700 paisa
-    const wTotal = subtotal - discount + wTax; // 10000 - 2000 + 1700 = 9,700 paisa
-
-    console.log(`    Backend total: Rs ${bTotal / 100} (Tax: Rs ${bTax / 100})`);
-    console.log(`    Web POS total: Rs ${wTotal / 100} (Tax: Rs ${wTax / 100})`);
-
-    assert.equal(bTotal, wTotal, 'Web POS total matches backend total when discount > 0');
-    assert.equal(bTax, 1700);
-    assert.equal(wTax, 1700);
-    assert.equal(bTotal - wTotal, 0);
+  test('Tax Parity', 'cs-02 net-of-discount: backend, Web POS preview and storefront engine all tax the discounted net', () => {
+    // 1 std item @ 10,000 paisa, 20% discount: net 8,000 -> GST 1,360 -> total 9,360.
+    const shared = calculateOrderTotals(
+      [{ variantId: 'v', qty: 1, unitPricePaisa: 10000, taxClass: 'std' }],
+      DEFAULT_TAX_CLASSES,
+      { type: 'percent', value: 20 }
+    );
+    assert.equal(shared.discountPaisa, 2000);
+    assert.equal(shared.taxPaisa, 1360);
+    assert.equal(shared.totalPaisa, 9360);
+    assert.equal(shared.lines[0].taxPaisa, 1360);
+    assert.equal(shared.lines[0].totalPaisa, 9360);
+    // PosService.totals mirrors shared's half-up formula on line.netPaisa.
+    assert.equal(Number((BigInt(8000) * 1700n + 5000n) / 10000n), shared.taxPaisa);
   });
 }
 
@@ -320,21 +309,21 @@ async function runLiveTaxTests() {
     // 2. Apply 20% discount (allowed without elevation up to 20%)
     const cartState = await api('/pos/carts/' + cart.json.id + '/discount', 'POST', { type: 'percent', value: 20 });
 
-    // Backend calculation:
-    // subtotal = 100,000, discount = 20,000, tax = 17,000, total = 97,000
+    // cs-02 net-of-discount: subtotal 100,000, discount 20,000, tax on the
+    // 80,000 net = 13,600, total = 93,600 (parity with shared + storefront).
     assert.equal(cartState.json.subtotalPaisa, 100000);
     assert.equal(cartState.json.discountPaisa, 20000);
-    assert.equal(cartState.json.taxPaisa, 17000);
-    assert.equal(cartState.json.totalPaisa, 97000);
+    const shared = calculateOrderTotals(
+      [{ variantId: vStd, qty: 1, unitPricePaisa: 100000, taxClass: 'std' }],
+      DEFAULT_TAX_CLASSES,
+      { type: 'percent', value: 20 }
+    );
+    assert.equal(cartState.json.taxPaisa, shared.taxPaisa);
+    assert.equal(cartState.json.totalPaisa, shared.totalPaisa);
+    const posScreenTotal = shared.totalPaisa;
 
-    // Fixed Web POS client calculation (PosScreen.tsx line 66-73):
-    // taxPaisa = Math.round(100000 * 1700 / 10000) = 17000
-    // total = 100000 - 20000 + 17000 = 97000
-    const posScreenTotal = 97000;
-
-    // Web POS checkout line 117-122:
-    // { payments: [{ method: 'cash', amountPaisa: Math.max(receivedPaisa, total) }] }
-    // When cashier tenders the displayed total (97,000 paisa):
+    // Web POS checkout: payments carry Math.max(receivedPaisa, displayed total).
+    // When the cashier tenders the displayed total (93,600 paisa):
     const checkoutRes = await api(
       '/pos/carts/' + cart.json.id + '/checkout',
       'POST',
@@ -344,9 +333,28 @@ async function runLiveTaxTests() {
 
     console.log(`    Checkout response status: ${checkoutRes.status}, order: ${checkoutRes.json?.order?.id}`);
     assert.equal(checkoutRes.status, 201);
-    assert.equal(checkoutRes.json?.order?.totalPaisa, 97000);
+    assert.equal(checkoutRes.json?.order?.totalPaisa, 93600);
     assert.equal(checkoutRes.json?.order?.discountPaisa, 20000);
-    assert.equal(checkoutRes.json?.order?.taxPaisa, 17000);
+    assert.equal(checkoutRes.json?.order?.taxPaisa, 13600);
+  });
+
+  await test('Cross-flow parity', 'cs-02: discounted POS cart totals === shared calculateOrderTotals (storefront engine), multi-line mixed classes', async () => {
+    const cart = await api('/pos/carts', 'POST', { device_id: 'fin-dev-parity' });
+    await api('/pos/carts/' + cart.json.id + '/items', 'POST', { variantId: vStd, qty: 2 });
+    await api('/pos/carts/' + cart.json.id + '/items', 'POST', { variantId: vTex, qty: 1 });
+    const state = await api('/pos/carts/' + cart.json.id + '/discount', 'POST', { type: 'percent', value: 20 });
+    const shared = calculateOrderTotals(
+      [
+        { variantId: vStd, qty: 2, unitPricePaisa: 100000, taxClass: 'std' },
+        { variantId: vTex, qty: 1, unitPricePaisa: 100000, taxClass: 'textile' }
+      ],
+      DEFAULT_TAX_CLASSES,
+      { type: 'percent', value: 20 }
+    );
+    assert.equal(state.json.subtotalPaisa, shared.subtotalPaisa);
+    assert.equal(state.json.discountPaisa, shared.discountPaisa);
+    assert.equal(state.json.taxPaisa, shared.taxPaisa);
+    assert.equal(state.json.totalPaisa, shared.totalPaisa);
   });
 }
 

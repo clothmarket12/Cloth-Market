@@ -13,6 +13,7 @@ import { withTx } from '../../database/tx-context';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { ShippingRepository } from '../shipping/shipping.repository';
 import { AuthService } from '../auth/auth.service';
+import { OtpService } from '../auth/otp.service';
 import { buildOnboardingSummary, OnboardingSummary } from './onboarding.util';
 import { maskSecretValue } from './settings.util';
 import { DEFAULT_LOYALTY_CONFIG, LoyaltyConfig, parseLoyaltyConfig } from '../loyalty/loyalty.repository';
@@ -73,6 +74,7 @@ export class AdminService {
     private readonly customersRepo: CustomerRepository,
     private readonly loyaltyRepo: LoyaltyRepository,
     private readonly notifications: NotificationService,
+    private readonly otp: OtpService,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
@@ -535,6 +537,7 @@ export class AdminService {
     city?: string;
     ownerPhone: string;
     ownerName?: string;
+    otpCode?: string;
   }): Promise<{ id: string; tenant_id: string; slug: string; name: string; status: string; owner_user_id: string }> {
     const slug = input.slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
     if (!slug || slug.length < 3 || slug.length > 30 || !/^[a-z0-9-]{3,30}$/.test(slug)) {
@@ -544,6 +547,16 @@ export class AdminService {
     if (!normalizedOwnerPhone) {
       throw new HttpException({ code: 'INVALID_PHONE', message: 'Valid owner phone required' }, 400);
     }
+    // APIDB-019: prove phone possession via a shop_register OTP before any
+    // tenant/owner role is created (mirrors the staff_invite flow); the gate
+    // sits above the no-database fallback so both paths are covered.
+    // NB: the OTP is consumed BEFORE register_shop runs — a SLUG_TAKEN or DB
+    // failure requires a fresh code for the retry, so do not move the consume
+    // after the SQL later without reworking the replay story.
+    if (!(await this.otp.peekVerify(normalizedOwnerPhone, 'shop_register', input.otpCode ?? ''))) {
+      throw new HttpException({ code: 'OTP_INVALID', message: 'Invalid or expired verification code' }, 401);
+    }
+    await this.otp.consume(normalizedOwnerPhone, 'shop_register');
     if (!this.dataSource) {
       if (this.fallbackShops.some((s) => s.slug === slug)) {
         throw new HttpException({ code: 'SLUG_TAKEN', message: 'Shop slug is already taken' }, 409);

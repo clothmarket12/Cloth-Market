@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { ApiClient } from '../harness/api-client.ts';
 import { loginAdmin, loginOtp, setAndVerifyPin } from '../harness/auth.ts';
+import { seedOtpChallenge } from '../harness/db.ts';
 
 const RUN_PHONE_PREFIX = String((Math.floor(Math.random() * 900) + 100));
 let phoneCounter = 0;
@@ -78,19 +79,37 @@ export async function createApprovedShop(
   const ownerPhone = opts.ownerPhone ?? uniquePhone('0301');
   const ownerName = opts.ownerName ?? `Owner ${slug}`;
 
+  // APIDB-019: registration requires a shop_register OTP proving the owner
+  // phone. Dev servers return devCode on the request; otherwise seed the
+  // challenge through the super connection (same pattern as loginOtp).
+  const otpReq = await baseClient.post<{ expiresIn: number; devCode?: string }>(
+    '/auth/otp/request',
+    { phone: ownerPhone, purpose: 'shop_register' }
+  );
+  let otpCode: string | undefined = otpReq.data?.devCode;
+  if (!otpCode) {
+    if (!opts.superUrl) {
+      throw new Error(
+        'shop_register OTP devCode not returned and superUrl not provided to seed verification code'
+      );
+    }
+    otpCode = '654321';
+    await seedOtpChallenge(opts.superUrl, ownerPhone, 'shop_register', otpCode);
+  }
+
   const regRes = await baseClient.post<{
     id?: string;
     tenant_id?: string;
     slug: string;
     name: string;
     status: string;
-    owner_user_id?: string;
   }>('/shops/register', {
     slug,
     name,
     city,
     owner_phone: ownerPhone,
-    owner_name: ownerName
+    owner_name: ownerName,
+    code: otpCode
   });
   assert.equal(
     regRes.status,
@@ -350,7 +369,7 @@ export async function checkoutStorefrontOrder(
     payment?: 'cod';
     idempotencyKey?: string;
   }
-): Promise<{ order: { id: string; number: string; totalPaisa: number; status: string; items: Array<{ id: string; variantId: string; qty: number }> }; track_url: string }> {
+): Promise<{ order: { id: string; number: string; totalPaisa: number; status: string; items: Array<{ id: string; variantId: string; qty: number }> }; trackUrl: string }> {
   const res = await publicClient.post<{
     order: { id: string; number: string; totalPaisa: number; status: string; items: Array<{ id: string; variantId: string; qty: number }> };
     trackUrl: string;

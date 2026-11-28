@@ -518,6 +518,24 @@ async function runUnitTests(): Promise<void> {
     assert.equal(afterLogout, null);
   });
 
+  await check('APIDB-019: shop_register OTP round-trip (in-memory store)', async () => {
+    const otp = new OtpService({ send: async () => {} });
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    process.env.NODE_ENV = 'development';
+    process.env.DEV_AUTH_ENABLED = 'true';
+    try {
+      const req = await otp.request('03001234567', 'shop_register');
+      assert.ok(req.devCode && /^\d{6}$/.test(req.devCode));
+      assert.equal(await otp.peekVerify('03001234567', 'shop_register', req.devCode), true);
+      await otp.consume('03001234567', 'shop_register');
+      assert.equal(await otp.peekVerify('03001234567', 'shop_register', req.devCode), false);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      process.env.DEV_AUTH_ENABLED = prevDevAuth;
+    }
+  });
+
   // 5b. DB-005: OTP rate limit serializes per phone with an advisory lock inside
   // one transaction, so concurrent requests cannot all pass the read-then-write check.
   await check('DB-005: enforceRateLimit takes the per-phone advisory lock before any window query', async () => {

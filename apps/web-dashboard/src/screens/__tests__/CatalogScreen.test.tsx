@@ -41,6 +41,18 @@ function jsonResponse(status: number, body: unknown): Response {
 
 const fetchMock = vi.fn();
 
+function makeJwt(payload: Record<string, unknown>, expOffsetMs: number): string {
+  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const body = btoa(JSON.stringify({ ...payload, exp: Math.floor((Date.now() + expOffsetMs) / 1000) }))
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return header + '.' + body + '.sig';
+}
+
 /** Answer the mount-time GETs (list + categories), then delegate to the per-test impl. */
 function routeList(impl?: (url: string, init?: RequestInit) => Promise<Response>) {
   fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -54,14 +66,33 @@ function routeList(impl?: (url: string, init?: RequestInit) => Promise<Response>
   });
 }
 
+// cs-06: an owner token so the role-gated controls render (12 legacy tests
+// render without a JWT — getSessionRole() would hide every control).
+function setOwnerToken(scoped = false): void {
+  localStorage.setItem(
+    'cm-dashboard-token',
+    makeJwt(
+      {
+        tenant_id: '11111111-1111-4111-8111-111111111111',
+        sub: 'owner-1',
+        role: 'owner',
+        ...(scoped ? { scoped: true } : {})
+      },
+      60_000
+    )
+  );
+}
+
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
+  setOwnerToken();
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   fetchMock.mockReset();
+  localStorage.clear();
 });
 
 function renderCatalog(): void {
@@ -334,5 +365,30 @@ describe('CatalogScreen (dash-12)', () => {
     const productCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/products?'));
     expect(String(productCalls[1][0])).toContain('page=2');
     expect(String(productCalls[1][0])).toContain('page_size=20');
+  });
+
+  it('cs-06: a manager token hides Add category, the create form and Save product', async () => {
+    localStorage.setItem(
+      'cm-dashboard-token',
+      makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'm-1', role: 'manager' }, 60_000)
+    );
+    routeList();
+    renderCatalog();
+    expect(await screen.findByText('Embroidered Kameez')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save product' })).toBeNull();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+    // Status renders as a static badge, not a mutating select.
+    expect(screen.queryAllByRole('combobox').some((s) => (s as HTMLSelectElement).value === 'active')).toBe(false);
+  });
+
+  it('cs-06: a scoped owner token shows the read-only banner and hides Save product', async () => {
+    setOwnerToken(true);
+    routeList();
+    renderCatalog();
+    expect(await screen.findByText('Embroidered Kameez')).toBeTruthy();
+    expect(screen.getByText('Read-only support session — changes are disabled.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save product' })).toBeNull();
   });
 });

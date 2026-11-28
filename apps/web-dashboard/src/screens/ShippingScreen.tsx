@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import CodSummary from '../components/CodSummary';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import { getSessionRole } from '../lib/role';
 
 interface Zone {
   id: string;
@@ -16,6 +18,8 @@ interface Zone {
 
 export default function ShippingScreen() {
   const { t } = useI18n();
+  // cs-06: shipping-zone writes are OwnerGuard on the server.
+  const { isOwner, canMutate } = getSessionRole();
   const [zones, setZones] = useState<Zone[]>([]);
   const [zonesVersion, setZonesVersion] = useState(0);
   const [error, setError] = useState('');
@@ -104,11 +108,15 @@ export default function ShippingScreen() {
   return (
     <div>
       <h2>{t('shipping.title')}</h2>
+      {isOwner && !canMutate && <ReadOnlyBanner />}
       <CodSummary refreshKey={zonesVersion} />
       {error && <p className="error">{error}</p>}
       <table>
         <thead>
-          <tr><th>{t('shipping.colCity')}</th><th>{t('shipping.colAreas')}</th><th>{t('shipping.colCharge')}</th><th>{t('shipping.colFreeAbove')}</th><th>{t('shipping.colDays')}</th><th>{t('shipping.colStatus')}</th><th>{t('shipping.colActions')}</th></tr>
+          <tr>
+            <th>{t('shipping.colCity')}</th><th>{t('shipping.colAreas')}</th><th>{t('shipping.colCharge')}</th><th>{t('shipping.colFreeAbove')}</th><th>{t('shipping.colDays')}</th><th>{t('shipping.colStatus')}</th>
+            {canMutate && <th>{t('shipping.colActions')}</th>}
+          </tr>
         </thead>
         <tbody>
           {zones.map((z) => (
@@ -123,48 +131,54 @@ export default function ShippingScreen() {
                   {(z.active ?? true) ? t('status.active') : t('status.inactive')}
                 </span>
               </td>
-              <td>
-                <button className="btn small" onClick={() => startEdit(z)}>{t('common.edit')}</button>{' '}
-                <button className="btn small" onClick={() => void toggleActive(z)}>
-                  {(z.active ?? true) ? t('shipping.deactivate') : t('shipping.activate')}
-                </button>{' '}
-                <button className="btn small warn" onClick={() => void deleteZone(z.id)}>{t('common.delete')}</button>
-              </td>
+              {canMutate && (
+                <td>
+                  <button className="btn small" onClick={() => startEdit(z)}>{t('common.edit')}</button>{' '}
+                  <button className="btn small" onClick={() => void toggleActive(z)}>
+                    {(z.active ?? true) ? t('shipping.deactivate') : t('shipping.activate')}
+                  </button>{' '}
+                  <button className="btn small warn" onClick={() => void deleteZone(z.id)}>{t('common.delete')}</button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
       </table>
-      <h3>{editingId ? t('shipping.editZone') : t('shipping.addZone')}</h3>
-      <div className="form">
-        <label>
-          {t('shipping.cityLabel')}
-          <input value={city} onChange={(e) => setCity(e.target.value)} placeholder={t('shipping.cityPlaceholder')} />
-        </label>
-        <label>
-          {t('shipping.areasLabel')}
-          <input value={areas} onChange={(e) => setAreas(e.target.value)} placeholder={t('shipping.areasPlaceholder')} />
-        </label>
-        <label>
-          {t('shipping.chargeLabel')}
-          <input type="number" value={charge} onChange={(e) => setCharge(e.target.value)} placeholder="300" />
-        </label>
-        <label>
-          {t('shipping.freeAboveLabel')}
-          <input type="number" value={freeAbove} onChange={(e) => setFreeAbove(e.target.value)} placeholder="5000" />
-        </label>
-        <label>
-          {t('shipping.daysLabel')}
-          <input type="number" value={days} onChange={(e) => setDays(e.target.value)} placeholder="2" />
-        </label>
-        <div className="row">
-          <button className="btn" disabled={!city || !charge} onClick={() => void addZone()}>
-            {editingId ? t('shipping.updateZone') : t('shipping.saveZone')}
-          </button>
-          {editingId && (
-            <button className="btn ghost" onClick={resetForm}>{t('common.cancel')}</button>
-          )}
-        </div>
-      </div>
+      {canMutate && (
+        <>
+          <h3>{editingId ? t('shipping.editZone') : t('shipping.addZone')}</h3>
+          <div className="form">
+            <label>
+              {t('shipping.cityLabel')}
+              <input value={city} onChange={(e) => setCity(e.target.value)} placeholder={t('shipping.cityPlaceholder')} />
+            </label>
+            <label>
+              {t('shipping.areasLabel')}
+              <input value={areas} onChange={(e) => setAreas(e.target.value)} placeholder={t('shipping.areasPlaceholder')} />
+            </label>
+            <label>
+              {t('shipping.chargeLabel')}
+              <input type="number" value={charge} onChange={(e) => setCharge(e.target.value)} placeholder="300" />
+            </label>
+            <label>
+              {t('shipping.freeAboveLabel')}
+              <input type="number" value={freeAbove} onChange={(e) => setFreeAbove(e.target.value)} placeholder="5000" />
+            </label>
+            <label>
+              {t('shipping.daysLabel')}
+              <input type="number" value={days} onChange={(e) => setDays(e.target.value)} placeholder="2" />
+            </label>
+            <div className="row">
+              <button className="btn" disabled={!city || !charge} onClick={() => void addZone()}>
+                {editingId ? t('shipping.updateZone') : t('shipping.saveZone')}
+              </button>
+              {editingId && (
+                <button className="btn ghost" onClick={resetForm}>{t('common.cancel')}</button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

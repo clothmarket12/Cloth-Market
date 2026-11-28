@@ -12,7 +12,25 @@ function jsonResponse(status: number, body: unknown): Response {
 
 const fetchMock = vi.fn();
 
-beforeEach(() => { vi.stubGlobal('fetch', fetchMock); localStorage.clear(); });
+// cs-06: an owner token so the role-gated panels render (tax/shop saves are
+// canMutate-gated; the legacy cases render without a JWT).
+function setRoleToken(role: string, scoped = false): void {
+  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const body = btoa(
+    JSON.stringify({
+      tenant_id: '11111111-1111-4111-8111-111111111111',
+      sub: 'owner-1',
+      role,
+      ...(scoped ? { scoped: true } : {}),
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })
+  )
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  localStorage.setItem('cm-dashboard-token', header + '.' + body + '.sig');
+}
+
+beforeEach(() => { vi.stubGlobal('fetch', fetchMock); localStorage.clear(); setRoleToken('owner'); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); fetchMock.mockReset(); localStorage.clear(); });
 
 function settingsFetch(settings: Record<string, unknown>): void {
@@ -113,5 +131,24 @@ describe('SecurityScreen tax settings (dash-06)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /Save tax settings/i }));
     await waitFor(() => expect(screen.getByText(/INVALID_TAX_CLASSES/)).toBeTruthy());
+  });
+
+  it('cs-06: a manager keeps the PIN panel but loses shop/tax saves', async () => {
+    setRoleToken('manager');
+    settingsFetch({ name: 'Demo', tax_classes: [{ code: 'std', rate_bps: 1700 }] });
+    renderSecurity();
+    expect(await screen.findByRole('button', { name: /Save Manager PIN/i })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Save shop settings/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save tax settings/i })).toBeNull();
+  });
+
+  it('cs-06: a scoped owner session shows the read-only banner and no mutation panels', async () => {
+    setRoleToken('owner', true);
+    settingsFetch({ name: 'Demo', tax_classes: [{ code: 'std', rate_bps: 1700 }] });
+    renderSecurity();
+    await screen.findByText('Read-only support session — changes are disabled.');
+    expect(screen.queryByRole('button', { name: /Save Manager PIN/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save shop settings/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save tax settings/i })).toBeNull();
   });
 });

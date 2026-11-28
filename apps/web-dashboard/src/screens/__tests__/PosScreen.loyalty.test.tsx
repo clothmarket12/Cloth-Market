@@ -38,16 +38,14 @@ beforeEach(() => {
   fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/loyalty?phone=')) return jsonResponse(200, { phone: '03001234567', balance: 40, history: [] });
-    if (url.includes('/pos/carts/') && url.includes('/checkout')) {
+    // dash-09: the screen now posts one atomic /pos/checkout (no /pos/carts chain).
+    if (url.includes('/pos/checkout')) {
       return jsonResponse(201, {
         order: { id: 'o-1', number: 'ORD-1', status: 'confirmed', totalPaisa: 100000, paidPaisa: 100000 },
         invoice: { number: 'INV-1' },
         change_due_paisa: 0
       });
     }
-    if (url.includes('/pos/carts/') && url.includes('/items')) return jsonResponse(201, {});
-    if (url.includes('/pos/carts/') && url.includes('/customer')) return jsonResponse(200, {});
-    if (url.includes('/pos/carts')) return jsonResponse(201, { id: 'c1' });
     if (url.includes('/products?search=')) return jsonResponse(200, { data: [PRODUCT] });
     return jsonResponse(200, {});
   });
@@ -141,16 +139,13 @@ describe('PosScreen loyalty redemption (loy-04)', () => {
       const url = String(input);
       if (url.includes('/products?search=')) return jsonResponse(200, { data: [cheapProduct] });
       if (url.includes('/loyalty?phone=')) return jsonResponse(200, { balance: 99 });
-      if (url.includes('/pos/carts/') && url.includes('/checkout')) {
+      if (url.includes('/pos/checkout')) {
         return jsonResponse(201, {
           order: { id: 'o-1', number: 'ORD-1', status: 'confirmed', totalPaisa: 0, paidPaisa: 0 },
           invoice: { number: 'INV-1' },
           change_due_paisa: 0
         });
       }
-      if (url.includes('/pos/carts/') && url.includes('/items')) return jsonResponse(201, {});
-      if (url.includes('/pos/carts/') && url.includes('/customer')) return jsonResponse(200, {});
-      if (url.includes('/pos/carts')) return jsonResponse(201, { id: 'c1' });
       return jsonResponse(200, {});
     });
     renderPos();

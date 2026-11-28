@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { getSessionUserId } from '../lib/role';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
 
 // dash-15: owner-only Settings area — Staff, API keys and Webhooks screens
 // over staff.controller.ts and integrations.controller.ts. The server keeps
@@ -43,15 +44,6 @@ const SCOPES = ['products:read', 'orders:read', 'orders:pii'] as const;
 function errText(e: unknown, fallback: string): string {
   const err = e as Error & { code?: string };
   return err.code ? err.code + ' — ' + err.message : err.message || fallback;
-}
-
-function ReadOnlyBanner() {
-  const { t } = useI18n();
-  return (
-    <div className="notice info" role="status" style={{ marginBottom: 12 }}>
-      <span className="small">{t('settings.readOnlyNote')}</span>
-    </div>
-  );
 }
 
 function StaffPanel({ canMutate }: { canMutate: boolean }) {

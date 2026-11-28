@@ -10,7 +10,8 @@ import { generateTotp, loginAdmin } from '../harness/auth.ts';
 import {
   clearOtpRateLimits,
   E2E_PLATFORM_ADMIN_PHONE,
-  E2E_PLATFORM_ADMIN_TOTP_SECRET
+  E2E_PLATFORM_ADMIN_TOTP_SECRET,
+  seedOtpChallenge
 } from '../harness/db.ts';
 import { uniquePhone, uniqueSlug } from '../fixtures/builders.ts';
 
@@ -113,13 +114,26 @@ test.describe('t3-admin', () => {
     await seedAdminSession(page, admin.accessToken, admin.refreshToken);
 
     // Register (pending) directly — approval happens in the UI.
+    // APIDB-019: the shop_register OTP proving the owner phone (devCode when
+    // available; otherwise seeded through the super connection).
     const shopName = `T3 Pending Shop ${Date.now().toString(36).toUpperCase()}`;
+    const ownerPhone = uniquePhone('0302');
+    const otpReq = await client.post<{ expiresIn: number; devCode?: string }>(
+      '/auth/otp/request',
+      { phone: ownerPhone, purpose: 'shop_register' }
+    );
+    let otpCode: string | undefined = otpReq.data?.devCode;
+    if (!otpCode) {
+      otpCode = '654321';
+      await seedOtpChallenge(state.superUrl, ownerPhone, 'shop_register', otpCode);
+    }
     const reg = await client.post<{ tenant_id?: string; id?: string }>('/shops/register', {
       slug: uniqueSlug('t3pending'),
       name: shopName,
       city: 'Karachi',
-      owner_phone: uniquePhone('0302'),
-      owner_name: 'T3 Owner'
+      owner_phone: ownerPhone,
+      owner_name: 'T3 Owner',
+      code: otpCode
     });
     expect(reg.status).toBe(201);
     const shopId = reg.data.tenant_id ?? reg.data.id;

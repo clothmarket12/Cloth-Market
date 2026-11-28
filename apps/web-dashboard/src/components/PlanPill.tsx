@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import { getSessionRole } from '../lib/role';
 
 /**
  * Plan pill + upgrade dialog (E1 billing, FR-SUB-003/004).
@@ -73,6 +74,9 @@ function trialDaysLeft(currentPeriodEnd: string, nowMs: number): number {
 
 export default function PlanPill() {
   const { t } = useI18n();
+  // cs-06: plan/subscription mutations are OwnerGuard; the pill stays
+  // informational for manager/staff/scoped sessions (no dialog).
+  const { canMutate } = getSessionRole();
   const [subscription, setSubscription] = useState<BillingSubscription | null>(null);
   const [subError, setSubError] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -283,10 +287,9 @@ export default function PlanPill() {
         type="button"
         className="plan-pill"
         aria-label={t('billing.pillLabel')}
-        aria-haspopup="dialog"
-        aria-expanded={open}
+        {...(canMutate ? { 'aria-haspopup': 'dialog' as const, 'aria-expanded': open } : {})}
         ref={pillRef}
-        onClick={openUpgrade}
+        onClick={canMutate ? openUpgrade : undefined}
       >
         {subscription ? (
           <>

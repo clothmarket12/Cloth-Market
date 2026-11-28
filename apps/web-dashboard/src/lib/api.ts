@@ -329,6 +329,9 @@ const SESSION_FATAL_CODES = new Set(['MEMBERSHIP_REVOKED', 'USER_BLOCKED', 'ADMI
 
 function isSessionFatal(path: string, status: number, code: string | undefined): boolean {
   if (path.startsWith('/auth/')) return false; // login-screen errors surface inline
+  // APIDB-019: a wrong shop_register OTP on the Merchant Onboarding form is a
+  // 401 business error, not a dead session — it must surface inline.
+  if (path === '/shops/register') return false;
   if (status === 401) return true;
   return status === 403 && typeof code === 'string' && SESSION_FATAL_CODES.has(code);
 }

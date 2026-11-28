@@ -20,6 +20,7 @@ const urStrings = {
   'common.managerPinPrompt': '4–6 ہندسوں کا مینیجر پن درج کریں:',
   'common.managerPinRequired': 'مینیجر پن درکار ہے',
   'common.allStatuses': 'تمام اسٹیٹس',
+  'common.readOnlyNote': 'صرف پڑھنے والا سپورٹ سیشن — تبدیلیاں غیر فعال ہیں۔',
 
   /* ---------- App shell ---------- */
   'app.brand': 'کلاتھ مارکیٹ · دکان',
@@ -121,7 +122,15 @@ const urStrings = {
   'pos.discountLine': 'رعایت: −{amount}',
   'pos.taxLine': 'ٹیکس (17% جی ایس ٹی): +{amount}',
   'pos.customerPhoneOptional': 'کسٹمر فون (اختیاری)',
-  'pos.paymentCash': 'ادائیگی (نقد)',
+  'pos.invalidCustomerPhone': 'درست کسٹمر فون درج کریں (10-15 ہندسے)۔',
+  'pos.paymentMethod': 'ادائیگی کا طریقہ',
+  'pos.paymentMethodCash': 'نقد',
+  'pos.paymentMethodCard': 'کارڈ',
+  'pos.paymentMethodJazzcash': 'جاز کیش',
+  'pos.paymentMethodEasypaisa': 'ایزی پیسہ',
+  'pos.cashOnlyNote': 'کارڈ اور ای والٹ ادائیگیاں ابھی دستیاب نہیں — صرف نقد۔',
+  'pos.gatewayRefOptional': 'گیٹ وے حوالہ (اختیاری)',
+  'pos.discountValue': 'رعایت کی مقدار',
   'pos.exact': 'ٹھیک رقم',
   'pos.cashReceived': 'موصول شدہ نقد (روپے)',
   'pos.change': 'واپسی: {amount}',
@@ -417,6 +426,9 @@ const urStrings = {
   'security.registerShop': 'دکان رجسٹر کریں',
   'security.shopRegistered': 'دکان /{slug} رجسٹر ہو گئی ({status})۔',
   'security.registrationFailed': 'رجسٹریشن ناکام: {error}',
+  'security.sendCode': 'کوڈ بھیجیں',
+  'security.codeSent': 'تصدیقی کوڈ {phone} پر بھیج دیا گیا۔',
+  'security.registerOtp': 'مالک فون کا OTP',
   'security.statusError': 'ٹو فیکٹر اسٹیٹس لوڈ نہیں ہو سکی',
 
   /* ---------- Shipping ---------- */

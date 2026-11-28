@@ -15,14 +15,34 @@ function jsonResponse(status: number, body: unknown): Response {
 
 const fetchMock = vi.fn();
 
+// cs-06: PlanPill reads getSessionRole() — an owner token keeps the pill
+// interactive (the legacy billing flows click it).
+function setRoleToken(role: string, scoped = false): void {
+  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const body = btoa(
+    JSON.stringify({
+      tenant_id: '11111111-1111-4111-8111-111111111111',
+      sub: 'owner-1',
+      role,
+      ...(scoped ? { scoped: true } : {}),
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })
+  )
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  localStorage.setItem('cm-dashboard-token', header + '.' + body + '.sig');
+}
+
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
+  setRoleToken('owner');
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   fetchMock.mockReset();
+  localStorage.clear();
 });
 
 function renderWithI18n(ui: ReactElement): void {
@@ -168,6 +188,23 @@ describe('PlanPill (billing)', () => {
     renderWithI18n(<PlanPill />);
     expect(await screen.findByText('Payment pending')).toBeTruthy();
     expect(screen.getByText('Awaiting payment verification')).toBeTruthy();
+  });
+
+  it('cs-06: a manager token renders the informational pill with no upgrade dialog on click', async () => {
+    setRoleToken('manager');
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/subscriptions/me')) {
+        return jsonResponse(404, { code: 'NO_SUBSCRIPTION', message: 'No subscription' });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderWithI18n(<PlanPill />);
+    const pill = await screen.findByRole('button', { name: 'Plan and billing' });
+    expect(await screen.findByText('No active plan')).toBeTruthy();
+    fireEvent.click(pill);
+    // The dialog must stay closed for non-mutators (no plans fetch, no dialog).
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 

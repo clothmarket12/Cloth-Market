@@ -2,6 +2,8 @@ import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'reac
 import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
+import { getSessionRole } from '../lib/role';
 
 interface Variant {
   id: string;
@@ -74,6 +76,9 @@ const FALLBACK_TAX_CLASSES: TaxClassOption[] = [
 
 export default function CatalogScreen() {
   const { t } = useI18n();
+  // cs-06: owner-only catalog mutations (POST/PATCH/DELETE products,
+  // categories, media upload, batch labels are all OwnerGuard on the server).
+  const { isOwner, canMutate } = getSessionRole();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCatName, setNewCatName] = useState('');
@@ -819,6 +824,7 @@ export default function CatalogScreen() {
   return (
     <div>
       <h2>{t('catalog.title')}</h2>
+      {isOwner && !canMutate && <ReadOnlyBanner />}
       <div className="search-row">
         <input placeholder={t('catalog.searchPlaceholder')} value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} onKeyDown={(e) => e.key === 'Enter' && void load()} />
         <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
@@ -834,10 +840,12 @@ export default function CatalogScreen() {
       {notice && <p className="ok" role="status">{notice}</p>}
 
       <h3>{t('catalog.categories')} <Ltr>({categories.length})</Ltr></h3>
-      <div className="search-row" style={{ marginBottom: 10 }}>
-        <input placeholder={t('catalog.categoryNamePlaceholder')} value={newCatName} onChange={(e) => setNewCatName(e.target.value)} />
-        <button className="btn small" disabled={!newCatName.trim()} onClick={() => void createCategory()}>{t('catalog.addCategory')}</button>
-      </div>
+      {canMutate && (
+        <div className="search-row" style={{ marginBottom: 10 }}>
+          <input placeholder={t('catalog.categoryNamePlaceholder')} value={newCatName} onChange={(e) => setNewCatName(e.target.value)} />
+          <button className="btn small" disabled={!newCatName.trim()} onClick={() => void createCategory()}>{t('catalog.addCategory')}</button>
+        </div>
+      )}
       {categories.length > 0 && (
         <div className="chips" style={{ marginBottom: 16 }}>
           {categories.map((c) =>
@@ -860,24 +868,30 @@ export default function CatalogScreen() {
             ) : (
               <span key={c.id} className="badge info" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 {c.name}
-                <button
-                  className="btn small"
-                  style={{ padding: '0 4px' }}
-                  aria-label={t('catalog.renameCategory')}
-                  onClick={(e) => {
-                    renameTriggerRef.current = e.currentTarget;
-                    setRenamingCat({ id: c.id, name: c.name });
-                  }}
-                >
-                  ✎
-                </button>
-                <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('catalog.removeCategory')} onClick={() => void deleteCategory(c.id)}>✕</button>
+                {canMutate && (
+                  <>
+                    <button
+                      className="btn small"
+                      style={{ padding: '0 4px' }}
+                      aria-label={t('catalog.renameCategory')}
+                      onClick={(e) => {
+                        renameTriggerRef.current = e.currentTarget;
+                        setRenamingCat({ id: c.id, name: c.name });
+                      }}
+                    >
+                      ✎
+                    </button>
+                    <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('catalog.removeCategory')} onClick={() => void deleteCategory(c.id)}>✕</button>
+                  </>
+                )}
               </span>
             )
           )}
         </div>
       )}
 
+      {canMutate && (
+        <>
       <h3>{editProductId ? t('catalog.editProduct') : t('catalog.createProduct')}</h3>
       <div className="form" ref={formRef}>
         <label>
@@ -994,18 +1008,22 @@ export default function CatalogScreen() {
           </button>
         )}
       </div>
+        </>
+      )}
 
       <h3>{t('catalog.products')}</h3>
-      <div className="batch-row">
-        <button
-          className="btn small"
-          disabled={selectedCodes.length === 0 || labelBusy}
-          onClick={() => void printSelected()}
-        >
-          {t('labels.printSelected', { n: selectedCodes.length })}
-        </button>
-        {selectedCodes.length >= BATCH_LABEL_LIMIT && <span className="muted">{t('labels.batchLimitNotice')}</span>}
-      </div>
+      {canMutate && (
+        <div className="batch-row">
+          <button
+            className="btn small"
+            disabled={selectedCodes.length === 0 || labelBusy}
+            onClick={() => void printSelected()}
+          >
+            {t('labels.printSelected', { n: selectedCodes.length })}
+          </button>
+          {selectedCodes.length >= BATCH_LABEL_LIMIT && <span className="muted">{t('labels.batchLimitNotice')}</span>}
+        </div>
+      )}
       <table>
         <thead>
           <tr>
@@ -1024,11 +1042,17 @@ export default function CatalogScreen() {
               <td>{p.name}</td>
               <td>{p.brand ?? '—'}</td>
               <td>
-                <select value={p.status} onChange={(e) => void updateProductStatus(p.id, e.target.value)}>
-                  <option value="draft">{t('status.draft')}</option>
-                  <option value="active">{t('status.active')}</option>
-                  <option value="archived">{t('status.archived')}</option>
-                </select>
+                {canMutate ? (
+                  <select value={p.status} onChange={(e) => void updateProductStatus(p.id, e.target.value)}>
+                    <option value="draft">{t('status.draft')}</option>
+                    <option value="active">{t('status.active')}</option>
+                    <option value="archived">{t('status.archived')}</option>
+                  </select>
+                ) : (
+                  // cs-06: PATCH /products/:id is OwnerGuard — non-mutators get
+                  // a static badge instead of a 403-on-change select.
+                  <span className="badge info">{t('status.' + p.status)}</span>
+                )}
               </td>
               <td><Ltr>{totalStock(p)}</Ltr></td>
               <td>{lowStock(p) > 0 ? <span className="badge warn"><Ltr>{lowStock(p)}</Ltr></span> : '—'}</td>
@@ -1036,12 +1060,14 @@ export default function CatalogScreen() {
                 {p.variants.map((v) => (
                   <div className="line" key={v.id}>
                     <span className="variant-cell">
-                      <input
-                        type="checkbox"
-                        checked={selectedCodes.includes(v.sku)}
-                        aria-label={t('labels.selectVariant', { sku: v.sku })}
-                        onChange={(e) => toggleLabelSelection(v.sku, e.target.checked)}
-                      />
+                      {canMutate && (
+                        <input
+                          type="checkbox"
+                          checked={selectedCodes.includes(v.sku)}
+                          aria-label={t('labels.selectVariant', { sku: v.sku })}
+                          onChange={(e) => toggleLabelSelection(v.sku, e.target.checked)}
+                        />
+                      )}
                       <span>
                         {t('catalog.variantLine', { label: [v.size, v.color].filter(Boolean).join(' · ') || v.sku, price: formatPaisa(v.pricePaisa), stock: String(v.stock) })}
                       </span>
@@ -1050,10 +1076,13 @@ export default function CatalogScreen() {
                       <button className="btn small ghost" aria-label={t('labels.printOne')} onClick={(e) => openLabelDialog(v, e.currentTarget)}>
                         {t('labels.printOne')}
                       </button>{' '}
-                      <button className="btn small ghost" aria-label={t('catalog.editVariantFor', { sku: v.sku })} onClick={(e) => openVariantEdit(p, v, e.currentTarget)}>
-                        {t('common.edit')}
-                      </button>{' '}
-                      {/* dash-12 review fix: accessible names for the stock steppers. */}
+                      {canMutate && (
+                        <button className="btn small ghost" aria-label={t('catalog.editVariantFor', { sku: v.sku })} onClick={(e) => openVariantEdit(p, v, e.currentTarget)}>
+                          {t('common.edit')}
+                        </button>
+                      )}{' '}
+                      {/* dash-12 review fix: accessible names for the stock steppers
+                          (staff may adjust stock — the endpoint is not OwnerGuard). */}
                       <button className="btn small" aria-label={t('catalog.stockPlusOne', { sku: v.sku })} onClick={() => void adjust(p.id, v.id, v.sku, 1)}>+1</button>{' '}
                       <button className="btn small" aria-label={t('catalog.stockMinusOne', { sku: v.sku })} onClick={() => void adjust(p.id, v.id, v.sku, -1)}>−1</button>
                     </span>
@@ -1061,20 +1090,24 @@ export default function CatalogScreen() {
                 ))}
               </td>
               <td>
-                <button className="btn small" aria-label={t('catalog.editProductAria', { name: p.name })} onClick={() => startEdit(p)}>
-                  {t('common.edit')}
-                </button>{' '}
-                {p.status !== 'archived' && (
-                  <button
-                    className="btn small ghost"
-                    aria-label={t('catalog.archive')}
-                    onClick={(e) => {
-                      archiveTriggerRef.current = e.currentTarget;
-                      setArchiveTarget(p);
-                    }}
-                  >
-                    {t('catalog.archive')}
-                  </button>
+                {canMutate && (
+                  <>
+                    <button className="btn small" aria-label={t('catalog.editProductAria', { name: p.name })} onClick={() => startEdit(p)}>
+                      {t('common.edit')}
+                    </button>{' '}
+                    {p.status !== 'archived' && (
+                      <button
+                        className="btn small ghost"
+                        aria-label={t('catalog.archive')}
+                        onClick={(e) => {
+                          archiveTriggerRef.current = e.currentTarget;
+                          setArchiveTarget(p);
+                        }}
+                      >
+                        {t('catalog.archive')}
+                      </button>
+                    )}
+                  </>
                 )}
               </td>
             </tr>

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { api } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
+import { getSessionRole } from '../lib/role';
 
 // dash-06: a tenant tax class row (tax_classes jsonb entries on /shop/settings).
 interface TaxClassRow {
@@ -14,6 +16,15 @@ interface TaxClassRow {
 // the dedicated LoginScreen (dash-01).
 export default function SecurityScreen() {
   const { t } = useI18n();
+  // cs-06: role-aware gating mirroring the server guards —
+  //   canSetPin: owner/manager/admin and not scoped (auth.controller.ts
+  //     pin/set role check — the manager legitimately keeps this panel);
+  //   canMutate: owner/admin and not scoped (OwnerGuard on shop settings).
+  // 2FA panels stay self-service (no role guard server-side).
+  const { role, scoped } = getSessionRole();
+  const isOwner = role === 'owner' || role === 'admin';
+  const canSetPin = (role === 'owner' || role === 'manager' || role === 'admin') && !scoped;
+  const canMutate = isOwner && !scoped;
   const [phone, setPhone] = useState('03007778888');
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [statusErr, setStatusErr] = useState('');
@@ -53,6 +64,8 @@ export default function SecurityScreen() {
   const [regName, setRegName] = useState('');
   const [regCity, setRegCity] = useState('');
   const [regPhone, setRegPhone] = useState('');
+  // APIDB-019: the shop_register OTP proving owner-phone possession.
+  const [regOtp, setRegOtp] = useState('');
   const [regMsg, setRegMsg] = useState('');
   const [regOk, setRegOk] = useState(false);
 
@@ -225,6 +238,19 @@ export default function SecurityScreen() {
   const addTaxRow = () => setTaxRows((rows) => [...rows, { code: '', rateBps: '0' }]);
   const removeTaxRow = (i: number) => setTaxRows((rows) => rows.filter((_, j) => j !== i));
 
+  // APIDB-019: request the shop_register OTP for the typed owner phone.
+  const requestRegOtp = async () => {
+    setRegMsg('');
+    setRegOk(false);
+    try {
+      await api('/auth/otp/request', 'POST', { phone: regPhone, purpose: 'shop_register' });
+      setRegMsg(t('security.codeSent', { phone: regPhone }));
+    } catch (e) {
+      setRegMsg(t('security.registrationFailed', { error: errText(e, 'error') }));
+      setRegOk(false);
+    }
+  };
+
   const registerNewShop = async () => {
     setRegMsg('');
     try {
@@ -232,10 +258,12 @@ export default function SecurityScreen() {
         slug: regSlug,
         name: regName,
         city: regCity || undefined,
-        owner_phone: regPhone
+        owner_phone: regPhone,
+        code: regOtp
       });
       setRegMsg(t('security.shopRegistered', { slug: res.slug, status: res.status }));
       setRegOk(true);
+      setRegOtp('');
     } catch (e) {
       setRegMsg(t('security.registrationFailed', { error: errText(e, 'error') }));
       setRegOk(false);
@@ -244,6 +272,7 @@ export default function SecurityScreen() {
 
   return (
     <div>
+      {isOwner && !canMutate && <ReadOnlyBanner />}
       <div className="card" style={{ marginBottom: 14 }}>
         <strong>{t('security.accountPhone')}</strong>
         <div className="search-row" style={{ marginTop: 8 }}>
@@ -283,91 +312,97 @@ export default function SecurityScreen() {
         </div>
       )}
 
-      <div className="card" style={{ marginTop: 14 }}>
-        <strong>{t('security.managerPin')}</strong>
-        <p className="muted" style={{ marginTop: 4 }}>
-          {t('security.managerPinDesc')}
-        </p>
-        <div className="search-row" style={{ marginTop: 8 }}>
-          <input
-            type="password"
-            value={managerPin}
-            onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            placeholder={t('security.pinPlaceholder')}
-            maxLength={6}
-          />
-          <button className="btn" disabled={managerPin.length < 4} onClick={() => void saveManagerPin()}>
-            {t('security.saveManagerPin')}
-          </button>
-        </div>
-        {pinMsg && <p className={pinOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{pinMsg}</p>}
-      </div>
-
-      <div className="card" style={{ marginTop: 14 }}>
-        <strong>{t('security.shopSettings')}</strong>
-        <div className="form" style={{ marginTop: 8 }}>
-          <label>
-            {t('security.shopName')}
-            <input value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder={t('security.shopNamePlaceholder')} />
-          </label>
-          <label>
-            {t('security.city')}
-            <input value={shopCity} onChange={(e) => setShopCity(e.target.value)} placeholder={t('security.cityPlaceholder')} />
-          </label>
-          <label>
-            {t('security.contactPhone')}
-            <input value={shopPhone} onChange={(e) => setShopPhone(e.target.value)} placeholder={t('security.phoneExample')} />
-          </label>
-          <label>
-            {t('security.address')}
-            <input value={shopAddress} onChange={(e) => setShopAddress(e.target.value)} placeholder={t('security.addressPlaceholder')} />
-          </label>
-          <button className="btn" onClick={() => void saveShopSettings()}>{t('security.saveShopSettings')}</button>
-        </div>
-        {shopMsg && <p className={shopOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{shopMsg}</p>}
-      </div>
-
-      <div className="card" style={{ marginTop: 14 }}>
-        <strong>{t('security.taxSettings')}</strong>
-        <p className="muted" style={{ marginTop: 4 }}>
-          {t('security.taxSettingsDesc')}
-        </p>
-        {taxRows.map((row, i) => (
-          <div className="row2" style={{ marginTop: 8 }} key={i}>
+      {canSetPin && (
+        <div className="card" style={{ marginTop: 14 }}>
+          <strong>{t('security.managerPin')}</strong>
+          <p className="muted" style={{ marginTop: 4 }}>
+            {t('security.managerPinDesc')}
+          </p>
+          <div className="search-row" style={{ marginTop: 8 }}>
             <input
-              value={row.code}
-              onChange={(e) => setTaxRow(i, { code: e.target.value })}
-              placeholder={t('security.taxCodePlaceholder')}
-              aria-label={t('security.taxCodeLabel')}
+              type="password"
+              value={managerPin}
+              onChange={(e) => setManagerPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder={t('security.pinPlaceholder')}
+              maxLength={6}
             />
-            <input
-              type="number"
-              value={row.rateBps}
-              onChange={(e) => setTaxRow(i, { rateBps: e.target.value })}
-              placeholder="1700"
-              aria-label={t('security.taxRateLabel')}
-              min={0}
-              max={10000}
-              step={1}
-            />
-            <button
-              type="button"
-              className="btn small"
-              aria-label={t('security.taxRemoveRow')}
-              onClick={() => removeTaxRow(i)}
-            >
-              ✕
+            <button className="btn" disabled={managerPin.length < 4} onClick={() => void saveManagerPin()}>
+              {t('security.saveManagerPin')}
             </button>
           </div>
-        ))}
-        <div className="row2" style={{ marginTop: 8 }}>
-          <button type="button" className="btn small" onClick={addTaxRow}>{t('security.taxAddRow')}</button>
-          <button className="btn" disabled={taxBusy} onClick={() => void saveTaxSettings()}>
-            {t('security.saveTaxSettings')}
-          </button>
+          {pinMsg && <p className={pinOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{pinMsg}</p>}
         </div>
-        {taxMsg && <p className={taxOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{taxMsg}</p>}
-      </div>
+      )}
+
+      {canMutate && (
+        <div className="card" style={{ marginTop: 14 }}>
+          <strong>{t('security.shopSettings')}</strong>
+          <div className="form" style={{ marginTop: 8 }}>
+            <label>
+              {t('security.shopName')}
+              <input value={shopName} onChange={(e) => setShopName(e.target.value)} placeholder={t('security.shopNamePlaceholder')} />
+            </label>
+            <label>
+              {t('security.city')}
+              <input value={shopCity} onChange={(e) => setShopCity(e.target.value)} placeholder={t('security.cityPlaceholder')} />
+            </label>
+            <label>
+              {t('security.contactPhone')}
+              <input value={shopPhone} onChange={(e) => setShopPhone(e.target.value)} placeholder={t('security.phoneExample')} />
+            </label>
+            <label>
+              {t('security.address')}
+              <input value={shopAddress} onChange={(e) => setShopAddress(e.target.value)} placeholder={t('security.addressPlaceholder')} />
+            </label>
+            <button className="btn" onClick={() => void saveShopSettings()}>{t('security.saveShopSettings')}</button>
+          </div>
+          {shopMsg && <p className={shopOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{shopMsg}</p>}
+        </div>
+      )}
+
+      {canMutate && (
+        <div className="card" style={{ marginTop: 14 }}>
+          <strong>{t('security.taxSettings')}</strong>
+          <p className="muted" style={{ marginTop: 4 }}>
+            {t('security.taxSettingsDesc')}
+          </p>
+          {taxRows.map((row, i) => (
+            <div className="row2" style={{ marginTop: 8 }} key={i}>
+              <input
+                value={row.code}
+                onChange={(e) => setTaxRow(i, { code: e.target.value })}
+                placeholder={t('security.taxCodePlaceholder')}
+                aria-label={t('security.taxCodeLabel')}
+              />
+              <input
+                type="number"
+                value={row.rateBps}
+                onChange={(e) => setTaxRow(i, { rateBps: e.target.value })}
+                placeholder="1700"
+                aria-label={t('security.taxRateLabel')}
+                min={0}
+                max={10000}
+                step={1}
+              />
+              <button
+                type="button"
+                className="btn small"
+                aria-label={t('security.taxRemoveRow')}
+                onClick={() => removeTaxRow(i)}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          <div className="row2" style={{ marginTop: 8 }}>
+            <button type="button" className="btn small" onClick={addTaxRow}>{t('security.taxAddRow')}</button>
+            <button className="btn" disabled={taxBusy} onClick={() => void saveTaxSettings()}>
+              {t('security.saveTaxSettings')}
+            </button>
+          </div>
+          {taxMsg && <p className={taxOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{taxMsg}</p>}
+        </div>
+      )}
 
       <div className="card" style={{ marginTop: 14 }}>
         <strong>{t('security.merchantOnboarding')}</strong>
@@ -388,9 +423,23 @@ export default function SecurityScreen() {
             {t('security.ownerPhone')}
             <input value={regPhone} onChange={(e) => setRegPhone(e.target.value)} placeholder={t('security.phoneExample')} />
           </label>
-          <button className="btn" disabled={!regSlug || !regName || !regPhone} onClick={() => void registerNewShop()}>
-            {t('security.registerShop')}
-          </button>
+          <label>
+            {t('security.registerOtp')}
+            <input
+              value={regOtp}
+              onChange={(e) => setRegOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder={t('security.codePlaceholder')}
+              maxLength={6}
+            />
+          </label>
+          <div className="row2" style={{ marginTop: 4 }}>
+            <button className="btn small" disabled={!regPhone} onClick={() => void requestRegOtp()}>
+              {t('security.sendCode')}
+            </button>
+            <button className="btn" disabled={!regSlug || !regName || !regPhone || !regOtp} onClick={() => void registerNewShop()}>
+              {t('security.registerShop')}
+            </button>
+          </div>
         </div>
         {regMsg && <p className={regOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{regMsg}</p>}
       </div>

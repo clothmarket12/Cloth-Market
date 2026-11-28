@@ -46,10 +46,23 @@ class _PosScreenState extends State<PosScreen> {
   int get _discountPaisa => _discountType == 'percent'
       ? (_subtotal * _discountValue / 100).round()
       : (_discountValue * 100).round().clamp(0, _subtotal);
-  int get _taxPaisa => _cart.fold(0, (sum, l) => sum + l.taxPaisa);
+  // cs-01 + cs-02: net-of-discount tax at the tenant's configured rates — the
+  // same model PosService.totals records (shared defaults until the fetch
+  // resolves / offline).
+  int get _taxPaisa => posNetTaxPaisa(_cart, _discountPaisa, api.taxClasses);
   int get _total => max(0, _subtotal - _discountPaisa + _taxPaisa);
   // F-31: Parse decimal rupee amounts properly instead of rejecting fractional input.
   int get _receivedPaisa => ((double.tryParse(_received.text.trim()) ?? 0) * 100).round();
+
+  @override
+  void initState() {
+    super.initState();
+    // cs-01: load tenant tax classes so displayed totals/change match the
+    // recorded order (shared defaults until the fetch resolves).
+    api.loadTaxClasses().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {

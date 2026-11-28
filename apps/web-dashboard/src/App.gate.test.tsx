@@ -65,6 +65,15 @@ function shellFetchMock(): void {
     if (url.includes('/staff')) return jsonResponse(200, []);
     if (url.includes('/api-keys')) return jsonResponse(200, []);
     if (url.includes('/webhooks')) return jsonResponse(200, []);
+    // cs-06: Catalog / Customers / Shipping / Security mount fetches.
+    if (url.includes('/products?')) {
+      return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
+    }
+    if (url.includes('/categories')) return jsonResponse(200, []);
+    if (url.includes('/customers?')) return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
+    if (url.includes('/shipping/zones')) return jsonResponse(200, []);
+    if (url.includes('/shop/settings')) return jsonResponse(200, { name: 'Demo', tax_classes: [] });
+    if (url.includes('/auth/2fa/status')) return jsonResponse(200, { enabled: false });
     return jsonResponse(200, {});
   });
 }
@@ -161,6 +170,15 @@ function shellResponseFor(url: string): Response {
   if (url.includes('/staff')) return jsonResponse(200, []);
   if (url.includes('/api-keys')) return jsonResponse(200, []);
   if (url.includes('/webhooks')) return jsonResponse(200, []);
+  // cs-06: Catalog / Customers / Shipping / Security mount fetches.
+  if (url.includes('/products?')) {
+    return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
+  }
+  if (url.includes('/categories')) return jsonResponse(200, []);
+  if (url.includes('/customers?')) return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
+  if (url.includes('/shipping/zones')) return jsonResponse(200, []);
+  if (url.includes('/shop/settings')) return jsonResponse(200, { name: 'Demo', tax_classes: [] });
+  if (url.includes('/auth/2fa/status')) return jsonResponse(200, { enabled: false });
   return jsonResponse(200, {});
 }
 
@@ -223,7 +241,59 @@ describe('Settings gating (dash-15)', () => {
     setRoleToken('owner', true);
     renderApp();
     fireEvent.click(await screen.findByRole('button', { name: /Settings/ }));
-    await screen.findByText('Read-only support session — settings are visible but cannot be changed.');
+    // cs-06: the shared ReadOnlyBanner (common.readOnlyNote) replaces the
+    // Settings-local copy.
+    await screen.findByText('Read-only support session — changes are disabled.');
     expect(screen.queryByText('Invite staff')).toBeNull();
+  });
+});
+
+describe('cs-06 owner control gating (role-aware UI)', () => {
+  const setRoleToken = (role: string, scoped = false) => {
+    localStorage.setItem(
+      'cm-dashboard-token',
+      makeJwt(
+        {
+          tenant_id: '11111111-1111-4111-8111-111111111111',
+          sub: 'owner-1',
+          role,
+          ...(scoped ? { scoped: true } : {})
+        },
+        60_000
+      )
+    );
+  };
+
+  it('manager token hides Catalog/Customers/Shipping mutation controls but keeps the Security PIN panel', async () => {
+    shellFetchMock();
+    setRoleToken('manager');
+    renderApp();
+    // Catalog
+    fireEvent.click(await screen.findByRole('button', { name: /Catalog/ }));
+    expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save product/ })).toBeNull();
+    // Customers
+    fireEvent.click(screen.getByRole('button', { name: /Customers/ }));
+    expect(screen.queryByRole('button', { name: /Merge/ })).toBeNull();
+    // Shipping
+    fireEvent.click(screen.getByRole('button', { name: /Shipping/ }));
+    expect(screen.queryByRole('button', { name: /Save zone/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
+    // Security: the manager PIN panel stays (manager may set the PIN,
+    // auth.controller.ts pin/set role check); shop/tax saves disappear.
+    fireEvent.click(screen.getByRole('button', { name: /Security/ }));
+    await screen.findByRole('button', { name: /Save Manager PIN/ });
+    expect(screen.queryByRole('button', { name: /Save shop settings/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save tax settings/ })).toBeNull();
+  });
+
+  it('scoped owner token renders the Catalog read-only banner and hides Add category', async () => {
+    shellFetchMock();
+    setRoleToken('owner', true);
+    renderApp();
+    fireEvent.click(await screen.findByRole('button', { name: /Catalog/ }));
+    await screen.findByText('Read-only support session — changes are disabled.');
+    expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Save product/ })).toBeNull();
   });
 });

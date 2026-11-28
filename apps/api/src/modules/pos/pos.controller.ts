@@ -123,6 +123,16 @@ export class PosController {
     return this.pos.getCheckoutIdempotencyStatus(ctx.tenantId, key);
   }
 
+  // cs-01: staff-readable tenant tax classes so POS clients render the same
+  // totals/change the server records (same rows checkout tax math uses). An
+  // empty list keeps the shared DEFAULT_TAX_CLASSES fallback on the clients.
+  @Get('tax-classes')
+  async taxClasses() {
+    const ctx = requireTenant();
+    const classes = await this.pos.getTenantTaxClasses(ctx.tenantId);
+    return { tax_classes: Array.isArray(classes) ? classes : [] };
+  }
+
   @Post('returns')
   async returns(
     @Body() dto: ReturnDto,

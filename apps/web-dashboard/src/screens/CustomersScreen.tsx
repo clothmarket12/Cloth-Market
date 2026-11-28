@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
+import { getSessionRole } from '../lib/role';
 
 interface Customer {
   id: string;
@@ -23,6 +25,8 @@ interface CustomerPage {
 
 export default function CustomersScreen() {
   const { t } = useI18n();
+  // cs-06: POST /customers/merge is OwnerGuard on the server.
+  const { isOwner, canMutate } = getSessionRole();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
@@ -85,6 +89,7 @@ export default function CustomersScreen() {
   return (
     <div>
       <h2>{t('customers.title')}</h2>
+      {isOwner && !canMutate && <ReadOnlyBanner />}
       {error && <p className="error">{error}</p>}
       <div className="row">
         <input
@@ -92,19 +97,21 @@ export default function CustomersScreen() {
           value={q}
           onChange={(e) => { setQ(e.target.value); setPage(1); }}
         />
-        <button
-          className="btn"
-          disabled={selected.length !== 2 || busy}
-          onClick={() => void merge()}
-        >
-          {t('customers.merge', { selected: String(selected.length) })}
-        </button>
+        {canMutate && (
+          <button
+            className="btn"
+            disabled={selected.length !== 2 || busy}
+            onClick={() => void merge()}
+          >
+            {t('customers.merge', { selected: String(selected.length) })}
+          </button>
+        )}
       </div>
       {busy && <p className="muted">{t('common.loading')}</p>}
       <table>
         <thead>
           <tr>
-            <th>{t('customers.colSelect')}</th>
+            {canMutate && <th>{t('customers.colSelect')}</th>}
             <th>{t('customers.colName')}</th>
             <th>{t('customers.colPhone')}</th>
             <th>{t('customers.colEmail')}</th>
@@ -117,14 +124,16 @@ export default function CustomersScreen() {
         <tbody>
           {customers.map((c) => (
             <tr key={c.id} className={selected.includes(c.id) ? 'selected' : ''}>
-              <td>
-                <input
-                  type="checkbox"
-                  aria-label={t('customers.selectRow', { name: c.name || c.phone })}
-                  checked={selected.includes(c.id)}
-                  onChange={() => toggle(c.id)}
-                />
-              </td>
+              {canMutate && (
+                <td>
+                  <input
+                    type="checkbox"
+                    aria-label={t('customers.selectRow', { name: c.name || c.phone })}
+                    checked={selected.includes(c.id)}
+                    onChange={() => toggle(c.id)}
+                  />
+                </td>
+              )}
               <td>
                 <button
                   className="link"
@@ -143,7 +152,7 @@ export default function CustomersScreen() {
             </tr>
           ))}
           {customers.length === 0 && !busy && (
-            <tr><td colSpan={8} className="muted">{t('customers.noCustomers')}</td></tr>
+            <tr><td colSpan={canMutate ? 8 : 7} className="muted">{t('customers.noCustomers')}</td></tr>
           )}
         </tbody>
       </table>

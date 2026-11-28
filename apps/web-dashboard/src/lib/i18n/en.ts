@@ -19,6 +19,7 @@ export const en = {
   'common.managerPinPrompt': 'Enter 4–6 digit Manager PIN:',
   'common.managerPinRequired': 'Manager PIN required',
   'common.allStatuses': 'All statuses',
+  'common.readOnlyNote': 'Read-only support session — changes are disabled.',
 
   /* ---------- App shell ---------- */
   'app.brand': 'ClothMarket · Shop',
@@ -120,7 +121,15 @@ export const en = {
   'pos.discountLine': 'Discount: −{amount}',
   'pos.taxLine': 'Tax (17% GST): +{amount}',
   'pos.customerPhoneOptional': 'Customer phone (optional)',
-  'pos.paymentCash': 'Payment (cash)',
+  'pos.invalidCustomerPhone': 'Enter a valid customer phone (10-15 digits).',
+  'pos.paymentMethod': 'Payment method',
+  'pos.paymentMethodCash': 'Cash',
+  'pos.paymentMethodCard': 'Card',
+  'pos.paymentMethodJazzcash': 'JazzCash',
+  'pos.paymentMethodEasypaisa': 'Easypaisa',
+  'pos.cashOnlyNote': 'Card and e-wallet payments are not available yet — cash only.',
+  'pos.gatewayRefOptional': 'Gateway reference (optional)',
+  'pos.discountValue': 'Discount value',
   'pos.exact': 'Exact',
   'pos.cashReceived': 'Cash received (Rs)',
   'pos.change': 'Change: {amount}',
@@ -416,6 +425,9 @@ export const en = {
   'security.registerShop': 'Register shop',
   'security.shopRegistered': 'Shop /{slug} registered ({status}).',
   'security.registrationFailed': 'Registration failed: {error}',
+  'security.sendCode': 'Send code',
+  'security.codeSent': 'Verification code sent to {phone}.',
+  'security.registerOtp': 'Owner phone OTP',
   'security.statusError': 'Could not load 2FA status',
 
   /* ---------- Shipping ---------- */

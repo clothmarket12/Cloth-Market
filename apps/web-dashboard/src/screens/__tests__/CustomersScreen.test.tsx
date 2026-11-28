@@ -26,9 +26,26 @@ const CUSTOMER = {
   createdAt: '2026-01-01T00:00:00.000Z'
 };
 
+function setRoleToken(role: string, scoped = false): void {
+  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const body = btoa(
+    JSON.stringify({
+      tenant_id: '11111111-1111-4111-8111-111111111111',
+      sub: 'owner-1',
+      role,
+      ...(scoped ? { scoped: true } : {}),
+      exp: Math.floor(Date.now() / 1000) + 3600
+    })
+  )
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  localStorage.setItem('cm-dashboard-token', header + '.' + body + '.sig');
+}
+
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  setRoleToken('owner');
   fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.includes('/customers/c-1')) return jsonResponse(200, CUSTOMER);
@@ -92,5 +109,13 @@ describe('CustomersScreen (dash-15)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'View Sana' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('cs-06: a manager token hides the Merge button and the selection column', async () => {
+    setRoleToken('manager');
+    renderScreen();
+    expect(await screen.findByText('Sana')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Merge/ })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Select Sana/ })).toBeNull();
   });
 });

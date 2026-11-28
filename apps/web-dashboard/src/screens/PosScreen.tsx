@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { applyLoyaltyRedemption, PAISA_PER_POINT } from '@clothmarket/shared';
+import { useEffect, useMemo, useState } from 'react';
+import { applyLoyaltyRedemption, PAISA_PER_POINT, type TaxClassConfig } from '@clothmarket/shared';
 import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import { posTotals } from '../lib/pos-tax';
 
 interface CheckoutResult {
   order: { number: string; totalPaisa: number };
@@ -63,6 +64,32 @@ export default function PosScreen() {
   const [redeemPoints, setRedeemPoints] = useState('');
   const [loyaltyBalance, setLoyaltyBalance] = useState<number | null>(null);
   const [loyaltyBusy, setLoyaltyBusy] = useState(false);
+  // cs-01: tenant tax classes for display totals; null until the mount fetch
+  // resolves (resolveTaxRateBps then falls back to the shared defaults).
+  const [taxClasses, setTaxClasses] = useState<TaxClassConfig[] | null>(null);
+  // dash-09: tender selection (cash default). Server PaymentLineDto accepts
+  // cash|card|jazzcash|easypaisa with an optional gatewayRef (pos.dto.ts).
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'jazzcash' | 'easypaisa'>('cash');
+  const [gatewayRef, setGatewayRef] = useState('');
+
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
+    let active = true;
+    api<{ tax_classes?: { code?: unknown; rate_bps?: unknown }[] }>('/pos/tax-classes')
+      .then((s) => {
+        if (!active || !Array.isArray(s.tax_classes)) return;
+        const classes = s.tax_classes
+          .filter(
+            (tc): tc is { code: string; rate_bps: number } =>
+              !!tc && typeof tc.code === 'string' && tc.code.trim() !== '' &&
+              typeof tc.rate_bps === 'number' && Number.isFinite(tc.rate_bps)
+          )
+          .map((tc) => ({ code: tc.code.trim(), rate_bps: Math.round(tc.rate_bps) }));
+        if (classes.length > 0) setTaxClasses(classes);
+      })
+      .catch(() => { /* keep shared defaults */ });
+    return () => { active = false; };
+  }, []);
 
   const search = async () => {
     try {
@@ -230,19 +257,27 @@ export default function PosScreen() {
     }
   };
 
-  const subtotal = cart.reduce((s, l) => s + l.unitPricePaisa * l.qty, 0);
+  // cs-01 / cs-02: preview totals come from the same shared calculator the POS
+  // server (PosService.totals) and the storefront use — tax on the DISCOUNTED
+  // net line amounts at the tenant's configured rate_bps — so the displayed
+  // total always equals the total the server records for this cart + discount.
   // Amount discounts are entered in rupees and converted to paisa (server
-  // contract: value is always paisa).
-  const discountPaisa =
-    discount.type === 'percent'
-      ? Math.round((subtotal * discount.value) / 100)
-      : Math.min(Math.round(discount.value * 100), subtotal);
-  // F-03: match server tax calculation (17% on 'std' taxClass)
-  const taxPaisa = cart.reduce((sum, l) => {
-    if ((l.taxClass ?? 'std') !== 'std') return sum;
-    return sum + Math.round((l.unitPricePaisa * l.qty * 1700) / 10000);
-  }, 0);
-  const total = subtotal - discountPaisa + taxPaisa;
+  // contract: value is always paisa). Percent discounts are clamped to 100
+  // (dash-09, same <=100 rule as pos.service.ts checkoutDirect).
+  const totals = posTotals(
+    cart,
+    discount.value > 0
+      ? {
+          type: discount.type,
+          value: discount.type === 'percent' ? Math.min(100, discount.value) : Math.round(discount.value * 100)
+        }
+      : null,
+    taxClasses
+  );
+  const subtotal = totals.subtotalPaisa;
+  const discountPaisa = totals.discountPaisa;
+  const taxPaisa = totals.taxPaisa;
+  const total = totals.totalPaisa;
   // loy-04: client mirror of the server cap in PosService.checkout
   // (loyalty.repository PAISA_PER_POINT = 100). The server recomputes
   // authoritatively — this only drives the displayed total/change/tendered.
@@ -250,6 +285,17 @@ export default function PosScreen() {
   const payableTotal = loyalty.payableTotalPaisa;
   // F-31: round rupee float input to integer paisa
   const receivedPaisa = Math.round((Number(received) || 0) * 100);
+
+  // dash-09: one Idempotency-Key per sale attempt — stable across PIN retries
+  // and re-clicks of the same cart+payload (the server replays the stored
+  // receipt instead of double-selling), and fresh as soon as any hashed field
+  // changes (the server 409s a reused key on a different payload hash). The
+  // deps ARE the payload identity — the fingerprint read keeps them genuinely
+  // load-bearing (and the linter quiet) without affecting the generated key.
+  const saleIdemKey = useMemo(() => {
+    void [cart, discount, customer, redeemPoints, paymentMethod, received].map(String).join('|');
+    return crypto.randomUUID();
+  }, [cart, discount, customer, redeemPoints, paymentMethod, received]);
 
   const lookupLoyalty = async () => {
     if (!customer.trim()) return;
@@ -270,33 +316,69 @@ export default function PosScreen() {
       setError(t('pos.loyaltyNeedsCustomer'));
       return;
     }
+    // dash-09: the atomic endpoint's inline customer object is unvalidated,
+    // so keep the old POST /pos/carts/:id/customer gate client-side (same
+    // CustomerDto @Matches pattern) — garbage phone strings must not reach
+    // normalizePhone/customers.upsertByPhone.
+    if (customer.trim() && !/^\+?[0-9\s-]{10,18}$/.test(customer.trim())) {
+      setError(t('pos.invalidCustomerPhone'));
+      return;
+    }
     setBusy(true);
     setError('');
+    // dash-09: one atomic POST /pos/checkout (pos.controller.ts checkoutDirect)
+    // replaces the open-cart → items → discount → customer → checkout chain,
+    // so a dropped connection can no longer strand client-created open carts
+    // mid-chain. The Idempotency-Key is stable for the whole sale attempt and
+    // reused across PIN retries; the server's 403 PIN_REQUIRED is raised
+    // pre-mutation (pos.service.ts checkoutDirect), so the retry is safe.
     try {
-      // The web dashboard mirrors the mobile flow: server cart → items →
-      // discount → customer → checkout (atomic on the server).
-      const cartRes = await api<{ id: string }>('/pos/carts', 'POST', { device_id: 'web-dashboard' });
-      for (const line of cart) {
-        await api('/pos/carts/' + cartRes.id + '/items', 'POST', { variantId: line.variantId, qty: line.qty });
-      }
-      if (discount.value > 0) {
-        // BR-10 / F-17: above-threshold discounts need a Manager PIN (4-6 digits) or OTP elevation token.
-        let elevationToken = '';
-        for (let attempt = 0; ; attempt += 1) {
-          try {
-            await api(
-              '/pos/carts/' + cartRes.id + '/discount',
-              'POST',
-              {
-                type: discount.type,
-                value: discount.type === 'percent' ? discount.value : Math.round(discount.value * 100)
-              },
-              elevationToken ? { 'X-Elevation-Token': elevationToken } : {}
-            );
-            break;
-          } catch (e) {
-            const err = e as { code?: string };
-            if (err.code !== 'PIN_REQUIRED' || attempt >= 2) throw e;
+      let elevationToken = '';
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const co = await api<CheckoutResult>(
+            '/pos/checkout',
+            'POST',
+            {
+              device_id: 'web-dashboard',
+              items: cart.map((l) => ({ variantId: l.variantId, qty: l.qty })),
+              ...(discount.value > 0
+                ? {
+                    discount: {
+                      type: discount.type,
+                      value: discount.type === 'percent' ? Math.min(100, discount.value) : Math.round(discount.value * 100)
+                    }
+                  }
+                : {}),
+              ...(customer ? { customer: { phone: customer } } : {}),
+              ...(loyalty.effectivePoints > 0 ? { redeem_points: loyalty.effectivePoints } : {}),
+              payments: [
+                {
+                  method: paymentMethod,
+                  // Cash carries the tendered amount (change computed server-side);
+                  // card/e-wallet lines settle the full payable total.
+                  amountPaisa: paymentMethod === 'cash' ? Math.max(receivedPaisa, payableTotal) : payableTotal,
+                  ...(paymentMethod !== 'cash' && gatewayRef.trim() ? { gatewayRef: gatewayRef.trim() } : {})
+                }
+              ]
+            },
+            { 'Idempotency-Key': saleIdemKey, ...(elevationToken ? { 'X-Elevation-Token': elevationToken } : {}) }
+          );
+          setDone(co);
+          setCart([]);
+          setReceived('');
+          setDiscount({ type: 'percent', value: 0 });
+          setRedeemPoints('');
+          setLoyaltyBalance(null);
+          setGatewayRef('');
+          return;
+        } catch (e) {
+          const err = e as { code?: string; status?: number };
+          // BR-10 / F-17: above-threshold discounts need a Manager PIN elevation
+          // token, now handled by the atomic endpoint's PIN_REQUIRED (403).
+          // Same /auth/pin/verify contract as obtainElevationToken, but this
+          // loop must rethrow the ORIGINAL error on cancel/attempts-exhausted.
+          if (err.code === 'PIN_REQUIRED' && attempt < 2) {
             const phone = window.prompt(t('common.managerPhonePrompt'), '03007778888');
             if (!phone) throw e;
             const pin = window.prompt(t('common.managerPinPrompt'), '');
@@ -308,29 +390,33 @@ export default function PosScreen() {
               tenant_id: getActiveTenantId()
             });
             elevationToken = v.elevation_token;
+            continue;
           }
+          // Network-level failure (no HTTP status): the sale may still have
+          // committed server-side. Probe the stable key before showing an
+          // error so a re-click cannot mint a duplicate sale.
+          if (err.status === undefined && err.code === undefined) {
+            try {
+              const probe = await api<{ status: string; receipt: CheckoutResult | null }>(
+                '/pos/checkout/idempotency/' + encodeURIComponent(saleIdemKey)
+              );
+              if (probe.status === 'completed' && probe.receipt) {
+                setDone(probe.receipt);
+                setCart([]);
+                setReceived('');
+                setDiscount({ type: 'percent', value: 0 });
+                setRedeemPoints('');
+                setLoyaltyBalance(null);
+                setGatewayRef('');
+                return;
+              }
+            } catch {
+              // probe failed — surface the original error below
+            }
+          }
+          throw e;
         }
       }
-      if (customer) {
-        await api('/pos/carts/' + cartRes.id + '/customer', 'POST', { phone: customer });
-      }
-      const co = await api<CheckoutResult>(
-        '/pos/carts/' + cartRes.id + '/checkout',
-        'POST',
-        {
-          payments: [{ method: 'cash', amountPaisa: Math.max(receivedPaisa, payableTotal) }],
-          // A 100%-redeemed sale sends one 0-paisa cash line (DTO @Min(0));
-          // PosService F-29 netPayments drops it before persisting.
-          ...(loyalty.effectivePoints > 0 ? { redeem_points: loyalty.effectivePoints } : {})
-        },
-        { 'Idempotency-Key': crypto.randomUUID() }
-      );
-      setDone(co);
-      setCart([]);
-      setReceived('');
-      setDiscount({ type: 'percent', value: 0 });
-      setRedeemPoints('');
-      setLoyaltyBalance(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -406,6 +492,8 @@ export default function PosScreen() {
             setOpsNotice('');
             setRedeemPoints('');
             setLoyaltyBalance(null);
+            setPaymentMethod('cash');
+            setGatewayRef('');
           }}
         >
           {t('pos.newSale')}
@@ -475,9 +563,20 @@ export default function PosScreen() {
           <input
             type="number"
             min={0}
+            max={discount.type === 'percent' ? 100 : undefined}
+            aria-label={t('pos.discountValue')}
             placeholder="0"
             value={discount.value || ''}
-            onChange={(e) => setDiscount({ ...discount, value: Number(e.target.value) })}
+            onChange={(e) => {
+              // dash-09: clamp percent discounts to 100 client-side (server rule
+              // pos.service.ts checkoutDirect rejects >100) so the total can
+              // never go negative.
+              const v = Number(e.target.value);
+              setDiscount({
+                ...discount,
+                value: discount.type === 'percent' ? Math.min(100, Math.max(0, v)) : Math.max(0, v)
+              });
+            }}
           />
         </div>
         {discountPaisa > 0 && <p>{t('pos.discountLine', { amount: formatPaisa(discountPaisa) })}</p>}
@@ -519,17 +618,42 @@ export default function PosScreen() {
           </p>
         )}
         {loyalty.redeemedPaisa > 0 && <p>{t('pos.loyaltyLine', { amount: formatPaisa(loyalty.redeemedPaisa) })}</p>}
-        <h2>{t('pos.paymentCash')}</h2>
-        <div className="chips">
-          {quickCash.map((paisa) => (
-            <button key={paisa} className="btn small" onClick={() => setReceived(String(paisa / 100))}><Ltr>{formatPaisa(paisa)}</Ltr></button>
-          ))}
-          <button className="btn small" onClick={() => setReceived(String(payableTotal / 100))}>{t('pos.exact')}</button>
-        </div>
-        <input placeholder={t('pos.cashReceived')} value={received} onChange={(e) => setReceived(e.target.value)} />
-        {change >= 0 && received !== '' && <p>{t('pos.change', { amount: formatPaisa(change) })}</p>}
+        <h2>{t('pos.paymentMethod')}</h2>
+        <select
+          aria-label={t('pos.paymentMethod')}
+          value={paymentMethod}
+          onChange={(e) => setPaymentMethod(e.target.value as 'cash' | 'card' | 'jazzcash' | 'easypaisa')}
+        >
+          <option value="cash">{t('pos.paymentMethodCash')}</option>
+          {/* cs-11: the server contract is cash-only (PaymentLineDto @IsIn(['cash'])
+              until a client implements card/e-wallet checkout) — non-cash
+              tenders are visible but disabled so the cashier never sends a
+              method the API rejects. */}
+          <option value="card" disabled>{t('pos.paymentMethodCard')}</option>
+          <option value="jazzcash" disabled>{t('pos.paymentMethodJazzcash')}</option>
+          <option value="easypaisa" disabled>{t('pos.paymentMethodEasypaisa')}</option>
+        </select>
+        <p className="muted" style={{ marginTop: 4 }}>{t('pos.cashOnlyNote')}</p>
+        {paymentMethod === 'cash' ? (
+          <>
+            <div className="chips">
+              {quickCash.map((paisa) => (
+                <button key={paisa} className="btn small" onClick={() => setReceived(String(paisa / 100))}><Ltr>{formatPaisa(paisa)}</Ltr></button>
+              ))}
+              <button className="btn small" onClick={() => setReceived(String(payableTotal / 100))}>{t('pos.exact')}</button>
+            </div>
+            <input placeholder={t('pos.cashReceived')} value={received} onChange={(e) => setReceived(e.target.value)} />
+            {change >= 0 && received !== '' && <p>{t('pos.change', { amount: formatPaisa(change) })}</p>}
+          </>
+        ) : (
+          <input placeholder={t('pos.gatewayRefOptional')} value={gatewayRef} onChange={(e) => setGatewayRef(e.target.value)} />
+        )}
         {error && <p className="error">{error}</p>}
-        <button className="btn big" disabled={busy || cart.length === 0 || receivedPaisa < payableTotal} onClick={() => void checkout()}>
+        <button
+          className="btn big"
+          disabled={busy || cart.length === 0 || (paymentMethod === 'cash' && receivedPaisa < payableTotal)}
+          onClick={() => void checkout()}
+        >
           {t('pos.charge', { total: formatPaisa(payableTotal) })}
         </button>
         {opsNotice && <p className="ok" style={{ marginTop: 12 }}>{opsNotice}</p>}

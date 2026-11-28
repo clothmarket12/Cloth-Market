@@ -49,7 +49,7 @@ paths:
                   example: "03001234567"
                 purpose:
                   type: string
-                  enum: [login, reset, staff_invite]
+                  enum: [login, reset, staff_invite, pos_sensitive, shop_register]
       responses:
         "200":
           description: OTP sent
@@ -1926,6 +1926,27 @@ paths:
                 properties:
                   status: { type: string, enum: [completed, in_progress, not_found] }
                   receipt: { type: object, nullable: true }
+  /pos/tax-classes:
+    get:
+      tags: [POS]
+      summary: Tenant tax_classes for POS display totals (same rows checkout tax math uses; empty = shared defaults)
+      responses:
+        "200":
+          description: tax_classes array (TaxClassConfig entries)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tax_classes:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, rate_bps]
+                      properties:
+                        code: { type: string }
+                        rate_bps: { type: integer, minimum: 0, maximum: 10000 }
+                        label: { type: string }
 
   # ============ Orders, Invoices, Shipping ============
   /orders/{orderId}/pickup-code:
@@ -2413,7 +2434,7 @@ paths:
   /shops/register:
     post:
       tags: [Shop]
-      summary: Public shop registration
+      summary: Public shop registration (owner phone OTP-verified)
       security: []
       requestBody:
         required: true
@@ -2421,15 +2442,17 @@ paths:
           application/json:
             schema:
               type: object
-              required: [slug, name, owner_phone]
+              required: [slug, name, owner_phone, code]
               properties:
                 slug: { type: string }
                 name: { type: string }
                 city: { type: string }
                 owner_phone: { type: string }
                 owner_name: { type: string }
+                code: { type: string, description: "6-digit OTP from POST /auth/otp/request with purpose=shop_register" }
       responses:
-        "201": { description: Registered shop + owner user }
+        "201": { description: Registered pending shop (no owner user UUID in the response) }
+        "401": { description: OTP_INVALID — owner phone OTP missing, wrong, expired or exhausted }
   /shop/settings:
     get:
       tags: [Shop]

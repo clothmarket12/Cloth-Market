@@ -1,3 +1,5 @@
+import 'tax.dart';
+
 class Variant {
   Variant({
     required this.id,
@@ -198,7 +200,58 @@ class CartLine {
   final int? maxStock;
 
   int get totalPaisa => unitPricePaisa * qty;
+
+  /// The no-discount gross tax at the shared default rate (kept as the legacy
+  /// convenience — widget_test.dart F-03 relies on it; the discount-aware
+  /// POS preview is [posNetTaxPaisa]).
   int get taxPaisa => taxClass == 'std' ? ((totalPaisa * 1700) / 10000).round() : 0;
+
+  /// cs-01: tax at the tenant's configured rate (falls back to the shared
+  /// defaults when [classes] is null/empty) — mirrors PosService.totals
+  /// rounding (BigInt half-up).
+  int taxPaisaWith(List<TaxClassConfig>? classes) =>
+      lineTaxPaisa(totalPaisa, resolveTaxRateBps(taxClass, classes));
+}
+
+/// cs-02: POS cart tax on DISCOUNTED net line amounts, mirroring
+/// packages/shared/src/tax.ts (Hamilton largest-remainder proration, half-up
+/// per-line rounding via BigInt) at the tenant's configured rates
+/// ([classes]; cs-01). [CartLine.taxPaisa] remains the no-discount gross
+/// tax; this is its discount-aware counterpart.
+int posNetTaxPaisa(List<CartLine> lines, int discountPaisa,
+    [List<TaxClassConfig>? classes]) {
+  final grosses = [for (final l in lines) l.totalPaisa];
+  final sub = grosses.fold(0, (a, b) => a + b);
+  if (sub <= 0) return 0;
+  final lineDisc = <int>[];
+  if (discountPaisa >= sub) {
+    lineDisc.addAll(grosses);
+  } else if (discountPaisa <= 0) {
+    lineDisc.addAll(List<int>.filled(grosses.length, 0));
+  } else {
+    final subBi = BigInt.from(sub);
+    final discBi = BigInt.from(discountPaisa);
+    final rems = <int>[for (final g in grosses) ((BigInt.from(g) * discBi) % subBi).toInt()];
+    var baseSum = 0;
+    for (final g in grosses) {
+      final b = ((BigInt.from(g) * discBi) ~/ subBi).toInt();
+      lineDisc.add(b);
+      baseSum += b;
+    }
+    final leftover = discountPaisa - baseSum;
+    final order = List<int>.generate(grosses.length, (i) => i)
+      ..sort((a, b) => rems[b] != rems[a] ? rems[b].compareTo(rems[a]) : a.compareTo(b));
+    for (var k = 0; k < leftover && k < order.length; k += 1) {
+      lineDisc[order[k]] += 1;
+    }
+  }
+  var tax = 0;
+  for (var i = 0; i < lines.length; i += 1) {
+    final rate = resolveTaxRateBps(lines[i].taxClass, classes);
+    if (rate <= 0) continue;
+    tax += lineTaxPaisa(grosses[i] - lineDisc[i], rate);
+  }
+  return tax;
 }
 
 class Order {

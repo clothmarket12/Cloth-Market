@@ -86,6 +86,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /pos/checkout | atomic single-call checkout (mobile dead-letter flow): { items: [{ barcode?, sku?, variantId?, qty }], payments: [{ method: cash, amountPaisa }], discount?: { type, value, reason? }, customer?: { phone?, name? }, redeem_points?, device_id? } + Idempotency-Key |
 | POST /pos/quote | read-only totals preview: { items: [{ variantId, qty }], discount? } — same tax/discount math as checkout, no stock or PIN side effects |
 | GET /pos/checkout/idempotency/{key} | read-only probe, always 200: { status: completed|in_progress|not_found, receipt } |
+| GET /pos/tax-classes | { tax_classes: [{ code, rate_bps, label? }] } — tenant tax classes for POS display totals (empty list → shared defaults) |
 | POST /pos/returns | { invoiceId, items: [{ variantId, qty, reason }], refundMethod: cash|original } → credit_note (FR-POS-006) |
 | GET /pos/z-report?from&to&staff_id | shift summary (FR-POS-007) |
 
@@ -149,7 +150,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /returns/{id}/reject | { note? } reject (shop) |
 | GET /marketplace/search?q&city&page&page_size | public marketplace product search |
 | GET /marketplace/shops | public marketplace shop directory |
-| POST /shops/register | { slug, name, owner_phone, city?, owner_name? } → registered shop + owner user (public onboarding) |
+| POST /shops/register | { slug, name, owner_phone, code, city?, owner_name? } → registered pending shop; phone proven by shop_register OTP; no owner UUID in response (public onboarding) |
 
 ## 8. Reports (FR-RPT-001…003)
 

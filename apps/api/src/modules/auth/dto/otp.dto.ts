@@ -5,7 +5,7 @@ export class OtpRequestDto {
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   phone!: string;
 
-  @IsIn(['login', 'reset', 'staff_invite', 'pos_sensitive'])
+  @IsIn(['login', 'reset', 'staff_invite', 'pos_sensitive', 'shop_register'])
   purpose!: string;
 }
 
@@ -13,7 +13,10 @@ export class OtpVerifyDto {
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   phone!: string;
 
-  @IsIn(['login', 'reset', 'staff_invite', 'pos_sensitive'])
+  // APIDB-019: shop_register is request-side only — the verify controller
+  // guard (auth.controller.ts, F-65) deliberately refuses it for token
+  // issuance; shop registration consumes it via AdminService.peekVerify.
+  @IsIn(['login', 'reset', 'staff_invite', 'pos_sensitive', 'shop_register'])
   purpose!: string;
 
   @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })

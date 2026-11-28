@@ -2380,7 +2380,33 @@ async function main(): Promise<void> {
     check('shipping zone DELETE succeeds (200)', zoneDel.status === 200 && zoneDel.json?.deleted === true, zoneDel.status);
 
     // F-16 & F-56: Shop registration + Shop settings GET/PATCH
+    // APIDB-019: owner phone must be proven by a shop_register OTP first.
     const newSlug = 'e2e-reg-' + Date.now();
+    const regPhone = '0300555' + String(1000 + Math.floor(Math.random() * 8999));
+    const regOtpReq = await fetch(BASE + '/auth/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: regPhone, purpose: 'shop_register' })
+    });
+    const regOtpJson = await regOtpReq.json();
+    // Negative gate: an explicit WRONG 6-digit code reaches the service gate
+    // (a missing code field is rejected by ValidationPipe with 400 instead).
+    const noOtp = await fetch(BASE + '/shops/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        slug: 'e2e-no-otp-' + Date.now(),
+        name: 'No OTP',
+        owner_phone: regPhone,
+        code: '000000'
+      })
+    });
+    const noOtpJson = await noOtp.json();
+    check(
+      'shop registration without owner OTP rejected 401 (APIDB-019)',
+      noOtp.status === 401 && noOtpJson?.code === 'OTP_INVALID',
+      [noOtp.status, noOtpJson?.code]
+    );
     const regShop = await fetch(BASE + '/shops/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2388,11 +2414,16 @@ async function main(): Promise<void> {
         slug: newSlug,
         name: 'E2E Registered Boutique',
         city: 'Islamabad',
-        owner_phone: '0300555' + String(1000 + Math.floor(Math.random() * 8999))
+        owner_phone: regPhone,
+        code: String(regOtpJson?.devCode ?? '')
       })
     });
     const regJson = await regShop.json();
-    check('public shop registration creates pending tenant (201)', regShop.status === 201 && regJson?.slug === newSlug, [regShop.status, regJson]);
+    check(
+      'public shop registration creates pending tenant (201) and omits owner_user_id (APIDB-019)',
+      regShop.status === 201 && regJson?.slug === newSlug && !('owner_user_id' in regJson),
+      [regShop.status, regJson]
+    );
 
     const getSettings = await api('/shop/settings', 'GET', undefined, demHeaders);
     check('GET /shop/settings returns tenant settings (200)', getSettings.status === 200 && getSettings.json?.slug === 'demo-shop', getSettings.status);
@@ -4054,6 +4085,19 @@ async function main(): Promise<void> {
       [badTax.status, badTax.json]
     );
 
+    // cs-01: staff-facing POS tax classes endpoint reflects the tenant config
+    // set above (same rows PosService.checkout uses for recorded totals).
+    const taxClasses = await api('/pos/tax-classes', 'GET', undefined, demHeaders);
+    check(
+      'cs-01 GET /pos/tax-classes returns the configured e2e-tax rate',
+      taxClasses.status === 200 &&
+        Array.isArray(taxClasses.json?.tax_classes) &&
+        taxClasses.json.tax_classes.some(
+          (c: any) => c?.code === 'e2e-tax' && c?.rate_bps === 500
+        ),
+      [taxClasses.status, taxClasses.json]
+    );
+
     const restoreTax = await api('/shop/settings', 'PATCH', { tax_classes: origTax }, demHeaders);
     check('E3 restore original tax_classes → 200', restoreTax.status === 200, restoreTax.status);
   }
@@ -4308,9 +4352,19 @@ async function main(): Promise<void> {
     // adm-16 moderation: ban suspends a throwaway shop and blocks its owner.
     const banSlug = 'e2e-ban-' + Date.now();
     const banPhone = '0300555' + String(2000 + Math.floor(Math.random() * 7999));
+    // APIDB-019: shop_register OTP for the ban-target owner phone.
+    const banOtpReq = await fetch(BASE + '/auth/otp/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: banPhone, purpose: 'shop_register' })
+    });
+    const banOtpJson = await banOtpReq.json();
     const regBan = await fetch(BASE + '/shops/register', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ slug: banSlug, name: 'E2E Ban Target', owner_phone: banPhone })
+      body: JSON.stringify({
+        slug: banSlug, name: 'E2E Ban Target', owner_phone: banPhone,
+        code: String(banOtpJson?.devCode ?? '')
+      })
     });
     const regBanJson = await regBan.json();
     await api('/admin/shops/' + regBanJson.tenant_id + '/approve', 'POST', undefined, adminH);

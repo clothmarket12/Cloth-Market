@@ -81,7 +81,7 @@ export class PosService {
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
-  private async getTenantTaxClasses(tenantId: string): Promise<TaxClassConfig[] | undefined> {
+  async getTenantTaxClasses(tenantId: string): Promise<TaxClassConfig[] | undefined> {
     if (!this.dataSource?.isInitialized) return undefined;
     try {
       const runner = getTxEntityManager() ?? this.dataSource;
@@ -349,10 +349,11 @@ export class PosService {
     return cart;
   }
 
-  // F-020: Discount proration via @clothmarket/shared. POS tax (GST) is assessed on the
-  // PRE-discount line gross amounts (matching the Web POS client, PosScreen.tsx, and
-  // challenger-financial.spec.ts): total = subtotal - discount + tax. The shared helper
-  // taxes the discounted net amount, so only the tax figures are recomputed here.
+  // F-020 / cs-02: Discount proration via @clothmarket/shared; tax is assessed on the
+  // DISCOUNTED net line amounts (net-of-discount parity with shared/tax.ts and the
+  // storefront): total = subtotal - discount + tax. The shared helper already computes
+  // net-based tax; the recompute below mirrors its half-up formula so the recorded
+  // line.taxPaisa / taxBreakdown figures match shared exactly.
   private totals(cart: Cart, taxClasses?: TaxClassConfig[]) {
     const calculated = calculateOrderTotals(
       cart.lines.map((l) => ({
@@ -368,8 +369,10 @@ export class PosService {
     let taxPaisa = 0;
     const breakdownMap = new Map<string, { taxClass: string; rateBps: number; amountPaisa: number }>();
     const lines = calculated.lines.map((line) => {
-      // Half-up rounding, BigInt-safe — identical formula to @clothmarket/shared tax.ts.
-      const lineTax = Number((BigInt(line.grossPaisa) * BigInt(line.rateBps) + 5000n) / 10000n);
+      // cs-02: Half-up rounding, BigInt-safe on the DISCOUNTED net amount —
+      // identical formula to @clothmarket/shared tax.ts (line.netPaisa is the
+      // gross minus the Hamilton-prorated discount, tax.ts:139).
+      const lineTax = Number((BigInt(line.netPaisa) * BigInt(line.rateBps) + 5000n) / 10000n);
       taxPaisa += lineTax;
       const entry = breakdownMap.get(line.taxClass);
       if (entry) {
