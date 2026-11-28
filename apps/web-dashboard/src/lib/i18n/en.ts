@@ -493,6 +493,12 @@ export const en = {
   'notif.subscriptionPaymentPending': 'Payment reference received for {plan}. The platform activates it once verified.',
   'notif.lowStock': 'Low stock: {sku} has {stock} left.',
   'notif.pickupCodeIssued': 'Pickup code for order {order} is {code}.',
+  'notif.shopApproved': 'Good news — your shop {shop} has been approved and is live!',
+  'notif.shopRejected': 'Your shop {shop} application was rejected. {reason}',
+  'notif.shopSuspended': 'Your shop {shop} has been suspended. {reason}',
+  'notif.shopReactivated': 'Your shop {shop} is active again.',
+  'notif.disputeResolved': 'Dispute about {target} was resolved. {resolution}',
+  'notif.disputeDismissed': 'Dispute about {target} was dismissed. {resolution}',
 
   /* ---------- Billing (E1: plan pill + upgrade dialog, FR-SUB-003/004) ---------- */
   'billing.pillLabel': 'Plan and billing',

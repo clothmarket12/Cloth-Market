@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
-import { BillingRepository } from '../billing/billing.repository';
+import { BillingRepository, type SubscriptionRecord } from '../billing/billing.repository';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { ShippingRepository } from '../shipping/shipping.repository';
 import { AuthService } from '../auth/auth.service';
@@ -416,7 +416,7 @@ export class AdminService {
     shopId: string,
     planId: string,
     cycle: 'monthly' | 'yearly'
-  ): Promise<unknown> {
+  ): Promise<SubscriptionRecord> {
     const shop = await this.findShopById(shopId);
     if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
     try {
@@ -428,7 +428,7 @@ export class AdminService {
     }
   }
 
-  async cancelShopSubscription(shopId: string, reason: string): Promise<unknown> {
+  async cancelShopSubscription(shopId: string, reason: string): Promise<SubscriptionRecord> {
     const shop = await this.findShopById(shopId);
     if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
     try {
@@ -459,6 +459,40 @@ export class AdminService {
       if (message === 'NO_PENDING_SUBSCRIPTION') throw new HttpException('NO_PENDING_SUBSCRIPTION', 404);
       throw err;
     }
+  }
+
+  /**
+   * adm-17: contact info for a shop's owner, used by admin decision
+   * notifications. role_assignments is RLS fail-closed (migration 031), so the
+   * assignment resolves through the SECURITY DEFINER platform_list_staff;
+   * users itself has no RLS and is SELECT-granted to the app role (013).
+   */
+  async getOwnerContact(tenantId: string): Promise<{ phone: string; email: string | null; locale: string } | undefined> {
+    if (!this.dataSource) return undefined;
+    const rows: { user_id: string }[] = await this.dataSource.query(
+      `SELECT user_id::text AS user_id
+         FROM platform_list_staff($1::uuid)
+        WHERE role = 'owner' AND COALESCE(invite_status, 'active') = 'active'
+        LIMIT 1`,
+      [tenantId]
+    );
+    const userId = rows[0]?.user_id;
+    if (!userId) return undefined;
+    const users: { phone: string; email: string | null; locale: string }[] = await this.dataSource.query(
+      'SELECT phone, email, locale FROM users WHERE id = $1::uuid LIMIT 1',
+      [userId]
+    );
+    return users[0];
+  }
+
+  /** adm-17: contact info for a report reporter (dispute resolution notifications). */
+  async getUserContact(userId: string): Promise<{ phone: string; locale: string } | undefined> {
+    if (!this.dataSource) return undefined;
+    const rows: { phone: string; locale: string }[] = await this.dataSource.query(
+      'SELECT phone, locale FROM users WHERE id = $1::uuid LIMIT 1',
+      [userId]
+    );
+    return rows[0];
   }
 
   // BR-03: an audited, short-lived JWT scoped to one tenant. The tenant
@@ -951,6 +985,8 @@ export class AdminService {
     status: string;
     resolution: string | null;
     resolvedAt: string | null;
+    reporterUserId: string | null;
+    targetId: string;
   }> {
     if (!this.dataSource) {
       throw new HttpException({ code: 'REPORT_NOT_FOUND', message: 'Report not found' }, 404);
@@ -969,7 +1005,8 @@ export class AdminService {
               resolved_by = $4
         WHERE id = $1::uuid AND status = 'open'
         RETURNING id::text AS id, tenant_id::text AS "tenantId", status::text AS status,
-                  resolution, resolved_at AS "resolvedAt"`,
+                  resolution, resolved_at AS "resolvedAt",
+                  reporter_user_id::text AS "reporterUserId", target_id AS "targetId"`,
       [reportId, nextStatus, cleanResolution, this.resolveActorId(actor)]
     );
     const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
@@ -992,7 +1029,9 @@ export class AdminService {
       tenantId: row.tenantId ?? null,
       status: row.status,
       resolution: row.resolution ?? null,
-      resolvedAt: row.resolvedAt ? new Date(row.resolvedAt).toISOString() : null
+      resolvedAt: row.resolvedAt ? new Date(row.resolvedAt).toISOString() : null,
+      reporterUserId: row.reporterUserId ?? null,
+      targetId: row.targetId
     };
   }
 

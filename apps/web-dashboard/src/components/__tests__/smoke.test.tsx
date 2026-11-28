@@ -175,7 +175,7 @@ describe('NotificationBell (E12)', () => {
   it('shows the unread badge and renders panel items when opened', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/notifications/unread-count')) return jsonResponse(200, { count: 2 });
+      if (url.includes('/notifications/unread-count')) return jsonResponse(200, { count: 3 });
       if (url.includes('/notifications?limit=20')) {
         return jsonResponse(200, [
           {
@@ -195,6 +195,15 @@ describe('NotificationBell (E12)', () => {
             status: 'sent',
             readAt: null,
             createdAt: new Date().toISOString()
+          },
+          {
+            id: 'n3',
+            channel: 'inapp',
+            template: 'dispute_resolved',
+            payload: { target: 'ORD-7', resolution: 'Refund issued' },
+            status: 'sent',
+            readAt: null,
+            createdAt: new Date().toISOString()
           }
         ]);
       }
@@ -205,11 +214,12 @@ describe('NotificationBell (E12)', () => {
     renderWithI18n(<NotificationBell />);
 
     const bell = await screen.findByRole('button', { name: 'Notifications' });
-    expect(await screen.findByText('2')).toBeTruthy(); // unread badge
+    expect(await screen.findByText('3')).toBeTruthy(); // unread badge
 
     fireEvent.click(bell);
     const panel = await screen.findByRole('dialog');
     await waitFor(() => expect(panel.textContent).toContain('CM-101'));
     await waitFor(() => expect(panel.textContent).toContain('KAM-M-RED'));
+    await waitFor(() => expect(panel.textContent).toContain('ORD-7'));
   });
 });

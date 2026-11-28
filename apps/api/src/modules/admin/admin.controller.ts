@@ -5,6 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { getTenantContext, requireTenant } from '../../common/tenant/tenant-context';
 import { AdminService } from './admin.service';
+import { NotificationService, type NotificationLang } from '../notifications/notifications.service';
 
 export class SupportSessionDto {
   @IsString()
@@ -166,7 +167,11 @@ class ResolveReportDto {
 
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly admin: AdminService, private readonly audit: AuditService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly audit: AuditService,
+    private readonly notifications: NotificationService
+  ) {}
 
   private requireAdmin() {
     const ctx = getTenantContext();
@@ -174,6 +179,70 @@ export class AdminController {
       throw new HttpException({ code: 'ADMIN_REQUIRED', message: 'Admin role required' }, 403);
     }
     return ctx;
+  }
+
+  /**
+   * adm-17: notify a shop owner about a lifecycle decision. in_app lands in the
+   * dashboard inbox; SMS reaches the owner phone (register_shop always creates
+   * an owner role_assignment, so the lookup normally succeeds).
+   */
+  private async notifyShopDecision(
+    shop: { tenantId: string; name: string },
+    template: string,
+    reason?: string | null
+  ): Promise<void> {
+    const payload = { shop: shop.name, reason: reason ?? '' };
+    await this.notifications.send({
+      tenantId: shop.tenantId,
+      channel: 'in_app',
+      template,
+      recipient: 'shop',
+      payload
+    });
+    const owner = await this.admin.getOwnerContact(shop.tenantId);
+    if (owner?.phone) {
+      const lang: NotificationLang = owner.locale === 'ur' ? 'ur' : 'en';
+      await this.notifications.send({
+        tenantId: shop.tenantId,
+        channel: 'sms',
+        template,
+        recipient: owner.phone,
+        payload,
+        lang
+      });
+    }
+  }
+
+  /** adm-17: notify both dispute parties — the shop (in_app) and the reporter (SMS). */
+  private async notifyDisputeOutcome(
+    report: { tenantId: string | null; reporterUserId: string | null; targetId: string; resolution: string | null },
+    action: 'resolve' | 'dismiss'
+  ): Promise<void> {
+    const template = action === 'resolve' ? 'dispute_resolved' : 'dispute_dismissed';
+    const payload = { target: report.targetId, resolution: report.resolution ?? '' };
+    if (report.tenantId) {
+      await this.notifications.send({
+        tenantId: report.tenantId,
+        channel: 'in_app',
+        template,
+        recipient: 'shop',
+        payload
+      });
+      if (report.reporterUserId) {
+        const reporter = await this.admin.getUserContact(report.reporterUserId);
+        if (reporter?.phone) {
+          const lang: NotificationLang = reporter.locale === 'ur' ? 'ur' : 'en';
+          await this.notifications.send({
+            tenantId: report.tenantId,
+            channel: 'sms',
+            template,
+            recipient: reporter.phone,
+            payload,
+            lang
+          });
+        }
+      }
+    }
   }
 
   @Get('shops')
@@ -224,20 +293,23 @@ export class AdminController {
     const ctx = this.requireAdmin();
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.approve', resource: 'shop/' + shopId });
+    await this.notifyShopDecision(shop, 'shop_approved');
     return shop;
   }
 
   @Post('shops/:shopId/reject')
   async reject(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
     const ctx = this.requireAdmin();
-    const shop = await this.admin.setStatus(shopId, 'suspended', dto.reason ?? 'Rejected during onboarding review');
+    const reason = dto.reason ?? 'Rejected during onboarding review';
+    const shop = await this.admin.setStatus(shopId, 'suspended', reason);
     this.audit.record({
       actor: ctx.userId,
       tenantId: shop.tenantId,
       action: 'shop.reject',
       resource: 'shop/' + shopId,
-      reason: dto.reason ?? 'Rejected during onboarding review'
+      reason
     });
+    await this.notifyShopDecision(shop, 'shop_rejected', reason);
     return shop;
   }
 
@@ -252,6 +324,7 @@ export class AdminController {
       resource: 'shop/' + shopId,
       reason: dto.reason
     });
+    await this.notifyShopDecision(shop, 'shop_suspended', dto.reason);
     return shop;
   }
 
@@ -260,6 +333,7 @@ export class AdminController {
     const ctx = this.requireAdmin();
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.reactivate', resource: 'shop/' + shopId });
+    await this.notifyShopDecision(shop, 'shop_reactivated');
     return shop;
   }
 
@@ -282,6 +356,7 @@ export class AdminController {
     const ctx = this.requireAdmin();
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.restore', resource: 'shop/' + shopId });
+    await this.notifyShopDecision(shop, 'shop_reactivated');
     return shop;
   }
 
@@ -312,6 +387,14 @@ export class AdminController {
       resource: 'shop/' + shopId,
       after: { plan: dto.plan_id, cycle: dto.cycle }
     });
+    // adm-17: admin-driven plan changes notify the shop inbox.
+    await this.notifications.send({
+      tenantId: shopId,
+      channel: 'in_app',
+      template: 'subscription_activated',
+      recipient: 'shop',
+      payload: { plan: sub.planName, until: sub.currentPeriodEnd.slice(0, 10) }
+    });
     return sub;
   }
 
@@ -325,6 +408,14 @@ export class AdminController {
       action: 'admin.cancel_subscription',
       resource: 'shop/' + shopId,
       reason: dto.reason
+    });
+    // adm-17: admin cancellations notify the shop inbox.
+    await this.notifications.send({
+      tenantId: shopId,
+      channel: 'in_app',
+      template: 'subscription_cancelled',
+      recipient: 'shop',
+      payload: { plan: sub.planName }
     });
     return sub;
   }
@@ -477,6 +568,7 @@ export class AdminController {
       resource: 'report/' + id,
       after: { action: dto.action, resolution: dto.resolution ?? null }
     });
+    await this.notifyDisputeOutcome(report, dto.action);
     return report;
   }
 }

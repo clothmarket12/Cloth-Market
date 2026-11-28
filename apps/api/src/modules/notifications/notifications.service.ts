@@ -83,6 +83,31 @@ const TEMPLATES: Record<string, { en: string; ur: string }> = {
   pickup_code_issued: {
     en: 'Your pickup code for order {order} at {shop} is {code}.',
     ur: 'آرڈر {order} کے لیے {shop} پر آپ کا پک اپ کوڈ {code} ہے۔'
+  },
+  // adm-17: admin decision notifications (FR-ONB-002, FR-ADM-005, FR-NTF-002).
+  shop_approved: {
+    en: 'Good news — your shop {shop} has been approved and is live!',
+    ur: 'خوشخبری! آپ کی دکان {shop} منظور ہو گئی ہے اور اب لائیو ہے!'
+  },
+  shop_rejected: {
+    en: 'Your shop {shop} application was rejected. {reason}',
+    ur: 'آپ کی دکان {shop} کی درخواست مسترد کر دی گئی۔ {reason}'
+  },
+  shop_suspended: {
+    en: 'Your shop {shop} has been suspended. {reason}',
+    ur: 'آپ کی دکان {shop} معطل کر دی گئی ہے۔ {reason}'
+  },
+  shop_reactivated: {
+    en: 'Your shop {shop} is active again.',
+    ur: 'آپ کی دکان {shop} دوبارہ فعال ہو گئی ہے۔'
+  },
+  dispute_resolved: {
+    en: 'Dispute about {target} was resolved. {resolution}',
+    ur: '{target} کا تنازع حل ہو گیا۔ {resolution}'
+  },
+  dispute_dismissed: {
+    en: 'Dispute about {target} was dismissed. {resolution}',
+    ur: '{target} کا تنازع خارج کر دیا گیا۔ {resolution}'
   }
 };
 

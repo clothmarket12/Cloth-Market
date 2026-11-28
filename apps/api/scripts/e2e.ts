@@ -12,7 +12,7 @@
 // mid-suite failure can cascade, so investigate the FIRST failure.
 
 import { Client, QueryResultRow } from 'pg';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
@@ -104,6 +104,21 @@ async function ensureTenants(): Promise<void> {
            totp_secret = COALESCE(users.totp_secret, EXCLUDED.totp_secret),
            updated_at = now()`
   );
+  // adm-17: seed an owner user + role_assignment for TENANT up front
+  // (idempotent; section 36 re-seeds the same rows) so the section-14
+  // suspend triggers the owner SMS from the very first run.
+  await client.query(
+    `INSERT INTO users (id, phone, name, status)
+     VALUES ('66666666-6666-4666-8666-666666666666', '03011119999', 'E2E Owner', 'active')
+     ON CONFLICT (phone) DO UPDATE SET status = 'active'`
+  );
+  await client.query(
+    `INSERT INTO role_assignments (user_id, tenant_id, role, invite_status)
+     VALUES ('66666666-6666-4666-8666-666666666666', $1, 'owner', 'active')
+     ON CONFLICT (user_id, tenant_id) DO NOTHING`,
+    [TENANT]
+  );
+
   // The suite creates many products per run; keep the E2E tenant on Pro
   // (limit 10000) so accumulated products never trip F-024's lower caps.
   await client.query(
@@ -3848,6 +3863,31 @@ async function main(): Promise<void> {
       [resolveAgain.status, resolveAgain.json]
     );
 
+    // adm-17: dispute resolution notifies the shop (in_app) once.
+    const dispNotifs = await pgRows<{ channel: string; template: string }>(
+      "SELECT channel, template FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
+      [TENANT]
+    );
+    check(
+      'adm-17 dispute resolution notifies the shop (in_app) and does not double-fire on 409',
+      dispNotifs.some((r) => r.template === 'dispute_resolved' && r.channel === 'in_app'),
+      dispNotifs
+    );
+    const dispCountBefore = await pgRows<{ n: string }>(
+      "SELECT count(*)::text AS n FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
+      [TENANT]
+    );
+    const resolveAgain2 = await api('/admin/reports/' + row.id + '/resolve', 'POST', { action: 'dismiss' }, adminH);
+    const dispCountAfter = await pgRows<{ n: string }>(
+      "SELECT count(*)::text AS n FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
+      [TENANT]
+    );
+    check(
+      'adm-17 ALREADY_RESOLVED does not double-notify',
+      resolveAgain2.status === 409 && Number(dispCountAfter[0]?.n ?? 0) === Number(dispCountBefore[0]?.n ?? 0),
+      [resolveAgain2.status, dispCountBefore, dispCountAfter]
+    );
+
     // DB-017: concurrent duplicate submits race the SELECT-then-INSERT dedupe;
     // the unique index (047_reports_dispute_dedupe) must let exactly one win.
     const raceCheckout = await api('/s/e2e-shop/checkout', 'POST', {
@@ -3892,6 +3932,146 @@ async function main(): Promise<void> {
         repUnknown.json?.code === 'TARGET_NOT_FOUND',
       [repShop.status, repShop.json, repUnknown.status, repUnknown.json]
     );
+  }
+
+  console.log('\n=== 38b. Admin decision notifications (adm-17) ===');
+  {
+    const adm = adminHeaders();
+    const freshTenantId = randomUUID();
+    const ownerPhone = '03019990001';
+    const ownerId = '77777777-7777-4777-8777-777777777777';
+    const slug = 'notify-' + freshTenantId.slice(0, 8);
+    await pg(
+      `INSERT INTO users (id, phone, name, status) VALUES ($1, $2, 'Notify Owner', 'active')
+       ON CONFLICT (phone) DO UPDATE SET status = 'active'`,
+      [ownerId, ownerPhone]
+    );
+    await pg(
+      `INSERT INTO tenants (id, slug, name, status) VALUES ($1, $2, 'Notify Test Shop', 'pending')`,
+      [freshTenantId, slug]
+    );
+    await pg(
+      `INSERT INTO role_assignments (user_id, tenant_id, role, invite_status) VALUES ($1, $2, 'owner', 'active')`,
+      [ownerId, freshTenantId]
+    );
+
+    const approve = await api('/admin/shops/' + freshTenantId + '/approve', 'POST', undefined, adm);
+    check('adm-17 approve → 201 approved', approve.status === 201 && approve.json?.status === 'approved', approve.json);
+    const approveRows = await pgRows<{ channel: string; recipient: string }>(
+      "SELECT channel, recipient FROM notifications WHERE tenant_id = $1 AND template = 'shop_approved'",
+      [freshTenantId]
+    );
+    check(
+      'adm-17 approve sends in_app + SMS to owner phone',
+      approveRows.some((r) => r.channel === 'in_app') && approveRows.some((r) => r.channel === 'sms' && r.recipient === ownerPhone),
+      approveRows
+    );
+
+    const susp = await api('/admin/shops/' + freshTenantId + '/suspend', 'POST', { reason: 'E2E suspend reason' }, adm);
+    check('adm-17 suspend → 201 suspended', susp.status === 201 && susp.json?.status === 'suspended', susp.json);
+    const suspRows = await pgRows<{ channel: string; recipient: string; payload: { reason?: string } }>(
+      "SELECT channel, recipient, payload FROM notifications WHERE tenant_id = $1 AND template = 'shop_suspended'",
+      [freshTenantId]
+    );
+    check(
+      'adm-17 suspend sends in_app + SMS with the reason',
+      suspRows.some((r) => r.channel === 'in_app' && r.payload?.reason === 'E2E suspend reason') &&
+        suspRows.some((r) => r.channel === 'sms' && r.recipient === ownerPhone),
+      suspRows
+    );
+
+    const rea = await api('/admin/shops/' + freshTenantId + '/reactivate', 'POST', undefined, adm);
+    check('adm-17 reactivate → 201 approved', rea.status === 201 && rea.json?.status === 'approved', rea.json);
+    const reaRows = await pgRows<{ channel: string }>(
+      "SELECT channel FROM notifications WHERE tenant_id = $1 AND template = 'shop_reactivated'",
+      [freshTenantId]
+    );
+    check('adm-17 reactivate sends both channels', reaRows.some((r) => r.channel === 'in_app') && reaRows.some((r) => r.channel === 'sms'), reaRows);
+
+    const rejectId = randomUUID();
+    await pg(
+      `INSERT INTO tenants (id, slug, name, status) VALUES ($1, $2, 'Rejected Test Shop', 'pending')`,
+      [rejectId, 'reject-' + rejectId.slice(0, 8)]
+    );
+    await pg(
+      `INSERT INTO role_assignments (user_id, tenant_id, role, invite_status) VALUES ($1, $2, 'owner', 'active')`,
+      [ownerId, rejectId]
+    );
+    const rej = await api('/admin/shops/' + rejectId + '/reject', 'POST', undefined, adm);
+    check('adm-17 reject → 201 suspended', rej.status === 201 && rej.json?.status === 'suspended', rej.json);
+    const rejRows = await pgRows<{ channel: string; payload: { reason?: string } }>(
+      "SELECT channel, payload FROM notifications WHERE tenant_id = $1 AND template = 'shop_rejected'",
+      [rejectId]
+    );
+    check(
+      'adm-17 reject sends in_app + SMS with onboarding reason',
+      rejRows.some((r) => r.channel === 'in_app' && r.payload?.reason === 'Rejected during onboarding review') &&
+        rejRows.some((r) => r.channel === 'sms'),
+      rejRows
+    );
+
+    const plans = await api('/plans');
+    const proId = (plans.json ?? []).find((p: { name: string }) => p.name === 'Pro')?.id ?? '';
+    const sub = await api('/admin/shops/' + freshTenantId + '/subscribe', 'POST', { plan_id: proId, cycle: 'monthly' }, adm);
+    check('adm-17 admin subscribe → 201', sub.status === 201 && !!sub.json?.planName, [sub.status, sub.json?.planName]);
+    const subRows = await pgRows<{ channel: string; payload: { plan?: string } }>(
+      "SELECT channel, payload FROM notifications WHERE tenant_id = $1 AND template = 'subscription_activated'",
+      [freshTenantId]
+    );
+    check('adm-17 plan change sends subscription_activated in_app', subRows.some((r) => r.channel === 'in_app' && r.payload?.plan === 'Pro'), subRows);
+
+    // Review fix: fixed report ids + ON CONFLICT DO NOTHING keep reruns idempotent.
+    const reporterId = randomUUID();
+    const reporterPhone = '03019990002';
+    const orderNo = 'E2E-DISP-' + freshTenantId.slice(0, 6);
+    await pg(
+      `INSERT INTO users (id, phone, name, status) VALUES ($1, $2, 'Dispute Reporter', 'active')
+       ON CONFLICT (phone) DO UPDATE SET status = 'active'`,
+      [reporterId, reporterPhone]
+    );
+    // Fixed ids survive reruns on dev DBs — reset to 'open' before each run.
+    await pg(
+      `DELETE FROM reports WHERE id IN ('88888888-8888-4888-8888-888888888881', '88888888-8888-4888-8888-888888888882')`
+    );
+    await pg(
+      `INSERT INTO reports (id, tenant_id, reporter_user_id, kind, target_type, target_id, reason)
+       VALUES ($1, $2, $3, 'dispute', 'order', $4, 'wrong item delivered')
+       ON CONFLICT (id) DO NOTHING`,
+      ['88888888-8888-4888-8888-888888888881', freshTenantId, reporterId, orderNo]
+    );
+    const resolved = await api('/admin/reports/88888888-8888-4888-8888-888888888881/resolve', 'POST', { action: 'resolve', resolution: 'Refund issued' }, adm);
+    check('adm-17 dispute resolve → 201 resolved', (resolved.status === 200 || resolved.status === 201) && resolved.json?.status === 'resolved', resolved.json);
+    const dispRows = await pgRows<{ channel: string; recipient: string; payload: { target?: string; resolution?: string } }>(
+      "SELECT channel, recipient, payload FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
+      [freshTenantId]
+    );
+    check(
+      'adm-17 dispute resolve sends shop in_app + reporter SMS',
+      dispRows.some((r) => r.channel === 'in_app' && r.payload?.target === orderNo && r.payload?.resolution === 'Refund issued') &&
+        dispRows.some((r) => r.channel === 'sms' && r.recipient === reporterPhone),
+      dispRows
+    );
+    const dupRes = await api('/admin/reports/88888888-8888-4888-8888-888888888881/resolve', 'POST', { action: 'resolve' }, adm);
+    check('adm-17 duplicate resolve → 409', dupRes.status === 409 && dupRes.json?.code === 'ALREADY_RESOLVED', dupRes.json);
+    const dupCount = await pgRows<{ n: string }>(
+      "SELECT count(*)::text AS n FROM notifications WHERE tenant_id = $1 AND template = 'dispute_resolved'",
+      [freshTenantId]
+    );
+    check('adm-17 duplicate resolve does not double-notify', Number(dupCount[0]?.n ?? 0) === 2, dupCount);
+
+    await pg(
+      `INSERT INTO reports (id, tenant_id, reporter_user_id, kind, target_type, target_id, reason)
+       VALUES ($1, $2, $3, 'dispute', 'order', $4, 'late delivery')
+       ON CONFLICT (id) DO NOTHING`,
+      ['88888888-8888-4888-8888-888888888882', freshTenantId, reporterId, orderNo + '-2']
+    );
+    const dismissed = await api('/admin/reports/88888888-8888-4888-8888-888888888882/resolve', 'POST', { action: 'dismiss', resolution: 'Outside return window' }, adm);
+    check('adm-17 dispute dismiss → 201 dismissed', (dismissed.status === 200 || dismissed.status === 201) && dismissed.json?.status === 'dismissed', dismissed.json);
+    const dismRows = await pgRows<{ channel: string }>(
+      "SELECT channel FROM notifications WHERE tenant_id = $1 AND template = 'dispute_dismissed'",
+      [freshTenantId]
+    );
+    check('adm-17 dispute dismiss sends both channels', dismRows.some((r) => r.channel === 'in_app') && dismRows.some((r) => r.channel === 'sms'), dismRows);
   }
 
   console.log('\n=== 39. Dunning lifecycle (E1) ===');

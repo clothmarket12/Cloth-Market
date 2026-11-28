@@ -38,7 +38,13 @@ const TEMPLATE_KEYS: Record<string, string> = {
   subscription_cancelled: 'notif.subscriptionCancelled',
   subscription_payment_pending: 'notif.subscriptionPaymentPending',
   low_stock: 'notif.lowStock',
-  pickup_code_issued: 'notif.pickupCodeIssued'
+  pickup_code_issued: 'notif.pickupCodeIssued',
+  shop_approved: 'notif.shopApproved',
+  shop_rejected: 'notif.shopRejected',
+  shop_suspended: 'notif.shopSuspended',
+  shop_reactivated: 'notif.shopReactivated',
+  dispute_resolved: 'notif.disputeResolved',
+  dispute_dismissed: 'notif.disputeDismissed'
 };
 
 /** Messages that embed a price — rendered inside <bdi> so `{total}` never scrambles in RTL. */

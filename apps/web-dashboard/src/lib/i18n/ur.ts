@@ -494,6 +494,12 @@ const urStrings = {
   'notif.subscriptionPaymentPending': '{plan} کے لیے ادائیگی کا حوالہ موصول ہو گیا۔ تصدیق کے بعد پلیٹ فارم اسے فعال کرے گا۔',
   'notif.lowStock': 'کم اسٹاک: {sku} کے صرف {stock} باقی ہیں۔',
   'notif.pickupCodeIssued': 'آرڈر {order} کا پک اپ کوڈ {code} ہے۔',
+  'notif.shopApproved': 'خوشخبری! آپ کی دکان {shop} منظور ہو گئی ہے اور اب لائیو ہے!',
+  'notif.shopRejected': 'آپ کی دکان {shop} کی درخواست مسترد کر دی گئی۔ {reason}',
+  'notif.shopSuspended': 'آپ کی دکان {shop} معطل کر دی گئی ہے۔ {reason}',
+  'notif.shopReactivated': 'آپ کی دکان {shop} دوبارہ فعال ہو گئی ہے۔',
+  'notif.disputeResolved': '{target} کا تنازع حل ہو گیا۔ {resolution}',
+  'notif.disputeDismissed': '{target} کا تنازع خارج کر دیا گیا۔ {resolution}',
 
   /* ---------- Billing (E1: plan pill + upgrade dialog, FR-SUB-003/004) ---------- */
   'billing.pillLabel': 'پلان اور بلنگ',

@@ -591,6 +591,23 @@ async function runUnitTests(): Promise<void> {
     assert.equal(renderTemplate('order_cancelled', 'ur', {}), 'آرڈر  منسوخ کر دیا گیا۔');
   });
 
+  // adm-17: bilingual admin decision templates.
+  await check('renderTemplate covers shop_approved in EN and UR', () => {
+    assert.equal(renderTemplate('shop_approved', 'en', { shop: 'Demo Store' }), 'Good news — your shop Demo Store has been approved and is live!');
+    assert.equal(renderTemplate('shop_approved', 'ur', { shop: 'Demo Store' }), 'خوشخبری! آپ کی دکان Demo Store منظور ہو گئی ہے اور اب لائیو ہے!');
+  });
+
+  await check('renderTemplate covers shop_suspended/shop_rejected with reasons', () => {
+    assert.equal(renderTemplate('shop_suspended', 'en', { shop: 'Demo Store', reason: 'Terms violation' }), 'Your shop Demo Store has been suspended. Terms violation');
+    assert.equal(renderTemplate('shop_rejected', 'ur', { shop: 'Demo Store', reason: 'نامکمل دستاویزات' }), 'آپ کی دکان Demo Store کی درخواست مسترد کر دی گئی۔ نامکمل دستاویزات');
+  });
+
+  await check('renderTemplate covers shop_reactivated and dispute outcomes', () => {
+    assert.equal(renderTemplate('shop_reactivated', 'en', { shop: 'Demo Store' }), 'Your shop Demo Store is active again.');
+    assert.equal(renderTemplate('dispute_resolved', 'en', { target: 'ORD-9', resolution: 'Refund issued' }), 'Dispute about ORD-9 was resolved. Refund issued');
+    assert.equal(renderTemplate('dispute_dismissed', 'ur', { target: 'ORD-9', resolution: 'ناقص ثبوت' }), 'ORD-9 کا تنازع خارج کر دیا گیا۔ ناقص ثبوت');
+  });
+
   // 7. Code 128 encoder (E5: FR-BAR-005)
   await check('Code 128 "1234" START C vector: checkDigit 82, values [105,12,34] + STOP', () => {
     const enc = encodeCode128('1234');
