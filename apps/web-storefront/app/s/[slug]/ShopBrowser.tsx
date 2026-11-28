@@ -276,20 +276,31 @@ export default function ShopBrowser(props: {
           const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
           return (
             <div className="card" key={p.id} id={'product-' + p.id}>
-              {p.images?.[0] && !brokenImages[p.id] ? (
-                <img
-                  className="card-img"
-                  src={p.images[0]}
-                  alt={p.name}
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => setBrokenImages((prev) => ({ ...prev, [p.id]: true }))}
-                />
-              ) : (
-                <div className="ph">{variant?.sku ?? p.name}</div>
-              )}
+              {/* cms-007: card image and title link to the dedicated product
+                  page so catalog URLs are crawlable and shareable. */}
+              <Link
+                className="card-link"
+                href={'/s/' + encodeURIComponent(slug) + '/p/' + encodeURIComponent(p.id)}
+              >
+                {p.images?.[0] && !brokenImages[p.id] ? (
+                  <img
+                    className="card-img"
+                    src={p.images[0]}
+                    alt={p.name}
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setBrokenImages((prev) => ({ ...prev, [p.id]: true }))}
+                  />
+                ) : (
+                  <div className="ph">{variant?.sku ?? p.name}</div>
+                )}
+              </Link>
               {p.brand && <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>{p.brand}</span>}
-              <h3>{p.name}</h3>
+              <h3>
+                <Link href={'/s/' + encodeURIComponent(slug) + '/p/' + encodeURIComponent(p.id)}>
+                  {p.name}
+                </Link>
+              </h3>
               {p.description && <p className="muted" style={{ margin: 0 }}>{p.description}</p>}
               <div className="row" style={{ gap: 8 }}>
                 <span className="price">

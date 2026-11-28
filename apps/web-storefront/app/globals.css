@@ -183,6 +183,11 @@ a { color: var(--primary); text-decoration: none; }
 .card:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
 .card.highlight { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
 .card h3 { font-size: 15.5px; }
+/* cms-007: product-page links inside cards */
+.card a.card-link { display: block; }
+.card h3 a { color: var(--ink); }
+.card h3 a:hover { text-decoration: underline; }
+.card h1 { font-size: 21px; margin: 0; }
 .card .price { font-family: var(--font-display); font-weight: 800; font-size: 17px; color: var(--ink); }
 .card .muted { color: var(--muted); font-size: 13px; }
 .card-img {

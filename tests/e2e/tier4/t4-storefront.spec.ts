@@ -115,4 +115,104 @@ test.describe('t4-storefront', () => {
       clearAdminLoginCache(state.apiUrl);
     }
   });
+
+  test('product page is server-rendered with metadata, JSON-LD, and 308 legacy redirect', async ({
+    browser,
+    page
+  }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `PDP Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 259000,
+      stock: 6
+    });
+
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    try {
+      const pdp = await context.newPage();
+      const productUrl = `${state.storeUrl}/s/${shop.slug}/p/${product.id}`;
+      await pdp.goto(productUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+
+      // SSR first paint without JavaScript: heading, per-product title, and OG.
+      await expect(pdp.getByRole('heading', { level: 1, name: product.name })).toBeVisible({
+        timeout: 60_000
+      });
+      await expect(pdp).toHaveTitle(`${product.name} — ${shop.name}`);
+      const ogTitle = await pdp
+        .locator('meta[property="og:title"]')
+        .getAttribute('content');
+      expect(ogTitle).toContain(product.name);
+
+      // Product/Offer JSON-LD: PKR price (paise/100) and InStock availability.
+      const ldScript = await pdp
+        .locator('script[type="application/ld+json"]')
+        .textContent();
+      expect(ldScript).toBeTruthy();
+      const ld = JSON.parse(ldScript!) as Record<string, unknown>;
+      expect(ld['@type']).toBe('Product');
+      const offers = ld.offers as Array<Record<string, unknown>>;
+      expect(offers.length).toBe(1);
+      expect(offers[0].price).toBe(2590);
+      expect(offers[0].priceCurrency).toBe('PKR');
+      expect(offers[0].availability).toBe('https://schema.org/InStock');
+
+      // Legacy ?product= URLs permanently redirect (308 + Location header).
+      const legacy = await pdp.request.get(
+        `${state.storeUrl}/s/${shop.slug}?product=${product.id}`,
+        { maxRedirects: 0 }
+      );
+      expect(legacy.status()).toBe(308);
+      expect(legacy.headers()['location']).toContain(`/s/${shop.slug}/p/${product.id}`);
+      await context.close();
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+
+    // Browser-followed redirect lands on the product page.
+    await page.goto(`${state.storeUrl}/s/${shop.slug}?product=${product.id}`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 90_000
+    });
+    await expect(page.getByRole('heading', { level: 1, name: product.name })).toBeVisible({
+      timeout: 60_000
+    });
+  });
+
+  test('marketplace search deep link opens the dedicated product page', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `Market Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 189000,
+      stock: 3
+    });
+
+    try {
+      await page.goto(`${state.storeUrl}/`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      const search = page.getByPlaceholder(/search/i).first();
+      await search.fill(product.name);
+      await search.press('Enter');
+      // The marketplace result deep-links to /s/<slug>/p/<id> (cms-007); its
+      // accessible name is the 'View on <shop>' label.
+      const link = page.getByRole('link', { name: /View on/ }).first();
+      await expect(link).toBeVisible({ timeout: 30_000 });
+      const href = await link.getAttribute('href');
+      expect(href).toContain(`/s/${shop.slug}/p/${product.id}`);
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
 });

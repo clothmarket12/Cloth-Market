@@ -139,8 +139,8 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
                   {r.sku} · {r.shop_name}
                   {r.city ? ' · ' + r.city : ''}
                 </span>
-                {/* FR-MKT-003: deep link to the product on the source shop. */}
-                <Link className="btn" href={'/s/' + encodeURIComponent(r.shop_slug) + '?product=' + encodeURIComponent(r.product_id)}>
+                {/* cms-007: deep link to the dedicated product page URL. */}
+                <Link className="btn" href={'/s/' + encodeURIComponent(r.shop_slug) + '/p/' + encodeURIComponent(r.product_id)}>
                   {t('search.viewOn', { name: r.shop_name })}
                 </Link>
               </div>
