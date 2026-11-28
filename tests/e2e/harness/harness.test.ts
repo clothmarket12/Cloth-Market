@@ -26,6 +26,19 @@ import playwrightConfig from '../playwright.config.ts';
 import globalSetup, { shouldStartWebServers } from '../global-setup.ts';
 import globalTeardown from '../global-teardown.ts';
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// qa-06: spec files under tests/e2e relative to the config testDir '.',
+// slash-normalized because Playwright matches testMatch against the same
+// relative, forward-slash form on every platform.
+function collectSpecFiles(): string[] {
+  const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  return fs
+    .readdirSync(e2eDir, { recursive: true, encoding: 'utf8' })
+    .filter((f) => typeof f === 'string' && f.endsWith('.spec.ts'))
+    .map((f) => f.replace(/\\/g, '/'));
+}
 
 describe('R4 dynamic free-port allocator (ports.ts)', () => {
   const openServers: net.Server[] = [];
@@ -243,8 +256,9 @@ describe('Local webhook sink (webhook-sink.ts)', () => {
 });
 
 describe('Playwright configuration & lifecycle hooks', () => {
-  it('defines tier1..tier4 projects, 90s timeout, and detects cached Chromium binary', () => {
-    const projectNames = (playwrightConfig.projects ?? []).map((p) => p.name);
+  it('defines tier1..tier4 projects and every project matches at least one spec file (qa-06)', () => {
+    const projects = playwrightConfig.projects ?? [];
+    const projectNames = projects.map((p) => p.name);
     assert.deepEqual(projectNames, ['tier1', 'tier2', 'tier3', 'tier4']);
     assert.equal(playwrightConfig.workers, 1);
     assert.equal(playwrightConfig.fullyParallel, false);
@@ -252,14 +266,26 @@ describe('Playwright configuration & lifecycle hooks', () => {
     assert.equal(typeof globalSetup, 'function');
     assert.equal(typeof globalTeardown, 'function');
 
-    const tier4 = (playwrightConfig.projects ?? []).find((p) => p.name === 'tier4');
-    const exePath = tier4?.use?.launchOptions?.executablePath;
-    if (exePath) {
-      assert.equal(fs.existsSync(exePath), true, `Detected Chromium path does not exist: ${exePath}`);
+    const specFiles = collectSpecFiles();
+    for (const project of projects) {
+      assert.ok(project.testMatch instanceof RegExp, `${project.name}: testMatch must be a RegExp`);
+      const matches = specFiles.filter((f) => (project.testMatch as RegExp).test(f));
+      assert.ok(
+        matches.length > 0,
+        `qa-06: project '${project.name}' matches zero spec files under tests/e2e`
+      );
+    }
+
+    for (const name of ['tier2', 'tier3', 'tier4']) {
+      const project = projects.find((p) => p.name === name);
+      const exePath = project?.use?.launchOptions?.executablePath;
+      if (exePath) {
+        assert.equal(fs.existsSync(exePath), true, `Detected Chromium path does not exist: ${exePath}`);
+      }
     }
   });
 
-  it('starts web servers only for tier4 / t4- / E2E_WITH_WEB=1 / bare all-project runs', () => {
+  it('starts web servers for tier2/tier3/tier4 browser tiers but not tier1', () => {
     const config = {
       projects: [{ name: 'tier1' }, { name: 'tier2' }, { name: 'tier3' }, { name: 'tier4' }]
     };
@@ -280,12 +306,17 @@ describe('Playwright configuration & lifecycle hooks', () => {
       shouldStartWebServers(config, ['node', 'cli.js', 'test', '--project', 'tier4'], {}),
       true
     );
+    // qa-06: the dashboard and admin browser suites need the web servers too.
     assert.equal(
-      shouldStartWebServers(config, ['node', 'cli.js', 'test', '--project=tier1'], {}),
-      false
+      shouldStartWebServers(config, ['node', 'cli.js', 'test', '--project=tier2'], {}),
+      true
     );
     assert.equal(
-      shouldStartWebServers(config, ['node', 'cli.js', 'test', '--project', 'tier2'], {}),
+      shouldStartWebServers(config, ['node', 'cli.js', 'test', '--project=tier3'], {}),
+      true
+    );
+    assert.equal(
+      shouldStartWebServers(config, ['node', 'cli.js', 'test', '--project=tier1'], {}),
       false
     );
     assert.equal(
@@ -294,6 +325,14 @@ describe('Playwright configuration & lifecycle hooks', () => {
     );
     assert.equal(
       shouldStartWebServers(config, ['node', 'cli.js', 'test', 't4-02-dashboard.spec.ts'], {}),
+      true
+    );
+    assert.equal(
+      shouldStartWebServers(config, ['node', 'cli.js', 'test', 't2-dashboard.spec.ts'], {}),
+      true
+    );
+    assert.equal(
+      shouldStartWebServers(config, ['node', 'cli.js', 'test', 'tier3/t3-admin.spec.ts'], {}),
       true
     );
     assert.equal(

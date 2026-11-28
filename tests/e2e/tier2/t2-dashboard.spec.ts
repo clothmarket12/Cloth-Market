@@ -1,0 +1,265 @@
+// Tier-2 browser E2E: the shop dashboard (apps/web-dashboard) against real
+// ephemeral servers. qa-06: tier2 was declared in playwright.config.ts but had
+// zero specs, so the dashboard had no browser coverage. Covers the operator
+// flows: OTP sign-in, POS sale, PIN-guarded counter return, orders/catalog.
+//
+// Prerequisites (handled by CI + global-setup): global-setup.ts boots an
+// ephemeral Postgres DB, the API, and all three web apps when any browser
+// tier is in the run and writes E2E_STATE_FILE.
+import fs from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { ApiClient } from '../harness/api-client.ts';
+import { clearAdminLoginCache, loginAdmin } from '../harness/auth.ts';
+import { seedOtpChallenge } from '../harness/db.ts';
+import {
+  checkoutPosCart,
+  createApprovedShop,
+  createProductWithVariant
+} from '../fixtures/builders.ts';
+
+test.setTimeout(240_000);
+
+interface RuntimeState {
+  apiUrl: string;
+  superUrl: string;
+  dashUrl?: string;
+}
+
+function loadRuntimeState(): RuntimeState {
+  const stateFile = process.env.E2E_STATE_FILE;
+  if (!stateFile || !fs.existsSync(stateFile)) {
+    throw new Error(`E2E state file missing (${stateFile}) — global-setup did not run.`);
+  }
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as RuntimeState;
+  if (!state.dashUrl) {
+    throw new Error('dashUrl missing from E2E state — web servers were not started.');
+  }
+  return state;
+}
+
+/** Preload an owner session so the app boots straight into the shell. */
+function seedDashboardSession(
+  page: Page,
+  accessToken: string,
+  refreshToken: string | null
+): Promise<unknown> {
+  return page.addInitScript(
+    ({ access, refresh }) => {
+      localStorage.setItem('cm-dashboard-token', access);
+      if (refresh) localStorage.setItem('cm-dashboard-refresh', refresh);
+      else localStorage.removeItem('cm-dashboard-refresh');
+    },
+    { access: accessToken, refresh: refreshToken }
+  );
+}
+
+test.describe('t2-dashboard', () => {
+  test('owner signs in through the real OTP login screen', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+
+    try {
+      await page.goto(state.dashUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { name: 'Sign in to your shop' })).toBeVisible({
+        timeout: 60_000
+      });
+
+      await page.getByPlaceholder('03001234567').fill(shop.ownerPhone);
+      await page.getByRole('button', { name: 'Send code' }).click();
+      await expect(page.getByText('Code sent — enter it below.')).toBeVisible({ timeout: 30_000 });
+
+      // Vite DEV build surfaces the devCode in a badge; otherwise seed it.
+      let code = '';
+      const badge = page.locator('span.badge', { hasText: 'dev code:' });
+      if (await badge.count()) {
+        const match = /dev code:\s*(\d{6})/.exec((await badge.textContent()) ?? '');
+        if (match) code = match[1];
+      }
+      if (!code) {
+        code = '654321';
+        await seedOtpChallenge(state.superUrl, shop.ownerPhone, 'login', code);
+      }
+      await page.getByPlaceholder('123456').first().fill(code);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+
+      await expect(page.getByRole('heading', { level: 2, name: 'Today' })).toBeVisible({
+        timeout: 30_000
+      });
+      for (const label of ['Point of sale', 'Catalog', 'Orders', 'Returns', 'Customers', 'Shipping', 'Security']) {
+        await expect(page.getByRole('button', { name: new RegExp(label) })).toBeVisible();
+      }
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
+  test('POS: search SKU, add to cart, exact cash, sale complete', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `T2 POS Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 299000,
+      stock: 5
+    });
+
+    try {
+      await seedDashboardSession(page, shop.ownerAccessToken, shop.refreshToken);
+      await page.goto(state.dashUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { level: 2, name: 'Today' })).toBeVisible({
+        timeout: 60_000
+      });
+
+      await page.getByRole('button', { name: /Point of sale/ }).click();
+      await page
+        .getByPlaceholder('Search name or SKU (barcode scanner types here)')
+        .fill(product.variants[0].sku);
+      await page.getByRole('button', { name: 'Search' }).click();
+      await expect(page.getByRole('heading', { level: 3, name: product.name })).toBeVisible({
+        timeout: 30_000
+      });
+
+      await page.getByRole('button', { name: 'Add' }).first().click();
+      // Review fix: the cart line renders the product name + SKU (no tax row).
+      await expect(page.getByText(`${product.name} · ${product.variants[0].sku}`)).toBeVisible();
+      await page.getByRole('button', { name: 'Exact' }).click();
+      await page.getByRole('button', { name: /Charge Rs/ }).click();
+      await expect(page.getByRole('heading', { level: 2, name: /Sale complete/ })).toBeVisible({
+        timeout: 30_000
+      });
+
+      // The printed invoice must exist server-side with the same total.
+      const receipt = (await page.getByText(/Order: .* · Invoice: /).textContent()) ?? '';
+      const invoiceNo = /Invoice: (INV-\S+)/.exec(receipt)?.[1];
+      expect(invoiceNo).toBeTruthy();
+      const invoice = await shop.ownerClient.request<{ voided: boolean; totalPaisa: number }>(
+        'GET',
+        `/invoices/${invoiceNo}`
+      );
+      expect(invoice.status).toBe(200);
+      expect(invoice.data.voided).toBe(false);
+      expect(invoice.data.totalPaisa).toBeGreaterThan(0);
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
+  test('counter-return: invoice lookup returns one unit under manager PIN', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl,
+      managerPin: '1234'
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `T2 Return Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 150000,
+      stock: 10
+    });
+    const sale = await checkoutPosCart(shop.ownerClient, {
+      items: [{ variantId: product.variants[0].id, qty: 2 }]
+    });
+
+    try {
+      await seedDashboardSession(page, shop.ownerAccessToken, shop.refreshToken);
+      await page.goto(state.dashUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { level: 2, name: 'Today' })).toBeVisible({
+        timeout: 60_000
+      });
+
+      // The counter-return form collects manager phone + PIN via native
+      // window.prompt dialogs (PosScreen.obtainElevationToken).
+      page.on('dialog', (dialog) => {
+        void (async () => {
+          if (/Manager phone/.test(dialog.message())) await dialog.accept(shop.ownerPhone);
+          else if (/Manager PIN/.test(dialog.message())) await dialog.accept('1234');
+          else await dialog.dismiss();
+        })();
+      });
+
+      await page.getByRole('button', { name: /Point of sale/ }).click();
+      await page
+        .getByPlaceholder('Invoice # for return (e.g. INV-2026-000001)')
+        .fill(sale.invoice.number);
+      await page.getByRole('button', { name: 'Look up' }).click();
+      await expect(
+        page.getByText(`Return from invoice ${sale.invoice.number} (order ${sale.order.number})`)
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText(/Sold 2 · already returned 0 · 2 returnable/)).toBeVisible();
+
+      await page.getByLabel('Quantity to return').fill('1');
+      await page.getByPlaceholder('Return reason').fill('Wrong size');
+      await page.getByRole('button', { name: 'Process Return' }).click();
+      await expect(
+        page.getByText(`Counter return processed for ${sale.invoice.number}`)
+      ).toBeVisible({ timeout: 30_000 });
+
+      // Server-side: the order line now carries one returned unit.
+      const order = await shop.ownerClient.request<{ items: Array<{ returnedQty?: number }> }>(
+        'GET',
+        `/orders/${sale.order.id}`
+      );
+      expect(order.status).toBe(200);
+      expect(order.data.items[0]?.returnedQty).toBe(1);
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
+  test('orders and catalog screens render provisioned data', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `T2 Catalog Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 120000,
+      stock: 4
+    });
+    const sale = await checkoutPosCart(shop.ownerClient, {
+      items: [{ variantId: product.variants[0].id, qty: 1 }]
+    });
+
+    try {
+      await seedDashboardSession(page, shop.ownerAccessToken, shop.refreshToken);
+      await page.goto(state.dashUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { level: 2, name: 'Today' })).toBeVisible({
+        timeout: 60_000
+      });
+
+      await page.getByRole('button', { name: /Orders/ }).click();
+      await expect(page.getByRole('heading', { level: 2, name: 'Orders' })).toBeVisible({
+        timeout: 30_000
+      });
+      await expect(page.getByText(sale.order.number)).toBeVisible();
+
+      await page.getByRole('button', { name: /Catalog/ }).click();
+      await expect(page.getByRole('heading', { level: 2, name: 'Catalog' })).toBeVisible({
+        timeout: 30_000
+      });
+      await page.getByPlaceholder('Search name, SKU, or barcode').fill(product.name);
+      await page.getByPlaceholder('Search name, SKU, or barcode').press('Enter');
+      await expect(page.getByText(product.name).first()).toBeVisible({ timeout: 30_000 });
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+});

@@ -1,0 +1,183 @@
+// Tier-3 browser E2E: the platform admin console (apps/web-admin) against real
+// ephemeral servers. qa-06: tier3 was declared in playwright.config.ts but had
+// zero specs, so approvals/audit/outbox had no browser coverage. Covers OTP+TOTP
+// sign-in and sign-out, shop approval/suspension with durable audit entries,
+// and the outbox/ops tabs.
+import fs from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { ApiClient } from '../harness/api-client.ts';
+import { generateTotp, loginAdmin } from '../harness/auth.ts';
+import {
+  clearOtpRateLimits,
+  E2E_PLATFORM_ADMIN_PHONE,
+  E2E_PLATFORM_ADMIN_TOTP_SECRET
+} from '../harness/db.ts';
+import { uniquePhone, uniqueSlug } from '../fixtures/builders.ts';
+
+test.setTimeout(240_000);
+
+interface RuntimeState {
+  apiUrl: string;
+  superUrl: string;
+  adminUrl?: string;
+}
+
+function loadRuntimeState(): RuntimeState {
+  const stateFile = process.env.E2E_STATE_FILE;
+  if (!stateFile || !fs.existsSync(stateFile)) {
+    throw new Error(`E2E state file missing (${stateFile}) — global-setup did not run.`);
+  }
+  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as RuntimeState;
+  if (!state.adminUrl) {
+    throw new Error('adminUrl missing from E2E state — web servers were not started.');
+  }
+  return state;
+}
+
+/** Preload a platform-admin session (skips the login card for non-login tests). */
+function seedAdminSession(
+  page: Page,
+  accessToken: string,
+  refreshToken: string | null
+): Promise<unknown> {
+  return page.addInitScript(
+    ({ access, refresh }) => {
+      localStorage.setItem('cm-admin-token', access);
+      if (refresh) localStorage.setItem('cm-admin-refresh', refresh);
+      else localStorage.removeItem('cm-admin-refresh');
+    },
+    { access: accessToken, refresh: refreshToken }
+  );
+}
+
+test.describe('t3-admin', () => {
+  test('platform admin signs in with OTP + TOTP and signs out', async ({ page }) => {
+    const state = loadRuntimeState();
+    await clearOtpRateLimits(state.superUrl, E2E_PLATFORM_ADMIN_PHONE);
+
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByText('ClothMarket · Admin')).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole('button', { name: /Sign in \(JWT \+ 2FA\)/ }).click();
+    await page.getByPlaceholder('Admin phone').fill(E2E_PLATFORM_ADMIN_PHONE);
+    await page.getByRole('button', { name: 'Request OTP' }).click();
+
+    // Dev mode returns a devCode; requestAdminOtp prefills the OTP input.
+    const hint = page.locator('p.small.muted', { hasText: 'Dev OTP code:' });
+    await expect(hint).toBeVisible({ timeout: 30_000 });
+    const match = /Dev OTP code:\s*(\d{6})/.exec((await hint.textContent()) ?? '');
+    if (match) await page.getByPlaceholder('6-digit OTP').fill(match[1]);
+
+    // TOTP codes are single-use per 30s step; retry across the boundary when
+    // the server reports TOTP_REPLAYED. Review fix: the console renders API
+    // failures as `API error: {message}` paragraphs — poll the sign-out state
+    // instead of matching a nonexistent dedicated TOTP locator.
+    let signedIn = false;
+    for (let attempt = 0; attempt < 2 && !signedIn; attempt += 1) {
+      await page
+        .getByPlaceholder('TOTP 2FA code')
+        .fill(generateTotp(E2E_PLATFORM_ADMIN_TOTP_SECRET));
+      await page.getByRole('button', { name: 'Verify & Sign In' }).click();
+      try {
+        await page.getByText('Sign out (JWT)').waitFor({ timeout: 8_000 });
+        signedIn = true;
+      } catch {
+        const apiError = page.locator('p.error', { hasText: 'API error' });
+        if (await apiError.isVisible().catch(() => false)) {
+          const text = (await apiError.textContent()) ?? '';
+          if (/TOTP/i.test(text)) {
+            // Wait out the current 30s TOTP step, then retry with a fresh code.
+            await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 1_000);
+            continue;
+          }
+        }
+        break;
+      }
+    }
+    expect(signedIn).toBe(true);
+
+    await expect(page.getByText('Sign out (JWT)')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible();
+    await expect(page.getByText('Audit log (newest first)')).toBeVisible();
+
+    // adm-03 lifecycle: sign-out clears tokens and re-arms the login card.
+    await page.getByRole('button', { name: /Sign out \(JWT\)/ }).click();
+    await expect(page.getByText('Sign in (JWT + 2FA)')).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('approves, suspends and reactivates a shop with audit entries', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl, forceFresh: true });
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+
+    // Register (pending) directly — approval happens in the UI.
+    const shopName = `T3 Pending Shop ${Date.now().toString(36).toUpperCase()}`;
+    const reg = await client.post<{ tenant_id?: string; id?: string }>('/shops/register', {
+      slug: uniqueSlug('t3pending'),
+      name: shopName,
+      city: 'Karachi',
+      owner_phone: uniquePhone('0302'),
+      owner_name: 'T3 Owner'
+    });
+    expect(reg.status).toBe(201);
+    const shopId = reg.data.tenant_id ?? reg.data.id;
+    expect(shopId).toBeTruthy();
+
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    const row = page.locator('tr', { hasText: shopName });
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByText('pending')).toBeVisible();
+
+    await row.getByRole('button', { name: 'Approve' }).click();
+    await expect(row.getByText('approved')).toBeVisible({ timeout: 30_000 });
+
+    // Suspend asks for a reason through the in-app PromptModal.
+    await row.getByRole('button', { name: 'Suspend' }).click();
+    await page.getByLabel('Suspension reason (recorded in the audit log):').fill('Fraud suspicion');
+    await page.getByRole('button', { name: 'OK' }).click();
+    await expect(row.getByText('suspended')).toBeVisible({ timeout: 30_000 });
+
+    await row.getByRole('button', { name: 'Reactivate' }).click();
+    await expect(row.getByText('approved')).toBeVisible({ timeout: 30_000 });
+
+    // The durable audit log (migration 043) records the actions + reason.
+    await expect(page.getByRole('heading', { name: 'Audit log (newest first)' })).toBeVisible();
+    await expect(page.locator('tr', { hasText: 'Fraud suspicion' })).toBeVisible();
+
+    // Server-side confirmation via the shops list the console itself uses.
+    const shops = await admin.client.request<Array<{ id: string; status: string }>>(
+      'GET',
+      '/admin/shops'
+    );
+    expect(shops.data.find((s) => s.id === shopId)?.status).toBe('approved');
+  });
+
+  test('outbox and ops tabs render live metrics', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl, forceFresh: true });
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole('button', { name: /Outbox/ }).click();
+    await expect(page.getByRole('heading', { name: 'Recent events' })).toBeVisible({
+      timeout: 30_000
+    });
+    await expect(page.locator('.kpi-card', { hasText: 'pending' })).toBeVisible();
+    await expect(page.locator('.kpi-card', { hasText: 'done' })).toBeVisible();
+
+    await page.getByRole('button', { name: /Ops/ }).click();
+    await expect(page.getByRole('heading', { name: 'Outbox health' })).toBeVisible({
+      timeout: 30_000
+    });
+    await expect(page.getByRole('heading', { name: 'API health' })).toBeVisible();
+    await expect(page.getByText(/status: ok/)).toBeVisible({ timeout: 30_000 });
+  });
+});

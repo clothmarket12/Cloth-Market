@@ -181,6 +181,8 @@ jobs:
         run: pnpm --dir tests/e2e exec playwright install --with-deps chromium
       - name: Harness unit checks
         run: pnpm --dir tests/e2e test:harness
+      - name: "Guard: no configured tier resolves to zero tests (qa-06)"
+        run: pnpm --dir tests/e2e test:list:check
       - name: Browser tiers (tier1-tier4)
         env:
           JWT_SECRET: ci-secret

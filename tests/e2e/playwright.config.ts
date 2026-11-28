@@ -59,6 +59,15 @@ function detectChromiumExecutable(): string | undefined {
 
 const detectedChromium = detectChromiumExecutable();
 
+// qa-06: tier2 (dashboard) and tier3 (admin) are real browser suites now, so
+// they share tier4's Chromium resolution (CI installs Playwright Chromium;
+// local machines fall back to the cache scan).
+const browserUse = {
+  browserName: 'chromium' as const,
+  headless: true,
+  ...(detectedChromium ? { launchOptions: { executablePath: detectedChromium } } : {})
+};
+
 export default defineConfig({
   testDir: '.',
   fullyParallel: false,
@@ -79,20 +88,18 @@ export default defineConfig({
     },
     {
       name: 'tier2',
-      testMatch: /tier2\/.*\.spec\.ts$/
+      testMatch: /tier2\/.*\.spec\.ts$/,
+      use: browserUse
     },
     {
       name: 'tier3',
-      testMatch: /tier3\/.*\.spec\.ts$/
+      testMatch: /tier3\/.*\.spec\.ts$/,
+      use: browserUse
     },
     {
       name: 'tier4',
       testMatch: /tier4\/.*\.spec\.ts$/,
-      use: {
-        browserName: 'chromium',
-        headless: true,
-        ...(detectedChromium ? { launchOptions: { executablePath: detectedChromium } } : {})
-      }
+      use: browserUse
     }
   ]
 });

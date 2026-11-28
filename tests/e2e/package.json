@@ -7,6 +7,7 @@
     "lint": "tsc --noEmit",
     "test:harness": "node --test harness/harness.test.ts",
     "test:list": "playwright test --list",
+    "test:list:check": "node scripts/assert-no-empty-projects.mjs",
     "test": "playwright test"
   },
   "engines": {

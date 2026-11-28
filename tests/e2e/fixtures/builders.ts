@@ -53,6 +53,7 @@ export interface ApprovedShopFixture {
   ownerPhone: string;
   ownerUserId: string;
   ownerClient: ApiClient;
+  ownerAccessToken: string;
   adminClient: ApiClient;
   refreshToken: string;
   elevationToken?: string;
@@ -136,6 +137,7 @@ export async function createApprovedShop(
     ownerPhone,
     ownerUserId: ownerLogin.user.id,
     ownerClient: ownerLogin.client,
+    ownerAccessToken: ownerLogin.accessToken,
     adminClient,
     refreshToken: ownerLogin.refreshToken,
     elevationToken

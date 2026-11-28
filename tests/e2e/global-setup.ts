@@ -68,6 +68,10 @@ const OPTIONS_WITH_VALUE = new Set([
   '--trace'
 ]);
 
+// qa-06: tier2 (web-dashboard) and tier3 (web-admin) are browser suites now,
+// so they need the web servers exactly like tier4 does.
+const WEB_TIER_PROJECTS = new Set(['tier2', 'tier3', 'tier4']);
+
 export function shouldStartWebServers(
   config: { projects: ReadonlyArray<{ name: string }> },
   argv: string[] = process.argv,
@@ -111,16 +115,18 @@ export function shouldStartWebServers(
 
   if (projectValues.length > 0) {
     return projectValues.some((val) =>
-      val.split(',').some((p) => p.trim().toLowerCase() === 'tier4')
+      val.split(',').some((p) => WEB_TIER_PROJECTS.has(p.trim().toLowerCase()))
     );
   }
 
   if (positionalFilters.length > 0) {
-    return positionalFilters.some((filter) => /\btier4\b/i.test(filter) || /(?:^|[\\/])t4-/i.test(filter));
+    return positionalFilters.some(
+      (filter) => /\b(?:tier2|tier3|tier4)\b/i.test(filter) || /(?:^|[\\/])t[234]-/i.test(filter)
+    );
   }
 
-  // Bare `playwright test` runs all configured projects including tier4
-  return config.projects.some((p) => p.name === 'tier4');
+  // Bare `playwright test` runs all configured projects including the browser tiers
+  return config.projects.some((p) => WEB_TIER_PROJECTS.has(p.name));
 }
 
 export default async function globalSetup(config: FullConfig): Promise<void> {
