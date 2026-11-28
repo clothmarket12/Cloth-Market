@@ -123,7 +123,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | Endpoint | Notes |
 | --- | --- |
 | GET /admin/shops?q&status&plan | all shops |
-| GET /admin/shops/{id} | full shop record |
+| GET /admin/shops/{id} | full shop record for the in-console support workspace: owner contact, products/orders/invoices/customers counts, settings, subscription (FR-ADM-001) |
 | POST /admin/shops/{id}/support-session | { reason } → { scoped_token, expires_in: 900 } — audited (BR-03) |
 | POST /admin/shops/{id}/approve | suspend | reactivate | lifecycle actions (FR-ADM-002) |
 | DELETE /admin/shops/{id} | per BR-13 with confirmation |

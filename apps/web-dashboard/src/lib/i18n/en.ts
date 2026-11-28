@@ -56,6 +56,7 @@ export const en = {
   'login.switchFailed': 'Could not switch shop — your access may have changed.',
   'login.changeAccount': 'Use a different account',
   'app.supportBanner': '🔒 Viewing shop via a read-only Support Session token (mutations are blocked).',
+  'app.supportBannerForShop': '🔒 Viewing shop “{shop}” via a read-only Support Session token (mutations are blocked).',
   'app.exitSupportSession': 'Exit support session',
 
   /* ---------- Sidebar navigation ---------- */

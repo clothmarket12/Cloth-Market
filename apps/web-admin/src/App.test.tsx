@@ -64,6 +64,63 @@ describe('web-admin App', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
   });
 
+  it('opens the in-console shop workspace with the reason banner and deep links', async () => {
+    const shop = {
+      id: 'shop-1',
+      slug: 'demo-shop',
+      name: 'Demo Clothing Store',
+      city: 'Lahore',
+      status: 'approved',
+      planName: 'Pro',
+      suspendedReason: null,
+      createdAt: '2026-11-01T00:00:00Z'
+    };
+    const detail = {
+      ...shop,
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      planId: null,
+      owner: { name: 'Ayesha Owner', phone: '+923001112222', email: null },
+      counts: { products: 2, orders: 3, invoices: 3, customers: 1 },
+      settings: { city: 'Lahore', phone: '', address: '', tax_classes: [], invoice_prefix: 'INV' }
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/admin/shops/shop-1/support-session') && method === 'POST') {
+        return jsonResponse(201, { scoped_token: 'tok-abc', expires_in: 900 });
+      }
+      // adm-25: the detail branch must precede the generic list branch.
+      if (url.includes('/admin/shops/shop-1') && method === 'GET') return jsonResponse(200, detail);
+      if (url.includes('/admin/shops') && method === 'GET') return jsonResponse(200, [shop]);
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + method);
+    });
+
+    render(<App />);
+
+    // Opening the workspace runs the audited support flow (reason prompt).
+    fireEvent.click(await screen.findByText('Open workspace'));
+    fireEvent.change(await screen.findByLabelText(/Reason for support access/), {
+      target: { value: 'Dispute investigation' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+
+    // The banner carries the logged reason; the detail renders owner + counts.
+    expect(await screen.findByText(/Dispute investigation/)).toBeTruthy();
+    expect(await screen.findByText(/Ayesha Owner · \+923001112222/)).toBeTruthy();
+    expect(await screen.findByText('Products')).toBeTruthy();
+
+    // Deep links carry token + shop slug + tab.
+    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '');
+    expect(hrefs.some((h) => h.includes('support_token=tok-abc') && h.includes('shop=demo-shop') && h.includes('tab=orders'))).toBe(true);
+
+    // Back returns to the shops table.
+    fireEvent.click(await screen.findByText('← Back to shops'));
+    expect(await screen.findByText('Open workspace')).toBeTruthy();
+  });
+
   it('blocks a user through the in-app confirm modal (no native dialogs)', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);

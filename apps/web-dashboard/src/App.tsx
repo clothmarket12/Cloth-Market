@@ -17,9 +17,18 @@ import TodayScreen from './screens/TodayScreen';
 
 export default function App() {
   const { t, lang, setLang } = useI18n();
-  const [tab, setTab] = useState<'pos' | 'catalog' | 'customers' | 'today' | 'orders' | 'shipping' | 'returns' | 'security' | 'settings'>('today');
+  // adm-25: the admin console deep-links support sessions with ?tab= (and
+  // ?shop= slug for banner context). Unknown values fall back to 'today'.
+  const DASHBOARD_TABS = ['pos', 'catalog', 'customers', 'today', 'orders', 'shipping', 'returns', 'security', 'settings'] as const;
+  const [tab, setTab] = useState<(typeof DASHBOARD_TABS)[number]>(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    return DASHBOARD_TABS.includes(requested as (typeof DASHBOARD_TABS)[number])
+      ? (requested as (typeof DASHBOARD_TABS)[number])
+      : 'today';
+  });
   const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
   const [supportActive, setSupportActive] = useState(false);
+  const [supportShopSlug, setSupportShopSlug] = useState('');
   const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
   const [reauthNotice, setReauthNotice] = useState(false);
   // dash-21: the active session user (name + memberships) drives the sidebar
@@ -47,6 +56,10 @@ export default function App() {
       // dash-21 review fix: a support session must never render a stored
       // owner identity or switcher from a previous login on this browser.
       setUser(null);
+      // adm-25: ?shop= slug (validated against the tenants CHECK pattern)
+      // names the shop in the support banner.
+      const slug = params.get('shop');
+      if (slug && /^[a-z0-9-]{3,30}$/.test(slug)) setSupportShopSlug(slug);
       window.history.replaceState({}, '', window.location.pathname);
     }
     void (async () => {
@@ -70,6 +83,7 @@ export default function App() {
   // screen with a one-time notice instead of a dead shell.
   useEffect(() => onSessionExpired(() => {
     setSupportActive(false);
+    setSupportShopSlug('');
     setReauthNotice(true);
     setUser(null);
     setSession('anon');
@@ -211,7 +225,7 @@ export default function App() {
       <main className="content" key={user?.tenant_id ?? 'no-tenant'}>
         {supportActive && (
           <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="small">{t('app.supportBanner')}</span>
+            <span className="small">{supportShopSlug ? t('app.supportBannerForShop', { shop: supportShopSlug }) : t('app.supportBanner')}</span>
             <button className="btn small" onClick={exitSupportSession}>{t('app.exitSupportSession')}</button>
           </div>
         )}

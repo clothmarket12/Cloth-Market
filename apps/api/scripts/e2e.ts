@@ -1134,6 +1134,27 @@ async function main(): Promise<void> {
     const scoped = session.json?.scoped_token ?? '';
     const scopedAccess = await fetch(BASE + '/products', { headers: { Authorization: 'Bearer ' + scoped } });
     check('support-session token accesses target tenant', scopedAccess.status === 200, scopedAccess.status);
+
+    // adm-25: GET /admin/shops/{id} full record (owner contact + counts).
+    const demoDetail = await api('/admin/shops/' + DEMO, 'GET', undefined, adminHeaders());
+    check(
+      'GET /admin/shops/{id} returns slug, owner contact and section counts',
+      demoDetail.status === 200 &&
+        demoDetail.json?.slug === 'demo-shop' &&
+        demoDetail.json?.owner?.phone === '+923001112222' &&
+        typeof demoDetail.json?.counts?.products === 'number' &&
+        typeof demoDetail.json?.counts?.orders === 'number' &&
+        typeof demoDetail.json?.counts?.invoices === 'number' &&
+        typeof demoDetail.json?.counts?.customers === 'number' &&
+        demoDetail.json?.counts?.products >= 2,
+      [demoDetail.status, demoDetail.json?.slug, demoDetail.json?.owner, demoDetail.json?.counts]
+    );
+    // NB: not the dunning-scratch tenant (99999999-…-999999999999) which the
+    // dunning e2e leaves behind on dev DBs — this id is never seeded.
+    const missingShop = await api('/admin/shops/99999999-9999-4999-8999-eeeeeeeeeeee', 'GET', undefined, adminHeaders());
+    check('GET /admin/shops/{id} unknown id → 404', missingShop.status === 404, missingShop.status);
+    const noAdmin = await api('/admin/shops/' + DEMO, 'GET', undefined, { 'X-Dev-Tenant-Id': TENANT, 'X-Dev-User-Id': USER });
+    check('GET /admin/shops/{id} non-admin → 403', noAdmin.status === 403, noAdmin.status);
   }
 
   console.log('\n=== 15. Pagination + COD reconciliation (M-14, M-20) ===');

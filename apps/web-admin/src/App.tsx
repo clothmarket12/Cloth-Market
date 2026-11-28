@@ -26,6 +26,22 @@ interface Shop {
   createdAt: string;
 }
 
+interface AdminShopDetail {
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  status: 'pending' | 'approved' | 'suspended' | 'deleted';
+  suspendedReason: string | null;
+  createdAt: string;
+  owner: { name: string; phone: string; email: string | null } | null;
+  counts: { products: number; orders: number; invoices: number; customers: number };
+  settings: { city: string; phone: string; address: string; tax_classes: unknown; invoice_prefix: string };
+  planName: string;
+  subscriptionCycle?: string;
+  subscriptionStatus?: string;
+}
+
 interface AuditEntry {
   actor: string;
   tenantId: string | null;
@@ -423,7 +439,15 @@ export default function App() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [outbox, setOutbox] = useState<OutboxData | null>(null);
-  const [session, setSession] = useState<{ scoped_token: string; expires_in: number } | null>(null);
+  // adm-25: in-console shop workspace. The minted scoped token is only used
+  // for the dashboard deep links; workspace data loads via GET /admin/shops/:id.
+  const [workspace, setWorkspace] = useState<{
+    shop: Shop;
+    reason: string;
+    session: { scoped_token: string; expires_in: number };
+  } | null>(null);
+  const [shopDetail, setShopDetail] = useState<AdminShopDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
   const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
   const [hasToken, setHasToken] = useState(() => Boolean(localStorage.getItem('cm-admin-token')));
@@ -711,24 +735,50 @@ export default function App() {
       }
       await api('/admin/shops/' + id + '/' + action, 'POST', body);
       await refresh();
+      // adm-25: keep the open workspace in sync with lifecycle actions.
+      if (workspace && workspace.shop.id === id) void loadShopDetail(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
 
-  const support = async (id: string) => {
+  const loadShopDetail = useCallback(async (id: string) => {
+    setDetailLoading(true);
+    try {
+      setShopDetail((await api('/admin/shops/' + id)) as AdminShopDetail);
+      setError('');
+    } catch (e) {
+      setShopDetail(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  // adm-25: the workspace IS the support view — the reason prompt and the
+  // audited token mint (BR-03, admin.support_session) happen once here, and
+  // the workspace renders the shop's data in-console behind a banner that
+  // carries the logged reason.
+  const openWorkspace = async (shop: Shop) => {
     const reason = await askPrompt('Reason for support access (recorded in the audit log):');
     if (!reason) return;
     try {
-      const res = (await api('/admin/shops/' + id + '/support-session', 'POST', { reason })) as {
+      const res = (await api('/admin/shops/' + shop.id + '/support-session', 'POST', { reason })) as {
         scoped_token: string;
         expires_in: number;
       };
-      setSession(res);
+      setWorkspace({ shop, reason, session: res });
+      setShopDetail(null);
+      void loadShopDetail(shop.id);
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  const closeWorkspace = () => {
+    setWorkspace(null);
+    setShopDetail(null);
   };
 
   const subscribe = async (id: string) => {
@@ -746,6 +796,8 @@ export default function App() {
     try {
       await api('/admin/shops/' + id + '/subscribe', 'POST', { plan_id: plan.id, cycle });
       await refresh();
+      // adm-25: keep the open workspace in sync with subscription changes.
+      if (workspace && workspace.shop.id === id) void loadShopDetail(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -1012,8 +1064,8 @@ export default function App() {
       </aside>
       <main className="content">
         <div className="page-head">
-          <h2>{tab === 'shops' ? 'Shops' : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : tab === 'reports' ? 'Reports' : tab === 'ops' ? 'Ops' : 'Settings'}</h2>
-          <button className="btn ghost" onClick={() => { void refresh(); if (tab === 'users') void loadUsers(); if (tab === 'settings') void loadSettings(); if (tab === 'reports') void loadReports(); if (tab === 'ops') void loadOps(); }}>Refresh</button>
+          <h2>{tab === 'shops' ? (workspace ? 'Shop workspace — ' + workspace.shop.name : 'Shops') : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : tab === 'reports' ? 'Reports' : tab === 'ops' ? 'Ops' : 'Settings'}</h2>
+          <button className="btn ghost" onClick={() => { void refresh(); if (workspace) void loadShopDetail(workspace.shop.id); if (tab === 'users') void loadUsers(); if (tab === 'settings') void loadSettings(); if (tab === 'reports') void loadReports(); if (tab === 'ops') void loadOps(); }}>Refresh</button>
         </div>
         {error && <p className="error">API error: {error} — is the API running on port 3000?</p>}
         {showLogin && (
@@ -1051,19 +1103,6 @@ export default function App() {
               </div>
             )}
           </div>
-        )}
-        {session && (
-          <p className="session">
-            Support session issued (15 min): <code>{session.scoped_token}</code>{' '}
-            <a
-              className="btn small"
-              href={DASHBOARD_URL + '/?support_token=' + encodeURIComponent(session.scoped_token)}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Open Shop Dashboard (Read-only)
-            </a>
-          </p>
         )}
         {tab === 'billing' && (
         <>
@@ -1485,6 +1524,84 @@ export default function App() {
       )}
       {tab === 'shops' && (
       <>
+      {workspace && (
+      <>
+      <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <span className="small">
+          <b>Support session</b> for {workspace.shop.name} — reason: “{workspace.reason}” · read-only scoped token (expires in {Math.round(workspace.session.expires_in / 60)} min) · audited as <code>admin.support_session</code>
+        </span>
+        <a
+          className="btn small"
+          href={DASHBOARD_URL + '/?support_token=' + encodeURIComponent(workspace.session.scoped_token) + '&shop=' + encodeURIComponent(workspace.shop.slug) + '&tab=today'}
+          target="_blank"
+          rel="noreferrer"
+        >
+          Open Shop Dashboard (Read-only)
+        </a>
+      </div>
+      {detailLoading && <p className="muted">Loading…</p>}
+      {!detailLoading && shopDetail && (
+      <>
+      <div className="kpis">
+        <div className="kpi-card"><span className="label">Products</span><span className="num">{shopDetail.counts.products}</span></div>
+        <div className="kpi-card"><span className="label">Orders</span><span className="num">{shopDetail.counts.orders}</span></div>
+        <div className="kpi-card"><span className="label">Invoices</span><span className="num">{shopDetail.counts.invoices}</span></div>
+        <div className="kpi-card"><span className="label">Customers</span><span className="num">{shopDetail.counts.customers}</span></div>
+      </div>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="row2" style={{ marginBottom: 12 }}>
+          <button className="btn small ghost" onClick={closeWorkspace}>← Back to shops</button>
+          <span className={'badge ' + ((shopDetail?.status ?? workspace.shop.status) === 'approved' ? 'ok' : (shopDetail?.status ?? workspace.shop.status) === 'suspended' ? 'warn' : 'info')}>{(shopDetail?.status ?? workspace.shop.status)}</span>
+          <span className="small muted">/{shopDetail.slug} · created {new Date(shopDetail.createdAt).toLocaleDateString()}</span>
+        </div>
+        <h3>Owner</h3>
+        {shopDetail.owner ? (
+          <p className="small">{shopDetail.owner.name} · {shopDetail.owner.phone}{shopDetail.owner.email ? ' · ' + shopDetail.owner.email : ''}</p>
+        ) : (
+          <p className="small muted">No active owner role assignment for this shop.</p>
+        )}
+        <h3>Settings</h3>
+        <p className="small">
+          City: {shopDetail.settings.city || '—'} · Phone: {shopDetail.settings.phone || '—'} · Address: {shopDetail.settings.address || '—'} · Invoice prefix: {shopDetail.settings.invoice_prefix}
+        </p>
+        <h3>Subscription</h3>
+        <p className="small">
+          {shopDetail.planName}{shopDetail.subscriptionCycle ? ' · ' + shopDetail.subscriptionCycle : ''}{shopDetail.subscriptionStatus ? ' · ' + shopDetail.subscriptionStatus : ''}
+        </p>
+        <div className="search-row" style={{ marginTop: 8 }}>
+          <button className="btn small" disabled={(shopDetail?.status ?? workspace.shop.status) === 'approved'} onClick={() => void act(workspace.shop.id, 'approve')}>Approve</button>{' '}
+          <button className="btn small warn" disabled={(shopDetail?.status ?? workspace.shop.status) === 'suspended'} onClick={() => void act(workspace.shop.id, 'suspend')}>Suspend</button>{' '}
+          <button className="btn small" disabled={(shopDetail?.status ?? workspace.shop.status) !== 'suspended'} onClick={() => void act(workspace.shop.id, 'reactivate')}>Reactivate</button>{' '}
+          <button className="btn small" onClick={() => void subscribe(workspace.shop.id)}>Subscribe / change plan</button>
+        </div>
+      </div>
+      <h2>Open in shop dashboard (read-only)</h2>
+      <div className="row2" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 28 }}>
+        {(([
+          ['Products', 'catalog'],
+          ['Orders & invoices', 'orders'],
+          ['Customers', 'customers'],
+          ['Today / KPIs', 'today'],
+          ['Settings', 'security']
+        ]) as const).map(([label, dashTab]) => (
+          <a
+            key={label}
+            className="btn small"
+            href={DASHBOARD_URL + '/?support_token=' + encodeURIComponent(workspace.session.scoped_token) + '&shop=' + encodeURIComponent(workspace.shop.slug) + '&tab=' + dashTab}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {label} →
+          </a>
+        ))}
+      </div>
+      </>
+      )}
+      {!detailLoading && !shopDetail && <p className="error">Could not load shop detail — check the API and refresh.</p>}
+      </>
+      )}
+      {!workspace && (
+      <>
       <div className="kpis">
         <div className="kpi-card"><span className="label">Total shops</span><span className="num">{shops.length}</span></div>
         <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (pendingCount > 0 ? ' warn' : '')}>{pendingCount}</span></div>
@@ -1529,14 +1646,16 @@ export default function App() {
                 <button className="btn small" disabled={s.status !== 'suspended'} onClick={() => void act(s.id, 'reactivate')}>
                   Reactivate
                 </button>{' '}
-                <button className="btn small" onClick={() => void support(s.id)}>
-                  Support session
+                <button className="btn small" onClick={() => void openWorkspace(s)}>
+                  Open workspace
                 </button>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      </>
+      )}
       <h2>Audit log (newest first)</h2>
       <div className="row2" style={{ marginBottom: 10 }}>
         <button className="btn small ghost" disabled={csvBusy} onClick={() => void exportAuditCsv()}>

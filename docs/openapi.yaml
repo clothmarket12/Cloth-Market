@@ -1432,6 +1432,58 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/AdminShop" }
+  /admin/shops/{shopId}:
+    get:
+      tags: [Admin]
+      summary: Full shop record for the in-console support workspace (FR-ADM-001)
+      parameters:
+        - { $ref: "#/components/parameters/ShopId" }
+      responses:
+        "200":
+          description: Shop record with owner contact, section counts, settings and subscription
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  slug: { type: string }
+                  name: { type: string }
+                  city: { type: string }
+                  status: { type: string, enum: [pending, approved, suspended, deleted] }
+                  suspendedReason: { type: string, nullable: true }
+                  createdAt: { type: string, format: date-time }
+                  tenantId: { type: string, format: uuid }
+                  planId: { type: string, format: uuid, nullable: true }
+                  owner:
+                    type: object
+                    nullable: true
+                    properties:
+                      name: { type: string }
+                      phone: { type: string }
+                      email: { type: string, nullable: true }
+                  counts:
+                    type: object
+                    properties:
+                      products: { type: integer }
+                      orders: { type: integer }
+                      invoices: { type: integer }
+                      customers: { type: integer }
+                  settings:
+                    type: object
+                    properties:
+                      city: { type: string }
+                      phone: { type: string }
+                      address: { type: string }
+                      tax_classes: {}
+                      invoice_prefix: { type: string }
+                  planName: { type: string }
+                  subscriptionCycle: { type: string, nullable: true }
+                  subscriptionStatus: { type: string, nullable: true }
+        "403":
+          description: Not a platform admin
+        "404":
+          description: Shop not found
   /admin/shops/{shopId}/support-session:
     post:
       tags: [Admin]

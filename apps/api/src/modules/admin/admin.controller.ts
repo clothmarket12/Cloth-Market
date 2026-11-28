@@ -182,6 +182,15 @@ export class AdminController {
     return this.admin.listShops(includeDeleted === 'true');
   }
 
+  // adm-25: in-console shop workspace (FR-ADM-001 / API-Spec section 9).
+  // Read-only; the audited access event remains the support-session issuance
+  // (BR-03), whose reason the console renders as the workspace banner.
+  @Get('shops/:shopId')
+  async shopDetail(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
+    this.requireAdmin();
+    return this.admin.getShopDetail(shopId);
+  }
+
   @Get('kpis')
   async kpis() {
     this.requireAdmin();

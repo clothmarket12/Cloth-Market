@@ -57,6 +57,7 @@ const urStrings = {
   'login.switchFailed': 'دکان تبدیل نہیں ہو سکی — آپ کی رسائی بدل چکی ہو سکتی ہے۔',
   'login.changeAccount': 'دوسرا اکاؤنٹ استعمال کریں',
   'app.supportBanner': '🔒 دکان صرف پڑھنے والے سپورٹ سیشن ٹوکن کے ذریعے دیکھی جا رہی ہے (تبدیلیاں بلاک ہیں)۔',
+  'app.supportBannerForShop': '🔒 دکان “{shop}” صرف پڑھنے والے سپورٹ سیشن ٹوکن کے ذریعے دیکھی جا رہی ہے (تبدیلیاں بلاک ہیں)۔',
   'app.exitSupportSession': 'سپورٹ سیشن سے نکلیں',
 
   /* ---------- Sidebar navigation ---------- */

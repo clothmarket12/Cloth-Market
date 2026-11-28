@@ -83,6 +83,14 @@ cd apps/api && NODE_ENV=production node dist/main.js
 cd apps/web-storefront && NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 pnpm start
 
 # Dashboard / Admin (build with VITE_API_URL set, then serve dist/ statically)
+#
+# web-admin additionally reads VITE_DASHBOARD_URL (default http://localhost:3003,
+# the dashboard dev origin). The shop workspace uses it for the "Open Shop
+# Dashboard" support deep link, so point it at the deployed dashboard origin:
+#
+#   cd apps/web-admin && VITE_API_URL=https://api.example.com/api/v1 \
+#     VITE_DASHBOARD_URL=https://shop.example.com pnpm build
+#   cd apps/web-dashboard && VITE_API_URL=https://api.example.com/api/v1 pnpm build
 ```
 
 Shop pages (`/s/[slug]`) are server-rendered with ISR (revalidate 60s): the

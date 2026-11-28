@@ -22,6 +22,22 @@ export interface AdminShopRecord {
   createdAt: string;
 }
 
+export interface ShopOwnerContact {
+  name: string;
+  phone: string;
+  email: string | null;
+}
+
+export interface AdminShopDetail extends AdminShopRecord {
+  owner: ShopOwnerContact | null;
+  counts: { products: number; orders: number; invoices: number; customers: number };
+  settings: { city: string; phone: string; address: string; tax_classes: unknown; invoice_prefix: string };
+  planId: string | null;
+  planName: string;
+  subscriptionCycle: 'monthly' | 'yearly' | null;
+  subscriptionStatus: string | null;
+}
+
 // H-02: shop lifecycle actions persist to the tenants table (status drives
 // the middleware suspension enforcement). The in-memory array remains only
 // as the no-database fallback.
@@ -150,6 +166,70 @@ export class AdminService {
         mrrPaisa
       };
     });
+  }
+
+  // adm-25 (2.11): full shop record for the in-console support workspace —
+  // FR-ADM-001 / API-Spec GET /admin/shops/{id}. Owner contact and section
+  // counts come from the SECURITY DEFINER functions added in migration 050.
+  async getShopDetail(shopId: string): Promise<AdminShopDetail> {
+    const shop = await this.findShopById(shopId);
+    if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+    // Review fix: only the subscription list is needed (the plans lookup was
+    // dead code).
+    const subs = await this.billing.listSubscriptions();
+    const sub = subs.find((item) => item.tenantId === shop.tenantId);
+    let owner: ShopOwnerContact | null = null;
+    const counts = { products: 0, orders: 0, invoices: 0, customers: 0 };
+    let settings: AdminShopDetail['settings'] = {
+      city: shop.city,
+      phone: '',
+      address: '',
+      tax_classes: [],
+      invoice_prefix: 'INV'
+    };
+    if (this.dataSource) {
+      const ownerRows: { name: string; phone: string; email: string | null }[] = await this.dataSource.query(
+        'SELECT * FROM platform_shop_owner($1)',
+        [shop.tenantId]
+      );
+      const o = ownerRows[0];
+      if (o) owner = { name: o.name, phone: o.phone, email: o.email ?? null };
+      const countRows: { products: string; orders: string; invoices: string; customers: string }[] =
+        await this.dataSource.query('SELECT * FROM platform_shop_counts($1)', [shop.tenantId]);
+      const c = countRows[0];
+      if (c) {
+        counts.products = Number(c.products);
+        counts.orders = Number(c.orders);
+        counts.invoices = Number(c.invoices);
+        counts.customers = Number(c.customers);
+      }
+      const settingsRows: { settings: Record<string, unknown>; tax_classes: unknown; invoice_prefix: string }[] =
+        await this.dataSource.query(
+          'SELECT settings, tax_classes, invoice_prefix FROM tenants WHERE id = $1 LIMIT 1',
+          [shop.tenantId]
+        );
+      const s = settingsRows[0];
+      if (s) {
+        const raw = (s.settings ?? {}) as Record<string, unknown>;
+        settings = {
+          city: typeof raw.city === 'string' ? raw.city : shop.city,
+          phone: typeof raw.phone === 'string' ? raw.phone : '',
+          address: typeof raw.address === 'string' ? raw.address : '',
+          tax_classes: s.tax_classes ?? [],
+          invoice_prefix: s.invoice_prefix ?? 'INV'
+        };
+      }
+    }
+    return {
+      ...shop,
+      owner,
+      counts,
+      settings,
+      planId: sub?.planId ?? null,
+      planName: sub?.planName ?? 'None',
+      subscriptionCycle: sub?.cycle ?? null,
+      subscriptionStatus: sub?.status ?? null
+    };
   }
 
   async getPlatformKpis(): Promise<{

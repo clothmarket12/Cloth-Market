@@ -1,32 +1,23 @@
-# React + TypeScript + Vite
+# ClothMarket · Platform Admin Console (web-admin)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Platform-admin console (JWT + OTP + TOTP sign-in) for shop lifecycle, billing,
+outbox, users, reports, ops and settings — and the in-console shop workspace
+(products/orders/invoices/customers counts, owner contact, settings, audited
+support sessions). See docs/SRS-ClothMarket.md FR-ADM-001..009.
 
-Currently, two official plugins are available:
+## Run (dev)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+    pnpm --filter @clothmarket/web-admin dev   # http://localhost:3002
 
-## React Compiler
+## Environment (build-time, Vite)
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| VITE_API_URL | http://localhost:3000/api/v1 | API base for every console request |
+| VITE_DASHBOARD_URL | http://localhost:3003 | Target of the shop-workspace "Open Shop Dashboard" support deep link |
 
-## Expanding the Oxlint configuration
+Set both for any non-local deployment (build with `pnpm build`, serve dist/ statically).
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+## Tests
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+    pnpm --filter @clothmarket/web-admin test   # vitest + jsdom
