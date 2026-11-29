@@ -134,7 +134,9 @@ export async function loginOtp(client: ApiClient, opts: LoginOtpOptions): Promis
     // replay of the previous login (F-084). The OTP challenge is still
     // valid - replay rejection happens before consumption. Single-shot: if
     // this retry also fails, the assert below reports it clearly.
-    const msToNextStep = 30_000 - (Date.now() % 30_000);
+    // +1s margin: timers can fire a few ms EARLY, which would land the
+    // regenerated code in the same step (observed: TOTP_REPLAYED twice).
+    const msToNextStep = 30_000 - (Date.now() % 30_000) + 1_000;
     await new Promise((resolve) => setTimeout(resolve, msToNextStep));
     verifyBody.totp = generateTotp(opts.totpSecret);
     verifyRes = await client.post<VerifyResponse>('/auth/otp/verify', verifyBody);
