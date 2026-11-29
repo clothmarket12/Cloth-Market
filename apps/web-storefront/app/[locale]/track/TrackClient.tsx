@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { Suspense } from 'react';
-import LangToggle from '../components/LangToggle';
+import LangToggle from '../../components/LangToggle';
 import { useI18n } from '@/lib/i18n';
-import AccountForm from './AccountForm';
+import TrackForm from './TrackForm';
 
-export default function AccountPage() {
+export default function TrackClient() {
   const { t } = useI18n();
   return (
     <main className="container">
@@ -14,12 +14,12 @@ export default function AccountPage() {
         <span className="brand"><span className="mark">C</span> ClothMarket</span>
         <nav className="links">
           <Link href="/">{t('nav.shops')}</Link>
-          <Link href="/track">{t('nav.trackOrder')}</Link>
+          <Link href="/account">{t('nav.account')}</Link>
           <LangToggle />
         </nav>
       </header>
       <Suspense fallback={<p>{t('common.loading')}</p>}>
-        <AccountForm />
+        <TrackForm />
       </Suspense>
     </main>
   );

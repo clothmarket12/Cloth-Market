@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { serverFetchShops } from './server-catalog';
+import {
+  serverFetchProduct,
+  serverFetchProducts,
+  serverFetchShop,
+  serverFetchShops
+} from './server-catalog';
 
 const SHOP_ROW = { slug: 'demo-shop', shop_name: 'Demo', city: 'Lahore', product_count: '3' };
 
@@ -33,5 +38,61 @@ describe('serverFetchShops (cms-008)', () => {
   it('returns null on a thrown network error', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED'); }));
     expect(await serverFetchShops()).toBeNull();
+  });
+});
+
+describe('serverFetchShop / serverFetchProducts / serverFetchProduct (cms-005)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('serverFetchShop returns ok and passes revalidate=60 + an AbortSignal', async () => {
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () => new Response(JSON.stringify({ slug: 'demo', name: 'Demo' }), { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await serverFetchShop('demo');
+    expect(res.status).toBe('ok');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/s/demo');
+    expect((init as RequestInit & { next?: { revalidate?: number } }).next?.revalidate).toBe(60);
+    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('serverFetchShop maps 404 -> not_found and 500 -> failed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 404 })));
+    expect((await serverFetchShop('demo')).status).toBe('not_found');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('boom', { status: 500 })));
+    expect((await serverFetchShop('demo')).status).toBe('failed');
+  });
+
+  it('serverFetchShop surfaces an abort (TimeoutError) as failed', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new DOMException('The operation was aborted.', 'TimeoutError');
+      })
+    );
+    expect((await serverFetchShop('demo')).status).toBe('failed');
+  });
+
+  it('serverFetchProducts returns null on non-ok and passes a signal', async () => {
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () => new Response('nope', { status: 500 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await serverFetchProducts('demo', '')).toBeNull();
+    const [, init] = fetchMock.mock.calls[0];
+    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('serverFetchProduct maps 404 -> not_found and passes a signal', async () => {
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () => new Response('nope', { status: 404 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await serverFetchProduct('demo', 'p1')).status).toBe('not_found');
+    const [, init] = fetchMock.mock.calls[0];
+    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
   });
 });

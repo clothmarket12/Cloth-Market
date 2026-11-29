@@ -113,7 +113,10 @@ cd apps/web-storefront && NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 pn
 Shop pages (`/s/[slug]`) are server-rendered with ISR (revalidate 60s): the
 server fetches shop + catalog from `NEXT_PUBLIC_API_BASE` at render time. If
 that URL is unreachable from the server, pages still render the app shell and
-fall back to client-side fetching.
+fall back to client-side fetching, but that render carries a robots noindex
+(cms-005) so outages do not mint indexable soft-empty shop pages. Server
+fetches have a 5s AbortSignal timeout so a hung API cannot stall TTFB;
+revalidation failures keep serving the last good cached page.
 
 Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
 

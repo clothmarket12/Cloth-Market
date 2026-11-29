@@ -4,22 +4,22 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 import { Ltr, useI18n } from '@/lib/i18n';
+import { accountTrackHref } from '@/lib/account-track';
 import {
   API_BASE,
   CustomerAuthError,
   CustomerMe,
+  createDispute,
   formatPaisa,
   formatPktDateTime,
-  getCustomerMe,
+  getAccountMe,
   normalizePhone,
   requestCustomerOtp,
-  updateCustomerAddresses,
-  createDispute,
-  updateCustomerProfile,
-  verifyCustomerOtp
-} from '../../lib/api';
+  updateAccountAddresses,
+  updateAccountProfile,
+  verifyAccountSession
+} from '@/lib/api';
 
-const TOKEN_KEY = 'clothmarket_customer_token';
 const SLUG_KEY = 'clothmarket_customer_slug';
 
 function badgeClass(status: string): string {
@@ -57,22 +57,25 @@ export default function AccountForm() {
   const [savingContact, setSavingContact] = useState(false);
   const [contactMsg, setContactMsg] = useState('');
 
-  const loadMe = useCallback(async (token: string) => {
+  const loadMe = useCallback(async (silent = false) => {
     try {
-      const data = await getCustomerMe(token);
+      const data = await getAccountMe();
       setMe(data);
       setAddresses(data.profile.addresses ?? []);
       setEmail(data.profile.email ?? '');
       setCity(data.profile.city ?? '');
       setStep('signed-in');
     } catch (err) {
-      // F-067: Clear stale JWT from localStorage on 401/403 so the user is not stuck in an invalid state.
+      // cms-0xx: clear the httpOnly cookie on 401/403 so the user is not stuck
+      // in an invalid session (fire-and-forget).
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
-        localStorage.removeItem(TOKEN_KEY);
+        void fetch('/account/session', { method: 'DELETE' });
         setMe(null);
         setStep('request');
       }
-      setError(err instanceof Error ? err.message : t('account.loadFailed'));
+      // The mount probe (silent) must not surface an error to anonymous
+      // visitors — only real actions should show a message.
+      if (!silent) setError(err instanceof Error ? err.message : t('account.loadFailed'));
     }
   }, [t]);
 
@@ -80,9 +83,10 @@ export default function AccountForm() {
     if (typeof window !== 'undefined') {
       const savedSlug = localStorage.getItem(SLUG_KEY);
       if (savedSlug) setSlug(savedSlug);
-      const token = localStorage.getItem(TOKEN_KEY);
-      if (token) void loadMe(token);
     }
+    // Probe the cookie session unconditionally — a 401/403 falls back to the
+    // 'request' step silently (the cookie is not readable from JS).
+    void loadMe(true);
     fetch(API_BASE + '/marketplace/shops')
       .then((r) => (r.ok ? r.json() : []))
       .then((rows) => {
@@ -123,10 +127,9 @@ export default function AccountForm() {
     setBusy(true);
     setError('');
     try {
-      const res = await verifyCustomerOtp(slug, phone, code);
-      localStorage.setItem(TOKEN_KEY, res.access_token);
+      await verifyAccountSession(slug, phone, code);
       localStorage.setItem(SLUG_KEY, slug);
-      await loadMe(res.access_token);
+      await loadMe();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('account.invalidCode'));
     } finally {
@@ -135,7 +138,7 @@ export default function AccountForm() {
   }
 
   function signOut() {
-    localStorage.removeItem(TOKEN_KEY);
+    void fetch('/account/session', { method: 'DELETE' });
     setMe(null);
     setPhone('');
     setCode('');
@@ -153,12 +156,10 @@ export default function AccountForm() {
   }
 
   async function persistAddresses(nextAddresses: string[]) {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
     setSavingAddresses(true);
     setAddressMsg('');
     try {
-      const data = await updateCustomerAddresses(token, nextAddresses);
+      const data = await updateAccountAddresses(nextAddresses);
       setMe(data);
       setAddresses(data.profile.addresses ?? []);
       setAddressMsg(t('account.saved'));
@@ -173,8 +174,6 @@ export default function AccountForm() {
   }
 
   async function persistContact() {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setContactMsg(t('account.emailInvalid'));
       return;
@@ -182,7 +181,7 @@ export default function AccountForm() {
     setSavingContact(true);
     setContactMsg('');
     try {
-      const data = await updateCustomerProfile(token, {
+      const data = await updateAccountProfile({
         email: email.trim() || null,
         city: city.trim() || null
       });
@@ -203,8 +202,6 @@ export default function AccountForm() {
   // E14 (CM-076): dispute an order using the customer session token (the
   // slug disambiguates the order number across tenants).
   async function submitDispute(orderNumber: string) {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
     setDisputeBusy(true);
     setDisputeError('');
     setDisputeMsg('');
@@ -212,7 +209,6 @@ export default function AccountForm() {
       await createDispute({
         order_number: orderNumber,
         reason: disputeReason.trim(),
-        token,
         ...(slug.trim() ? { slug: slug.trim() } : {})
       });
       setDisputeMsg(t('account.disputeSubmitted'));
@@ -275,24 +271,7 @@ export default function AccountForm() {
                 <strong>
                   <Ltr>{formatPaisa(o.totalPaisa)}</Ltr>
                 </strong>
-                <Link
-                  className="btn small ghost"
-                  href={
-                    o.trackingToken
-                      ? '/track?t=' +
-                        encodeURIComponent(o.trackingToken) +
-                        '&phone=' +
-                        encodeURIComponent(me.profile.phone) +
-                        '&slug=' +
-                        encodeURIComponent(slug)
-                      : '/track?number=' +
-                        encodeURIComponent(o.number) +
-                        '&phone=' +
-                        encodeURIComponent(me.profile.phone) +
-                        '&slug=' +
-                        encodeURIComponent(slug)
-                  }
-                >
+                <Link className="btn small ghost" href={accountTrackHref(o, slug)}>
                   {t('account.trackReturn')}
                 </Link>
                 {/* E14 (CM-076): per-order dispute entry point. */}

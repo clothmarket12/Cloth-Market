@@ -271,5 +271,20 @@ export const en: Messages = {
   'track.track': 'Track',
 
   // Language toggle
-  'lang.label': 'Switch language'
+  'lang.label': 'Switch language',
+
+  // Metadata (cms-006): server-rendered <title>/description per locale.
+  'meta.homeTitle': 'ClothMarket — Pakistan neighbourhood fashion & boutiques online',
+  'meta.homeDesc':
+    'Shop lawn, kameez, shalwar, and everyday wear from verified Pakistani boutiques with cash on delivery, live tracking, and 7-day shop-verified returns.',
+  'meta.shopFallbackTitle': 'Shop',
+  'meta.shopFallbackDesc':
+    'Browse and order with cash on delivery, live tracking, and 7-day shop-verified returns.',
+  'meta.trackTitle': 'Track your order',
+  'meta.trackDesc': 'Track your ClothMarket order with your order number and phone number.',
+  'meta.accountTitle': 'My account',
+  'meta.accountDesc': 'View your ClothMarket orders and delivery details.',
+  'meta.checkoutTitle': 'Checkout',
+  'meta.checkoutDesc': 'Complete your order with cash on delivery.',
+  'meta.productFallbackTitle': 'Product'
 };

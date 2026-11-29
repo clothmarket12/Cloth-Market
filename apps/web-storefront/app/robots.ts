@@ -5,8 +5,10 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: {
       userAgent: '*',
-      allow: '/',
-      disallow: ['/account', '/s/*/checkout']
+      allow: '/'
+      // cms-009: /account and /s/*/checkout now carry page-level noindex, so
+      // there is no disallow — a disallow would stop crawlers from ever
+      // reading the noindex directive.
     },
     sitemap: `${base}/sitemap.xml`
   };

@@ -279,6 +279,28 @@ export async function verifyCustomerOtp(
   return res.json() as Promise<{ access_token: string }>;
 }
 
+// cms-0xx: account sign-in — the BFF verifies the OTP and sets the httpOnly
+// session cookie; no token is returned to (or held by) the browser.
+export async function verifyAccountSession(
+  slug: string,
+  phone: string,
+  code: string
+): Promise<void> {
+  const res = await fetch('/account/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone), code: code.trim() })
+  });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    const message =
+      typeof json === 'object' && json !== null && 'message' in json
+        ? String((json as { message: unknown }).message)
+        : 'Invalid or expired code';
+    throw new Error(message);
+  }
+}
+
 export class CustomerAuthError extends Error {
   constructor(
     message: string,
@@ -302,13 +324,24 @@ export async function getCustomerMe(token: string): Promise<CustomerMe> {
   return res.json() as Promise<CustomerMe>;
 }
 
-export async function updateCustomerAddresses(
-  token: string,
-  addresses: string[]
-): Promise<CustomerMe> {
-  const res = await fetch(API_BASE + '/storefront/me/addresses', {
+// cms-0xx: cookie-backed (BFF) customer-session helpers. The httpOnly
+// SameSite cookie holds the JWT; the browser never stores it in localStorage.
+
+export async function getAccountMe(): Promise<CustomerMe> {
+  const res = await fetch('/account/me', { cache: 'no-store' });
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new CustomerAuthError('Session expired — please sign in again', res.status);
+    }
+    throw new Error('Could not load your account');
+  }
+  return res.json() as Promise<CustomerMe>;
+}
+
+export async function updateAccountAddresses(addresses: string[]): Promise<CustomerMe> {
+  const res = await fetch('/account/me/addresses', {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ addresses })
   });
   if (!res.ok) {
@@ -325,13 +358,12 @@ export async function updateCustomerAddresses(
   return res.json() as Promise<CustomerMe>;
 }
 
-export async function updateCustomerProfile(
-  token: string,
+export async function updateAccountProfile(
   profile: { email?: string | null; city?: string | null }
 ): Promise<CustomerMe> {
-  const res = await fetch(API_BASE + '/storefront/me/profile', {
+  const res = await fetch('/account/me/profile', {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(profile)
   });
   if (!res.ok) {
@@ -374,19 +406,18 @@ export async function createDispute(input: {
   reason: string;
   phone?: string;
   slug?: string;
-  token?: string;
 }): Promise<DisputeResult> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (input.token) headers.Authorization = 'Bearer ' + input.token;
+  // cms-0xx: the BFF forwards the cookie session as Authorization Bearer when
+  // present, else falls back to the guest `phone` identity.
   const body: Record<string, string> = {
     order_number: input.order_number.trim(),
     reason: input.reason.trim()
   };
   if (input.phone) body.phone = normalizePhone(input.phone);
   if (input.slug && input.slug.trim()) body.slug = input.slug.trim();
-  const res = await fetch(API_BASE + '/storefront/disputes', {
+  const res = await fetch('/account/disputes', {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   });
   if (!res.ok) {

@@ -9,6 +9,8 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import ShopBrowser from './ShopBrowser';
 import { Product } from '@/lib/api';
+import type { Lang } from '@/lib/i18n';
+import { alternatesFor, NOINDEX, t } from '@/lib/seo';
 import { serverFetchProducts, serverFetchShop, serverFetchShopSlugs } from '@/lib/server-catalog';
 
 // cms-004: the page never awaits searchParams (a Request-time API that forces
@@ -17,42 +19,58 @@ import { serverFetchProducts, serverFetchShop, serverFetchShopSlugs } from '@/li
 // ?product= deep link is 308-redirected in proxy.ts (cms-007).
 export const revalidate = 60;
 
-const FALLBACK_DESCRIPTION = 'Browse and order with cash on delivery, live tracking, and 7-day shop-verified returns.';
-
 type ShopPageProps = {
-  params: Promise<{ slug: string }>;
+  params: Promise<{ locale: string; slug: string }>;
 };
 
-// cms-004: prerender every approved shop at build time. Slugs not listed
-// render statically on first visit (dynamicParams default) under the same
-// 60s revalidation. Fails closed: API unreachable at build -> [] -> on-demand
-// static generation instead of fully dynamic rendering.
-export async function generateStaticParams(): Promise<{ slug: string }[]> {
-  return serverFetchShopSlugs();
+// cms-004 + cms-020: prerender every approved shop in both locales at build
+// time. Slugs not listed render statically on first visit (dynamicParams
+// default) under the same 60s revalidation. Fails closed: API unreachable at
+// build -> [] -> on-demand static generation instead of fully dynamic.
+export async function generateStaticParams(): Promise<{ locale: string; slug: string }[]> {
+  const locales: Lang[] = ['en', 'ur'];
+  const slugs = await serverFetchShopSlugs();
+  return locales.flatMap((locale) => slugs.map(({ slug }) => ({ locale, slug })));
 }
 
 // Per-shop metadata: real shop name/description in <title> and OG tags so
 // search engines and social scrapers get shop content without JavaScript.
-export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const { slug: raw } = await params;
+export async function generateMetadata({
+  params
+}: {
+  params: Promise<{ locale: string; slug: string }>;
+}): Promise<Metadata> {
+  const { locale, slug: raw } = await params;
+  const lang = locale as Lang;
   const slug = String(raw);
   const res = await serverFetchShop(slug);
   if (res.status === 'ok') {
     const shop = res.shop;
-    const description = (shop.description || FALLBACK_DESCRIPTION).slice(0, 200);
+    const description = (shop.description || t(lang, 'meta.shopFallbackDesc')).slice(0, 200);
     return {
-      title: `${shop.name} — ClothMarket`,
+      // Short form — the layout template appends ' — ClothMarket'.
+      title: shop.name,
       description,
+      alternates: alternatesFor(lang, `/s/${slug}`),
       openGraph: {
         title: `${shop.name} — ClothMarket`,
         description,
         type: 'website'
-      }
+      },
+      twitter: { card: 'summary_large_image' }
     };
   }
+  // cms-005: when the API is unreachable the page still serves the app shell
+  // at HTTP 200, so mark it noindex — outages must not mint indexable
+  // soft-empty shop pages. (Next 16 has no page-level 503, so robots is the
+  // supported crawler signal; not_found renders are 404s and get automatic
+  // noindex anyway.) Fetch failures are not cached, so the metadata pass and
+  // the page render both observe the same outage; a mid-request recovery can
+  // only produce real content under a conservative noindex.
   return {
-    title: 'Shop — ClothMarket',
-    description: FALLBACK_DESCRIPTION
+    title: t(lang, 'meta.shopFallbackTitle'),
+    description: t(lang, 'meta.shopFallbackDesc'),
+    robots: NOINDEX
   };
 }
 
@@ -82,9 +100,3 @@ export default async function ShopPage({ params }: ShopPageProps) {
     />
   );
 }
-
-
-
-
-
-

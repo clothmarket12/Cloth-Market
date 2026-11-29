@@ -7,25 +7,14 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import ProductDetails from './ProductDetails';
 import { Product } from '@/lib/api';
+import type { Lang } from '@/lib/i18n';
+import { alternatesFor, NOINDEX, t } from '@/lib/seo';
 import { serverFetchProduct, serverFetchShop } from '@/lib/server-catalog';
 
 export const revalidate = 60;
 
-// Review fix: tolerate an unset or invalid NEXT_PUBLIC_SITE_URL without 500ing.
-function resolveSiteUrl(): string {
-  const raw = process.env.NEXT_PUBLIC_SITE_URL ?? '';
-  try {
-    const u = new URL(raw || 'https://clothmarket.pk');
-    return u.toString().replace(/\/$/, '');
-  } catch {
-    return 'https://clothmarket.pk';
-  }
-}
-
-const SITE_URL = resolveSiteUrl();
-
 type ProductPageProps = {
-  params: Promise<{ slug: string; productId: string }>;
+  params: Promise<{ locale: string; slug: string; productId: string }>;
 };
 
 // cms-007: Product + Offer structured data for rich results. One Offer per
@@ -53,7 +42,8 @@ function buildProductJsonLd(product: Product): Record<string, unknown> {
 }
 
 export async function generateMetadata({ params }: ProductPageProps): Promise<Metadata> {
-  const { slug: raw, productId: rawId } = await params;
+  const { locale, slug: raw, productId: rawId } = await params;
+  const lang = locale as Lang;
   const slug = String(raw);
   const productId = String(rawId);
   const [shopRes, productRes] = await Promise.all([
@@ -67,18 +57,26 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
       `${product.name} from ${shopRes.shop.name} — order online with cash on delivery.`
     ).slice(0, 200);
     return {
-      metadataBase: new URL(SITE_URL),
-      title: `${product.name} — ${shopRes.shop.name}`,
+      // absolute opts out of the layout template so the exact-title
+      // assertion stays `${product.name} — ${shop.name}` (no brand suffix).
+      title: { absolute: `${product.name} — ${shopRes.shop.name}` },
       description,
+      alternates: alternatesFor(lang, `/s/${slug}/p/${productId}`),
       openGraph: {
         title: `${product.name} — ${shopRes.shop.name}`,
         description,
         type: 'website',
         ...(product.images[0] ? { images: [product.images[0]] } : {})
-      }
+      },
+      twitter: { card: 'summary_large_image' }
     };
   }
-  return { title: 'Product — ClothMarket' };
+  // cms-005: soft-empty shell (API down) must not be indexed; not_found
+  // renders 404 anyway.
+  return {
+    title: t(lang, 'meta.productFallbackTitle'),
+    robots: NOINDEX
+  };
 }
 
 export default async function ProductPage({ params }: ProductPageProps) {

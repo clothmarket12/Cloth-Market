@@ -6,10 +6,8 @@ import { Ltr, useI18n } from '@/lib/i18n';
 import {
   API_BASE,
   createDispute,
-  CustomerAuthError,
   formatPaisa,
   formatPktDateTime,
-  getStoredCustomerToken,
   normalizePhone,
   requestReturn,
   requestReturnByToken,
@@ -158,14 +156,13 @@ export default function TrackForm() {
     }
   };
 
-  // E14 (CM-076): order-level dispute. Identity: stored customer session
-  // token when present, otherwise the phone typed on this page. A stale
-  // token is retried once as a guest with the phone.
+  // E14 (CM-076): order-level dispute. Identity: the phone typed on this page.
+  // (A signed-in account session is carried by the httpOnly cookie via the BFF
+  // when present; the guest path sends the phone.)
   const submitDispute = async () => {
     if (!result) return;
     const normPhone = phone.trim() ? normalizePhone(phone) : '';
-    const storedToken = getStoredCustomerToken();
-    if (!storedToken && !normPhone) {
+    if (!normPhone) {
       setDisputeError(t('track.disputePhoneRequired'));
       return;
     }
@@ -173,22 +170,12 @@ export default function TrackForm() {
     setDisputeError('');
     setDisputeMsg('');
     try {
-      const input = {
+      await createDispute({
         order_number: result.number,
         reason: disputeReason.trim(),
+        phone: normPhone,
         ...(slug.trim() ? { slug: slug.trim() } : {})
-      };
-      try {
-        await createDispute(storedToken ? { ...input, token: storedToken } : { ...input, phone: normPhone });
-      } catch (err) {
-        // E14: invalid customer tokens are rejected (401) rather than
-        // silently downgraded — retry once as a guest with the phone.
-        if (err instanceof CustomerAuthError && normPhone) {
-          await createDispute({ ...input, phone: normPhone });
-        } else {
-          throw err;
-        }
-      }
+      });
       setDisputeMsg(t('track.disputeSubmitted'));
       setDisputeOpen(false);
       setDisputeReason('');

@@ -271,5 +271,20 @@ export const ur: Messages = {
   'track.track': 'ٹریک کریں',
 
   // Language toggle
-  'lang.label': 'زبان تبدیل کریں'
+  'lang.label': 'زبان تبدیل کریں',
+
+  // Metadata (cms-006): server-rendered <title>/description per locale.
+  'meta.homeTitle': 'کلوتھ مارکیٹ — پاکستان کی محلے دار فیشن اور بوتیک آن لائن',
+  'meta.homeDesc':
+    'تصدیق شدہ پاکستانی بوتیکس سے لان، قمیض، شلوار اور روزمرہ کے کپڑے خریدیں — کیش آن ڈیلیوری، لائیو ٹریکنگ اور 7 دن کی دکان سے تصدیق شدہ واپسی۔',
+  'meta.shopFallbackTitle': 'دکان',
+  'meta.shopFallbackDesc':
+    'کیش آن ڈیلیوری، لائیو ٹریکنگ اور 7 دن کی واپسی کے ساتھ آرڈر کریں۔',
+  'meta.trackTitle': 'اپنا آرڈر ٹریک کریں',
+  'meta.trackDesc': 'اپنے آرڈر نمبر اور فون نمبر سے اپنے کلوتھ مارکیٹ آرڈر کو ٹریک کریں۔',
+  'meta.accountTitle': 'میرا اکاؤنٹ',
+  'meta.accountDesc': 'اپنے کلوتھ مارکیٹ آرڈرز اور ڈیلیوری کی تفصیلات دیکھیں۔',
+  'meta.checkoutTitle': 'چیک آؤٹ',
+  'meta.checkoutDesc': 'کیش آن ڈیلیوری کے ساتھ اپنا آرڈر مکمل کریں۔',
+  'meta.productFallbackTitle': 'پروڈکٹ'
 };

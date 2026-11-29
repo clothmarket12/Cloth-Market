@@ -9,6 +9,7 @@ import {
   useMemo,
   useState
 } from 'react';
+import { usePathname } from 'next/navigation';
 import { en } from './i18n/en';
 import { ur } from './i18n/ur';
 
@@ -28,12 +29,23 @@ interface I18nContextValue {
 
 const I18nContext = createContext<I18nContextValue | null>(null);
 
-export function I18nProvider({ children }: { children: ReactNode }) {
-  // Always start from 'en' (matches the server render); resolve the persisted
-  // choice / browser language after hydration to avoid a hydration mismatch.
-  const [lang, setLangState] = useState<Lang>('en');
+export function I18nProvider({
+  children,
+  initialLang = 'en'
+}: {
+  children: ReactNode;
+  initialLang?: Lang;
+}) {
+  // Start from the server-rendered locale (matches the server <html lang>) to
+  // avoid a hydration mismatch; resolve the persisted choice / browser
+  // language after hydration only on legacy unprefixed URLs.
+  const [lang, setLangState] = useState<Lang>(initialLang);
+  const pathname = usePathname();
 
   useEffect(() => {
+    // cms-020: locale URLs are authoritative — skip the client preference
+    // fallback so localStorage/navigator cannot override the URL locale.
+    if (/^\/(en|ur)(?=\/|$)/.test(pathname)) return;
     try {
       const stored = window.localStorage.getItem(STORAGE_KEY);
       if (stored === 'en' || stored === 'ur') {
@@ -46,7 +58,15 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     if (typeof navigator !== 'undefined' && /^ur\b/i.test(navigator.language ?? '')) {
       setLangState('ur');
     }
-  }, []);
+  }, [pathname]);
+
+  // cms-020: keep state in sync with the URL locale across back/forward nav
+  // (layouts preserve client state across param-only navigation, so without
+  // this /ur -> browser back -> /en would leave Urdu UI on an /en URL).
+  useEffect(() => {
+    const m = /^\/(en|ur)(?=\/|$)/.exec(pathname);
+    if (m) setLangState(m[1] as Lang);
+  }, [pathname]);
 
   const setLang = useCallback((next: Lang) => {
     setLangState(next);
@@ -65,7 +85,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const t = useCallback<T>(
     (key, vars) => {
-      const template = dictionaries[lang][key] ?? dictionaries.en[key] ?? key;
+      // `?.` guards against an unknown runtime lang (e.g. a garbage [locale]
+      // segment that reached the client before the layout's notFound()).
+      const template = dictionaries[lang]?.[key] ?? dictionaries.en[key] ?? key;
       if (!vars) return template;
       return template.replace(/\{(\w+)\}/g, (match, name: string) =>
         Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match

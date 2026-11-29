@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useI18n } from '@/lib/i18n';
 
 /**
@@ -7,14 +8,25 @@ import { useI18n } from '@/lib/i18n';
  * Shows the language you switch TO: "اردو" in English mode, "EN" in Urdu mode.
  */
 export default function LangToggle() {
-  const { t, lang, setLang } = useI18n();
+  const { t, lang } = useI18n();
+  const router = useRouter();
+
+  const switchLang = () => {
+    const next = lang === 'en' ? 'ur' : 'en';
+    // cms-020: navigate to the other locale URL instead of only toggling
+    // state. Read the browser URL in the click handler (the ShopBrowser
+    // pattern) — useSearchParams/usePathname would suspend during prerender.
+    const stripped = window.location.pathname.replace(/^\/(en|ur)(?=\/|$)/, '') || '/';
+    router.push(`/${next}${stripped}${window.location.search}`);
+  };
+
   return (
     <button
       type="button"
       className="lang-toggle"
       aria-label={t('lang.label')}
       title={t('lang.label')}
-      onClick={() => setLang(lang === 'en' ? 'ur' : 'en')}
+      onClick={switchLang}
     >
       {lang === 'en' ? 'اردو' : 'EN'}
     </button>

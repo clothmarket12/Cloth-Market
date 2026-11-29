@@ -1,0 +1,43 @@
+import { IMAGE_HOST, IMAGE_PROTOCOL } from './image-host';
+
+// cms-011: baseline response security headers for every storefront route.
+// CSP ships Report-Only first: an enforced nonce-based CSP forces dynamic
+// rendering of every page (Next 16 CSP guide), regressing the Phase 4
+// ISR/static contract (4.15, 4.24, 4.25). Report-Only still collects the
+// violation log to tighten later; frame-ancestors enforcement meanwhile comes
+// from X-Frame-Options: DENY.
+
+const API_ORIGIN = (process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:3000/api/v1')
+  .replace(/\/api\/v1\/?$/, '');
+const IMG_ORIGIN = `${IMAGE_PROTOCOL}://${IMAGE_HOST}`;
+
+export function securityHeaders() {
+  const isDev = process.env.NODE_ENV === 'development';
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob: ${IMG_ORIGIN}`,
+    "font-src 'self'",
+    `connect-src 'self' ${API_ORIGIN}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    // Inert under Report-Only (CSP3 non-fetch directive) but retained so the
+    // eventual enforced promotion already carries the HTTPS upgrade.
+    'upgrade-insecure-requests'
+  ].join('; ');
+  return [
+    {
+      source: '/:path*',
+      headers: [
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+        { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        { key: 'X-Frame-Options', value: 'DENY' },
+        { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
+        { key: 'Content-Security-Policy-Report-Only', value: csp }
+      ]
+    }
+  ];
+}

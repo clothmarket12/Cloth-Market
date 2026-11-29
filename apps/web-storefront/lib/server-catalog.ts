@@ -16,7 +16,11 @@ export type ProductFetchResult =
 export async function serverFetchShop(slug: string): Promise<ShopFetchResult> {
   try {
     const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), {
-      next: { revalidate: 60 }
+      next: { revalidate: 60 },
+      // cms-005: cap TTFB — a hung API must surface as 'failed' (noindex +
+      // client retry) instead of stalling the render. Same 5s budget as
+      // serverFetchShops (cms-008 review fix).
+      signal: AbortSignal.timeout(5000)
     });
     if (res.status === 404) return { status: 'not_found' };
     if (!res.ok) return { status: 'failed' };
@@ -35,7 +39,10 @@ export async function serverFetchProducts(
     const qs = new URLSearchParams({ page: '1', page_size: String(pageSize) });
     if (search.trim()) qs.set('q', search.trim());
     const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/products?' + qs.toString(), {
-      next: { revalidate: 60 }
+      next: { revalidate: 60 },
+      // cms-005: same 5s TTFB budget — a hung products fetch must not stall
+      // the shop render (page.tsx awaits it after a successful shop fetch).
+      signal: AbortSignal.timeout(5000)
     });
     if (!res.ok) return null;
     const body = (await res.json()) as { data?: Product[]; meta?: { total?: number } };
@@ -54,7 +61,7 @@ export async function serverFetchProduct(slug: string, productId: string): Promi
   try {
     const res = await fetch(
       API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId),
-      { next: { revalidate: 60 } }
+      { next: { revalidate: 60 }, signal: AbortSignal.timeout(5000) }
     );
     if (res.status === 404) return { status: 'not_found' };
     if (!res.ok) return { status: 'failed' };

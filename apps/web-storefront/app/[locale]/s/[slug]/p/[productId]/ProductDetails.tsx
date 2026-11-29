@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import LangToggle from '../../../../components/LangToggle';
-import CardImage from '../../../../components/CardImage';
+import LangToggle from '../../../../../components/LangToggle';
+import CardImage from '../../../../../components/CardImage';
 import { addToCart, loadCart } from '@/lib/cart';
 import { formatPaisa, getShopProduct, Product } from '@/lib/api';
 import { Ltr, useI18n } from '@/lib/i18n';

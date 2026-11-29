@@ -9,8 +9,13 @@ export const revalidate = 3600;
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://clothmarket.pk';
   const entries: MetadataRoute.Sitemap = [
-    { url: base, lastModified: new Date(), changeFrequency: 'daily', priority: 1.0 },
-    { url: `${base}/track`, lastModified: new Date(), changeFrequency: 'monthly', priority: 0.5 }
+    {
+      url: `${base}/en`,
+      lastModified: new Date(),
+      changeFrequency: 'daily',
+      priority: 1.0,
+      alternates: { languages: { en: `${base}/en`, ur: `${base}/ur` } }
+    }
   ];
   // ARCH-001: fail closed. The shop list comes from marketplace_shops(),
   // which only returns approved, non-deleted tenants. When it cannot be
@@ -24,11 +29,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (!Array.isArray(shops)) return entries;
     for (const s of shops as { slug?: string }[]) {
       if (s.slug) {
+        const slug = encodeURIComponent(s.slug);
         entries.push({
-          url: `${base}/s/${encodeURIComponent(s.slug)}`,
+          url: `${base}/en/s/${slug}`,
           lastModified: new Date(),
           changeFrequency: 'daily',
-          priority: 0.9
+          priority: 0.9,
+          alternates: {
+            languages: { en: `${base}/en/s/${slug}`, ur: `${base}/ur/s/${slug}` }
+          }
         });
       }
     }

@@ -1,25 +1,48 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-// cms-007 + cms-004: the legacy shop deep link /s/<slug>?product=<id> is
-// 308-redirected to the canonical product page BEFORE render, so the shop
-// page never reads searchParams and stays statically generated / ISR-cached.
-// (Next 16 renamed middleware to proxy; a client-side JS redirect would
-// break the no-JS crawler contract from cms-007.)
+const LOCALES = ['en', 'ur'] as const;
+
+// cms-007 + cms-004 + cms-020:
+// - the legacy shop deep link /s/<slug>?product=<id> is 308-redirected to the
+//   canonical product page BEFORE render, so the shop page never reads
+//   searchParams and stays statically generated / ISR-cached. The redirect is
+//   handled first so its Location keeps/gains the locale prefix.
+// - /en and /ur pass through; every other path is rewritten (not redirected)
+//   to /en, so existing Links, crawler URLs and the tier4 URL assertions keep
+//   working without a visible redirect.
+// (Next 16 renamed middleware to proxy; a client-side JS redirect would break
+// the no-JS crawler contract from cms-007.)
 export function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
-  const m = /^\/s\/([^/]+)\/?$/.exec(pathname);
-  if (m) {
+
+  // Legacy ?product= redirect BEFORE the locale rewrite: /s/x?product=1 ->
+  // /en/s/x/p/1. The tier4 assertion toContain('/s/x/p/1') still matches the
+  // prefixed Location.
+  const legacy = /^\/(en|ur)?\/?s\/([^/]+)\/?$/.exec(pathname);
+  if (legacy) {
     const product = searchParams.get('product');
     if (product) {
       return NextResponse.redirect(
-        new URL(`/s/${m[1]}/p/${encodeURIComponent(product)}`, request.url),
+        new URL(`/${legacy[1] ?? 'en'}/s/${legacy[2]}/p/${encodeURIComponent(product)}`, request.url),
         308
       );
     }
   }
-  return NextResponse.next();
+
+  // cms-020: locale URLs are authoritative — pass them through untouched.
+  const hasLocale = LOCALES.some((l) => pathname === `/${l}` || pathname.startsWith(`/${l}/`));
+  if (hasLocale) return NextResponse.next();
+
+  // Invisible rewrite: the URL bar and any unprefixed <Link>/crawler URL keep
+  // working, but the request resolves under /en.
+  const url = request.nextUrl.clone();
+  url.pathname = pathname === '/' ? '/en' : `/en${pathname}`;
+  return NextResponse.rewrite(url);
 }
 
+// Dot-files (sitemap.xml, robots.txt, favicon.ico), _next/ and api/ pass
+// through untouched; every other request runs the proxy. (Generated shop slugs
+// never contain a dot, so the dot exclusion cannot hide a real shop route.)
 export const config = {
-  matcher: '/s/:slug'
+  matcher: ['/((?!_next/|api/|.*\\..*).*)']
 };

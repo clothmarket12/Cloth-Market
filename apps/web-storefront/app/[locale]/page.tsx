@@ -6,12 +6,33 @@
 // skeleton is unchanged). The page awaits searchParams, so the route is
 // dynamic SSR — the 300s cache is the fetch-level revalidate in
 // serverFetchShops, not a page-level ISR export.
-import HomeClient from './components/HomeClient';
+import type { Metadata } from 'next';
+import HomeClient from '../components/HomeClient';
+import type { Lang } from '@/lib/i18n';
+import { alternatesFor, t } from '@/lib/seo';
 import { serverFetchShops } from '@/lib/server-catalog';
 
 type HomePageProps = {
+  params: Promise<{ locale: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
+
+// cms-006 + cms-020: canonical consolidates the /?q= /?city= /?max_price=
+// variants onto /<locale>. No title here — the layout's default (homeTitle)
+// renders without the '%s — ClothMarket' template (review fix: a page title
+// would double the brand suffix).
+export async function generateMetadata({
+  params
+}: {
+  params: Promise<{ locale: string }>;
+}): Promise<Metadata> {
+  const { locale } = await params;
+  const lang = locale as Lang;
+  return {
+    description: t(lang, 'meta.homeDesc'),
+    alternates: alternatesFor(lang, '')
+  };
+}
 
 export default async function Home({ searchParams }: HomePageProps) {
   const sp = await searchParams;

@@ -111,10 +111,76 @@ test.describe('t4-storefront', () => {
       });
       await expect(page.getByRole('heading', { level: 3, name: product.name })).toBeVisible();
       await expect(page).toHaveTitle(`${shop.name} — ClothMarket`);
+      // cms-006/cms-020: canonical + hreflang + og:image are in the no-JS HTML.
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+        'href',
+        new RegExp(`/en/s/${shop.slug}$`)
+      );
+      await expect(page.locator('link[hreflang="ur"]')).toHaveAttribute(
+        'href',
+        new RegExp(`/ur/s/${shop.slug}$`)
+      );
+      expect(await page.locator('meta[property="og:image"]').count()).toBeGreaterThan(0);
     } finally {
       await context.close();
       clearAdminLoginCache(state.apiUrl);
     }
+  });
+
+  test('Urdu shop page renders RTL with localized html attributes (cms-020)', async ({
+    browser
+  }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${state.storeUrl}/ur/s/${shop.slug}`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 90_000
+      });
+      const html = page.locator('html');
+      await expect(html).toHaveAttribute('lang', 'ur');
+      await expect(html).toHaveAttribute('dir', 'rtl');
+      await expect(page.getByRole('heading', { level: 1, name: shop.name })).toBeVisible({
+        timeout: 60_000
+      });
+    } finally {
+      await context.close();
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
+  test('track/account are noindex and sitemap/robots reflect locale structure (cms-009/cms-020)', async ({
+    page,
+    request
+  }) => {
+    const state = loadRuntimeState();
+
+    // /track and /account carry page-level noindex + localized titles.
+    await page.goto(`${state.storeUrl}/track`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page).toHaveTitle(/Track your order/);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+
+    await page.goto(`${state.storeUrl}/account`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page).toHaveTitle(/My account/);
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+
+    // sitemap.xml: no /track entry, shops are locale-prefixed with hreflang.
+    const sitemap = await (await request.get(`${state.storeUrl}/sitemap.xml`)).text();
+    expect(sitemap).not.toContain('/track');
+    expect(sitemap).toContain('hreflang="ur"');
+
+    // robots.txt: no disallow on /account (page-level noindex instead).
+    const robots = await (await request.get(`${state.storeUrl}/robots.txt`)).text();
+    expect(robots).not.toContain('/account');
   });
 
   test('product page is server-rendered with metadata, JSON-LD, and 308 legacy redirect', async ({
@@ -406,6 +472,8 @@ test.describe('t4-storefront', () => {
       await page.goto(`${state.storeUrl}/`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
       // cms-008: the directory link must be present in the server HTML.
       await expect(page.locator(`a[href="/s/${shop.slug}"]`)).toBeVisible({ timeout: 60_000 });
+      // cms-020: homepage canonical is the locale-prefixed /en.
+      await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', /\/en$/);
     } finally {
       await context.close();
       clearAdminLoginCache(state.apiUrl);

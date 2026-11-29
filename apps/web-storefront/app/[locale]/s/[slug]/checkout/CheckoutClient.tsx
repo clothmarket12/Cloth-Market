@@ -3,7 +3,8 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import LangToggle from '../../../components/LangToggle';
+import LangToggle from '../../../../components/LangToggle';
+import { accountTrackHref } from '@/lib/account-track';
 import { Ltr, useI18n } from '@/lib/i18n';
 import { CartLine, clearCart, loadCart, saveCart, updateCartQty } from '@/lib/cart';
 import {
@@ -21,7 +22,7 @@ import {
 } from '@/lib/api';
 import { applyLoyaltyRedemption, PAISA_PER_POINT, PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 
-export default function CheckoutPage() {
+export default function CheckoutClient() {
   const { t } = useI18n();
   const params = useParams<{ slug: string }>();
   const slug = String(params.slug ?? '');
@@ -302,19 +303,7 @@ export default function CheckoutPage() {
           </p>
           <p className="muted">{t('checkout.sent')}</p>
           <div className="row" style={{ justifyContent: 'center', marginTop: 18 }}>
-            <Link
-              className="btn"
-              href={
-                order.trackingToken
-                  ? '/track?t=' + encodeURIComponent(order.trackingToken)
-                  : '/track?number=' +
-                    encodeURIComponent(order.number) +
-                    '&phone=' +
-                    encodeURIComponent(normalizedPhone) +
-                    '&slug=' +
-                    encodeURIComponent(slug)
-              }
-            >
+            <Link className="btn" href={accountTrackHref(order, slug)}>
               {t('checkout.track')}
             </Link>
             <Link className="btn ghost" href={'/s/' + encodeURIComponent(slug)}>
