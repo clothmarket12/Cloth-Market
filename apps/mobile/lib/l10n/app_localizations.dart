@@ -1369,24 +1369,6 @@ abstract class AppLocalizations {
   /// **'Refund {amount} cash to customer.'**
   String refundCashToCustomer(String amount);
 
-  /// No description provided for @changeAlreadyReturned.
-  ///
-  /// In en, this message translates to:
-  /// **'Change already returned: {amount}'**
-  String changeAlreadyReturned(String amount);
-
-  /// No description provided for @collectAdditionalCash.
-  ///
-  /// In en, this message translates to:
-  /// **'Collect {amount} additional cash from customer.'**
-  String collectAdditionalCash(String amount);
-
-  /// No description provided for @quoteFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not compute the sale total from the server: {message}'**
-  String quoteFailed(String message);
-
   /// No description provided for @saveAndResync.
   ///
   /// In en, this message translates to:
@@ -1399,12 +1381,6 @@ abstract class AppLocalizations {
   /// **'Sale items modified and re-queued for sync.'**
   String get itemsModified;
 
-  /// No description provided for @discardReasonAbandoned.
-  ///
-  /// In en, this message translates to:
-  /// **'Customer abandoned / goods returned to shelf'**
-  String get discardReasonAbandoned;
-
   /// No description provided for @discardReasonCancelled.
   ///
   /// In en, this message translates to:
@@ -1416,12 +1392,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Duplicate offline entry'**
   String get discardReasonDuplicate;
-
-  /// No description provided for @discardReasonTrainingValue.
-  ///
-  /// In en, this message translates to:
-  /// **'Training or test transaction'**
-  String get discardReasonTrainingValue;
 
   /// No description provided for @discardReasonTraining.
   ///

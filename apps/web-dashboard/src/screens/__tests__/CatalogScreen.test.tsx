@@ -86,6 +86,7 @@ function setOwnerToken(scoped = false): void {
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   setOwnerToken();
+  window.history.replaceState({}, '', '/');
 });
 
 afterEach(() => {
@@ -93,6 +94,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   fetchMock.mockReset();
   localStorage.clear();
+  window.history.replaceState({}, '', '/');
 });
 
 function renderCatalog(): void {
@@ -390,6 +392,62 @@ describe('CatalogScreen (dash-12)', () => {
     expect(screen.getByText('Read-only support session — changes are disabled.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save product' })).toBeNull();
+  });
+
+  it('6.6: seeds the low-stock filter from ?low=1 and hides well-stocked rows', async () => {
+    // A low variant is one at/below its threshold (stock 2 <= threshold 5);
+    // the other product sits far above its threshold.
+    const LOW = {
+      ...PRODUCT,
+      variants: [{ ...PRODUCT.variants[0], stock: 2, lowStockThreshold: 5 }]
+    };
+    const WELL_STOCKED = {
+      ...PRODUCT,
+      id: 'p-2',
+      name: 'Well Stocked Kurta',
+      variants: [{ ...PRODUCT.variants[0], id: 'v-2', sku: 'SKU-2', stock: 50, lowStockThreshold: 5 }]
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/products?')) {
+        return jsonResponse(200, { data: [LOW, WELL_STOCKED], meta: { page: 1, page_size: 20, total: 2 } });
+      }
+      if (url.includes('/categories')) return jsonResponse(200, [CATEGORY]);
+      throw new Error('unexpected fetch: ' + url);
+    });
+    window.history.replaceState({}, '', '?low=1');
+    renderCatalog();
+    expect(await screen.findByText('Embroidered Kameez')).toBeTruthy();
+    expect(screen.queryByText('Well Stocked Kurta')).toBeNull();
+    const toggle = screen.getByRole('checkbox', { name: 'Low stock only' }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    // The hidden-row hint does not show while at least one row is visible.
+    expect(screen.queryByText(/No low-stock products on this page/)).toBeNull();
+  });
+
+  it('6.6: the low-stock toggle filters the list and shows the empty hint', async () => {
+    const WELL_STOCKED = {
+      ...PRODUCT,
+      id: 'p-2',
+      name: 'Well Stocked Kurta',
+      variants: [{ ...PRODUCT.variants[0], id: 'v-2', sku: 'SKU-2', stock: 50, lowStockThreshold: 5 }]
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/products?')) {
+        return jsonResponse(200, { data: [WELL_STOCKED], meta: { page: 1, page_size: 20, total: 1 } });
+      }
+      if (url.includes('/categories')) return jsonResponse(200, [CATEGORY]);
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    expect(await screen.findByText('Well Stocked Kurta')).toBeTruthy();
+    const toggle = screen.getByRole('checkbox', { name: 'Low stock only' }) as HTMLInputElement;
+    fireEvent.click(toggle);
+    expect(screen.queryByText('Well Stocked Kurta')).toBeNull();
+    expect(screen.getByText(/No low-stock products on this page/)).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(await screen.findByText('Well Stocked Kurta')).toBeTruthy();
   });
 
   it('dash-14: removes a category only after confirmation (DELETE /categories/:id)', async () => {

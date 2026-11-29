@@ -46,6 +46,15 @@ jobs:
       # were only typechecked implicitly by ts-node at runtime. Gate src +
       # scripts explicitly on every push/PR.
       - run: pnpm --filter @clothmarket/api lint:scripts
+      # 6.8 (ARCH-019/DEV-018): env-doc drift gate — fails when code/CI/
+      # compose reads an env var the templates don't document, when a
+      # documented key has no reader, or when the dev/prod template key
+      # sets differ (apps/api/scripts/env-drift.ts).
+      - run: pnpm --filter @clothmarket/api check:env
+      # 6.7 (ARCH-017/DEV-018): dependency-usage gate — fails when a declared
+      # workspace dependency has zero imports (scripts/deps-check.mjs,
+      # depcheck with per-package ignores).
+      - run: pnpm deps:check
       # qa-02: NODE_ENV=test keeps the API's runtime env guards (and the
       # DatabaseModule boot gate) from treating the CI machine as production
       # when unit specs import the app module. Step-scoped so that

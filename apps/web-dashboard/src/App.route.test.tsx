@@ -197,4 +197,69 @@ describe('App ?tab= routing (dash-20)', () => {
     expect(window.location.search).toBe('?tab=catalog');
     expect(localStorage.getItem('cm-dashboard-token')).toBe(supportToken);
   });
+
+  it('6.6: clicking a low-stock row on Today lands on ?tab=catalog&low=1', async () => {
+    // Same shell endpoints, but Today's KPIs report two low-stock items so
+    // the drill-down affordances render.
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/dashboard/kpis')) {
+        return jsonResponse(200, {
+          salesPaisa: 0,
+          orders: 0,
+          avgOrderPaisa: 0,
+          lowStockCount: 1,
+          refundsPaisa: 0,
+          lowStockItems: [{ sku: 'SKU-LOW', stock: 1, threshold: 5, productName: 'Low Kameez' }],
+          paymentMix: {}
+        });
+      }
+      if (url.includes('/reports/sales/trend')) return jsonResponse(200, []);
+      if (url.includes('/shop/onboarding')) return jsonResponse(200, { complete: true, steps: [] });
+      if (url.includes('/notifications/unread-count')) return jsonResponse(200, { count: 0 });
+      if (url.includes('/notifications')) return jsonResponse(200, []);
+      if (url.includes('/subscriptions/me')) return jsonResponse(404, { code: 'NO_SUBSCRIPTION' });
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/staff')) return jsonResponse(200, []);
+      if (url.includes('/api-keys')) return jsonResponse(200, []);
+      if (url.includes('/webhooks')) return jsonResponse(200, []);
+      if (url.includes('/products?')) {
+        return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
+      }
+      if (url.includes('/categories')) return jsonResponse(200, []);
+      if (url.includes('/customers?')) return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
+      if (url.includes('/orders?')) return jsonResponse(200, { data: [], meta: { total: 0 } });
+      if (url.includes('/shipping/zones')) return jsonResponse(200, []);
+      if (url.includes('/reports/cod')) {
+        return jsonResponse(200, {
+          data: [],
+          totals: { orders: 0, total_paisa: 0, collected_paisa: 0, outstanding_paisa: 0 }
+        });
+      }
+      if (url.includes('/shop/settings')) return jsonResponse(200, { name: 'Demo', tax_classes: [] });
+      if (url.includes('/auth/2fa/status')) return jsonResponse(200, { enabled: false });
+      return jsonResponse(200, {});
+    });
+    setRoleToken('owner');
+    renderApp();
+    const row = (await screen.findByText('Low Kameez')).closest('button');
+    expect(row).not.toBeNull();
+    // Both the KPI card and the row are drill-down buttons.
+    expect(screen.getAllByRole('button', { name: 'View low-stock items in the catalog' }).length).toBe(2);
+    fireEvent.click(row as HTMLElement);
+    expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeTruthy();
+    expect(window.location.search).toContain('tab=catalog');
+    expect(window.location.search).toContain('low=1');
+  });
+
+  it('6.6: navigating away from catalog drops the ?low= flag', async () => {
+    shellFetchMock();
+    setRoleToken('owner');
+    window.history.replaceState({}, '', '?tab=catalog&low=1');
+    renderApp();
+    expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Today/ }));
+    expect(window.location.search).toBe('');
+    expect(await screen.findByRole('heading', { name: 'Today' })).toBeTruthy();
+  });
 });

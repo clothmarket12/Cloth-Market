@@ -485,30 +485,10 @@
       "amount": {"type": "String"}
     }
   },
-  "changeAlreadyReturned": "Change already returned: {amount}",
-  "@changeAlreadyReturned": {
-    "placeholders": {
-      "amount": {"type": "String"}
-    }
-  },
-  "collectAdditionalCash": "Collect {amount} additional cash from customer.",
-  "@collectAdditionalCash": {
-    "placeholders": {
-      "amount": {"type": "String"}
-    }
-  },
-  "quoteFailed": "Could not compute the sale total from the server: {message}",
-  "@quoteFailed": {
-    "placeholders": {
-      "message": {"type": "String"}
-    }
-  },
   "saveAndResync": "Save & Resync",
   "itemsModified": "Sale items modified and re-queued for sync.",
-  "discardReasonAbandoned": "Customer abandoned / goods returned to shelf",
   "discardReasonCancelled": "Customer cancelled / returned goods",
   "discardReasonDuplicate": "Duplicate offline entry",
-  "discardReasonTrainingValue": "Training or test transaction",
   "discardReasonTraining": "Training / test transaction",
   "discardReasonManager": "Manager authorized write-off",
   "auditedDiscard": "Audited Discard",

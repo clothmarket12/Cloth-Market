@@ -85,6 +85,12 @@ export default function CatalogScreen() {
   const [newCatName, setNewCatName] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  // 6.6 low-stock drill-down: seeded from ?low=1 (TodayScreen KPI card /
+  // low-stock rows navigate here with { low: '1' }), kept in sync with the
+  // URL on back/forward. Filtering is client-side over the current page.
+  const [lowStockOnly, setLowStockOnly] = useState(
+    () => new URLSearchParams(window.location.search).get('low') === '1'
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -175,6 +181,17 @@ export default function CatalogScreen() {
     // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
     void load();
   }, [load]);
+
+  // 6.6: keep the low-stock toggle in sync with the URL on back/forward
+  // (navigations between tabs remount the screen, which re-seeds the state;
+  // this covers popstate while the catalog tab stays active).
+  useEffect(() => {
+    const onPop = () => {
+      setLowStockOnly(new URLSearchParams(window.location.search).get('low') === '1');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   // dash-06: render the product-form tax-class dropdown from the shop's
   // configured tax_classes (GET /shop/settings). Keeps the built-in trio
@@ -830,6 +847,8 @@ export default function CatalogScreen() {
   const totalPages = Math.max(1, Math.ceil(meta.total / meta.page_size));
   const totalStock = (p: Product) => p.variants.reduce((s, v) => s + v.stock, 0);
   const lowStock = (p: Product) => p.variants.filter((v) => v.lowStockThreshold > 0 && v.stock <= v.lowStockThreshold).length;
+  // 6.6: the ?low=1 drill-down filter is client-side over the current page.
+  const visibleProducts = lowStockOnly ? products.filter((p) => lowStock(p) > 0) : products;
   const imageUrls = images.split(',').map((s) => s.trim()).filter(Boolean);
 
   return (
@@ -844,6 +863,17 @@ export default function CatalogScreen() {
           <option value="active">{t('status.active')}</option>
           <option value="archived">{t('status.archived')}</option>
         </select>
+        {/* 6.6 low-stock drill-down: shows only rows with a variant at/below
+            its threshold on the current page. */}
+        <label className="filter-toggle">
+          <input
+            type="checkbox"
+            checked={lowStockOnly}
+            onChange={(e) => setLowStockOnly(e.target.checked)}
+            aria-label={t('catalog.lowStockOnly')}
+          />
+          <span>{t('catalog.lowStockOnly')}</span>
+        </label>
         <button className="btn" disabled={busy} onClick={() => void load()}>{t('common.search')}</button>
       </div>
       {/* dash-12 review fix: banners are live regions. */}
@@ -1049,7 +1079,7 @@ export default function CatalogScreen() {
           </tr>
         </thead>
         <tbody>
-          {products.map((p) => (
+          {visibleProducts.map((p) => (
             <tr key={p.id}>
               <td>{p.name}</td>
               <td>{p.brand ?? '—'}</td>
@@ -1133,6 +1163,11 @@ export default function CatalogScreen() {
         <button className="btn small" disabled={page >= totalPages} onClick={() => setPage(page + 1)}>{t('common.next')}</button>
       </div>
       {!busy && products.length === 0 && <p className="muted">{t('catalog.noProducts')}</p>}
+      {/* 6.6: the page has rows but the low-stock filter hid them all — say so
+          instead of showing a silently empty table. */}
+      {!busy && lowStockOnly && products.length > 0 && visibleProducts.length === 0 && (
+        <p className="muted">{t('catalog.noLowStockOnPage')}</p>
+      )}
 
       {labelDialog && (
         <div

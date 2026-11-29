@@ -13,7 +13,9 @@
   `SMS_SEND_FAILED` when delivery fails instead of silently dropping codes.
 - Demo seed data is structural to the migration set; in production mode the
   migration runner suspends the demo tenant so it is never live-exposed.
-- Storefront renders client-side (per-shop SSR/ISR is deferred).
+- Storefront home is server-rendered (cms-008, fetch-level revalidate 300) and
+  shop/product pages are SSR+ISR (revalidate 60s); checkout is a server shell
+  with client interactivity.
 - Webhooks accept any host at creation time (DNS pinning deferred, cycle 1).
 
 ## Phase 2 remediations

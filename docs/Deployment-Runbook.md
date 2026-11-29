@@ -16,7 +16,12 @@ provisioned (see `docs/Architecture.md` status notes).
 
 ## 2. Environment variables
 
-All runtime variables are documented in `.env.example`. Critical ones:
+All runtime variables are documented in the two env templates —
+`.env.example` (development defaults; boots out of the box after
+`cp .env.example .env`) and `.env.production.example` (production defaults and
+fail-closed boot warnings). The key sets are identical and
+`pnpm --filter @clothmarket/api check:env` fails CI on any drift between the
+templates and what the code actually reads. Critical ones:
 
 | Var | Notes |
 | --- | --- |
@@ -60,7 +65,7 @@ pnpm -r build                 # API (nest build), web apps (tsc + vite/next)
 
 ```bash
 cd apps/api
-NODE_ENV=production pnpm migrate:super   # applies 001-034, checksum ledger
+NODE_ENV=production pnpm migrate:super   # applies 001-071, checksum ledger
 ```
 
 - Migrations are immutable once applied (checksum ledger,

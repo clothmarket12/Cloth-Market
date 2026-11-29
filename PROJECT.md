@@ -5,7 +5,7 @@
 - **apps/mobile**: Flutter offline-first mobile POS & shop management application with local sales queue, camera barcode scanner, Return Requests management, and Inventory Stock Adjustments.
 - **apps/web-dashboard**: React/Vite web dashboard for store owners and managers (POS, catalog, orders, returns, settings, security).
 - **apps/web-admin**: React/Vite superadmin platform management console (tenants, approvals, outbox, plans).
-- **apps/web-storefront**: Next.js 14 server-rendered and client storefront with tax-inclusive checkout and customer returns portal.
+- **apps/web-storefront**: Next.js 16 (App Router, SSR+ISR) server-rendered storefront with tax-inclusive checkout and customer returns portal.
 - **packages/shared**: Shared business logic, transition state machines, phone normalization, and DTO contracts.
 
 ## Feature Inventory
@@ -75,7 +75,7 @@
 - `apps/api/src/modules/catalog/`: Products, variants, categories, media upload.
 - `apps/api/src/modules/returns/`: Return requests management.
 - `apps/api/src/modules/shipping/`: Shipping providers, pickup codes, tracking.
-- `apps/api/migrations/`: SQL migration files (`001`..`025`).
+- `apps/api/migrations/`: SQL migration files (`001`..`071`).
 - `apps/mobile/lib/`: Flutter screens, offline queue, models, widgets, services.
 - `apps/mobile/test/`: Flutter widget & unit tests.
 - `apps/web-dashboard/src/`: Merchant dashboard screens and components.

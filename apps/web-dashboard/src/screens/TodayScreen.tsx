@@ -146,8 +146,10 @@ function OnboardingCard({ data, onNavigate }: OnboardingCardProps) {
 }
 
 interface TodayScreenProps {
-  /** Navigate to a tab from the onboarding checklist (App owns tab state). */
-  onNavigate?: (tab: OnboardTab) => void;
+  /** Navigate to a tab from the onboarding checklist (App owns tab state).
+   *  The optional params carry tab-specific filters — the low-stock KPI card
+   *  and low-stock rows drill into the catalog with { low: '1' } (6.6). */
+  onNavigate?: (tab: OnboardTab, params?: Record<string, string>) => void;
 }
 
 export default function TodayScreen({ onNavigate }: TodayScreenProps) {
@@ -247,11 +249,13 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
       </div>
     );
 
+  // 6.6 low-stock drill-down: the low-stock KPI card and each low-stock row
+  // navigate to the catalog tab with the low-stock-only filter (?low=1).
   const cards = [
     { label: t('today.salesToday'), value: formatPaisa(kpis.salesPaisa) },
     { label: t('today.orders'), value: String(kpis.orders) },
     { label: t('today.avgOrder'), value: formatPaisa(kpis.avgOrderPaisa) },
-    { label: t('today.lowStockItems'), value: String(kpis.lowStockCount), warn: kpis.lowStockCount > 0 },
+    { label: t('today.lowStockItems'), value: String(kpis.lowStockCount), warn: kpis.lowStockCount > 0, drill: true },
     { label: t('today.refunds'), value: formatPaisa(kpis.refundsPaisa) }
   ];
 
@@ -260,25 +264,58 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
       <h2>{t('today.title')}</h2>
       <OnboardingCard data={onboarding} onNavigate={onNavigate} />
       <div className="grid">
-        {cards.map((c) => (
-          <div className="card" key={c.label}>
-            <span className="muted">{c.label}</span>
-            <span className={'kpi' + (c.warn ? ' warn' : '')}><Ltr>{c.value}</Ltr></span>
-          </div>
-        ))}
+        {cards.map((c) => {
+          if (c.drill && onNavigate) {
+            return (
+              <button
+                type="button"
+                key={c.label}
+                className="card kpi-drill"
+                aria-label={t('today.viewLowStock')}
+                onClick={() => onNavigate('catalog', { low: '1' })}
+              >
+                <span className="muted">{c.label}</span>
+                <span className={'kpi' + (c.warn ? ' warn' : '')}><Ltr>{c.value}</Ltr></span>
+              </button>
+            );
+          }
+          return (
+            <div className="card" key={c.label}>
+              <span className="muted">{c.label}</span>
+              <span className={'kpi' + (c.warn ? ' warn' : '')}><Ltr>{c.value}</Ltr></span>
+            </div>
+          );
+        })}
       </div>
       <h3>{t('today.lowStock')}</h3>
       {kpis.lowStockItems.length === 0 && <p className="muted">{t('today.allStockedUp')}</p>}
-      {kpis.lowStockItems.map((i) => (
-        <div className="line" key={i.sku}>
-          <span>
-            <strong>{i.productName}</strong> · {i.sku}
-          </span>
-          <span className={'kpi warn'}>
-            {t('today.stockLeft', { stock: String(i.stock), threshold: String(i.threshold) })}
-          </span>
-        </div>
-      ))}
+      {kpis.lowStockItems.map((i) => {
+        const inner = (
+          <>
+            <span>
+              <strong>{i.productName}</strong> · {i.sku}
+            </span>
+            <span className={'kpi warn'}>
+              {t('today.stockLeft', { stock: String(i.stock), threshold: String(i.threshold) })}
+            </span>
+          </>
+        );
+        return onNavigate ? (
+          <button
+            type="button"
+            key={i.sku}
+            className="line low-drill"
+            aria-label={t('today.viewLowStock')}
+            onClick={() => onNavigate('catalog', { low: '1' })}
+          >
+            {inner}
+          </button>
+        ) : (
+          <div className="line" key={i.sku}>
+            {inner}
+          </div>
+        );
+      })}
       <h3>{t('today.paymentMix')}</h3>
       {Object.entries(kpis.paymentMix).map(([method, paisa]) => (
         <div className="line" key={method}>

@@ -20,8 +20,8 @@ Design principles, in priority order:
 | Database | PostgreSQL 16+ (18 in local dev) | Transactional integrity for money/stock, row-level security (`FORCE ROW LEVEL SECURITY` across all 20 tenant tables), full-text + trigram search (sufficient for P1). |
 | Cache / sessions / rate limits | PostgreSQL-persisted tables (`refresh_sessions`, `otp_challenges`, `otp_rate_windows`, `elevation_tokens`, `checkout_idempotency`) with optional Redis acceleration | Sessions, rate limits, single-use elevation tokens, idempotency cache. |
 | Job queue | PostgreSQL Transactional Outbox (`outbox_events` + `OutboxWorkerService` with `FOR UPDATE SKIP LOCKED`) | Notifications, CSV exports, dunning schedule, webhooks (BR-18). |
-| Web — shop dashboard & admin | React 18 + TypeScript + Vite, TanStack Query, shared component library with RTL support | Fast SPAs from one design system; Urdu RTL built in from day one. |
-| Web — customer storefront | Next.js 14 (SSR/ISR) | SEO and sub-2.5 s LCP on 4G (NFR-002); per-shop pages pre-rendered. |
+| Web — shop dashboard & admin | React 19 + TypeScript + Vite, TanStack Query, shared component library with RTL support | Fast SPAs from one design system; Urdu RTL built in from day one. |
+| Web — customer storefront | Next.js 16 (SSR/ISR) | SEO and sub-2.5 s LCP on 4G (NFR-002); per-shop pages pre-rendered. |
 | Mobile | Flutter (Dart) | One codebase for Android/iOS; mature barcode scanning (mobile_scanner with MLKit/ZXing), Bluetooth thermal printing (esc_pos_utils), offline SQLite via drift for the P2 POS queue. |
 | Object storage | S3-compatible bucket + CDN | Product images, invoice PDFs, label PDFs. |
 | Search (P2 marketplace) | PostgreSQL FTS first; OpenSearch when cross-shop scale requires | Defer infrastructure until FR-MKT demands it. |
@@ -30,13 +30,15 @@ Design principles, in priority order:
 | Payments | Gateway **adapter interface** + one provider implementation (contract TBD) | Swap/join providers without touching order flows (SRS open question 2). |
 | Messaging | Notification service fronting SMS provider, WhatsApp Business Cloud API, SES/SMTP, FCM/APNs | Bilingual templates centralized (FR-NTF-002). |
 
-> **Implementation status (audit cycle 5):** of the above, currently implemented
+> **Implementation status (audit Phase 0–5):** of the above, currently implemented
 > are PostgreSQL 16 (RLS fail-closed, all tenant tables), the transactional
-> outbox worker, React+Vite web apps, the Next.js storefront (shop pages are
-> now server-rendered with per-shop metadata + ISR revalidate 60s), and the
+> outbox worker, React+Vite web apps, the Next.js storefront (the home page is
+> server-rendered via cms-008 with fetch-level revalidate 300; shop/product
+> pages are server-rendered with per-shop metadata + ISR revalidate 60s;
+> checkout has a server-rendered shell with client interactivity), and the
 > Flutter app, and local uploads (S3 optional via env). NOT yet implemented:
-> Redis acceleration, TanStack Query (web apps use fetch), storefront home/
-> checkout SSR, OpenTelemetry/Grafana/Prometheus, Docker/Kubernetes/Terraform,
+> Redis acceleration, TanStack Query (web apps use fetch),
+> OpenTelemetry/Grafana/Prometheus, Docker/Kubernetes/Terraform,
 > the real SMS/payment/courier gateway providers (adapter seams + console
 > fallbacks only), drift/SQLite offline POS, and the worker fleet
 > (single-process outbox worker).
@@ -46,7 +48,7 @@ Design principles, in priority order:
 Shop staff ── Android / iOS app ──┐
 Shop owner ── Shop dashboard (web)──┤
 Customers ── Storefront (web) ──────┼──▶ ClothMarket API ──▶ PostgreSQL
-Platform admin ── Admin panel ──────┤      │   │
+Platform admin ── Admin console ─────┤      │   │
                                     │      │   ├──▶ Redis (cache/sessions)
                                     └──────┘   ├──▶ Worker fleet (BullMQ jobs)
                                                ├──▶ Object storage + CDN
@@ -133,7 +135,7 @@ Maintenance loops run in-process: the audit flusher and the outbox poller always
 
 ## 11. Environments, CI/CD & Ops
 
-> **Implementation status (audit cycle 5):** this section describes the TARGET
+> **Implementation status (audit Phase 0–5):** this section describes the TARGET
 > production topology. As shipped in this repository, the platform runs on:
 > Docker Compose Postgres (dev), one Node API process, three web dev servers,
 > the Flutter app, and GitHub Actions CI (lint/type/test/build + e2e + browser

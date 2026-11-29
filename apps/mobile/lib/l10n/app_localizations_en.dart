@@ -763,38 +763,16 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String changeAlreadyReturned(String amount) {
-    return 'Change already returned: $amount';
-  }
-
-  @override
-  String collectAdditionalCash(String amount) {
-    return 'Collect $amount additional cash from customer.';
-  }
-
-  @override
-  String quoteFailed(String message) {
-    return 'Could not compute the sale total from the server: $message';
-  }
-
-  @override
   String get saveAndResync => 'Save & Resync';
 
   @override
   String get itemsModified => 'Sale items modified and re-queued for sync.';
 
   @override
-  String get discardReasonAbandoned =>
-      'Customer abandoned / goods returned to shelf';
-
-  @override
   String get discardReasonCancelled => 'Customer cancelled / returned goods';
 
   @override
   String get discardReasonDuplicate => 'Duplicate offline entry';
-
-  @override
-  String get discardReasonTrainingValue => 'Training or test transaction';
 
   @override
   String get discardReasonTraining => 'Training / test transaction';

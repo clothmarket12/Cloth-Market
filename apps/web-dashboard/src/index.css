@@ -181,6 +181,27 @@ input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
   padding: 16px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-sm);
 }
+/* 6.6 low-stock drill-down: the low-stock KPI card and rows are buttons.
+   They keep the card/line look and gain a hover/underline affordance. */
+button.card.kpi-drill {
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+button.card.kpi-drill:hover, button.card.kpi-drill:focus-visible {
+  border-color: var(--warn-text, #b45309);
+}
+button.card.kpi-drill:hover .kpi, button.card.kpi-drill:focus-visible .kpi {
+  text-decoration: underline;
+}
+button.line.low-drill {
+  font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer;
+}
+button.line.low-drill:hover, button.line.low-drill:focus-visible {
+  text-decoration: underline;
+}
+.filter-toggle {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
+  color: var(--ink); white-space: nowrap;
+}
 .card h3 { margin: 0; font-size: 15px; }
 .card .price { font-family: var(--font-display); font-weight: 800; color: var(--ink); }
 .card .btn { width: 100%; margin-top: auto; }

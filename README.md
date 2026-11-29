@@ -1,79 +1,79 @@
-# Copilot AI Software Company Core v1.4.0
+# ClothMarket
 
-A standalone GitHub Copilot multi-agent team for web applications, mobile applications, APIs, ecommerce and CMS platforms. **Game development has been split into a separate Copilot Mobile Game Studio package.**
+ClothMarket is a multi-tenant fashion retail platform for Pakistan: a POS and
+e-commerce backend, an offline-first Flutter mobile POS, a shop-owner
+dashboard, a platform admin console, and a customer storefront — all sharing
+one NestJS API and one PostgreSQL database with row-level security
+(fail-closed). Money is integer paisa end-to-end, checkouts are single
+transactions with idempotency, and tenant isolation is enforced in four layers
+and proven by automated cross-tenant tests in CI.
 
-## Core team
+## Components
 
-| Agent | Responsibility |
-|---|---|
-| AI CTO | Project director, architecture, delegation, integration and delivery |
-| Product Manager | Product scope, roadmap and acceptance criteria |
-| Business Analyst | Requirements, workflows and business rules |
-| Solution Architect | System architecture and technology decisions |
-| Frontend Engineer | Web frontend implementation |
-| Backend Engineer | APIs, services and integrations |
-| Mobile Engineer | Native/cross-platform mobile applications |
-| Database Engineer | Data models, queries and migrations |
-| CMS Engineer | CMS architecture and content workflows |
-| UX/UI Designer | User flows, interface and design systems |
-| Security Engineer | Application security and threat mitigation |
-| QA Engineer | Test planning, automation and regression |
-| Code Reviewer | Code quality and maintainability |
-| DevOps Engineer | CI/CD, infrastructure and deployment |
-| Technical Writer | Technical documentation and handover |
-| Technical Audit Lead | Independent comprehensive audit coordinator |
-| Architecture Auditor | Architecture and code health review |
-| Application Security Auditor | Security assessment |
-| Performance & Reliability Auditor | Performance, scalability and resilience |
-| Database & API Auditor | Database and API assessment |
-| Web/Mobile Accessibility Auditor | UX, accessibility and client quality |
-| CMS/Content/SEO Auditor | CMS, content and technical SEO assessment |
-| DevOps/Supply Chain Auditor | Infrastructure, CI/CD and dependency risks |
-| QA/Testability Auditor | Testing, testability and release confidence |
+| App | Port (dev) | Stack | Purpose |
+| --- | --- | --- | --- |
+| `apps/api` | 3000 | NestJS 10 + TypeORM + PostgreSQL 16 | Multi-tenant API, POS checkout, orders, returns, billing, loyalty, marketplace, webhooks, reports |
+| `apps/web-storefront` | 3001 | Next.js 16 (App Router, SSR + ISR) | Customer storefront: SSR shop pages with per-shop metadata + ISR, cart/checkout (COD), order tracking, marketplace search |
+| `apps/web-admin` | 3002 | React 19 + Vite | Platform admin: shop approvals, subscriptions, outbox, audit, reports, settings |
+| `apps/web-dashboard` | 3003 | React 19 + Vite | Shop dashboard: POS, catalog, orders, returns, security (EN/UR RTL) |
+| `apps/mobile` | — | Flutter (Android/iOS) | Mobile POS: barcode scan, cart, PIN elevation, offline sales queue, returns, stock (EN/UR RTL) |
+| `packages/shared` | — | TypeScript | Shared DTO contracts, tax math, phone normalization, state machines |
+| `tests/e2e` | — | Playwright + Node test | Harness that boots ephemeral DB + all apps; browser tiers 1–4 |
 
-## Included skills
+## Quick start
 
-- **AI Software Company** — product delivery, architecture, delegation, engineering and release workflow.
-- **Technical Comprehensive Audit** — read-only architecture, security, performance, database/API, web/mobile, CMS/SEO, QA and DevOps assessments.
+See [docs/README.md](docs/README.md) — one command initializes a local
+Postgres password (`.env`), then `pnpm install`, `migrate:super` and per-app
+`pnpm dev` bring the whole platform up. The development env template
+(`.env.example`) boots out of the box; `.env.production.example` carries the
+production defaults and fail-closed boot warnings. Both templates are kept in
+sync with the code by `pnpm --filter @clothmarket/api check:env` (drift gate).
 
-## Install
+## Verification gates
 
-1. Extract this ZIP into the root of the target repository.
-2. Merge `.github` with any existing `.github` folder; keep repository-specific files and resolve filename conflicts carefully.
-3. Open the repository in VS Code with GitHub Copilot enabled.
-4. Select **AI CTO** from the Copilot agent selector.
-5. Ask it to inspect the repository, load the AI Software Company skill, create a plan and delegate work to appropriate specialists.
+CI (`.github/workflows/ci.yml`) runs on push/PR: `pnpm -r build`, storefront
+prerender, `pnpm -r lint` (tsc/oxlint across all apps), API script
+typechecking, the unit/financial/contract/openapi/challenger/prod-auth suites,
+the sharded API e2e suite, Playwright browser tiers 1–4 with failure
+artifacts, the production-mode storefront smoke (ISR cycle), Flutter analyze
+and test, the env-doc drift gate (`check:env`) and the dependency-usage gate
+(`deps:check`). `security.yml` adds dependency audit + full-history secret
+scanning, `codeql.yml` static analysis, `workflow-lint.yml` actionlint/zizmor,
+and a weekly `restore-drill.yml` proves the backup/restore path. Exact suite
+commands and current results are in [TEST_READY.md](TEST_READY.md).
 
-## Start a project
+## Documentation
 
-```text
-Act as the AI CTO for this project.
-Load the AI Software Company skill.
-Inspect the repository, existing architecture, stack and constraints.
-Create a professional delivery plan and delegate bounded tasks to
-specialist subagents using the native Copilot delegation capability.
-Build the requested web/mobile application, APIs or CMS incrementally.
-Keep existing functionality safe, test changes and document the handover.
-Never claim a build, test, agent action or deployment that did not occur.
-```
+- `docs/SRS-ClothMarket.md`, `docs/MVP-Scope.md`, `docs/API-Spec.md`,
+  `docs/Database-Schema.md`, `docs/Product-Backlog.md`, `docs/Wireframes.md`
+- `docs/Architecture.md` — target architecture (implementation status marked)
+- `docs/Deployment-Runbook.md` — deploy, release, backup/restore and rollback
+- `docs/Credential-Rotation.md` — local DB/app secret rotation + leak response
+- `docs/Release-Notes.md` — release status, payment gateway stance, deferred work
+- `PROJECT.md` — feature inventory and milestone status
 
-## Run a comprehensive technical audit
+## Naming & terminology
 
-Select **Technical Audit Lead** and send:
+Canonical names used across code, docs and reviews:
 
-```text
-Perform a comprehensive, read-only technical audit of this repository.
-Load the Technical Comprehensive Audit skill and delegate applicable
-work to specialist auditors. Cover architecture, code quality, security,
-performance, database, APIs, web/mobile, accessibility, CMS/SEO, QA,
-DevOps, dependencies and production readiness as relevant.
-Do not modify product code. Produce an executive summary, evidence-backed
-findings register, severity/confidence classifications, coverage matrix,
-limitations and prioritized remediation roadmap. Mark untested areas clearly.
-```
+| Canonical name | Path |
+| --- | --- |
+| API | `apps/api` |
+| Storefront | `apps/web-storefront` |
+| Admin console | `apps/web-admin` |
+| Shop dashboard | `apps/web-dashboard` |
+| Mobile POS | `apps/mobile` |
+| shared | `packages/shared` |
 
-## Scope boundary
+Remediation work is numbered by **Phase** (0–6), not "cycle". "Admin panel" is
+"Admin console"; the dashboard is the "Shop dashboard"; the Flutter app is the
+"Mobile POS".
 
-This core package intentionally excludes game-specific agents, mobile-game-development, Blender game-asset workflows and game audit templates. For Unity, Unreal, Godot or other mobile-game projects, use the separate **Copilot Mobile Game Studio** package. The two packages can be installed side by side when a repository contains both an app backend and a game client, but their coordinators and skills remain independent.
+## Appendix: Copilot agent package
 
-See `PACKAGE_MANIFEST.json` and `SHA256SUMS.txt` for package metadata and file hashes.
+This repository also carries a GitHub Copilot multi-agent team pack
+(`.github/agents/`, `.github/skills/ai-software-company`). The files
+`PACKAGE_MANIFEST.json`, `SHA256SUMS.txt` and `RELEASE_NOTES_v1.4.0.json`
+document that installed package — do not delete them (the skills reference
+them). Everything above this appendix describes the ClothMarket application,
+which is what the agents build and maintain.

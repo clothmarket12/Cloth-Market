@@ -1,32 +1,30 @@
-# React + TypeScript + Vite
+# ClothMarket · Shop Dashboard (web-dashboard)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Shop-owner/staff dashboard (JWT + OTP sign-in, EN/UR with RTL) for POS,
+catalog, orders, returns, customers, shipping, security and settings — with
+owner/staff role gating and read-only admin support sessions. See
+docs/SRS-ClothMarket.md (dash-* requirements).
 
-Currently, two official plugins are available:
+## Run (dev)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+    pnpm --filter @clothmarket/web-dashboard dev   # http://localhost:3003
 
-## React Compiler
+## Environment (build-time, Vite)
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| VITE_API_URL | http://localhost:3000/api/v1 | API base for every dashboard request |
 
-## Expanding the Oxlint configuration
+Set it for any non-local deployment (build with `pnpm build`, serve dist/
+statically).
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+## URL contract
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
+Tab state lives in the URL (`?tab=pos|catalog|customers|today|orders|shipping|returns|security|settings`);
+the catalog low-stock drill-down from the Today screen lands on
+`?tab=catalog&low=1`. See `src/lib/useTabRoute.ts`.
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Tests
+
+    pnpm --filter @clothmarket/web-dashboard test   # vitest + jsdom
+    pnpm --filter @clothmarket/web-dashboard lint   # oxlint

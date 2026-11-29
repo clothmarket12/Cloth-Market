@@ -8,6 +8,10 @@
     "typecheck": "pnpm -r lint",
     "test": "pnpm -r --filter \"!@clothmarket/e2e\" test",
     "test:browser": "pnpm --filter @clothmarket/e2e test",
-    "dev:api": "pnpm --filter @clothmarket/api start:dev"
+    "dev:api": "pnpm --filter @clothmarket/api start:dev",
+    "deps:check": "node scripts/deps-check.mjs"
+  },
+  "devDependencies": {
+    "depcheck": "^1.4.7"
   }
 }

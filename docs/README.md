@@ -10,7 +10,7 @@ and one PostgreSQL database with row-level security (fail-closed).
 | App | Port (dev) | Stack | Purpose |
 | --- | --- | --- | --- |
 | `apps/api` | 3000 | NestJS 10 + TypeORM + PostgreSQL 16 | Multi-tenant API, POS checkout, orders, returns, billing, loyalty, marketplace, webhooks, reports |
-| `apps/web-storefront` | 3001 | Next.js | Customer storefront: SSR shop pages with per-shop metadata + ISR, cart/checkout (COD), order tracking, marketplace search |
+| `apps/web-storefront` | 3001 | Next.js 16 (App Router, SSR + ISR) | Customer storefront: SSR shop pages with per-shop metadata + ISR, cart/checkout (COD), order tracking, marketplace search |
 | `apps/web-admin` | 3002 | React 19 + Vite | Platform admin: shop approvals, subscriptions, outbox, audit, reports, settings |
 | `apps/web-dashboard` | 3003 | React 19 + Vite | Shop dashboard: POS, catalog, orders, returns, security (EN/UR RTL) |
 | `apps/mobile` | — | Flutter (Android/iOS) | Mobile POS: barcode scan, cart, PIN elevation, offline sales queue, returns, stock (EN/UR RTL) |
@@ -29,7 +29,7 @@ bash scripts/install-git-hooks.sh   # pre-commit secret scan
 # 2. Install dependencies
 pnpm install
 
-# 3. Create the database schema (migrations 001-034)
+# 3. Create the database schema (migrations 001-071)
 pnpm --filter @clothmarket/api migrate:super
 
 # 4. Start the API
@@ -46,21 +46,34 @@ cd apps/web-dashboard && pnpm dev         # :3003
 > no demo data is live-exposed (it cannot be skipped — later migrations
 > reference its IDs).
 
+> **Env templates:** `.env.example` is the development template
+> (`NODE_ENV=development`, `SMS_REQUIRED=false`, `TRUST_PROXY=false`) — the
+> `cp .env.example .env` step above yields a bootable dev environment with no
+> production boot refusals. `.env.production.example` carries the production
+> defaults and fail-closed warnings. The two files have identical key sets and
+> `pnpm --filter @clothmarket/api check:env` gates drift in CI.
+
 ## Verification matrix
 
-| Suite | Command | Result (cycle 5) |
+| Suite | Command | Result (Phase 6) |
 | --- | --- | --- |
-| API unit | `pnpm --filter @clothmarket/api test` | 37/37 suites |
-| API e2e | `pnpm --filter @clothmarket/api test:e2e` | 290 checks, 0 failed |
-| Challenger | `pnpm --filter @clothmarket/api test:challenger` | 59/59 |
-| Financial | `pnpm --filter @clothmarket/api test:financial` | 14/14 |
-| Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | 10/10 |
+| API unit | `pnpm --filter @clothmarket/api test` | 175/175 suites |
+| API e2e | `pnpm --filter @clothmarket/api test:e2e` | 486 checks, 4 parallel CI shards (e2e job; needs migrated dev DB) |
+| Challenger | `pnpm --filter @clothmarket/api test:challenger` | 83/83 |
+| Financial | `pnpm --filter @clothmarket/api test:financial` | 16/16 |
+| Contract | `pnpm --filter @clothmarket/api test:contract` | 164/164 |
+| OpenAPI coverage | `pnpm --filter @clothmarket/api test:openapi` | 202/202 |
+| Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | CI (e2e job; needs migrated DB) |
 | Harness | `pnpm --filter @clothmarket/e2e test:harness` | 18/18 |
-| Browser E2E | `pnpm --filter @clothmarket/e2e test` | tier1 API smoke + tier4 checkout & no-JS SSR |
-| Dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 3/3 |
-| Admin unit | `pnpm --filter @clothmarket/web-admin test` | 2/2 |
-| Flutter | `cd apps/mobile && flutter test` | 31/31 |
+| Browser E2E | `pnpm --filter @clothmarket/e2e test` | tiers 1-4: API smoke, dashboard, admin, storefront |
+| Storefront unit | `pnpm --filter @clothmarket/web-storefront test` | 49/49 |
+| Storefront prerender | `pnpm --filter @clothmarket/web-storefront test:prerender` | /[locale]/s/* static/ISR asserted |
+| Dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 144/144 |
+| Admin unit | `pnpm --filter @clothmarket/web-admin test` | 34/34 |
+| Flutter | `cd apps/mobile && flutter test` | 90/90 |
 | Flutter analyze | `cd apps/mobile && flutter analyze` | clean |
+| Env-doc drift | `pnpm --filter @clothmarket/api check:env` | green (89 documented keys) |
+| Dependency usage | `pnpm deps:check` | green (all workspace packages) |
 
 CI (`.github/workflows/ci.yml`) runs build + e2e + browser-e2e + mobile jobs on
 push/PR; `security.yml` adds dependency audit + full-history secret scanning,

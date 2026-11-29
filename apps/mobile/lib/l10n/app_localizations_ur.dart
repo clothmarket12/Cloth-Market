@@ -762,21 +762,6 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
-  String changeAlreadyReturned(String amount) {
-    return 'واپس کیا گیا بقیہ: $amount';
-  }
-
-  @override
-  String collectAdditionalCash(String amount) {
-    return 'کسٹمر سے $amount اضافی نقد وصول کریں۔';
-  }
-
-  @override
-  String quoteFailed(String message) {
-    return 'سرور سے سیل کا کل حساب نہیں ہو سکا: $message';
-  }
-
-  @override
   String get saveAndResync => 'محفوظ کریں اور دوبارہ سنک کریں';
 
   @override
@@ -784,17 +769,10 @@ class AppLocalizationsUr extends AppLocalizations {
       'سیل کے آئٹمز تبدیل ہو گئے اور دوبارہ سنک کے لیے قطار میں ڈال دیے گئے۔';
 
   @override
-  String get discardReasonAbandoned =>
-      'کسٹمر واپس چلا گیا / سامان شیلف پر واپس';
-
-  @override
   String get discardReasonCancelled => 'کسٹمر نے منسوخ کیا / سامان واپس';
 
   @override
   String get discardReasonDuplicate => 'ڈپلیکیٹ آف لائن اندراج';
-
-  @override
-  String get discardReasonTrainingValue => 'ٹریننگ یا ٹیسٹ ٹرانزیکشن';
 
   @override
   String get discardReasonTraining => 'ٹریننگ / ٹیسٹ ٹرانزیکشن';
