@@ -77,10 +77,19 @@ export default defineConfig({
   expect: {
     timeout: 15_000
   },
-  reporter: [['list']],
+  // qa-13 (6.14): failure artifacts — traces and screenshots are retained only
+  // on failure (video omitted: too expensive for full tier2-4 runs) and land
+  // in a stable 'test-results' path (gitignored) for CI upload; the HTML
+  // report never opens a browser; test.only is a hard error in CI.
+  reporter: [['list'], ['html', { open: 'never' }]],
+  forbidOnly: true,
+  use: {
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure'
+  },
   globalSetup: './global-setup.ts',
   globalTeardown: './global-teardown.ts',
-  outputDir: path.join(os.tmpdir(), 'clothmarket-e2e-results'),
+  outputDir: 'test-results',
   projects: [
     {
       name: 'tier1',

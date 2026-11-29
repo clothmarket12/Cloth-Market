@@ -135,7 +135,12 @@ export async function createApprovedShop(
     phone: ownerPhone,
     purpose: 'login',
     tenantId: shopId,
-    superUrl: opts.superUrl
+    superUrl: opts.superUrl,
+    // P5-B03: the per-phone 60s OTP cooldown would otherwise reject this
+    // login request — the shop_register request above inserted the phone's
+    // most recent rate window seconds ago. Clear the phone's windows (and
+    // any stale challenge) through the super connection first.
+    clearRateLimit: true
   });
 
   let elevationToken: string | undefined;

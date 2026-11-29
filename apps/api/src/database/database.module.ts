@@ -100,8 +100,12 @@ export class DatabaseModule {
           // PERF-007: the startup `options` string additionally resets the RLS
           // context GUC for every NEW pooled connection (session reset in the
           // startup packet, zero round trips), so a connection can never start
-          // life under a stale app.tenant_id.
-          extra: { ...parseDbPoolConfig(process.env), options: "-c app.tenant_id=''" }
+          // life under a stale app.tenant_id. NB: the value MUST be spelled
+          // `-c app.tenant_id=` — quoting it as `=''` makes libpq set the GUC
+          // to the two-character string "''" (not the empty string), which
+          // trips the 065 update_shop_settings tenant-bind guard with
+          // TENANT_MISMATCH on every fresh pooled connection.
+          extra: { ...parseDbPoolConfig(process.env), options: '-c app.tenant_id=' }
         })
       ],
       providers: [UnitOfWork],

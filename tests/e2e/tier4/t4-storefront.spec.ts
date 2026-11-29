@@ -428,6 +428,111 @@ test.describe('t4-storefront', () => {
     }
   });
 
+  test('checkout totals (items + 17% tax + shipping)', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `Tax Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 100000,
+      stock: 5,
+      taxClass: 'std' // 17% GST
+    });
+    // Single zone (auto-selected by the checkout) at Rs 150, no free-shipping floor.
+    await createShippingZone(shop.ownerClient, { city: 'Lahore', chargePaisa: 15000 });
+
+    try {
+      const shopUrl = `${state.storeUrl}/s/${shop.slug}`;
+      await page.goto(shopUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { level: 3, name: product.name })).toBeVisible({
+        timeout: 60_000
+      });
+      await page.getByRole('button', { name: 'Add to cart' }).first().click();
+      await page.goto(`${shopUrl}/checkout`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+
+      // Rs 1,000 subtotal + 17% std GST (Rs 170) + Rs 150 shipping = Rs 1,320.00.
+      await expect(page.getByText('Rs 1,320.00').first()).toBeVisible({ timeout: 30_000 });
+      await expect(
+        page.getByRole('button', { name: /Place COD order · Rs 1,320\.00/ })
+      ).toBeVisible();
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
+  test('token-return flow', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `Token Return Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 249000,
+      stock: 5
+    });
+    const zone = await createShippingZone(shop.ownerClient, { city: 'Lahore' });
+    const phone = uniquePhone('0344');
+    const order = await checkoutStorefrontOrder(client, {
+      slug: shop.slug,
+      items: [{ variantId: product.variants[0].id, qty: 1 }],
+      customerPhone: phone,
+      zoneId: zone.id
+    });
+
+    try {
+      // Deliver the order so the 7-day return window opens.
+      const fulfill = await shop.ownerClient.post(`/orders/${order.order.id}/fulfill`, {
+        courier: 'tcs',
+        tracking_no: 'T4-TKR-1'
+      });
+      expect(fulfill.status).toBe(200);
+      const delivered = await shop.ownerClient.post(`/orders/${order.order.id}/cod-delivered`, {
+        cod_amount_paisa: order.order.totalPaisa
+      });
+      expect(delivered.status).toBe(200);
+
+      // Token-authenticated track variant (cms-002): the checkout response
+      // embeds /track/by-token/<token>; the storefront renders it via
+      // /track?t=<token> (accountTrackHref) — no phone is collected.
+      const token = order.trackUrl.split('/').pop() ?? '';
+      const trackUrl =
+        `${state.storeUrl}/track?t=${encodeURIComponent(token)}` +
+        `&slug=${encodeURIComponent(shop.slug)}`;
+      await page.goto(trackUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      await expect(page.getByRole('heading', { name: 'Items' })).toBeVisible({ timeout: 60_000 });
+
+      // Per-item return submitted through the token-scoped endpoint
+      // (requestReturnByToken) — same UI flow as the dispute test.
+      await page.getByRole('button', { name: 'Request return' }).click();
+      await page.getByLabel('Reason').fill('Wrong size');
+      await page.getByRole('button', { name: 'Submit request' }).click();
+      await expect(page.getByText(/Return request submitted/)).toBeVisible({ timeout: 30_000 });
+
+      // The shop sees the pending return (API-suite parity: /returns?status=pending).
+      const list = await shop.ownerClient.get<{
+        data: Array<{ id: string; order_number: string; status: string; reason: string }>;
+      }>('/returns', { query: { status: 'pending' } });
+      expect(list.status).toBe(200);
+      const rows = list.data.data ?? [];
+      expect(
+        rows.find(
+          (r) => r.order_number === order.order.number && r.status === 'pending' && r.reason === 'Wrong size'
+        )
+      ).toBeTruthy();
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
   test('shop ?q= deep link seeds the filter client-side (cms-004)', async ({ page }) => {
     const state = loadRuntimeState();
     const client = new ApiClient(state.apiUrl);

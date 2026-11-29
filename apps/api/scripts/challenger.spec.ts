@@ -1,4 +1,6 @@
 import * as assert from 'node:assert/strict';
+import * as http from 'node:http';
+import { lookup } from 'node:dns/promises';
 import { JwtService } from '@nestjs/jwt';
 import { BadRequestException, HttpException, UnauthorizedException } from '@nestjs/common';
 import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
@@ -774,6 +776,9 @@ async function runChallengerVerification() {
   });
 
   // 3.6 Inspect deliver() implementation to verify redirect: 'manual' + DNS pinning
+  // NOTE (6.18): the redirect:'manual' guarantee is now ALSO proven behaviorally
+  // by 3.10 below; this source check stays as a belt-and-braces guard for the
+  // delivery-time re-validation, pinning, and pinned_ips persistence strings.
   await test('3.6 SSRF Manual Redirect: Verify deliver() uses redirect: manual in source', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
@@ -825,6 +830,241 @@ async function runChallengerVerification() {
     // Legacy endpoints without pins keep working (back-compat).
     webhooks.verifyPinnedIps(null, ['8.8.8.8']);
     webhooks.verifyPinnedIps([], []);
+  });
+
+  // qa-19 (6.18) behavioral tooling: a local HTTP sink bound to 127.0.0.1:0
+  // that counts every request it receives, a fetch spy factory, and a
+  // WebhooksService subclass exposing deliver() so the SSRF cases below can
+  // run without a Postgres DataSource (recordResult no-ops without one).
+  interface LocalSink {
+    port: number;
+    requests: number;
+    close: () => Promise<void>;
+  }
+
+  function startLocalSink(
+    onRequest?: (req: http.IncomingMessage, res: http.ServerResponse) => void
+  ): Promise<LocalSink> {
+    let requests = 0;
+    const server = http.createServer((req, res) => {
+      requests += 1;
+      if (onRequest) {
+        onRequest(req, res);
+        return;
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{"received":true}');
+    });
+    return new Promise<LocalSink>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        const addr = server.address();
+        if (!addr || typeof addr === 'string') {
+          server.close();
+          reject(new Error('Failed to bind local webhook sink on 127.0.0.1:0'));
+          return;
+        }
+        resolve({
+          port: addr.port,
+          get requests() {
+            return requests;
+          },
+          close: () => new Promise<void>((res) => server.close(() => res()))
+        });
+      });
+    });
+  }
+
+  function makeFetchSpy(): { readonly impl: typeof fetch; getCalls: () => number } {
+    let calls = 0;
+    const impl = (async () => {
+      calls += 1;
+      // Never expected to be reached; fabricate a 2xx Response if it is.
+      return { status: 200, ok: true } as unknown as Response;
+    }) as unknown as typeof fetch;
+    return { impl, getCalls: () => calls };
+  }
+
+  class ExposedWebhooksService extends WebhooksService {
+    constructor(fetchImpl?: typeof fetch, dnsLookup?: typeof lookup) {
+      super({} as any, { registerHandler: () => {} } as any, undefined, undefined, fetchImpl, dnsLookup);
+    }
+
+    exposeDeliver(
+      tenantId: string,
+      ep: { id: string; url: string; secret: string; slug: string; pinnedIps?: string[] | null },
+      event: string,
+      data: Record<string, unknown>,
+      deliveryId: string
+    ): Promise<void> {
+      return this.deliver(tenantId, ep, event, data, deliveryId);
+    }
+  }
+
+  // 3.8 Behavioral: a loopback endpoint in production is rejected at delivery
+  // BEFORE any network I/O — the injected fetch spy is never invoked and the
+  // local sink receives zero requests, proving zero traffic end-to-end.
+  await test('3.8 SSRF Behavioral: Loopback endpoint rejected at delivery with zero network traffic', async () => {
+    const prevEnv = { ...process.env };
+    let sink: LocalSink | undefined;
+    try {
+      process.env.NODE_ENV = 'production';
+      sink = await startLocalSink();
+      const sinkPort = sink.port;
+      const fetchSpy = makeFetchSpy();
+      const service = new ExposedWebhooksService(fetchSpy.impl);
+
+      await assert.rejects(
+        () =>
+          service.exposeDeliver(
+            'tenant-1',
+            { id: 'ep-1', url: `https://127.0.0.1:${sinkPort}/hook`, secret: 'test-secret', slug: 'shop' },
+            'test.event',
+            {},
+            'delivery-1'
+          ),
+        (err: any) =>
+          err instanceof HttpException &&
+          err.getStatus() === 400 &&
+          (err.getResponse() as any)?.code === 'WEBHOOK_URL_BLOCKED',
+        'deliver must reject the loopback endpoint as WEBHOOK_URL_BLOCKED'
+      );
+
+      assert.equal(fetchSpy.getCalls(), 0, 'fetch must never be invoked for a blocked endpoint');
+      assert.equal(sink.requests, 0, 'sink must receive zero requests — no network traffic is produced');
+    } finally {
+      await sink?.close();
+      process.env = prevEnv;
+    }
+  });
+
+  // 3.9 Behavioral: DNS rebinding between registration and delivery. The
+  // resolver pins a public IP at registration; when the attacker flips it to
+  // loopback afterwards, deliver() rejects BEFORE fetch (assertSafeUrl's
+  // delivery-time re-resolution). Flipping to a DIFFERENT public IP is also
+  // rejected (verifyPinnedIps drift) — in both cases fetch is never called.
+  await test('3.9 SSRF Behavioral: DNS rebinding between registration and delivery blocks fetch', async () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'production';
+      const fetchSpy = makeFetchSpy();
+      const dnsCalls: string[] = [];
+      let currentIps: string[] = ['93.184.216.34']; // example.com at registration
+      const dnsSpy = (async (host: string) => {
+        dnsCalls.push(host);
+        return currentIps.map((address) => ({ address, family: 4 }));
+      }) as unknown as typeof lookup;
+      const service = new ExposedWebhooksService(fetchSpy.impl, dnsSpy);
+
+      const endpoint = await service.register('tenant-1', 'https://a.example.com/hook');
+      const pinned = (await service.list('tenant-1')).find((ep) => ep.id === endpoint.id)?.pinnedIps;
+      assert.deepEqual(pinned, ['93.184.216.34'], 'register() must pin the IPs resolved at registration');
+
+      const epForDelivery = {
+        id: endpoint.id,
+        url: 'https://a.example.com/hook',
+        secret: endpoint.secret,
+        slug: 'shop',
+        pinnedIps: pinned
+      };
+
+      // Attacker rebinds the hostname to loopback after registration.
+      currentIps = ['127.0.0.1'];
+      await assert.rejects(
+        () => service.exposeDeliver('tenant-1', epForDelivery, 'test.event', {}, 'delivery-1'),
+        (err: any) =>
+          err instanceof HttpException &&
+          err.getStatus() === 400 &&
+          (err.getResponse() as any)?.code === 'WEBHOOK_URL_BLOCKED',
+        'delivery-time DNS re-resolution must block the rebinding to loopback'
+      );
+
+      // Rebinding to a DIFFERENT public IP must also never deliver: DNS pinning blocks drift.
+      currentIps = ['8.8.8.8'];
+      await assert.rejects(
+        () => service.exposeDeliver('tenant-1', epForDelivery, 'test.event', {}, 'delivery-2'),
+        /changed since registration/,
+        'DNS pinning must block rebinding to another public IP'
+      );
+
+      assert.equal(fetchSpy.getCalls(), 0, 'fetch must never be invoked when DNS rebinds');
+      assert.equal(
+        dnsCalls.filter((h) => h === 'a.example.com').length,
+        3,
+        'register + two delivery-time re-resolutions must all consult DNS'
+      );
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
+  // 3.10 Behavioral: with redirect:'manual', a 302 is surfaced as a failed
+  // delivery instead of being followed. The redirecting sink gets exactly one
+  // request and the redirect target zero — behaviorally superseding 3.6's
+  // source sniff for redirect:'manual'.
+  await test('3.10 SSRF Behavioral: 3xx redirects are NOT followed (redirect: manual)', async () => {
+    const prevEnv = { ...process.env };
+    let redirectSink: LocalSink | undefined;
+    let targetSink: LocalSink | undefined;
+    try {
+      process.env.NODE_ENV = 'development';
+      targetSink = await startLocalSink();
+      const targetUrl = `http://127.0.0.1:${targetSink.port}/secret`;
+      redirectSink = await startLocalSink((_req, res) => {
+        res.statusCode = 302;
+        res.setHeader('Location', targetUrl);
+        res.end();
+      });
+      // Real global fetch (no spy) so the shipped implementation is exercised.
+      const service = new ExposedWebhooksService();
+      const endpoint = await service.register('tenant-1', `http://127.0.0.1:${redirectSink.port}/hook`);
+
+      await assert.rejects(
+        () =>
+          service.exposeDeliver(
+            'tenant-1',
+            { id: endpoint.id, url: endpoint.url, secret: endpoint.secret, slug: 'shop' },
+            'test.event',
+            {},
+            'delivery-1'
+          ),
+        (err: any) => err instanceof Error && /^HTTP 302$/.test(err.message),
+        'deliver must reject the 302 instead of following it'
+      );
+
+      assert.equal(redirectSink.requests, 1, 'the redirecting sink must receive exactly one delivery');
+      assert.equal(targetSink.requests, 0, 'the redirect target must receive zero requests');
+    } finally {
+      await redirectSink?.close();
+      await targetSink?.close();
+      process.env = prevEnv;
+    }
+  });
+
+  // 3.11 Behavioral: registration-time DNS blocking — a hostname resolving to
+  // a private address must be rejected and must never be stored.
+  await test('3.11 SSRF Behavioral: Registration rejects hostnames resolving to private addresses', async () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.NODE_ENV = 'production';
+      const dnsSpy = (async (_host: string) => [{ address: '192.168.1.10', family: 4 }]) as unknown as typeof lookup;
+      const service = new ExposedWebhooksService(undefined, dnsSpy);
+
+      await assert.rejects(
+        () => service.register('tenant-1', 'https://shop.example.com/hook'),
+        (err: any) =>
+          err instanceof HttpException &&
+          err.getStatus() === 400 &&
+          (err.getResponse() as any)?.code === 'WEBHOOK_URL_BLOCKED',
+        'register must reject hostnames resolving to private addresses'
+      );
+
+      assert.equal((await service.list('tenant-1')).length, 0, 'a blocked hostname must never be registered');
+    } finally {
+      process.env = prevEnv;
+    }
   });
 
   // =========================================================================
@@ -1070,7 +1310,7 @@ async function runChallengerVerification() {
       sizeBytes: 1024 * 1024
     });
     const presigned = await catalogService.generatePresignedMediaUrl(tenantA, presignedDto);
-    assert.ok(presigned.uploadUrl.includes('signature='));
+    assert.ok(presigned.uploadUrl.includes('X-Amz-Signature='));
     assert.ok(presigned.publicUrl.includes(`tenants/${tenantA}/products/`));
     assert.equal(presigned.headers['Content-Type'], 'image/jpeg');
     assert.equal(presigned.expiresIn, 900);

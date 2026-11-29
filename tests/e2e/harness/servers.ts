@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getRepoRoot, redactUrlCredentials } from './db.ts';
+import { E2E_TEST_JWT_SECRET, getRepoRoot, redactUrlCredentials } from './db.ts';
 import { allocateDistinctPorts, allocateFreePort, buildCorsOrigins, buildLocalUrl } from './ports.ts';
 
 export interface ApiServerOptions {
@@ -34,6 +34,12 @@ export interface WebServersOptions {
   storePort?: number;
   dashPort?: number;
   adminPort?: number;
+  timeoutMs?: number;
+}
+
+export interface StorefrontProdOptions {
+  apiUrl: string;
+  port?: number;
   timeoutMs?: number;
 }
 
@@ -197,7 +203,7 @@ export function buildApiChildEnv(
     ...baseEnv,
     PORT: String(port),
     NODE_ENV: nodeEnv,
-    JWT_SECRET: opts.jwtSecret ?? 'e2e-test-jwt-secret-key-at-least-32-chars-long',
+    JWT_SECRET: opts.jwtSecret ?? E2E_TEST_JWT_SECRET,
     DEV_AUTH_ENABLED:
       opts.devAuthEnabled === undefined
         ? nodeEnv === 'production'
@@ -292,6 +298,25 @@ function spawnNextDev(appDir: string, port: number, env: NodeJS.ProcessEnv): Chi
     });
   }
   return spawn('pnpm', ['exec', 'next', 'dev', '-p', String(port), '-H', '127.0.0.1'], {
+    cwd: appDir,
+    env,
+    shell: process.platform === 'win32',
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+}
+
+// qa-14 (6.15): production-mode twin of spawnNextDev — `next start` serves
+// the existing .next build (ISR/SSR contract, no compile step).
+function spawnNextProd(appDir: string, port: number, env: NodeJS.ProcessEnv): ChildProcess {
+  const nextBin = path.join(appDir, 'node_modules', 'next', 'dist', 'bin', 'next');
+  if (fs.existsSync(nextBin)) {
+    return spawn(process.execPath, [nextBin, 'start', '-p', String(port), '-H', '127.0.0.1'], {
+      cwd: appDir,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+  }
+  return spawn('pnpm', ['exec', 'next', 'start', '-p', String(port), '-H', '127.0.0.1'], {
     cwd: appDir,
     env,
     shell: process.platform === 'win32',
@@ -459,6 +484,65 @@ export async function startWebServers(opts: WebServersOptions): Promise<RunningW
       stop: () => stopProcessTree(adminChild)
     },
     stopAll
+  };
+}
+
+/**
+ * Starts web-storefront in PRODUCTION mode (`next start`) on a dynamically
+ * allocated free port wired to `apiUrl` (qa-14 / 6.15 prod smoke). The env
+ * wiring mirrors buildWebServerUrlsAndEnv's storeEnv so the child sees the
+ * same NEXT_PUBLIC_* contract as the dev path — but note NEXT_PUBLIC_API_BASE
+ * is baked into the production build at build time, so `apiUrl` must match
+ * the baked API_BASE (default http://localhost:3000/api/v1) for server-side
+ * fetches to reach the API.
+ */
+export async function startStorefrontProd(opts: StorefrontProdOptions): Promise<RunningServer> {
+  const repoRoot = getRepoRoot();
+  const storeDir = path.join(repoRoot, 'apps', 'web-storefront');
+  const buildIdPath = path.join(storeDir, '.next', 'BUILD_ID');
+
+  if (!fs.existsSync(buildIdPath)) {
+    throw new Error(
+      `Storefront production build not found at ${path.join(storeDir, '.next')}. Run "pnpm --filter @clothmarket/web-storefront build" first.`
+    );
+  }
+
+  const port = opts.port ?? (await allocateFreePort());
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_WEB_TIMEOUT_MS;
+
+  const apiUrl = normalizeLoopbackUrl(opts.apiUrl);
+  const storeUrl = buildLocalUrl(port, '', '127.0.0.1');
+  const storeEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    PORT: String(port),
+    NEXT_PUBLIC_API_BASE: apiUrl,
+    NEXT_PUBLIC_API_URL: apiUrl,
+    NEXT_PUBLIC_SITE_URL: storeUrl
+  };
+
+  const storeChild = spawnNextProd(storeDir, port, storeEnv);
+  const storeLogs = attachLogRing(storeChild);
+
+  try {
+    await waitForHttpReady(
+      `${storeUrl}/`,
+      storeChild,
+      storeLogs,
+      (s) => s >= 200 && s < 500,
+      timeoutMs,
+      'apps/web-storefront (next start)'
+    );
+  } catch (err) {
+    await stopProcessTree(storeChild);
+    throw err;
+  }
+
+  return {
+    port,
+    url: storeUrl,
+    child: storeChild,
+    getLogs: storeLogs,
+    stop: () => stopProcessTree(storeChild)
   };
 }
 

@@ -499,9 +499,18 @@ export class AuthService {
           );
           return { identity, refreshToken: nextRefresh };
         }
+        // qa-18 (6.17): the DB is authoritative when reachable. A SUCCESSFUL
+        // UPDATE that matched zero rows means the token is unknown, already
+        // revoked, or expired in refresh_sessions — reject immediately instead
+        // of falling back to the in-memory map (whose expiry state can lag the
+        // DB, e.g. after a DB-side expiry). Mark the memory entry revoked so a
+        // later DB outage can never resurrect a DB-dead session.
+        if (memEntry) memEntry.revoked = true;
+        return null;
       } catch (err) {
         if (err instanceof HttpException) throw err;
-        // fallback to in-memory
+        // Fall back to the in-memory map ONLY when the DB query threw — never
+        // on a successful zero-row result (qa-18).
       }
     }
 

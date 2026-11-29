@@ -2,7 +2,10 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: clothmarket
+      # 6.20 (qa-04): the entrypoint superuser is `postgres` now; the
+      # `clothmarket` app role is created on FIRST init by the mounted
+      # 002_dev_setup.sql below instead of doubling as the cluster superuser.
+      POSTGRES_USER: postgres
       # 6.29 (SEC-009): no committed password. `docker compose` reads .env
       # from this directory; generate your own with scripts/init-local-db.sh
       # (or: openssl rand -hex 24). The old public `clothmarket_dev` value is
@@ -15,8 +18,13 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # 6.20 (qa-04): initdb.d scripts only run on an EMPTY data directory —
+      # fresh containers get the `clothmarket` role (002_dev_setup.sql) before
+      # migrations run. Existing pgdata volumes keep the old superuser
+      # `clothmarket` until the volume is recreated (docker compose down -v).
+      - ./apps/api/migrations/002_dev_setup.sql:/docker-entrypoint-initdb.d/002_dev_setup.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U clothmarket"]
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
       timeout: 3s
       retries: 10

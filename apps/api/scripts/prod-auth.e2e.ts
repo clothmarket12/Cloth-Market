@@ -7,12 +7,16 @@
 //   3. verifies the OTP and receives access/refresh JWTs,
 //   4. calls a protected endpoint with the Bearer token (200),
 //   5. proves the same endpoint is rejected without a token (401),
-//   6. rotates the refresh token.
+//   6. rotates the refresh token,
+//   6c. proves token-lifecycle negatives (qa-18): old-token reuse, DB-side
+//       expiry beating the in-memory map, forged-signature / expired / garbage
+//       access tokens, and elevation-purpose tokens on session endpoints.
 //
 // Requires a migrated database with seed user '+923001112222' (migration 023).
 // Run: pnpm test:prod-auth
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { createServer as createNetServer } from 'node:net';
@@ -34,8 +38,20 @@ const DATABASE_URL =
   process.env.DATABASE_URL ?? 'postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket';
 const SUPER_URL = process.env.PG_SUPER_URL;
 
-function hashOtpCode(code: string): string {
-  return createHash('sha256').update('cm_otp_v1:' + code).digest('hex');
+// DB-018 (6.33): OTP code hashes are keyed HMACs — mirror otp.service.ts's
+// derivation exactly (domain-separated key from JWT_SECRET, binding phone +
+// purpose + code) so seeded challenges verify against the real service.
+function hashOtpCode(phone: string, purpose: string, code: string): string {
+  const secret = process.env.JWT_SECRET ?? 'dev-secret-change-me-at-least-32-chars-long';
+  const key = createHmac('sha256', secret).update('cm_otp_hmac_v1').digest();
+  return createHmac('sha256', key).update(`${phone}:${purpose}:${code}`).digest('hex');
+}
+
+// qa-18: mirrors AuthService.issueRefreshToken's token_hash computation
+// (sha256 of 'cm_rt_v1:' + rawToken) so the DB-side expiry check can target
+// the new refresh token's refresh_sessions row directly.
+function hashRefresh(token: string): string {
+  return createHash('sha256').update('cm_rt_v1:' + token).digest('hex');
 }
 
 function decodeJwt(token: string | undefined): Record<string, unknown> | null {
@@ -134,7 +150,7 @@ async function main(): Promise<void> {
                expires_at = EXCLUDED.expires_at,
                attempts = 0,
                created_at = now()`,
-        [PHONE_LOCAL, 'login', hashOtpCode(code)]
+        [PHONE_LOCAL, 'login', hashOtpCode(PHONE_LOCAL, 'login', code)]
       );
     } finally {
       await seeded.end();
@@ -177,6 +193,118 @@ async function main(): Promise<void> {
     const refJson = await refRes.json().catch(() => ({}));
     check('refresh 200/201 and new access token', (refRes.status === 200 || refRes.status === 201) && typeof refJson.access_token === 'string', refRes.status);
 
+    // 6c. qa-18 (6.17): token-lifecycle NEGATIVES — reused, DB-expired, forged,
+    // expired, garbage and wrong-purpose tokens must all be rejected.
+    // (a) Reusing the OLD (already-rotated) refresh token must 401: its DB row
+    // is revoked and the DB is authoritative (rotateRefreshToken hardening).
+    const reuseRes = await fetch(BASE + '/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refresh })
+    });
+    const reuseJson = await reuseRes.json().catch(() => ({}));
+    check(
+      'old (rotated) refresh token reuse → 401 REFRESH_INVALID',
+      reuseRes.status === 401 && reuseJson.code === 'REFRESH_INVALID',
+      [reuseRes.status, reuseJson.code]
+    );
+
+    // (b) DB-side expiry must win over the in-memory map: expire the NEW
+    // refresh token's session row directly in PostgreSQL, then try to rotate
+    // it. The in-memory entry is still within its 30 days, so this check
+    // proves the rotateRefreshToken hardening (DB authoritative when
+    // reachable; zero-row success ⇒ 401, no in-memory fallback).
+    const newRefresh = refJson.refresh_token as string;
+    const expirer = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await expirer.connect();
+    let expiredRowCount = 0;
+    try {
+      const upd = await expirer.query(
+        `UPDATE refresh_sessions SET expires_at = now() - interval '1 minute' WHERE token_hash = $1`,
+        [hashRefresh(newRefresh)]
+      );
+      expiredRowCount = upd.rowCount ?? 0;
+    } finally {
+      await expirer.end();
+    }
+    check('DB-side expiry targeted exactly one refresh_sessions row', expiredRowCount === 1, expiredRowCount);
+    const expiredRefRes = await fetch(BASE + '/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: newRefresh })
+    });
+    const expiredRefJson = await expiredRefRes.json().catch(() => ({}));
+    check(
+      'DB-expired refresh token → 401 REFRESH_INVALID (no in-memory fallback)',
+      expiredRefRes.status === 401 && expiredRefJson.code === 'REFRESH_INVALID',
+      [expiredRefRes.status, expiredRefJson.code]
+    );
+
+    // (c) Access token signed with an attacker's secret must be rejected.
+    const sessionUserId = verifyJson.user?.id as string;
+    const sessionTenantId = verifyJson.user?.tenant_id as string;
+    const forgedJwt = new JwtService({ secret: 'attacker-secret-not-the-real-jwt-secret' }).sign({
+      sub: sessionUserId,
+      tenant_id: sessionTenantId,
+      role: 'owner',
+      typ: 'access'
+    });
+    const forgedRes = await fetch(BASE + '/auth/pin/status', { headers: { Authorization: 'Bearer ' + forgedJwt } });
+    const forgedJson = await forgedRes.json().catch(() => ({}));
+    check(
+      'forged-signature access token → 401 AUTH_REQUIRED',
+      forgedRes.status === 401 && forgedJson.code === 'AUTH_REQUIRED',
+      [forgedRes.status, forgedJson.code]
+    );
+
+    // (d) Access token signed with the REAL JWT_SECRET but already expired.
+    const expiredAccessJwt = new JwtService({ secret: process.env.JWT_SECRET }).sign({
+      sub: sessionUserId,
+      tenant_id: sessionTenantId,
+      role: 'owner',
+      typ: 'access',
+      exp: Math.floor(Date.now() / 1000) - 60
+    });
+    const expiredAccessRes = await fetch(BASE + '/auth/pin/status', {
+      headers: { Authorization: 'Bearer ' + expiredAccessJwt }
+    });
+    const expiredAccessJson = await expiredAccessRes.json().catch(() => ({}));
+    check(
+      'expired access token (real secret) → 401 AUTH_REQUIRED',
+      expiredAccessRes.status === 401 && expiredAccessJson.code === 'AUTH_REQUIRED',
+      [expiredAccessRes.status, expiredAccessJson.code]
+    );
+
+    // (e) A garbage bearer value must be rejected, not crash.
+    const garbageRes = await fetch(BASE + '/auth/pin/status', {
+      headers: { Authorization: 'Bearer not-a-jwt' }
+    });
+    const garbageJson = await garbageRes.json().catch(() => ({}));
+    check(
+      'garbage bearer token → 401 AUTH_REQUIRED',
+      garbageRes.status === 401 && garbageJson.code === 'AUTH_REQUIRED',
+      [garbageRes.status, garbageJson.code]
+    );
+
+    // (f) A validly-signed ELEVATION token is not a session token: pin/status
+    // must reject it with TOKEN_SCOPE_INVALID.
+    const elevationJwt = new JwtService({ secret: process.env.JWT_SECRET }).sign({
+      sub: sessionUserId,
+      tenant_id: sessionTenantId,
+      role: 'owner',
+      typ: 'elevation',
+      elev: true
+    });
+    const elevationRes = await fetch(BASE + '/auth/pin/status', {
+      headers: { Authorization: 'Bearer ' + elevationJwt }
+    });
+    const elevationJson = await elevationRes.json().catch(() => ({}));
+    check(
+      'elevation-purpose token on a session endpoint → 403 TOKEN_SCOPE_INVALID',
+      elevationRes.status === 403 && elevationJson.code === 'TOKEN_SCOPE_INVALID',
+      [elevationRes.status, elevationJson.code]
+    );
+
     // 6b. dash-21: a second approved membership + tenant_id hint must win.
     if (SUPER_URL) {
       // Distinct from the e2e suite's TENANT (22222222-…) so the cleanup
@@ -203,7 +331,7 @@ async function main(): Promise<void> {
            VALUES ($1, 'login', $2, now() + interval '5 minutes', 0, now())
            ON CONFLICT (phone, purpose) DO UPDATE
              SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, attempts = 0, created_at = now()`,
-          [PHONE_LOCAL, hashOtpCode(code2)]
+          [PHONE_LOCAL, hashOtpCode(PHONE_LOCAL, 'login', code2)]
         );
       } finally {
         await s.end();
@@ -284,7 +412,7 @@ async function main(): Promise<void> {
                    expires_at = EXCLUDED.expires_at,
                    attempts = 0,
                    created_at = now()`,
-            [normalizePhone(ADMIN_PHONE), hashOtpCode('654321')]
+            [normalizePhone(ADMIN_PHONE), hashOtpCode(normalizePhone(ADMIN_PHONE), 'login', '654321')]
           );
         } finally {
           await c.end();

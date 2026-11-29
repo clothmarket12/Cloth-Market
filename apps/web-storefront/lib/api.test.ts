@@ -1,0 +1,185 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// cms-019: client contract tests for lib/api.ts. Module-level API_BASE reads
+// NEXT_PUBLIC_API_BASE at import time, so stub the env and import dynamically
+// (mirrors security-headers.test.ts / image-host.test.ts).
+const fetchMock = vi.fn<typeof fetch>();
+
+function okJson(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+function lastCall(): [string, RequestInit | undefined] {
+  const [url, init] = fetchMock.mock.calls[0] as [string | URL | Request, RequestInit | undefined];
+  return [String(url), init];
+}
+
+describe('storefront api client contracts (cms-019)', () => {
+  beforeEach(() => {
+    vi.stubEnv('NEXT_PUBLIC_API_BASE', undefined);
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  it('requestReturnByToken POSTs /returns/by-token/<token> with the item payload', async () => {
+    const { requestReturnByToken } = await import('./api');
+    fetchMock.mockResolvedValueOnce(okJson({ ok: true, id: 'ret-1' }));
+
+    const result = await requestReturnByToken('  tok a/b ', {
+      order_item_id: 'item-1',
+      qty: 2,
+      reason: 'Wrong size'
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = lastCall();
+    expect(url).toBe('http://localhost:3000/api/v1/returns/by-token/tok%20a%2Fb');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      order_item_id: 'item-1',
+      qty: 2,
+      reason: 'Wrong size'
+    });
+    expect(result).toEqual({ ok: true, id: 'ret-1' });
+  });
+
+  it('requestReturn POSTs /returns with the normalized phone', async () => {
+    const { requestReturn } = await import('./api');
+    fetchMock.mockResolvedValueOnce(okJson({ ok: true, id: 'ret-2' }));
+
+    const result = await requestReturn({
+      order_number: 'ORD-77',
+      phone: '0321 1234567',
+      order_item_id: 'item-2',
+      qty: 1,
+      reason: 'Damaged',
+      slug: 'my-shop'
+    });
+
+    const [url, init] = lastCall();
+    expect(url).toBe('http://localhost:3000/api/v1/returns');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      order_number: 'ORD-77',
+      phone: '03211234567',
+      order_item_id: 'item-2',
+      qty: 1,
+      reason: 'Damaged',
+      slug: 'my-shop'
+    });
+    expect(result).toEqual({ ok: true, id: 'ret-2' });
+  });
+
+  it('getCartQuote POSTs /s/<slug>/cart/quote with items and zone_id', async () => {
+    const { getCartQuote } = await import('./api');
+    const quote = {
+      lines: [],
+      subtotalPaisa: 0,
+      taxPaisa: 0,
+      shippingPaisa: 15000,
+      totalPaisa: 15000,
+      taxBreakdown: []
+    };
+    fetchMock.mockResolvedValueOnce(okJson(quote));
+
+    const result = await getCartQuote('my shop', [{ variantId: 'v1', qty: 2 }], 'zone-9');
+
+    const [url, init] = lastCall();
+    expect(url).toBe('http://localhost:3000/api/v1/s/my%20shop/cart/quote');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      items: [{ variantId: 'v1', qty: 2 }],
+      zone_id: 'zone-9'
+    });
+    expect(result).toEqual(quote);
+  });
+
+  it('getCartQuote omits zone_id when no zone is selected', async () => {
+    const { getCartQuote } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      okJson({
+        lines: [],
+        subtotalPaisa: 0,
+        taxPaisa: 0,
+        shippingPaisa: 0,
+        totalPaisa: 0,
+        taxBreakdown: []
+      })
+    );
+
+    await getCartQuote('s', [{ variantId: 'v1', qty: 1 }]);
+
+    const [, init] = lastCall();
+    expect(JSON.parse(String(init?.body))).toEqual({ items: [{ variantId: 'v1', qty: 1 }] });
+  });
+
+  it('throws the server message on non-ok responses (requestReturnByToken)', async () => {
+    const { requestReturnByToken } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      okJson({ message: 'Item already returned', code: 'ALREADY_RETURNED' }, 409)
+    );
+
+    await expect(
+      requestReturnByToken('tok', { order_item_id: 'i', qty: 1, reason: 'x' })
+    ).rejects.toThrow('Item already returned');
+  });
+
+  it('falls back to a generic message when the error body is not JSON', async () => {
+    const { requestReturnByToken } = await import('./api');
+    fetchMock.mockResolvedValueOnce(new Response('boom', { status: 500 }));
+
+    await expect(
+      requestReturnByToken('tok', { order_item_id: 'i', qty: 1, reason: 'x' })
+    ).rejects.toThrow('Return request failed');
+  });
+
+  it('getCartQuote errors carry status, code and the server quote', async () => {
+    const { getCartQuote } = await import('./api');
+    const quote = {
+      lines: [],
+      subtotalPaisa: 0,
+      taxPaisa: 0,
+      shippingPaisa: 0,
+      totalPaisa: 0,
+      taxBreakdown: []
+    };
+    fetchMock.mockResolvedValueOnce(
+      okJson({ message: 'Variant out of stock', code: 'STOCK_INSUFFICIENT', quote }, 409)
+    );
+
+    const err = (await getCartQuote('s', [{ variantId: 'v1', qty: 1 }]).then(
+      () => null,
+      (e: unknown) => e
+    )) as Error & { status?: number; code?: string; quote?: unknown } | null;
+
+    expect(err).not.toBeNull();
+    expect(err!.message).toBe('Variant out of stock');
+    expect(err!.status).toBe(409);
+    expect(err!.code).toBe('STOCK_INSUFFICIENT');
+    expect(err!.quote).toEqual(quote);
+  });
+
+  it('getStoredCustomerToken is SSR-safe and reads CUSTOMER_TOKEN_KEY', async () => {
+    const { CUSTOMER_TOKEN_KEY, getStoredCustomerToken } = await import('./api');
+
+    // environment is 'node' with no window stub — SSR path returns null.
+    expect(getStoredCustomerToken()).toBeNull();
+
+    const getItem = vi.fn(() => 'tok-123');
+    vi.stubGlobal('window', { localStorage: { getItem } });
+    expect(getStoredCustomerToken()).toBe('tok-123');
+    expect(getItem).toHaveBeenCalledWith(CUSTOMER_TOKEN_KEY);
+  });
+});

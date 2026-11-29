@@ -1,7 +1,7 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { parse } from 'ipaddr.js';
+import { IPv6, parse } from 'ipaddr.js';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
 import { AuditService } from '../../common/audit/audit.service';
@@ -30,7 +30,17 @@ export interface WebhookEndpointRecord {
 export function isPrivateOrReservedAddr(addr: string): boolean {
   const clean = addr.trim().toLowerCase().replace(/^\[|\]$/g, '');
   try {
-    return parse(clean).range() !== 'unicast';
+    const parsed = parse(clean);
+    // IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) must be judged by their
+    // MAPPED IPv4 address: ::ffff:8.8.8.8 is a legitimate public endpoint,
+    // while ::ffff:127.0.0.1 / ::ffff:169.254.169.254 stay blocked.
+    if (parsed.kind() === 'ipv6') {
+      const v6 = parsed as IPv6;
+      if (v6.isIPv4MappedAddress()) {
+        return v6.toIPv4Address().range() !== 'unicast';
+      }
+    }
+    return parsed.range() !== 'unicast';
   } catch {
     return false;
   }
@@ -73,11 +83,17 @@ export function signWebhookBody(
 export class WebhooksService {
   private readonly memoryEndpoints = new Map<string, (WebhookEndpointRecord & { secret: string })[]>();
 
+  // qa-19 (6.18): fetchImpl and dnsLookup are injectable seams defaulting to
+  // the global fetch and node:dns/promises lookup. Production behavior is
+  // unchanged; behavioral SSRF tests inject spies to prove that blocked,
+  // rebinding, and redirecting endpoints produce zero network traffic.
   constructor(
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
     @Optional() private readonly outbox?: OutboxService,
     @Optional() private readonly notifications?: NotificationService,
-    @Optional() private readonly audit?: AuditService
+    @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly fetchImpl: typeof fetch = fetch,
+    @Optional() private readonly dnsLookup: typeof lookup = lookup
   ) {
     this.outbox?.registerHandler('webhook', (event) => this.processOutboxEvent(event));
   }
@@ -160,7 +176,7 @@ export class WebhooksService {
     }
     if (!allowLoopback) {
       try {
-        const addrs = await lookup(host, { all: true });
+        const addrs = await this.dnsLookup(host, { all: true });
         if (addrs.length === 0 && requireDnsResolution) {
           throw new HttpException({ code: 'WEBHOOK_URL_BLOCKED', message: 'Webhook hostname could not be resolved' }, 400);
         }
@@ -273,7 +289,9 @@ export class WebhooksService {
     }
   }
 
-  private async deliver(
+  // protected (instead of private) purely so the behavioral challenger tests
+  // can subclass WebhooksService and expose a delivery entry point (6.18).
+  protected async deliver(
     tenantId: string,
     ep: { id: string; url: string; secret: string; slug: string; pinnedIps?: string[] | null },
     event: string,
@@ -288,7 +306,7 @@ export class WebhooksService {
       const resolved = await this.assertSafeUrl(ep.url, true);
       // DNS pinning: the hostname must still resolve to the IPs pinned at registration.
       this.verifyPinnedIps(ep.pinnedIps, resolved);
-      const res = await fetch(ep.url, {
+      const res = await this.fetchImpl(ep.url, {
         method: 'POST',
         redirect: 'manual',
         headers: {

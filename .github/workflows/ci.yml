@@ -41,6 +41,11 @@ jobs:
       # 6.28 (DEV-021): tests/e2e is a workspace package now, so this also
       # typechecks the Playwright suite with the aligned TypeScript version.
       - run: pnpm -r lint
+      # qa-11 (6.12): apps/api/tsconfig.json excludes scripts/, so the live
+      # suite scripts (e2e/contract/openapi/challenger/prod-auth/migrate/...)
+      # were only typechecked implicitly by ts-node at runtime. Gate src +
+      # scripts explicitly on every push/PR.
+      - run: pnpm --filter @clothmarket/api lint:scripts
       # qa-02: NODE_ENV=test keeps the API's runtime env guards (and the
       # DatabaseModule boot gate) from treating the CI machine as production
       # when unit specs import the app module. Step-scoped so that
@@ -97,24 +102,34 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: clothmarket
-          POSTGRES_PASSWORD: clothmarket_dev
+          # qa-04 (6.20): the container entrypoint superuser is `postgres`.
+          # The `clothmarket` role is created on first init by the mounted
+          # 002_dev_setup.sql, and migration 070 creates the least-privilege
+          # `clothmarket_app` login role the API then runs as.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
           POSTGRES_DB: clothmarket_e2e
         ports:
           - 5432:5432
+        volumes:
+          - ${{ github.workspace }}/apps/api/migrations/002_dev_setup.sql:/docker-entrypoint-initdb.d/002_dev_setup.sql:ro
         options: >-
-          --health-cmd "pg_isready -U clothmarket"
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
-      # Phase 2 batch C: super migrations (prefix >= 13) require PG_SUPER_URL;
-      # POSTGRES_USER: clothmarket IS the cluster superuser of this service
-      # container, so it equals DATABASE_URL. Without it the migrate --super
-      # steps below fail (resolveConnectionString hard-throws) and super
-      # migrations (013+, e.g. 044-047) never apply in CI.
-      PG_SUPER_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
+      # qa-04 (6.20): the API boots as the least-privilege clothmarket_app
+      # role, so the full e2e/contract/challenger/prod-auth battery doubles
+      # as the RLS/GRANT regression gate. Migrations run through PG_SUPER_URL
+      # (migrate --super resolves only PG_SUPER_URL), and the suite's own
+      # seeding uses SUPER_URL-first fallbacks. The app-role password is set
+      # out-of-band by the "Set least-privilege app role password" step below
+      # — never in SQL.
+      DATABASE_URL: postgres://clothmarket_app:clothmarket_app_dev@localhost:5432/clothmarket_e2e
+      PG_SUPER_URL: postgres://postgres:postgres@localhost:5432/clothmarket_e2e
+      E2E_APP_ROLE: clothmarket_app
+      E2E_APP_ROLE_PASSWORD: clothmarket_app_dev
       E2E_CLEAN_OTP: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -136,6 +151,18 @@ jobs:
       - name: Re-run migrations (qa-17 idempotence gate)
         working-directory: apps/api
         run: npx ts-node scripts/migrate.ts --super
+      - name: Set least-privilege app role password (out-of-band, never in SQL)
+        working-directory: apps/api
+        run: |
+          node <<'NODE'
+          const { Client } = require('pg');
+          (async () => {
+            const client = new Client({ connectionString: process.env.PG_SUPER_URL });
+            await client.connect();
+            await client.query("ALTER ROLE clothmarket_app LOGIN PASSWORD 'clothmarket_app_dev'");
+            await client.end();
+          })().catch((err) => { console.error(err); process.exit(1); });
+          NODE
       - name: Run e2e, contract, challenger, and financial suites
         working-directory: apps/api
         env:
@@ -162,7 +189,26 @@ jobs:
             kill $api_pid 2>/dev/null || true
             exit 1
           fi
-          pnpm test:e2e
+          # qa-10 (6.11): run the e2e suite as parallel shards against the
+          # one API. Each shard seeds its own tenant namespace (E2E_TENANT_NS
+          # derives disjoint tenant IDs/slugs) and runs the sections assigned
+          # by index modulo plus their transitive dependencies. Fail the job
+          # if any shard exits non-zero.
+          SHARD_COUNT=4
+          pids=()
+          for shard in $(seq 0 $((SHARD_COUNT - 1))); do
+            E2E_SHARD=$shard E2E_SHARD_COUNT=$SHARD_COUNT E2E_TENANT_NS="-s$shard" pnpm test:e2e &
+            pids+=($!)
+          done
+          shard_fail=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then shard_fail=1; fi
+          done
+          if [ "$shard_fail" = "1" ]; then
+            echo "one or more e2e shards failed"
+            kill $api_pid 2>/dev/null || true
+            exit 1
+          fi
           pnpm test:contract
           pnpm test:openapi
           pnpm test:challenger
@@ -180,18 +226,32 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: clothmarket
-          POSTGRES_PASSWORD: clothmarket_dev
+          # qa-04 (6.20): entrypoint superuser is `postgres`; `clothmarket`
+          # comes from the mounted 002_dev_setup.sql on first init. The
+          # harness provisions the least-privilege `clothmarket_app` login
+          # role (migration 070) inside each ephemeral database and boots
+          # the API as that role via E2E_APP_ROLE.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
           POSTGRES_DB: clothmarket_e2e
         ports:
           - 5432:5432
+        volumes:
+          - ${{ github.workspace }}/apps/api/migrations/002_dev_setup.sql:/docker-entrypoint-initdb.d/002_dev_setup.sql:ro
         options: >-
-          --health-cmd "pg_isready -U clothmarket"
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
     env:
       DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
+      # qa-04 (6.20): the harness createEphemeralDatabase hard-requires
+      # PG_SUPER_URL (migrate --super resolves only it); E2E_APP_ROLE switches
+      # the ephemeral app connection to the least-privilege role. qa-14
+      # (6.15): test:prod-smoke below also needs PG_SUPER_URL.
+      PG_SUPER_URL: postgres://postgres:postgres@localhost:5432/clothmarket_e2e
+      E2E_APP_ROLE: clothmarket_app
+      E2E_APP_ROLE_PASSWORD: clothmarket_app_dev
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -208,6 +268,10 @@ jobs:
       - run: pnpm -r build
       - name: Install Playwright browsers
         run: pnpm --filter @clothmarket/e2e exec playwright install --with-deps chromium
+      # qa-11 (6.12): typecheck the whole tests/e2e workspace package
+      # (harness, tier specs, scripts) — previously only executed paths were
+      # checked at runtime.
+      - run: pnpm --dir tests/e2e lint
       - name: Harness unit checks
         run: pnpm --filter @clothmarket/e2e test:harness
       - name: "Guard: no configured tier resolves to zero tests (qa-06)"
@@ -218,6 +282,23 @@ jobs:
           DEV_AUTH_ENABLED: 'true'
           NODE_ENV: development
         run: pnpm --filter @clothmarket/e2e test
+      # qa-14 (6.15): production-mode storefront smoke. Boots its own
+      # ephemeral database + API (port 3000 matches the API_BASE baked into
+      # the CI storefront build) + `next start`, asserts SSR output, the ISR
+      # cache HIT, and one full revalidate=60 cycle.
+      - name: Production-mode storefront smoke (ISR + SSR)
+        run: pnpm --dir tests/e2e test:prod-smoke
+      # qa-13 (6.14): publish Playwright failure artifacts (traces + failure
+      # screenshots land in tests/e2e/test-results only on failure). Runs on
+      # failure too; under the job's read-only GITHUB_TOKEN, upload-artifact
+      # needs no extra permissions.
+      - name: Upload Playwright failure artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: e2e-artifacts-${{ github.run_id }}
+          path: tests/e2e/test-results
+          retention-days: 7
 
   mobile:
     # Cycle-4: Flutter analyze + tests as a release gate.

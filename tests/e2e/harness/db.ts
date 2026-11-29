@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,6 +111,13 @@ function replaceDbInUrl(baseUrl: string, dbName: string): string {
   return url.toString();
 }
 
+function replaceUrlCredentials(baseUrl: string, username: string, password: string): string {
+  const url = new URL(baseUrl);
+  url.username = username;
+  url.password = password;
+  return url.toString();
+}
+
 export async function withSuperPool<T>(superUrl: string, fn: (pool: Pool) => Promise<T>): Promise<T> {
   const pool = new Pool({ connectionString: superUrl, max: 4 });
   try {
@@ -185,6 +192,15 @@ async function runMigrateSuper(repoRoot: string, appUrl: string, superUrl: strin
 /**
  * Provisions an isolated ephemeral PostgreSQL database for the E2E run,
  * owned by the `clothmarket` role (if present) and migrated via `migrate.ts --super`.
+ *
+ * qa-04 / Phase 6 item 6.20: when E2E_APP_ROLE is set, the returned appUrl
+ * connects as that least-privilege role instead of a super-capable role.
+ * The migration run itself keeps the UNCHANGED URLs: migration 070 creates
+ * the role mid-run and pre-070 migrations must apply as a super-capable
+ * role. Afterwards the super connection sets the role's login password
+ * (out-of-band, never in SQL) and makes it the database owner, and the app
+ * URL credentials are swapped to the role. Without the env vars the
+ * behavior is unchanged from the previous flow.
  */
 export async function createEphemeralDatabase(prefix = 'clothmarket_e2e'): Promise<EphemeralDatabase> {
   const repoRoot = getRepoRoot();
@@ -222,11 +238,32 @@ export async function createEphemeralDatabase(prefix = 'clothmarket_e2e'): Promi
   });
 
   const superUrl = replaceDbInUrl(baseSuperUrl, dbName);
-  const appUrl = hasAppRole ? replaceDbInUrl(baseAppUrl, dbName) : superUrl;
+  let appUrl = hasAppRole ? replaceDbInUrl(baseAppUrl, dbName) : superUrl;
+
+  const appRole = process.env.E2E_APP_ROLE;
+  const appRolePassword = process.env.E2E_APP_ROLE_PASSWORD;
 
   try {
     await runMigrateSuper(repoRoot, appUrl, superUrl);
     await provisionE2ePlatformAdmin(superUrl);
+
+    if (appRole) {
+      if (!appRolePassword) {
+        throw new Error(
+          'E2E_APP_ROLE_PASSWORD must be set when E2E_APP_ROLE is set ' +
+            '(the app role password is provisioned out-of-band via ALTER ROLE, never in SQL)'
+        );
+      }
+      if (!VALID_PG_IDENT_RE.test(appRole)) {
+        throw new Error(`Invalid E2E_APP_ROLE identifier: ${appRole}`);
+      }
+      const escapedPassword = appRolePassword.replace(/'/g, "''");
+      await withSuperPool(superUrl, async (pool) => {
+        await pool.query(`ALTER ROLE "${appRole}" LOGIN PASSWORD '${escapedPassword}'`);
+        await pool.query(`ALTER DATABASE "${dbName}" OWNER TO "${appRole}"`);
+      });
+      appUrl = replaceUrlCredentials(appUrl, appRole, appRolePassword);
+    }
   } catch (err) {
     try {
       await dropEphemeralDatabase(dbName, baseSuperUrl);
@@ -335,8 +372,24 @@ export async function fetchLatestOtp(
   });
 }
 
-export function hashOtpForVerify(code: string): string {
-  return createHash('sha256').update(`cm_otp_v1:${code}`).digest('hex');
+/**
+ * The JWT secret every harness-spawned API uses by default (startApiServer
+ * sets it unless overridden). OTP challenge seeding must derive the SAME
+ * keyed-HMAC the API verifies against, so the default lives here (shared by
+ * servers.ts) rather than being duplicated.
+ */
+export const E2E_TEST_JWT_SECRET = 'e2e-test-jwt-secret-key-at-least-32-chars-long';
+
+// DB-018 (6.33): OTP code hashes are keyed HMACs — mirror otp.service.ts's
+// derivation exactly (domain-separated key from JWT_SECRET, binding phone +
+// purpose + code) so seeded challenges verify against the real service.
+function otpHashKey(secret: string): Buffer {
+  return createHmac('sha256', secret).update('cm_otp_hmac_v1').digest();
+}
+
+export function hashOtpForVerify(phone: string, purpose: string, code: string): string {
+  const secret = process.env.JWT_SECRET ?? E2E_TEST_JWT_SECRET;
+  return createHmac('sha256', otpHashKey(secret)).update(`${phone}:${purpose}:${code}`).digest('hex');
 }
 
 /**
@@ -350,7 +403,7 @@ export async function seedOtpChallenge(
   code: string
 ): Promise<void> {
   const normalized = normalizePhoneLocal(phone);
-  const codeHash = hashOtpForVerify(code);
+  const codeHash = hashOtpForVerify(normalized, purpose, code);
   await withSuperPool(superUrl, async (pool) => {
     await pool.query(
       `INSERT INTO otp_challenges (phone, purpose, code_hash, expires_at, attempts, created_at)
