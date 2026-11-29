@@ -66,6 +66,7 @@ jobs:
         run: bash scripts/pg-backup.sh
       - name: Restore into a scratch database and verify parity
         run: |
+          # shellcheck disable=SC2012 # ls -t is the right sort here (newest dump first)
           DUMP=$(ls -t backups/clothmarket_*.dump | head -n 1)
           bash scripts/pg-restore.sh --dump "$DUMP" --target-db "$TARGET_DB"
       - name: Boot the API against the restored database
@@ -79,11 +80,13 @@ jobs:
           node dist/main.js &
           api_pid=$!
           healthy=0
-          for i in $(seq 1 30); do
+          attempt=0
+          while [ "$attempt" -lt 30 ]; do
             if curl -sf http://localhost:3000/api/v1/health; then
               healthy=1
               break
             fi
+            attempt=$((attempt + 1))
             sleep 1
           done
           kill $api_pid 2>/dev/null || true

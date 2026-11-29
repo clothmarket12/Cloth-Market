@@ -214,11 +214,13 @@ jobs:
           node dist/main.js &
           api_pid=$!
           healthy=0
-          for i in $(seq 1 30); do
+          attempt=0
+          while [ "$attempt" -lt 30 ]; do
             if curl -sf http://localhost:3000/api/v1/health; then
               healthy=1
               break
             fi
+            attempt=$((attempt + 1))
             sleep 1
           done
           if [ "$healthy" != "1" ]; then
