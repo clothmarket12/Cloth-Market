@@ -3290,8 +3290,11 @@ async function main(): Promise<void> {
       variantId: p3VarId,
       qty: 1
     }, p4H);
+    // The /customer DTO whitelists only `phone` — an extra `name` field is
+    // rejected by the FORBID_NON_WHITELISTED strict-validation gate (CI), so
+    // the attach 400'd, the cart kept no customerPhone, and the earn/LTV
+    // checks saw a customer-less checkout.
     const p4Attach = await api('/pos/carts/' + p4Cart.json.id + '/customer', 'POST', {
-      name: 'Pass-4 Buyer',
       phone: p4LtvPhone
     }, p4H);
     const p4Chk = await api('/pos/carts/' + p4Cart.json.id + '/checkout', 'POST', {
