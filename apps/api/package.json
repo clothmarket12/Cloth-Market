@@ -20,7 +20,13 @@
     "migrate": "ts-node scripts/migrate.ts",
     "migrate:super": "ts-node scripts/migrate.ts --super",
     "migrate:super-only": "ts-node scripts/migrate.ts --super-only",
-    "admin:provision": "ts-node scripts/admin.ts"
+    "admin:provision": "ts-node scripts/admin.ts",
+    "test:pdf-golden:update": "ts-node scripts/unit-pdf-golden.spec.ts --update",
+    "test:repo-parity:typeorm": "ts-node scripts/repo-parity-typeorm.spec.ts",
+    "test:concurrency": "ts-node scripts/concurrency.spec.ts",
+    "test:coverage": "c8 --reporter=text --reporter=json-summary --reports-dir=coverage node -r ts-node/register scripts/unit.spec.ts && ts-node scripts/coverage-ratchet.ts",
+    "test:coverage:update": "c8 --reporter=json-summary --reports-dir=coverage node -r ts-node/register scripts/unit.spec.ts && ts-node scripts/coverage-ratchet.ts --update",
+    "test:mutation": "stryker run --inPlace"
   },
   "dependencies": {
     "@clothmarket/shared": "workspace:*",
@@ -44,11 +50,13 @@
   "devDependencies": {
     "@nestjs/cli": "^10.4.0",
     "@nestjs/schematics": "^10.1.0",
+    "@stryker-mutator/core": "^8.7.1",
     "@types/compression": "^1.8.1",
     "@types/js-yaml": "^4.0.9",
     "@types/multer": "^2.3.0",
     "@types/node": "^24.13.3",
     "@types/pg": "^8.23.1",
+    "c8": "^10.1.3",
     "js-yaml": "^4.1.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"

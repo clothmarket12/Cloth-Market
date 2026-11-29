@@ -1,0 +1,94 @@
+// qa-08 (6.10): per-module unit specs for the customers module — lifecycle
+// (cus-01 create/update/archive), spend bookkeeping (F-017/F-29) and merge
+// against the in-memory CustomerRepository. Imported by scripts/unit.spec.ts.
+
+import * as assert from 'node:assert/strict';
+import { InMemoryCustomerRepository } from '../src/modules/customers/in-memory-customer.repository';
+import { UnitCheck } from './lib/check';
+
+const TENANT = 'abab1111-2222-4333-8444-555566667777';
+
+export async function runCustomersSpecs(check: UnitCheck): Promise<void> {
+  await check('customers: createCustomer rejects duplicate phones with PHONE_EXISTS (cus-01)', async () => {
+    const repo = new InMemoryCustomerRepository();
+    await repo.createCustomer(TENANT, { phone: '03001112222', name: 'Asma' });
+    await assert.rejects(() => repo.createCustomer(TENANT, { phone: '03001112222', name: 'Dup' }), /PHONE_EXISTS/);
+  });
+
+  await check('customers: createCustomer stores the phone verbatim and defaults empty collections', async () => {
+    const repo = new InMemoryCustomerRepository();
+    const c = await repo.createCustomer(TENANT, { phone: '03001112222', email: 'a@b.c' });
+    assert.equal(c.phone, '03001112222');
+    assert.deepEqual(c.addresses, []);
+    assert.equal(c.totalOrders, 0);
+    assert.equal(c.totalSpentPaisa, 0);
+    assert.equal(c.archivedAt, undefined);
+  });
+
+  await check('customers: upsertByPhone creates then updates without duplicating', async () => {
+    const repo = new InMemoryCustomerRepository();
+    await repo.upsertByPhone(TENANT, { phone: '03001112222', name: 'Asma', address: 'Lahore' });
+    const updated = await repo.upsertByPhone(TENANT, { phone: '03001112222', name: 'Asma K.' });
+    assert.equal(updated.name, 'Asma K.');
+    assert.ok(updated.addresses.includes('Lahore'), 'previous address preserved');
+    assert.equal((await repo.listCustomers(TENANT)).total, 1);
+  });
+
+  await check('customers: touchOnOrder accumulates totals and lastOrderAt', async () => {
+    const repo = new InMemoryCustomerRepository();
+    await repo.upsertByPhone(TENANT, { phone: '03001112222' });
+    await repo.touchOnOrder(TENANT, '03001112222', 540000);
+    await repo.touchOnOrder(TENANT, '03001112222', 120000);
+    const c = await repo.findByPhone(TENANT, '03001112222');
+    assert.equal(c?.totalOrders, 2);
+    assert.equal(c?.totalSpentPaisa, 660000);
+    assert.ok(c?.lastOrderAt);
+  });
+
+  await check('customers: reverseOnRefund decrements spend and optionally the order count (F-017)', async () => {
+    const repo = new InMemoryCustomerRepository();
+    await repo.upsertByPhone(TENANT, { phone: '03001112222' });
+    await repo.touchOnOrder(TENANT, '03001112222', 100000);
+    await repo.reverseOnRefund(TENANT, '03001112222', 100000, true);
+    const c = await repo.findByPhone(TENANT, '03001112222');
+    assert.equal(c?.totalSpentPaisa, 0);
+    assert.equal(c?.totalOrders, 0);
+    await repo.reverseOnRefund(TENANT, '03001112222', 999999999);
+    assert.equal(c?.totalSpentPaisa, 0, 'never negative');
+  });
+
+  await check('customers: archive hides from the list but keeps the row findable', async () => {
+    const repo = new InMemoryCustomerRepository();
+    const c = await repo.createCustomer(TENANT, { phone: '03001112222' });
+    assert.equal((await repo.listCustomers(TENANT)).total, 1);
+    await repo.archiveCustomer(TENANT, c.id);
+    assert.equal((await repo.listCustomers(TENANT)).total, 0);
+    assert.equal((await repo.listCustomers(TENANT, undefined, 1, 10, true)).total, 1, 'includeArchived');
+    assert.ok(await repo.findCustomer(TENANT, c.id));
+    assert.equal((await repo.archiveCustomer(TENANT, 'missing-id')), false);
+  });
+
+  await check('customers: updateCustomer applies patches and clears fields on empty strings', async () => {
+    const repo = new InMemoryCustomerRepository();
+    const c = await repo.createCustomer(TENANT, { phone: '03001112222', email: 'a@b.c', city: 'Lahore', addresses: ['X'], notes: 'n1' });
+    const updated = await repo.updateCustomer(TENANT, c.id, { email: '', city: null, addresses: [], notes: '' });
+    assert.equal(updated?.email, undefined);
+    assert.equal(updated?.city, undefined);
+    assert.deepEqual(updated?.addresses, []);
+    assert.equal(updated?.notes, undefined);
+  });
+
+  await check('customers: merge folds addresses/spend/orders into the kept row and removes the merged row', async () => {
+    const repo = new InMemoryCustomerRepository();
+    const keep = await repo.createCustomer(TENANT, { phone: '03001112222', addresses: ['Lahore'] });
+    const drop = await repo.createCustomer(TENANT, { phone: '03003334444', addresses: ['Karachi', 'Lahore'], email: 'drop@x.y' });
+    await repo.touchOnOrder(TENANT, '03003334444', 50000);
+    const merged = await repo.merge(TENANT, keep.id, drop.id);
+    assert.deepEqual(merged.addresses, ['Lahore', 'Karachi']);
+    assert.equal(merged.email, 'drop@x.y');
+    assert.equal(merged.totalSpentPaisa, 50000);
+    assert.equal(merged.totalOrders, 1);
+    assert.equal(await repo.findCustomer(TENANT, drop.id), undefined, 'merged row removed');
+    assert.ok(merged.notes?.includes('merged from 03003334444'));
+  });
+}

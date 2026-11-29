@@ -1,0 +1,50 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 941 >>
+stream
+BT /F1 16 Tf 0 0 0 rg 42 790 Td (Café   Shop) Tj ET
+0 0 0 RG 0.75 w 42 772 m 553 772 l S
+BT /F1 20 Tf 0 0 0 rg 42 704 Td (INVOICE) Tj ET
+BT /F1 10 Tf 0 0 0 rg 42 684 Td (Invoice No: INV-2026-000007) Tj ET
+BT /F1 10 Tf 0 0 0 rg 42 668 Td (Date: 24 Nov 2026, 02:30 pm PKT) Tj ET
+0.92 0.92 0.92 rg 42 600 511 14 re f
+BT /F1 8 Tf 0 0 0 rg 42 605 Td (ITEM) Tj ET
+BT /F1 8 Tf 0 0 0 rg 240 605 Td (SKU) Tj ET
+BT /F1 8 Tf 0 0 0 rg 333.55 605 Td (QTY) Tj ET
+BT /F1 8 Tf 0 0 0 rg 399.66 605 Td (UNIT PRICE) Tj ET
+BT /F1 8 Tf 0 0 0 rg 527.22 605 Td (TOTAL) Tj ET
+0 0 0 RG 0.75 w 42 596 m 553 596 l S
+BT /F1 8 Tf 0.45 0.45 0.45 rg 42 582 Td (Tax) Tj ET
+BT /F1 9 Tf 0 0 0 rg 42 569 Td (zero) Tj ET
+BT /F1 9 Tf 0 0 0 rg 521.99 569 Td (Rs 0.00) Tj ET
+0 0 0 RG 1 w 42 551 m 553 551 l S
+BT /F1 12 Tf 0 0 0 rg 42 528 Td (TOTAL) Tj ET
+BT /F1 12 Tf 0 0 0 rg 488.3 528 Td (Rs 5,400.00) Tj ET
+BT /F1 8 Tf 0.4 0.4 0.4 rg 253.71 30 Td (Powered by ClothMarket) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001233 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1330
+%%EOF

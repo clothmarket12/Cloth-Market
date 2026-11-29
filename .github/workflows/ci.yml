@@ -55,6 +55,18 @@ jobs:
       # workspace dependency has zero imports (scripts/deps-check.mjs,
       # depcheck with per-package ignores).
       - run: pnpm deps:check
+      # 6.1 (ARCH-008): complexity-budget gate — the split files (App.tsx,
+      # tabs, modals, admin services) must stay within their committed line
+      # budgets (scripts/file-budgets.json, check-file-budgets.mjs).
+      - run: node scripts/check-file-budgets.mjs
+      # 6.13 (ARCH-015): coverage ratchet — c8 over the unit suite plus the
+      # committed per-module floors (scripts/coverage-baseline.json); fails
+      # on ANY drop so coverage can only move up. NODE_ENV=test, no DB.
+      - name: Coverage + ratchet (c8, per-module floors)
+        run: pnpm --filter @clothmarket/api test:coverage
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-jwt-secret-0123456789abcdef0123456789abcdef
       # qa-02: NODE_ENV=test keeps the API's runtime env guards (and the
       # DatabaseModule boot gate) from treating the CI machine as production
       # when unit specs import the app module. Step-scoped so that
@@ -221,6 +233,14 @@ jobs:
           pnpm test:contract
           pnpm test:openapi
           pnpm test:challenger
+          # 6.3 (ARCH-010): TypeORM half of the repository parity contract
+          # (same runners as the in-memory half in the unit job), each case
+          # in its own scratch tenant against the live Postgres.
+          pnpm test:repo-parity:typeorm
+          # 6.16 (qa-16): true concurrency suite against the live API —
+          # parallel checkout oversell, concurrent idempotency, webhook
+          # retry/backoff timing (own '-conc' tenant namespace).
+          pnpm test:concurrency
           pnpm test:financial
           pnpm test:financial-selfcheck
           pnpm test:prod-auth

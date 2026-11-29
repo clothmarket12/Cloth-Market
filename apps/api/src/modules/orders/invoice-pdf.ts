@@ -1,10 +1,20 @@
 // Print-ready A4 invoice PDF generator (E7 / FR-INV-003).
 //
-// Self-contained dependency-free minimal PDF writer (ISO 32000) using the
-// same technique as catalog/label.service.ts (objects, exact xref offsets,
-// Helvetica/WinAnsi, latin1 content streams) but deliberately duplicated so
-// the orders module stays decoupled from the catalog module.
+// ARCH-009 (6.2): the document is built through the shared minimal PDF
+// primitive (common/pdf/minimal-pdf.ts — objects, exact xref offsets,
+// Helvetica/WinAnsi, latin1 content streams); this module keeps only the
+// invoice layout, its public types and buildInvoicePdf.
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
+import {
+  PdfBuilder,
+  pdfLine,
+  pdfNum,
+  pdfRect,
+  pdfText,
+  pdfTextRight,
+  textWidth,
+  truncateText
+} from '../../common/pdf/minimal-pdf';
 
 export const INVOICE_PAGE_W = 595;
 export const INVOICE_PAGE_H = 842;
@@ -44,67 +54,6 @@ export interface InvoicePdfData {
   items: InvoicePdfLineItem[];
 }
 
-// ---- Minimal hand-rolled PDF scaffolding (see catalog/label.service.ts) ----
-
-const pdfNum = (n: number): string => String(Math.round(n * 100) / 100);
-
-/** Latin-1-safe PDF text string with `(`, `)`, `\` escaped. */
-function pdfTextEscape(s: string): string {
-  let out = '';
-  for (const ch of s) {
-    const code = ch.charCodeAt(0);
-    if (code < 32 || code > 255) out += ' ';
-    else if (ch === '\\' || ch === '(' || ch === ')') out += '\\' + ch;
-    else out += ch;
-  }
-  return out;
-}
-
-// Helvetica widths (AFM, per 1000 units) for the glyphs an invoice can
-// produce. Unknown glyphs fall back to 556 so right-aligned columns stay sane.
-const HELVETICA_WIDTHS: Record<string, number> = {
-  ' ': 278, '!': 278, '"': 355, '#': 556, '$': 556, '%': 889, '&': 667, "'": 191,
-  '(': 333, ')': 333, '*': 389, '+': 584, ',': 278, '-': 333, '.': 278, '/': 278,
-  '0': 556, '1': 556, '2': 556, '3': 556, '4': 556, '5': 556, '6': 556, '7': 556, '8': 556, '9': 556,
-  ':': 278, ';': 278, '<': 584, '=': 584, '>': 584, '?': 556, '@': 1015,
-  A: 667, B: 667, C: 722, D: 722, E: 667, F: 611, G: 778, H: 722, I: 278, J: 500,
-  K: 667, L: 556, M: 833, N: 722, O: 778, P: 667, Q: 778, R: 722, S: 667, T: 611,
-  U: 722, V: 667, W: 944, X: 667, Y: 667, Z: 611,
-  '[': 278, '\\': 278, ']': 278, '^': 469, _: 556, '`': 333,
-  a: 556, b: 556, c: 500, d: 556, e: 556, f: 278, g: 556, h: 556, i: 222, j: 222,
-  k: 500, l: 222, m: 833, n: 556, o: 556, p: 556, q: 556, r: 333, s: 500, t: 278,
-  u: 556, v: 500, w: 722, x: 500, y: 500, z: 500,
-  '{': 334, '|': 260, '}': 334, '~': 584
-};
-
-function textWidth(s: string, size: number): number {
-  let w = 0;
-  for (const ch of s) w += HELVETICA_WIDTHS[ch] ?? 556;
-  return (w * size) / 1000;
-}
-
-function truncate(s: string, max: number): string {
-  const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
-  return clean.length > max ? clean.slice(0, max - 3) + '...' : clean;
-}
-
-function pdfText(s: string, x: number, y: number, size: number, gray?: number): string {
-  const color = gray !== undefined ? `${pdfNum(gray)} ${pdfNum(gray)} ${pdfNum(gray)} rg ` : '0 0 0 rg ';
-  return `BT /F1 ${size} Tf ${color}${pdfNum(x)} ${pdfNum(y)} Td (${pdfTextEscape(s)}) Tj ET`;
-}
-
-function pdfTextRight(s: string, rightX: number, y: number, size: number, gray?: number): string {
-  return pdfText(s, rightX - textWidth(s, size), y, size, gray);
-}
-
-function pdfLine(x1: number, y1: number, x2: number, y2: number, width: number): string {
-  return `0 0 0 RG ${pdfNum(width)} w ${pdfNum(x1)} ${pdfNum(y1)} m ${pdfNum(x2)} ${pdfNum(y2)} l S`;
-}
-
-function pdfRect(x: number, y: number, w: number, h: number, gray: number): string {
-  return `${pdfNum(gray)} ${pdfNum(gray)} ${pdfNum(gray)} rg ${pdfNum(x)} ${pdfNum(y)} ${pdfNum(w)} ${pdfNum(h)} re f`;
-}
-
 /** Tax breakdown label: `std @ 17%`, `zero`, `refund:cash`, ... */
 function taxLabel(t: { taxClass: string; rateBps: number }): string {
   const cls = (t.taxClass ?? '').trim() || 'tax';
@@ -132,11 +81,11 @@ function contentStream(d: InvoicePdfData): string {
   const title = inv.type === 'credit' ? 'CREDIT NOTE' : 'INVOICE';
 
   // Header: shop identity.
-  parts.push(pdfText(truncate(d.shop.name || 'ClothMarket Shop', SHOP_NAME_MAX), M, 790, 16));
+  parts.push(pdfText(truncateText(d.shop.name || 'ClothMarket Shop', SHOP_NAME_MAX), M, 790, 16));
   let y = 770;
   for (const line of [d.shop.address, d.shop.city, d.shop.phone]) {
     if (line) {
-      parts.push(pdfText(truncate(line, 60), M, y, 9, 0.45));
+      parts.push(pdfText(truncateText(line, 60), M, y, 9, { gray: 0.45 }));
       y -= 14;
     }
   }
@@ -153,7 +102,7 @@ function contentStream(d: InvoicePdfData): string {
     // render it once as "Phone" instead of twice.
     const name = d.order.customerName && d.order.customerName !== d.order.customerPhone ? d.order.customerName : undefined;
     if (name) {
-      parts.push(pdfText('Customer: ' + truncate(name, 60), M, cy, 10));
+      parts.push(pdfText('Customer: ' + truncateText(name, 60), M, cy, 10));
       cy -= 14;
     }
     if (d.order.customerPhone) {
@@ -176,15 +125,15 @@ function contentStream(d: InvoicePdfData): string {
   const shown = d.items.slice(0, maxRows);
   let rowY = FIRST_ROW_Y;
   for (const item of shown) {
-    parts.push(pdfText(truncate(item.name, ITEM_NAME_MAX), M, rowY, 9));
-    parts.push(pdfText(truncate(item.sku, SKU_MAX), SKU_X, rowY, 9));
+    parts.push(pdfText(truncateText(item.name, ITEM_NAME_MAX), M, rowY, 9));
+    parts.push(pdfText(truncateText(item.sku, SKU_MAX), SKU_X, rowY, 9));
     parts.push(pdfTextRight(String(item.qty), QTY_R, rowY, 9));
     parts.push(pdfTextRight(formatPaisa(item.unitPricePaisa), UNIT_R, rowY, 9));
     parts.push(pdfTextRight(formatPaisa(item.unitPricePaisa * item.qty), RIGHT, rowY, 9));
     rowY -= ROW_H;
   }
   if (d.items.length > maxRows) {
-    parts.push(pdfText(`(+ ${d.items.length - maxRows} more items)`, M, rowY, 8, 0.4));
+    parts.push(pdfText(`(+ ${d.items.length - maxRows} more items)`, M, rowY, 8, { gray: 0.4 }));
     rowY -= ROW_H;
   }
   parts.push(pdfLine(M, rowY + 4, RIGHT, rowY + 4, 0.75));
@@ -192,7 +141,7 @@ function contentStream(d: InvoicePdfData): string {
 
   // Tax breakdown.
   if (inv.taxBreakdown.length > 0) {
-    parts.push(pdfText('Tax', M, rowY, 8, 0.45));
+    parts.push(pdfText('Tax', M, rowY, 8, { gray: 0.45 }));
     rowY -= 13;
     for (const t of inv.taxBreakdown) {
       parts.push(pdfText(taxLabel(t), M, rowY, 9));
@@ -210,12 +159,12 @@ function contentStream(d: InvoicePdfData): string {
   rowY -= 26;
 
   if (inv.voided) {
-    parts.push(pdfText('VOIDED — ' + (inv.voidReason?.trim() || 'no reason given'), M, rowY, 10, 0.35));
+    parts.push(pdfText('VOIDED — ' + (inv.voidReason?.trim() || 'no reason given'), M, rowY, 10, { gray: 0.35 }));
   }
 
   // Footer.
   parts.push(
-    pdfText('Powered by ClothMarket', (INVOICE_PAGE_W - textWidth('Powered by ClothMarket', 8)) / 2, 30, 8, 0.4)
+    pdfText('Powered by ClothMarket', (INVOICE_PAGE_W - textWidth('Powered by ClothMarket', 8)) / 2, 30, 8, { gray: 0.4 })
   );
 
   // Large diagonal VOID watermark across the document body.
@@ -238,48 +187,15 @@ function contentStream(d: InvoicePdfData): string {
 }
 
 /**
- * Single-page A4 invoice PDF. Object layout mirrors label.service.ts:
- * 1 Catalog, 2 Pages, 3 Page, 4 Contents stream, 5 Font.
+ * Single-page A4 invoice PDF. Object layout: 1 Catalog, 2 Pages, 3 Page,
+ * 4 Contents stream, 5 Font (shared minimal-pdf builder, ARCH-009).
  */
 export function buildInvoicePdf(data: InvoicePdfData): Buffer {
-  const content = contentStream(data);
-  const contentBuf = Buffer.from(content, 'latin1');
-  const objects: Buffer[] = [Buffer.alloc(0)];
-  objects[1] = Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'latin1');
-  objects[2] = Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>', 'latin1');
-  objects[3] = Buffer.from(
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${INVOICE_PAGE_W} ${INVOICE_PAGE_H}] ` +
-      '/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
-    'latin1'
-  );
-  objects[4] = Buffer.concat([
-    Buffer.from(`<< /Length ${contentBuf.length} >>\nstream\n`, 'latin1'),
-    contentBuf,
-    Buffer.from('\nendstream', 'latin1')
-  ]);
-  objects[5] = Buffer.from(
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-    'latin1'
-  );
-
-  const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n', 'latin1')];
-  const offsets: number[] = new Array<number>(objects.length).fill(0);
-  let running = chunks[0].length;
-  for (let n = 1; n < objects.length; n++) {
-    offsets[n] = running;
-    const header = Buffer.from(`${n} 0 obj\n`, 'latin1');
-    const footer = Buffer.from('\nendobj\n', 'latin1');
-    chunks.push(header, objects[n], footer);
-    running += header.length + objects[n].length + footer.length;
-  }
-  const xrefOffset = running;
-  const size = objects.length;
-  let xref = `xref\n0 ${size}\n0000000000 65535 f \n`;
-  for (let n = 1; n < size; n++) {
-    xref += `${String(offsets[n]).padStart(10, '0')} 00000 n \n`;
-  }
-  xref += `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  chunks.push(Buffer.from(xref, 'latin1'));
-
-  return Buffer.concat(chunks);
+  const b = new PdfBuilder();
+  b.beginCatalog();
+  b.beginPages([3], 1);
+  b.beginPage({ width: INVOICE_PAGE_W, height: INVOICE_PAGE_H, contentsObj: 4, fontObj: 5 });
+  b.beginStream(contentStream(data));
+  b.beginFont();
+  return b.finish();
 }

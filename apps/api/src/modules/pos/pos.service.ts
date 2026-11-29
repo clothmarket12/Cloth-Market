@@ -21,6 +21,7 @@ import { LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository } from '../orders/orders.repository';
 import { SingleCheckoutDto } from './dto/pos.dto';
+import { allocateChange, parseDiscountThresholdPercent, selectApplicableDiscount, type PaymentLine } from './pricing';
 
 interface CartLine {
   variantId: string;
@@ -49,11 +50,6 @@ export interface Cart {
   createdAt: string;
 }
 
-interface PaymentLine {
-  // cs-11: narrowed to cash until a client implements non-cash checkout.
-  method: 'cash';
-  amountPaisa: number;
-}
 
 // Default tax rates in basis points (17% for std, 0% for textile/zero).
 const TAX_RATES_BPS: Record<string, number> = { zero: 0, textile: 0, std: 1700 };
@@ -62,15 +58,6 @@ const TAX_RATES_BPS: Record<string, number> = { zero: 0, textile: 0, std: 1700 }
 // never match the pos_carts.uuid column, so reject it as a client error before
 // issuing the query (keeps the 404 the pre-fix memory fallback produced).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// SEC-006: a malformed PIN_DISCOUNT_THRESHOLD_PERCENT must fail closed to the
-// default (20), never NaN — `Math.max(0, NaN)` is NaN and would silently
-// disable the discount guard (any NaN comparison is false, so `value > NaN`
-// is always false and an oversized discount would skip the elevation check).
-function parseDiscountThresholdPercent(raw: string | undefined): number {
-  const n = Number(raw ?? 20);
-  return Number.isFinite(n) ? Math.max(0, n) : 20;
-}
 
 @Injectable()
 export class PosService {
@@ -303,13 +290,10 @@ export class PosService {
     if (cart.status !== 'open') throw new HttpException('CART_COMPLETED', 409);
     if (type === 'percent' && value > 100) throw new HttpException('DISCOUNT_TOO_LARGE', 400);
     const threshold = parseDiscountThresholdPercent(process.env.PIN_DISCOUNT_THRESHOLD_PERCENT);
-    let exceeds = false;
-    if (type === 'percent') {
-      exceeds = value > threshold;
-    } else {
-      const subtotal = cart.lines.reduce((sum, line) => sum + line.unitPricePaisa * line.qty, 0);
-      exceeds = subtotal > 0 && value > Math.round((subtotal * threshold) / 100);
-    }
+    // qa-08 (6.10): the threshold decision is the pure selectApplicableDiscount
+    // in pos/pricing.ts (directly unit- and mutation-tested there).
+    const subtotal = cart.lines.reduce((sum, line) => sum + line.unitPricePaisa * line.qty, 0);
+    const exceeds = selectApplicableDiscount({ type, value }, threshold, subtotal);
     if (exceeds && !(await this.pin.checkElevationAsync(elevationToken, 'pos_sensitive', tenantId, true))) {
       throw new HttpException(
         {
@@ -591,17 +575,8 @@ export class PosService {
         const changeDuePaisa = tenderedPaisa - totalPaisa;
         // F-29 / F-005: Record net applied payment on the order/payment rows and omit 0-paisa rows
         // so 100%-discounted or loyalty-covered checkouts do not violate payments_amount_paisa_check.
-        let remainingChangeToDeduct = changeDuePaisa;
-        const netPayments: PaymentLine[] = payments
-          .map((p) => {
-            if (p.method === 'cash' && remainingChangeToDeduct > 0) {
-              const deduct = Math.min(p.amountPaisa, remainingChangeToDeduct);
-              remainingChangeToDeduct -= deduct;
-              return { ...p, amountPaisa: p.amountPaisa - deduct };
-            }
-            return p;
-          })
-          .filter((p) => p.amountPaisa > 0);
+        // qa-08 (6.10): the allocation itself is the pure allocateChange in pos/pricing.ts.
+        const netPayments: PaymentLine[] = allocateChange(payments, changeDuePaisa);
 
         // PERF-004: set-based checkout — one validation SELECT and one
         // guarded stock UPDATE for the whole cart instead of two per-line

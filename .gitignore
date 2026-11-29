@@ -14,3 +14,4 @@ apps/mobile/.dart_tool/
 apps/mobile/build/
 apps/mobile/android/build/
 .agents/
+.stryker-tmp/

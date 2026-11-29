@@ -1,0 +1,62 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1625 >>
+stream
+0.92 0.92 0.92 rg 42 778 511 14 re f
+BT /F1 8 Tf 0 0 0 rg 42 782 Td (NUMBER) Tj ET
+BT /F1 8 Tf 0 0 0 rg 125 782 Td (SOURCE) Tj ET
+BT /F1 8 Tf 0 0 0 rg 185 782 Td (STATUS) Tj ET
+BT /F1 8 Tf 0 0 0 rg 296.2 782 Td (TOTAL_PAISA) Tj ET
+BT /F1 8 Tf 0 0 0 rg 408.31 782 Td (PAID_PAISA) Tj ET
+BT /F1 8 Tf 0 0 0 rg 463 782 Td (CREATED_AT) Tj ET
+BT /F1 13 Tf 0 0 0 rg 42 805 Td (Sales report 2026-11-22 to 2026-11-24) Tj ET
+BT /F1 8 Tf 0 0 0 rg 42 766 Td (ORD-2026-000001) Tj ET
+BT /F1 8 Tf 0 0 0 rg 125 766 Td (pos) Tj ET
+BT /F1 8 Tf 0 0 0 rg 185 766 Td (delivered) Tj ET
+BT /F1 8 Tf 0 0 0 rg 306.86 766 Td (Rs 5,400.00) Tj ET
+BT /F1 8 Tf 0 0 0 rg 411.86 766 Td (Rs 5,400.00) Tj ET
+BT /F1 8 Tf 0 0 0 rg 463 766 Td (2026-11-24 14:30) Tj ET
+BT /F1 8 Tf 0 0 0 rg 42 752 Td (ORD-2026-000002) Tj ET
+BT /F1 8 Tf 0 0 0 rg 125 752 Td (storefront) Tj ET
+BT /F1 8 Tf 0 0 0 rg 185 752 Td (pending) Tj ET
+BT /F1 8 Tf 0 0 0 rg 306.86 752 Td (Rs 1,234.56) Tj ET
+BT /F1 8 Tf 0 0 0 rg 427.43 752 Td (Rs 0.00) Tj ET
+BT /F1 8 Tf 0 0 0 rg 463 752 Td (2026-11-24 02:05) Tj ET
+BT /F1 8 Tf 0 0 0 rg 42 738 Td (ORD-2026-000003) Tj ET
+BT /F1 8 Tf 0 0 0 rg 125 738 Td (marketplace) Tj ET
+BT /F1 8 Tf 0 0 0 rg 185 738 Td (delivered) Tj ET
+BT /F1 8 Tf 0 0 0 rg 322.43 738 Td (Rs 1.00) Tj ET
+BT /F1 8 Tf 0 0 0 rg 427.43 738 Td (Rs 1.00) Tj ET
+BT /F1 8 Tf 0 0 0 rg 463 738 Td (2026-11-22 17:00) Tj ET
+0 0 0 RG 1 w 42 722 m 553 722 l S
+BT /F1 10 Tf 0 0 0 rg 42 708 Td (TOTAL) Tj ET
+BT /F1 10 Tf 0 0 0 rg 296.08 708 Td (Rs 6,635.56) Tj ET
+BT /F1 10 Tf 0 0 0 rg 401.08 708 Td (Rs 5,401.00) Tj ET
+BT /F1 8 Tf 0.4 0.4 0.4 rg 253.71 30 Td (Powered by ClothMarket) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001918 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+2015
+%%EOF

@@ -1,0 +1,22 @@
+{
+  "note": "ARCH-008 (6.1) complexity budgets: max line counts per path, enforced by scripts/check-file-budgets.mjs in the CI build job. The budgets below cover the files split by 6.1 (App.tsx <= 600, tabs <= 400, api services <= 800); add paths for further splits as they land — budgets only ever tighten, they are never raised.",
+  "files": [
+    { "path": "apps/web-admin/src/App.tsx", "maxLines": 600 },
+    { "path": "apps/web-admin/src/tabs/ShopsTab.tsx", "maxLines": 400 },
+    { "path": "apps/web-admin/src/tabs/BillingTab.tsx", "maxLines": 400 },
+    { "path": "apps/web-admin/src/tabs/OutboxTab.tsx", "maxLines": 400 },
+    { "path": "apps/web-admin/src/tabs/UsersTab.tsx", "maxLines": 400 },
+    { "path": "apps/web-admin/src/tabs/ReportsTab.tsx", "maxLines": 400 },
+    { "path": "apps/web-admin/src/tabs/OpsTab.tsx", "maxLines": 400 },
+    { "path": "apps/web-admin/src/tabs/SettingsTab.tsx", "maxLines": 400 },
+    { "path": "apps/web-admin/src/modals/ConfirmModal.tsx", "maxLines": 250 },
+    { "path": "apps/web-admin/src/modals/PromptModal.tsx", "maxLines": 250 },
+    { "path": "apps/web-admin/src/modals/PlanFormModal.tsx", "maxLines": 250 },
+    { "path": "apps/web-admin/src/modals/SubscribeFormModal.tsx", "maxLines": 250 },
+    { "path": "apps/api/src/modules/admin/admin.service.ts", "maxLines": 800 },
+    { "path": "apps/api/src/modules/admin/admin-shop.service.ts", "maxLines": 800 },
+    { "path": "apps/api/src/modules/admin/admin-plan.service.ts", "maxLines": 800 },
+    { "path": "apps/api/src/modules/admin/admin-audit.service.ts", "maxLines": 800 },
+    { "path": "apps/api/src/modules/admin/admin-case.service.ts", "maxLines": 800 }
+  ]
+}

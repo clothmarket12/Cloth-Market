@@ -9,6 +9,10 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { OrdersModule } from '../orders/orders.module';
 import { AdminController, ShopPublicController, ShopSettingsController } from './admin.controller';
 import { AdminService } from './admin.service';
+import { AdminShopService } from './admin-shop.service';
+import { AdminPlanService } from './admin-plan.service';
+import { AdminAuditService } from './admin-audit.service';
+import { AdminCaseService } from './admin-case.service';
 import { DunningSchedulerService } from './dunning-scheduler.service';
 import { RetentionSchedulerService } from './retention-scheduler.service';
 
@@ -18,6 +22,6 @@ import { RetentionSchedulerService } from './retention-scheduler.service';
 @Module({
   imports: [BillingModule, CatalogModule, ShippingModule, AuthModule, OrdersModule, CustomersModule, LoyaltyModule, NotificationsModule],
   controllers: [AdminController, ShopPublicController, ShopSettingsController],
-  providers: [AdminService, DunningSchedulerService, RetentionSchedulerService]
+  providers: [AdminService, AdminShopService, AdminPlanService, AdminAuditService, AdminCaseService, DunningSchedulerService, RetentionSchedulerService]
 })
 export class AdminModule {}

@@ -47,6 +47,7 @@ import { DunningSchedulerService } from '../src/modules/admin/dunning-scheduler.
 import { CartPrunerService } from '../src/modules/pos/cart-pruner.service';
 import { RetentionSchedulerService } from '../src/modules/admin/retention-scheduler.service';
 import { AdminService } from '../src/modules/admin/admin.service';
+import { AdminShopService } from '../src/modules/admin/admin-shop.service';
 import { AuditService } from '../src/common/audit/audit.service';
 import { PosService } from '../src/modules/pos/pos.service';
 import { NoopUnitOfWork, UnitOfWork } from '../src/database/unit-of-work';
@@ -110,6 +111,19 @@ import {
   splitSqlStatements
 } from './migrate';
 
+// ---- qa-08 (6.10) / ARCH-009 (6.2) / ARCH-010 (6.3): extracted spec modules ----
+import { createChecker } from './lib/check';
+import { runPdfGoldenSpecs } from './unit-pdf-golden.spec';
+import { runOrdersSpecs } from './unit-orders.spec';
+import { runReturnsSpecs } from './unit-returns.spec';
+import { runNotificationsSpecs } from './unit-notifications.spec';
+import { runCatalogSpecs } from './unit-catalog.spec';
+import { runLoyaltySpecs } from './unit-loyalty.spec';
+import { runBillingSpecs } from './unit-billing.spec';
+import { runCustomersSpecs } from './unit-customers.spec';
+import { runBootGateCheck, runCatalogRepoContract, runOrdersRepoContract } from './repo-parity.spec';
+import { allocateChange, parseDiscountThresholdPercent, selectApplicableDiscount } from '../src/modules/pos/pricing';
+
 // DEV-001: read the JWT_SECRET placeholder shipped in the repo-root .env.example so the
 // startup guard is always tested against the current template value.
 function readExampleEnvJwtSecret(): string {
@@ -120,24 +134,9 @@ function readExampleEnvJwtSecret(): string {
 }
 
 async function runUnitTests(): Promise<void> {
-  let passed = 0;
-  let failed = 0;
-  const failures: string[] = [];
-  const check = (name: string, fn: () => void | Promise<void>) => {
-    return Promise.resolve(fn())
-      .then(() => {
-        passed += 1;
-        console.log('  ✓ ' + name);
-      })
-      .catch((err) => {
-        failed += 1;
-        const detail = err instanceof Error ? err.message : String(err);
-        failures.push(`${name}: ${detail}`);
-        console.error('  ✗ ' + name + ' -> ' + detail);
-      });
-  };
-
-  console.log('=== Unit Tests: Platform Remediation ===');
+  // qa-08 (6.10): the counter/summary harness lives in scripts/lib/check.ts so
+  // the per-module spec files register into this single runner.
+  const { check, finish } = createChecker('=== Unit Tests: Platform Remediation ===');
 
   // 1. Phone normalization (F-29)
   await check('normalizePhone canonicalizes +92, 92, and 03XX formats', () => {
@@ -1984,13 +1983,9 @@ async function runUnitTests(): Promise<void> {
   // adm-09 (6.50): in-memory shops filter/sort/paginate parity with SQL.
   await check('adm-09 AdminService.listShops (memory): newest-first keyset pagination + filters', async () => {
     const stub = {} as never;
-    const svc = new AdminService(
-      stub, stub, stub, stub, stub, stub, stub, stub, stub, stub, stub, new AuditService()
-    );
-    const raw = svc as unknown as {
-      fallbackShops: Array<Record<string, unknown>>;
-    };
-    raw.fallbackShops.push(
+    const shopSvc = new AdminShopService(undefined, stub, stub, stub);
+    const svc = new AdminService(stub, stub, stub, shopSvc, stub, stub, stub, undefined);
+    shopSvc.fallbackShops.push(
       {
         id: '00000000-0000-4000-8000-0000000000a1', tenantId: '00000000-0000-4000-8000-0000000000a1',
         slug: 'pending-one', name: 'Pending One', city: 'Lahore', status: 'pending',
@@ -4114,13 +4109,50 @@ async function runUnitTests(): Promise<void> {
     assert.doesNotThrow(() => parseDbPoolConfig({ DB_POOL_MAX: '1' }));
   });
 
-  if (failed > 0) {
-    console.error(`=== ${failed} unit test suites FAILED ===`);
-    for (const f of failures) console.error('  FAIL: ' + f);
-    process.exitCode = 1;
-  } else {
-    console.log(`=== All ${passed} unit test suites passed ===`);
-  }
+  // ---- qa-08 (6.10): pure pricing logic extracted from pos.service.ts ----
+  await check('allocateChange deducts change from cash tenders in list order and drops zero rows (F-29)', () => {
+    const payments = [
+      { method: 'cash' as const, amountPaisa: 100000 },
+      { method: 'cash' as const, amountPaisa: 50000 }
+    ];
+    assert.deepEqual(allocateChange(payments, 120000), [{ method: 'cash', amountPaisa: 30000 }]);
+    assert.deepEqual(allocateChange(payments, 0), payments, 'no change keeps every tender');
+    assert.deepEqual(allocateChange(payments, 150000), [], 'exact cover drops every zero row');
+    assert.deepEqual(allocateChange([], 500), []);
+  });
+
+  await check('selectApplicableDiscount enforces BR-10 with the NaN-safe threshold parser (SEC-006)', () => {
+    assert.equal(parseDiscountThresholdPercent(undefined), 20);
+    assert.equal(parseDiscountThresholdPercent('25'), 25);
+    assert.equal(parseDiscountThresholdPercent('NaN'), 20, 'malformed env fails closed to 20');
+    assert.equal(parseDiscountThresholdPercent('-5'), 0);
+    // percent: value must exceed the threshold
+    assert.equal(selectApplicableDiscount({ type: 'percent', value: 15 }, 20, 999999), false);
+    assert.equal(selectApplicableDiscount({ type: 'percent', value: 25 }, 20, 999999), true);
+    // amount: compared against the threshold share of the subtotal
+    assert.equal(selectApplicableDiscount({ type: 'amount', value: 20001 }, 20, 100000), true);
+    assert.equal(selectApplicableDiscount({ type: 'amount', value: 20000 }, 20, 100000), false);
+    assert.equal(selectApplicableDiscount({ type: 'amount', value: 999999 }, 20, 0), false, 'zero-subtotal cart can never exceed');
+  });
+
+  // ---- qa-08 (6.10): per-module unit specs (services against repository seams) ----
+  await runOrdersSpecs(check);
+  await runReturnsSpecs(check);
+  await runNotificationsSpecs(check);
+  await runCatalogSpecs(check);
+  await runLoyaltySpecs(check);
+  await runBillingSpecs(check);
+  await runCustomersSpecs(check);
+
+  // ---- ARCH-009 (6.2): byte-golden PDF snapshots ----
+  await runPdfGoldenSpecs(check);
+
+  // ---- ARCH-010 (6.3): repository parity (in-memory half) + DEV-002 boot gate ----
+  await runOrdersRepoContract(check, () => new InMemoryOrdersRepository());
+  await runCatalogRepoContract(check, () => new InMemoryCatalogRepository());
+  await runBootGateCheck(check);
+
+  finish();
 }
 
 void runUnitTests().catch((err) => {

@@ -1,0 +1,61 @@
+import type { CaseOrder } from '../types';
+
+// adm-16: the order payload inside a dispute case (items/payments/timeline/
+// credit notes/customer/shop).
+export default function OrderCaseBlock({ order }: { order: CaseOrder }) {
+  const rs = (p: number) => 'Rs ' + (p / 100).toFixed(2);
+  return (
+    <div style={{ marginTop: 8 }}>
+      <div className="row2" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
+        <span className={'badge ' + (order.status === 'cancelled' ? 'muted' : order.status === 'delivered' ? 'ok' : 'info')}>{order.status}</span>
+        <span className="small">{order.number}</span>
+        <span className="small">total {rs(order.totalPaisa)}</span>
+        <span className="small">paid {rs(order.paidPaisa)}</span>
+        <span className="small">{order.codFlag ? 'COD' : 'prepaid'}</span>
+        {order.trackingNo && <span className="small">tracking {order.trackingNo}</span>}
+        <span className="small">shop {order.shop?.name}</span>
+      </div>
+      {order.customerSnapshot && (
+        <p className="small" style={{ margin: '0 0 8px' }}>
+          Customer: {order.customerSnapshot.name ?? '—'} · {order.customerSnapshot.phone ?? '—'} · {order.customerSnapshot.address ?? '—'}
+        </p>
+      )}
+      {order.items.length > 0 && (
+        <table>
+          <thead><tr><th>SKU</th><th>Item</th><th>Qty</th><th>Unit</th><th>Disc</th><th>Tax</th><th>Status</th></tr></thead>
+          <tbody>
+            {order.items.map((i) => (
+              <tr key={i.id}>
+                <td className="small">{i.sku}</td><td className="small">{i.name}</td><td className="small">{i.qty}</td>
+                <td className="small">{rs(i.unitPricePaisa)}</td><td className="small">{rs(i.discountPaisa)}</td><td className="small">{rs(i.taxPaisa)}</td><td className="small">{i.status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {order.payments.length > 0 && (
+        <table>
+          <thead><tr><th>Method</th><th>Amount</th><th>Status</th><th>Refunds</th></tr></thead>
+          <tbody>
+            {order.payments.map((p) => (
+              <tr key={p.id}>
+                <td className="small">{p.method}</td><td className="small">{rs(p.amountPaisa)}</td><td className="small">{p.status}</td>
+                <td className="small">{(p.refunds ?? []).length} record(s)</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {order.creditNotes.length > 0 && (
+        <p className="small" style={{ margin: '0 0 8px' }}>
+          Credit notes: {order.creditNotes.map((c) => c.number + ' (' + rs(c.amountPaisa) + ')').join(', ')}
+        </p>
+      )}
+      {order.timeline.length > 0 && (
+        <p className="small" style={{ margin: '0 0 8px', color: 'var(--muted)' }}>
+          Timeline: {order.timeline.map((t) => t.status + (t.at ? ' ' + new Date(t.at).toLocaleString() : '')).join(' → ')}
+        </p>
+      )}
+    </div>
+  );
+}

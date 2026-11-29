@@ -1,0 +1,67 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1911 >>
+stream
+BT /F1 16 Tf 0 0 0 rg 42 790 Td (E7 Test Shop) Tj ET
+BT /F1 9 Tf 0.45 0.45 0.45 rg 42 770 Td (Lahore) Tj ET
+BT /F1 9 Tf 0.45 0.45 0.45 rg 42 756 Td (03001234567) Tj ET
+0 0 0 RG 0.75 w 42 744 m 553 744 l S
+BT /F1 20 Tf 0 0 0 rg 42 704 Td (CREDIT NOTE) Tj ET
+BT /F1 10 Tf 0 0 0 rg 42 684 Td (Invoice No: INV-2026-000007) Tj ET
+BT /F1 10 Tf 0 0 0 rg 42 668 Td (Date: 24 Nov 2026, 02:30 pm PKT) Tj ET
+BT /F1 10 Tf 0 0 0 rg 42 646 Td (Customer: Asma Khan) Tj ET
+BT /F1 10 Tf 0 0 0 rg 42 632 Td (Phone: 03009990000) Tj ET
+BT /F1 10 Tf 0 0 0 rg 42 618 Td (Order No: ORD-2026-000010) Tj ET
+0.92 0.92 0.92 rg 42 600 511 14 re f
+BT /F1 8 Tf 0 0 0 rg 42 605 Td (ITEM) Tj ET
+BT /F1 8 Tf 0 0 0 rg 240 605 Td (SKU) Tj ET
+BT /F1 8 Tf 0 0 0 rg 333.55 605 Td (QTY) Tj ET
+BT /F1 8 Tf 0 0 0 rg 399.66 605 Td (UNIT PRICE) Tj ET
+BT /F1 8 Tf 0 0 0 rg 527.22 605 Td (TOTAL) Tj ET
+BT /F1 9 Tf 0 0 0 rg 42 592 Td (Embroidered Kameez) Tj ET
+BT /F1 9 Tf 0 0 0 rg 240 592 Td (E7-SKU-1) Tj ET
+BT /F1 9 Tf 0 0 0 rg 345 592 Td (2) Tj ET
+BT /F1 9 Tf 0 0 0 rg 396.47 592 Td (Rs 3,000.00) Tj ET
+BT /F1 9 Tf 0 0 0 rg 504.47 592 Td (Rs 6,000.00) Tj ET
+BT /F1 9 Tf 0 0 0 rg 42 576 Td (Cotton Dupatta) Tj ET
+BT /F1 9 Tf 0 0 0 rg 240 576 Td (E7-SKU-2) Tj ET
+BT /F1 9 Tf 0 0 0 rg 345 576 Td (1) Tj ET
+BT /F1 9 Tf 0 0 0 rg 403.98 576 Td (Rs 500.00) Tj ET
+BT /F1 9 Tf 0 0 0 rg 511.98 576 Td (Rs 500.00) Tj ET
+0 0 0 RG 0.75 w 42 564 m 553 564 l S
+BT /F1 8 Tf 0.45 0.45 0.45 rg 42 550 Td (Tax) Tj ET
+BT /F1 9 Tf 0 0 0 rg 42 537 Td (zero) Tj ET
+BT /F1 9 Tf 0 0 0 rg 521.99 537 Td (Rs 0.00) Tj ET
+0 0 0 RG 1 w 42 519 m 553 519 l S
+BT /F1 12 Tf 0 0 0 rg 42 496 Td (TOTAL) Tj ET
+BT /F1 12 Tf 0 0 0 rg 488.3 496 Td (Rs 5,400.00) Tj ET
+BT /F1 10 Tf 0.35 0.35 0.35 rg 42 470 Td (VOIDED   Duplicate entry) Tj ET
+BT /F1 8 Tf 0.4 0.4 0.4 rg 253.71 30 Td (Powered by ClothMarket) Tj ET
+0.88 0.88 0.88 rg BT /F1 110 Tf 0.87 0.5 -0.5 0.87 181.04 353.76 Tm (VOID) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000002204 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+2301
+%%EOF

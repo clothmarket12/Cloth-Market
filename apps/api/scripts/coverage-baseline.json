@@ -1,0 +1,22 @@
+{
+  "note": "ARCH-015 (6.13) coverage floors keyed by module path pattern — regenerated via pnpm test:coverage:update; the ratchet fails CI on ANY drop (tolerance 0).",
+  "generated": "2026-11-29T17:57:34.898Z",
+  "patterns": {
+    "modules/pos/": {
+      "lines": 45,
+      "functions": 66.7
+    },
+    "modules/orders/": {
+      "lines": 81.4,
+      "functions": 69.8
+    },
+    "modules/auth/": {
+      "lines": 62.9,
+      "functions": 77
+    },
+    "modules/integrations/": {
+      "lines": 33.6,
+      "functions": 21.4
+    }
+  }
+}

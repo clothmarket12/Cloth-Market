@@ -1,0 +1,64 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 1740 >>
+stream
+0.92 0.92 0.92 rg 42 778 511 14 re f
+BT /F1 8 Tf 0 0 0 rg 42 782 Td (ORDER_NUMBER) Tj ET
+BT /F1 8 Tf 0 0 0 rg 120 782 Td (DATE) Tj ET
+BT /F1 8 Tf 0 0 0 rg 198 782 Td (SOURCE) Tj ET
+BT /F1 8 Tf 0 0 0 rg 244 782 Td (PAYMENT_METHOD) Tj ET
+BT /F1 7 Tf 0 0 0 rg 282.2 782 Td (GROSS_PAISA) Tj ET
+BT /F1 7 Tf 0 0 0 rg 319.65 782 Td (REFUNDS_PAISA) Tj ET
+BT /F1 7 Tf 0 0 0 rg 353.59 782 Td (COMMISSION_PAISA) Tj ET
+BT /F1 7 Tf 0 0 0 rg 514.49 782 Td (NET_PAISA) Tj ET
+BT /F1 13 Tf 0 0 0 rg 42 805 Td (Payment statement 2026-11-22 to 2026-11-24) Tj ET
+BT /F1 8 Tf 0 0 0 rg 42 766 Td (ORD-2026-000001) Tj ET
+BT /F1 8 Tf 0 0 0 rg 120 766 Td (2026-11-24 14:30) Tj ET
+BT /F1 8 Tf 0 0 0 rg 198 766 Td (pos) Tj ET
+BT /F1 8 Tf 0 0 0 rg 244 766 Td (cash) Tj ET
+BT /F1 7 Tf 0 0 0 rg 294.26 766 Td (Rs 5,400.00) Tj ET
+BT /F1 7 Tf 0 0 0 rg 353.88 766 Td (Rs 0.00) Tj ET
+BT /F1 7 Tf 0 0 0 rg 395.99 766 Td (Rs 10.00) Tj ET
+BT /F1 7 Tf 0 0 0 rg 515.26 766 Td (Rs 5,390.00) Tj ET
+BT /F1 8 Tf 0 0 0 rg 42 752 Td (ORD-2026-000002) Tj ET
+BT /F1 8 Tf 0 0 0 rg 120 752 Td (2026-11-24 02:05) Tj ET
+BT /F1 8 Tf 0 0 0 rg 198 752 Td (storef...) Tj ET
+BT /F1 8 Tf 0 0 0 rg 244 752 Td (cod) Tj ET
+BT /F1 7 Tf 0 0 0 rg 294.26 752 Td (Rs 1,234.56) Tj ET
+BT /F1 7 Tf 0 0 0 rg 349.99 752 Td (Rs 12.00) Tj ET
+BT /F1 7 Tf 0 0 0 rg 399.88 752 Td (Rs 0.00) Tj ET
+BT /F1 7 Tf 0 0 0 rg 515.26 752 Td (Rs 1,222.56) Tj ET
+0 0 0 RG 1 w 42 736 m 553 736 l S
+BT /F1 10 Tf 0 0 0 rg 42 722 Td (TOTAL) Tj ET
+BT /F1 7 Tf 0 0 0 rg 294.26 722 Td (Rs 6,634.56) Tj ET
+BT /F1 7 Tf 0 0 0 rg 349.99 722 Td (Rs 12.00) Tj ET
+BT /F1 7 Tf 0 0 0 rg 395.99 722 Td (Rs 10.00) Tj ET
+BT /F1 7 Tf 0 0 0 rg 515.26 722 Td (Rs 6,612.56) Tj ET
+BT /F1 8 Tf 0.4 0.4 0.4 rg 253.71 30 Td (Powered by ClothMarket) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000002033 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+2130
+%%EOF

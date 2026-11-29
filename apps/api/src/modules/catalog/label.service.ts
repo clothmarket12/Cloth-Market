@@ -1,8 +1,12 @@
 // Label generation for Code 128 barcode printing (FR-BAR-005/006).
 // Produces deterministic standalone SVGs and a dependency-free PDF (A4,
 // 3 x 8 grid of 170x90 pt label cells) so output is byte-comparable in tests.
+// ARCH-009 (6.2): the PDF half is built through the shared minimal PDF
+// primitive (common/pdf/minimal-pdf.ts); this module keeps the SVG writers,
+// the label grid layout and the LabelService facade.
 import { Injectable } from '@nestjs/common';
 import { formatPaisa } from '@clothmarket/shared';
+import { PdfBuilder, pdfNum, pdfText, truncateText } from '../../common/pdf/minimal-pdf';
 import { encodeCode128, QUIET_ZONE_MODULES, renderBars } from './code128';
 
 export interface LabelData {
@@ -27,11 +31,6 @@ const PDF_MARGIN_Y = (PDF_PAGE_H - PDF_ROWS * PDF_CELL_H) / 2; // 61
 
 const NAME_MAX = 26;
 
-function truncate(s: string, max: number): string {
-  const clean = s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
-  return clean.length > max ? clean.slice(0, max - 3) + '...' : clean;
-}
-
 function fmt(n: number): string {
   return String(Math.round(n * 10000) / 10000);
 }
@@ -55,7 +54,7 @@ function escapeXml(s: string): string {
 
 /** SVG content of one label (no outer <svg> element). */
 function labelBody(data: LabelData): string {
-  const name = truncate(data.name, NAME_MAX);
+  const name = truncateText(data.name, NAME_MAX);
   const { widths } = encodeCode128(data.code);
   const modules = widths.reduce((a, b) => a + b, 0);
   const total = modules + QUIET_ZONE_MODULES * 2;
@@ -93,26 +92,6 @@ export function stackLabelsSvg(labels: LabelData[]): string {
   );
 }
 
-// ---- Minimal hand-rolled PDF (ISO 32000, no dependencies) ----------------
-
-const pdfNum = (n: number): string => String(Math.round(n * 100) / 100);
-
-/** Latin-1-safe PDF text string with `(`, `)`, `\` escaped. */
-function pdfTextEscape(s: string): string {
-  let out = '';
-  for (const ch of s) {
-    const code = ch.charCodeAt(0);
-    if (code < 32 || code > 255) out += ' ';
-    else if (ch === '\\' || ch === '(' || ch === ')') out += '\\' + ch;
-    else out += ch;
-  }
-  return out;
-}
-
-function pdfText(s: string, x: number, y: number, size: number): string {
-  return `BT /F1 ${size} Tf ${pdfNum(x)} ${pdfNum(y)} Td (${pdfTextEscape(s)}) Tj ET`;
-}
-
 /** Content stream for one page's worth of label cells. */
 function pageContent(labels: LabelData[]): string {
   const parts: string[] = [];
@@ -129,9 +108,9 @@ function pageContent(labels: LabelData[]): string {
     parts.push(`0.75 0.75 0.75 RG 0.5 w ${bx} ${by} ${PDF_CELL_W} ${PDF_CELL_H} re S`);
 
     // Text block: name, SKU, price.
-    parts.push(pdfText(truncate(data.name, NAME_MAX), x0 + 5, y0 + PDF_CELL_H - 11, 7));
-    parts.push(pdfText('SKU: ' + data.sku, x0 + 5, y0 + PDF_CELL_H - 23, 6));
-    parts.push(pdfText(data.priceRs, x0 + 5, y0 + PDF_CELL_H - 35, 8));
+    parts.push(pdfText(truncateText(data.name, NAME_MAX), x0 + 5, y0 + PDF_CELL_H - 11, 7, { noColor: true }));
+    parts.push(pdfText('SKU: ' + data.sku, x0 + 5, y0 + PDF_CELL_H - 23, 6, { noColor: true }));
+    parts.push(pdfText(data.priceRs, x0 + 5, y0 + PDF_CELL_H - 35, 8, { noColor: true }));
 
     // Code 128 bars as filled rectangles (1.5pt/module, scaled to fit).
     const { widths } = encodeCode128(data.code);
@@ -156,7 +135,8 @@ function pageContent(labels: LabelData[]): string {
 
 /**
  * A4 multi-page PDF: 3 x 8 grid of 170x90 pt cells per page. Every page
- * shares one Helvetica font resource; xref offsets are exact byte offsets.
+ * shares one Helvetica font resource; xref offsets are exact byte offsets
+ * (shared minimal-pdf builder, ARCH-009).
  */
 export function generatePdf(labels: LabelData[]): Buffer {
   const perPage = PDF_COLS * PDF_ROWS;
@@ -164,53 +144,20 @@ export function generatePdf(labels: LabelData[]): Buffer {
   // Object numbering: 1 Catalog, 2 Pages, then Page/Contents pairs, then Font.
   const fontObjNum = 3 + pageCount * 2;
 
-  const objects: Buffer[] = [Buffer.alloc(0)];
-  objects[1] = Buffer.from('<< /Type /Catalog /Pages 2 0 R >>', 'latin1');
-  const kids = Array.from({ length: pageCount }, (_, i) => `${3 + i * 2} 0 R`).join(' ');
-  objects[2] = Buffer.from(`<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>`, 'latin1');
-
+  const b = new PdfBuilder();
+  b.beginCatalog();
+  b.beginPages(
+    Array.from({ length: pageCount }, (_, i) => 3 + i * 2),
+    pageCount
+  );
   for (let p = 0; p < pageCount; p++) {
     const chunk = labels.slice(p * perPage, (p + 1) * perPage);
-    const content = pageContent(chunk);
-    const contentBuf = Buffer.from(content, 'latin1');
     const pageNum = 3 + p * 2;
-    const streamNum = pageNum + 1;
-    objects[pageNum] = Buffer.from(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_PAGE_W} ${PDF_PAGE_H}] ` +
-        `/Resources << /Font << /F1 ${fontObjNum} 0 R >> >> /Contents ${streamNum} 0 R >>`,
-      'latin1'
-    );
-    objects[streamNum] = Buffer.concat([
-      Buffer.from(`<< /Length ${contentBuf.length} >>\nstream\n`, 'latin1'),
-      contentBuf,
-      Buffer.from('\nendstream', 'latin1')
-    ]);
+    b.beginPage({ width: PDF_PAGE_W, height: PDF_PAGE_H, contentsObj: pageNum + 1, fontObj: fontObjNum });
+    b.beginStream(pageContent(chunk));
   }
-  objects[fontObjNum] = Buffer.from(
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-    'latin1'
-  );
-
-  const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n', 'latin1')];
-  const offsets: number[] = new Array<number>(objects.length).fill(0);
-  let running = chunks[0].length;
-  for (let n = 1; n < objects.length; n++) {
-    offsets[n] = running;
-    const header = Buffer.from(`${n} 0 obj\n`, 'latin1');
-    const footer = Buffer.from('\nendobj\n', 'latin1');
-    chunks.push(header, objects[n], footer);
-    running += header.length + objects[n].length + footer.length;
-  }
-  const xrefOffset = running;
-  const size = objects.length;
-  let xref = `xref\n0 ${size}\n0000000000 65535 f \n`;
-  for (let n = 1; n < size; n++) {
-    xref += `${String(offsets[n]).padStart(10, '0')} 00000 n \n`;
-  }
-  xref += `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-  chunks.push(Buffer.from(xref, 'latin1'));
-
-  return Buffer.concat(chunks);
+  b.beginFont();
+  return b.finish();
 }
 
 /** NestJS-idiomatic facade over the pure functions above. */

@@ -1,0 +1,170 @@
+// ARCH-010 (6.3): TypeORM half of the repository parity contract suite.
+// Runs the SAME contract runners as the in-memory half (repo-parity.spec.ts)
+// against a live Postgres via DATABASE_URL — each case in its own scratch
+// tenant (provisioned through PG_SUPER_URL, like the e2e suite), deleted at
+// the end so no residue pollutes the dev/e2e database.
+//
+//   pnpm test:repo-parity:typeorm
+//   (requires DATABASE_URL; the CI e2e job runs this after migrations.)
+
+import { config as loadEnv } from 'dotenv';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import { createChecker } from './lib/check';
+import { runBootGateCheck, runCatalogRepoContract, runOrdersRepoContract } from './repo-parity.spec';
+import { TypeOrmOrdersRepository } from '../src/modules/orders/typeorm-orders.repository';
+import { TypeOrmCatalogRepository } from '../src/modules/catalog/typeorm-catalog.repository';
+import { NotificationService } from '../src/modules/notifications/notifications.service';
+import { StockMovementEntity } from '../src/modules/catalog/entities/stock-movement.entity';
+import { ProductEntity } from '../src/modules/catalog/entities/product.entity';
+import { VariantEntity } from '../src/modules/catalog/entities/variant.entity';
+import { BarcodeEntity } from '../src/modules/catalog/entities/barcode.entity';
+import { OrderEntity } from '../src/modules/orders/entities/order.entity';
+import { OrderItemEntity } from '../src/modules/orders/entities/order-item.entity';
+import { InvoiceEntity } from '../src/modules/orders/entities/invoice.entity';
+import { PaymentEntity } from '../src/modules/orders/entities/payment.entity';
+import { SnakeNamingStrategy } from '../src/database/snake-naming.strategy';
+
+loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
+
+const DATABASE_URL = process.env.DATABASE_URL;
+if (!DATABASE_URL) {
+  console.error('test:repo-parity:typeorm requires DATABASE_URL (or .env DATABASE_URL) — refusing to run without a database.');
+  process.exit(2);
+}
+// Same safety posture as the e2e suite: this is a destructive-write script.
+{
+  let dbName = '';
+  try {
+    dbName = new URL(DATABASE_URL).pathname.replace(/^\//, '');
+  } catch {
+    /* fall through to the guard below */
+  }
+  const safeName = /(_e2e|_test|e2e|test)$/i.test(dbName) || process.env.E2E_ALLOW_LOCAL_DB === '1';
+  if (!safeName) {
+    console.error(
+      `Repository-parity (TypeORM) refuses database "${dbName}": the name must match _e2e/_test, or set E2E_ALLOW_LOCAL_DB=1 to explicitly allow a local development database.`
+    );
+    process.exit(2);
+  }
+}
+const SUPER_URL = process.env.PG_SUPER_URL;
+
+// Scratch tenants created by ensureTenants — cleaned up in exit cleanup.
+const scratchTenants = new Set<string>();
+
+async function superQuery(sql: string, params: unknown[] = []): Promise<void> {
+  const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query(sql, params);
+  } finally {
+    await client.end();
+  }
+}
+
+async function ensureTenants(ids: string[]): Promise<void> {
+  const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+  await client.connect();
+  try {
+    for (const id of ids) {
+      scratchTenants.add(id);
+      await client.query(
+        "INSERT INTO tenants (id, slug, name, status) VALUES ($1, $2, 'Parity Scratch Shop', 'approved') ON CONFLICT (id) DO NOTHING",
+        [id, 'parity-' + id.slice(0, 8)]
+      );
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+async function cleanupScratchTenants(): Promise<void> {
+  const ids = [...scratchTenants];
+  if (ids.length === 0) return;
+  // tenants has no ON DELETE CASCADE (migration 001), so drop the child rows
+  // the parity cases create, in dependency order, then the tenants.
+  const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+  await client.connect();
+  try {
+    for (const table of [
+      'checkout_idempotency',
+      'stock_movements',
+      'tenant_sequences',
+      'order_items',
+      'payments',
+      'invoices',
+      'orders',
+      'variants',
+      'products'
+    ]) {
+      await client.query('DELETE FROM ' + table + ' WHERE tenant_id = ANY($1::uuid[])', [ids]);
+    }
+    await client.query('DELETE FROM tenants WHERE id = ANY($1::uuid[])', [ids]);
+  } finally {
+    await client.end();
+  }
+  scratchTenants.clear();
+}
+
+async function main(): Promise<void> {
+  const checker = createChecker('=== Repository Parity: TypeORM (live Postgres) ===');
+  const { check, finish } = checker;
+
+  // order_items.variant_id has an FK to variants in Postgres, so the
+  // restoreOrderItems parity case needs a real variant row.
+  const seedVariant = async (tenantId: string): Promise<string> => {
+    const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await client.connect();
+    try {
+      const rows: { id: string }[] = (await client.query(
+        "INSERT INTO products (id, tenant_id, name, status, tax_class) VALUES (gen_random_uuid(), $1::uuid, 'Parity Seed Product', 'active', 'std') RETURNING id::text AS id",
+        [tenantId]
+      )).rows;
+      const inserted: { id: string }[] = (await client.query(
+        'INSERT INTO variants (id, product_id, tenant_id, sku, price_paisa, stock, low_stock_threshold) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, 100000, 5, 0) RETURNING id::text AS id',
+        [rows[0].id, tenantId, 'PARITY-SEED-' + randomUUID().slice(0, 8).toUpperCase()]
+      )).rows;
+      return inserted[0].id;
+    } finally {
+      await client.end();
+    }
+  };
+
+  const dataSource = new DataSource({
+    type: 'postgres',
+    url: DATABASE_URL,
+    entities: [ProductEntity, VariantEntity, StockMovementEntity, BarcodeEntity, OrderEntity, OrderItemEntity, InvoiceEntity, PaymentEntity],
+    namingStrategy: new SnakeNamingStrategy(),
+    synchronize: false,
+    logging: false
+  });
+  await dataSource.initialize();
+
+  try {
+    await runOrdersRepoContract(
+      check,
+      () => new TypeOrmOrdersRepository(dataSource),
+      { ensureTenants, seedVariant }
+    );
+    await runCatalogRepoContract(
+      check,
+      () => new TypeOrmCatalogRepository(dataSource, new NotificationService()),
+      { ensureTenants }
+    );
+    // The DEV-002 boot gate is DB-independent; run it here too so the e2e job
+    // covers it even when the unit job is not executed in isolation.
+    await runBootGateCheck(check);
+  } finally {
+    await cleanupScratchTenants();
+    await dataSource.destroy();
+    finish();
+  }
+}
+
+void main().catch((err) => {
+  console.error('repo-parity (TypeORM) failed:', err);
+  process.exitCode = 1;
+});
