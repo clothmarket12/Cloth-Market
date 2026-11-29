@@ -1,4 +1,5 @@
 import {
+  HttpException,
   Inject,
   Injectable,
   Optional,
@@ -38,6 +39,28 @@ export interface AuditEvent {
 
 export interface AuditEntry extends AuditEvent {
   at: string;
+  /** Joined user display (name + phone) for the console's actor cell. */
+  actorLabel?: string | null;
+  /** Joined tenant name (platform-wide rows are null). */
+  tenantName?: string | null;
+}
+
+// adm-15 (6.46): server-side audit filters. Fields map 1:1 to the query DTO.
+export interface AuditListFilters {
+  action?: string;
+  actor?: string;
+  tenantId?: string;
+  /** Inclusive lower bound (ISO 8601). */
+  from?: string;
+  /** Inclusive upper bound (ISO 8601). */
+  to?: string;
+}
+
+export interface AuditListPage {
+  rows: AuditEntry[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  total: number;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,6 +108,10 @@ export class AuditService implements OnApplicationBootstrap, OnApplicationShutdo
   private flushing = false;
   private pendingReady = false;
   private warnedPendingMissing = false;
+  // adm-15: monotonic insertion order for the in-memory ring so the fallback
+  // keyset cursor is stable when many entries share the same millisecond.
+  private memorySeq = 0;
+  private readonly memoryOrder = new WeakMap<AuditEntry, number>();
 
   constructor(@Optional() @Inject(DataSource) private readonly dataSource?: DataSource) {}
 
@@ -100,6 +127,7 @@ export class AuditService implements OnApplicationBootstrap, OnApplicationShutdo
 
   record(event: AuditEvent): void {
     const entry: AuditEntry = { ...event, at: new Date().toISOString() };
+    this.memoryOrder.set(entry, ++this.memorySeq);
     this.entries.push(entry);
     if (this.entries.length > 500) {
       this.entries.splice(0, this.entries.length - 500);
@@ -323,39 +351,202 @@ export class AuditService implements OnApplicationBootstrap, OnApplicationShutdo
     }
   }
 
+  // Backwards-compatible wrapper (no in-tree caller; kept for embedders).
   async list(action?: string): Promise<AuditEntry[]> {
+    const page = await this.listPage({ action }, 500);
+    return page.rows;
+  }
+
+  /**
+   * adm-15 (6.46): filtered, keyset-paginated audit listing. Cursor is an
+   * opaque base64url JSON payload — `{t,i}` for the DB (created_at + bigint
+   * id) or `{m}` for the in-memory ring (insertion sequence). Order is always
+   * (created_at DESC, id DESC).
+   */
+  async listPage(filters: AuditListFilters = {}, limit = 100, cursor?: string): Promise<AuditListPage> {
+    const size = Math.min(500, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 100));
     if (this.dataSource) {
       try {
-        const rows: {
-          actor: string | null;
-          tenant_id: string | null;
-          action: string;
-          resource: string;
-          before: unknown;
-          after: unknown;
-          reason: string | null;
-          created_at: Date;
-        }[] = await this.dataSource.query(
-          'SELECT actor::text AS actor, tenant_id::text AS tenant_id, action, resource, before, after, reason, created_at FROM audit_log' +
-            (action ? ' WHERE action = $1' : '') +
-            ' ORDER BY created_at DESC LIMIT 500',
-          action ? [action] : []
-        );
-        return rows.map((r) => ({
-          actor: r.actor ?? ADMIN_FALLBACK_UUID,
-          tenantId: r.tenant_id,
-          action: r.action,
-          resource: r.resource,
-          before: r.before ?? undefined,
-          after: r.after ?? undefined,
-          reason: r.reason ?? undefined,
-          at: new Date(r.created_at).toISOString()
-        }));
+        return await this.listPageFromDb(filters, size, cursor);
       } catch (err) {
-        console.error('[audit] list failed:', err instanceof Error ? err.message : String(err));
+        if (err instanceof HttpException) throw err;
+        // Same degradation as the old list(): a DB outage falls back to the
+        // in-memory ring so the console still renders instead of erroring.
+        console.error('[audit] listPage failed:', err instanceof Error ? err.message : String(err));
       }
     }
-    const list = [...this.entries].reverse();
-    return action ? list.filter((e) => e.action === action) : list;
+    return this.listPageFromMemory(filters, size, cursor);
+  }
+
+  /** adm-15: total row count with the same filters (cursor excluded). */
+  async count(filters: AuditListFilters = {}): Promise<number> {
+    if (this.dataSource) {
+      try {
+        const { whereSql, params } = this.buildFilterSql(filters);
+        const rows: { n: string }[] = await this.dataSource.query(
+          'SELECT count(*)::bigint AS n FROM audit_log a ' + whereSql,
+          params
+        );
+        return Number(rows?.[0]?.n ?? 0);
+      } catch (err) {
+        console.error('[audit] count failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
+    return this.matchMemory(filters).length;
+  }
+
+  private buildFilterSql(filters: AuditListFilters): { whereSql: string; params: unknown[] } {
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (filters.action) {
+      params.push(filters.action);
+      where.push('a.action = $' + params.length);
+    }
+    if (filters.actor) {
+      params.push(filters.actor);
+      where.push('a.actor = $' + params.length + '::uuid');
+    }
+    if (filters.tenantId) {
+      params.push(filters.tenantId);
+      where.push('a.tenant_id = $' + params.length + '::uuid');
+    }
+    if (filters.from) {
+      params.push(filters.from);
+      where.push('a.created_at >= $' + params.length + '::timestamptz');
+    }
+    if (filters.to) {
+      params.push(filters.to);
+      where.push('a.created_at <= $' + params.length + '::timestamptz');
+    }
+    return { whereSql: where.length > 0 ? 'WHERE ' + where.join(' AND ') : '', params };
+  }
+
+  private async listPageFromDb(filters: AuditListFilters, size: number, cursor?: string): Promise<AuditListPage> {
+    const { whereSql, params } = this.buildFilterSql(filters);
+    const where = whereSql ? [whereSql.slice('WHERE '.length)] : [];
+    if (cursor) {
+      const decoded = this.decodeCursor(cursor);
+      if (!decoded || typeof decoded.t !== 'string' || typeof decoded.i !== 'string') {
+        throw new HttpException({ code: 'VALIDATION_ERROR', message: 'Invalid cursor' }, 400);
+      }
+      params.push(decoded.t);
+      const tsIdx = params.length;
+      params.push(decoded.i);
+      where.push('(a.created_at, a.id) < ($' + tsIdx + '::timestamptz, $' + (tsIdx + 1) + '::bigint)');
+    }
+    params.push(size + 1);
+    const limitIdx = params.length;
+    const rows: {
+      id: string;
+      actor: string | null;
+      tenant_id: string | null;
+      action: string;
+      resource: string;
+      before: unknown;
+      after: unknown;
+      reason: string | null;
+      created_at: Date;
+      actor_name: string | null;
+      actor_phone: string | null;
+      tenant_name: string | null;
+    }[] = await this.dataSource!.query(
+      `SELECT a.id::text AS id, a.actor::text AS actor, a.tenant_id::text AS tenant_id,
+              a.action, a.resource, a.before, a.after, a.reason, a.created_at,
+              u.name AS actor_name, u.phone AS actor_phone, t.name AS tenant_name
+         FROM audit_log a
+         LEFT JOIN users u ON u.id = a.actor
+         LEFT JOIN tenants t ON t.id = a.tenant_id
+        ${where.length > 0 ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT $${limitIdx}`,
+      params
+    );
+    const hasMore = rows.length > size;
+    const pageRows = hasMore ? rows.slice(0, size) : rows;
+    const last = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && last ? this.encodeCursor({ t: new Date(last.created_at).toISOString(), i: last.id }) : null;
+    const totalRows: { n: string }[] = await this.dataSource!.query(
+      'SELECT count(*)::bigint AS n FROM audit_log a ' + whereSql,
+      this.buildFilterSql(filters).params
+    );
+    return {
+      rows: pageRows.map((r) => ({
+        actor: r.actor ?? ADMIN_FALLBACK_UUID,
+        tenantId: r.tenant_id,
+        action: r.action,
+        resource: r.resource,
+        before: r.before ?? undefined,
+        after: r.after ?? undefined,
+        reason: r.reason ?? undefined,
+        at: new Date(r.created_at).toISOString(),
+        actorLabel:
+          r.actor_name != null
+            ? r.actor_phone
+              ? r.actor_name + ' · ' + r.actor_phone
+              : r.actor_name
+            : null,
+        tenantName: r.tenant_name ?? null
+      })),
+      nextCursor,
+      hasMore,
+      total: Number(totalRows?.[0]?.n ?? 0)
+    };
+  }
+
+  private matchMemory(filters: AuditListFilters): AuditEntry[] {
+    const fromMs = filters.from ? Date.parse(filters.from) : null;
+    const toMs = filters.to ? Date.parse(filters.to) : null;
+    return [...this.entries]
+      .reverse()
+      .filter((e) => {
+        if (filters.action && e.action !== filters.action) return false;
+        if (filters.actor && e.actor !== filters.actor) return false;
+        if (filters.tenantId && e.tenantId !== filters.tenantId) return false;
+        const atMs = Date.parse(e.at);
+        if (fromMs !== null && !Number.isNaN(fromMs) && atMs < fromMs) return false;
+        if (toMs !== null && !Number.isNaN(toMs) && atMs > toMs) return false;
+        return true;
+      });
+  }
+
+  private listPageFromMemory(filters: AuditListFilters, size: number, cursor?: string): AuditListPage {
+    const filtered = this.matchMemory(filters);
+    const total = filtered.length;
+    let start = 0;
+    if (cursor) {
+      const decoded = this.decodeCursor(cursor);
+      if (decoded && typeof decoded.m === 'number') {
+        const m = decoded.m;
+        start = filtered.findIndex((e) => (this.memoryOrder.get(e) ?? 0) < m);
+        if (start < 0) start = total;
+      }
+    }
+    const pageRows = filtered.slice(start, start + size);
+    const hasMore = start + size < total;
+    const last = pageRows[pageRows.length - 1];
+    const nextCursor = hasMore && last ? this.encodeCursor({ m: this.memoryOrder.get(last) ?? 0 }) : null;
+    return { rows: pageRows, nextCursor, hasMore, total };
+  }
+
+  private encodeCursor(payload: { t?: string; i?: string; m?: number }): string {
+    return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  }
+
+  private decodeCursor(cursor: string): { t?: string; i?: string; m?: number } | null {
+    try {
+      const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+        t?: unknown;
+        i?: unknown;
+        m?: unknown;
+      };
+      return {
+        t: typeof parsed.t === 'string' ? parsed.t : undefined,
+        i: typeof parsed.i === 'string' ? parsed.i : undefined,
+        m: typeof parsed.m === 'number' ? parsed.m : undefined
+      };
+    } catch {
+      return null;
+    }
   }
 }

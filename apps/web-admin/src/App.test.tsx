@@ -10,6 +10,15 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+// adm-09/adm-15: shops and audit-log now return { data, meta } envelopes.
+function emptyPage() {
+  return { data: [], meta: { next_cursor: null, has_more: false, total: 0 } };
+}
+
+function pageOf<T>(data: T[]) {
+  return { data, meta: { next_cursor: null, has_more: false, total: data.length } };
+}
+
 const fetchMock = vi.fn();
 
 beforeEach(() => {
@@ -37,9 +46,9 @@ describe('web-admin App', () => {
   it('renders the shell and the default Shops tab with empty data', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) {
         return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       }
@@ -94,9 +103,9 @@ describe('web-admin App', () => {
       }
       // adm-25: the detail branch must precede the generic list branch.
       if (url.includes('/admin/shops/shop-1') && method === 'GET') return jsonResponse(200, detail);
-      if (url.includes('/admin/shops') && method === 'GET') return jsonResponse(200, [shop]);
+      if (url.includes('/admin/shops') && method === 'GET') return jsonResponse(200, pageOf([shop]));
       if (url.includes('/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + method);
     });
@@ -147,9 +156,9 @@ describe('web-admin App', () => {
         return jsonResponse(200, { data: [adminUser], meta: { page: 1, page_size: 20, total: 1 } });
       }
       if (url.includes('/admin/users/u-1/status')) return jsonResponse(200, { ok: true });
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -227,9 +236,9 @@ describe('web-admin App', () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/admin/billing/run-dunning')) return jsonResponse(201, { dunning: 2, suspended: 1 });
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -265,9 +274,9 @@ describe('web-admin App', () => {
       if (url.includes('/admin/shops/shop-1/subscription/cancel')) {
         return jsonResponse(201, { id: 'sub-1', status: 'cancelled', cancelReason: 'Unpaid for 30 days' });
       }
-      if (url.includes('/admin/shops')) return jsonResponse(200, [shopWithSub]);
+      if (url.includes('/admin/shops')) return jsonResponse(200, pageOf([shopWithSub]));
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -294,7 +303,7 @@ describe('web-admin App', () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/admin/shops')) {
-        return jsonResponse(200, [
+        return jsonResponse(200, pageOf([
           {
             id: 'shop-2',
             slug: 'shop-two',
@@ -307,10 +316,10 @@ describe('web-admin App', () => {
             suspendedReason: null,
             createdAt: '2026-11-02T00:00:00Z'
           }
-        ]);
+        ]));
       }
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url);
     });
@@ -333,8 +342,8 @@ describe('web-admin App', () => {
       const hit = overrides?.(input, init);
       if (hit) return hit;
       if (url.includes('/admin/plans')) return jsonResponse(200, plansFixture);
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -494,7 +503,7 @@ describe('web-admin App', () => {
     expect(gets.length).toBe(1); // only the initial refresh() fetch
   });
 
-  it('adm-11 (3.16): Shops/Billing MRR sums server mrrPaisa and counts active subs only', async () => {
+  it('adm-11/adm-09: Shops/Billing MRR + active subs come from /admin/kpis (server-computed)', async () => {
     const periodEnd = '2026-12-15T00:00:00.000Z';
     const shops = [
       { id: 's-1', slug: 'a', name: 'Active Shop', city: '', status: 'approved', planName: 'Pro',
@@ -506,17 +515,23 @@ describe('web-admin App', () => {
     ];
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/admin/shops')) return jsonResponse(200, shops);
+      if (url.includes('/admin/shops')) return jsonResponse(200, pageOf(shops));
       if (url.includes('/admin/plans')) return jsonResponse(200, [{ id: 'p', name: 'Pro', monthlyPricePaisa: 499000, yearlyPricePaisa: 4990000 }]);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 2, approved_shops: 2, pending_shops: 0, suspended_shops: 0, deleted_shops: 0,
+          active_subscriptions: 1, mrr_paisa: 499000
+        });
+      }
       throw new Error('unexpected fetch: ' + url);
     });
     render(<App />);
     fireEvent.click(await screen.findByText('💳 Billing'));
-    // The old client rule would add the trial shop -> Rs 9980. Server value
-    // only -> Rs 4990. The plans table also renders 'Rs 4990', so scope the
-    // assertion to the MRR KPI card.
+    // adm-09: the cards read the SQL aggregate now. The trial shop is excluded
+    // server-side -> Rs 4990 (not the old client rule's Rs 9980). The plans
+    // table also renders 'Rs 4990', so scope the assertion to the KPI card.
     const mrrCard = (await screen.findByText('Subscription MRR')).closest('.kpi-card') as HTMLElement;
     expect(within(mrrCard).getByText('Rs 4990')).toBeTruthy();
     expect(screen.queryByText('Rs 9980')).toBeFalsy();
@@ -541,9 +556,9 @@ describe('Reports case workflow (adm-16)', () => {
       const url = String(input);
       if (url.includes('/admin/reports/bulk')) return jsonResponse(200, { results: [{ id: 'r-1', ok: true }] });
       if (url.includes('/admin/reports')) return jsonResponse(200, { data: [baseReport], meta: { page: 1, page_size: 20, total: 1 } });
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -586,9 +601,9 @@ describe('Reports case workflow (adm-16)', () => {
       if (url.includes('/admin/reports/r-2')) return jsonResponse(200, detail);
       // The row must share the detail id so the row click fetches the case.
       if (url.includes('/admin/reports')) return jsonResponse(200, { data: [{ ...baseReport, id: 'r-2' }], meta: { page: 1, page_size: 20, total: 1 } });
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -630,9 +645,9 @@ describe('Reports case workflow (adm-16)', () => {
       if (url.includes('/admin/reports/r-3')) return jsonResponse(200, detail);
       // The row must share the detail id so the row click fetches the case.
       if (url.includes('/admin/reports')) return jsonResponse(200, { data: [{ ...baseReport, id: 'r-3' }], meta: { page: 1, page_size: 20, total: 1 } });
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -656,9 +671,9 @@ describe('Reports case workflow (adm-16)', () => {
     it('Refresh on the Ops tab issues one /admin/outbox request (shared loader)', async () => {
       fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.includes('/admin/shops')) return jsonResponse(200, []);
+        if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
         if (url.includes('/admin/plans')) return jsonResponse(200, []);
-        if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+        if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
         if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
         if (url.includes('/admin/kpis')) {
           return jsonResponse(200, { total_shops: 0, approved_shops: 0, pending_shops: 0, suspended_shops: 0, deleted_shops: 0, active_subscriptions: 0, mrr_paisa: 0 });
@@ -684,7 +699,7 @@ describe('Reports case workflow (adm-16)', () => {
         const url = String(input);
         if (url.includes('/admin/shops')) return new Promise<Response>((res) => { resolveShops = res; });
         if (url.includes('/admin/plans')) return jsonResponse(200, []);
-        if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+        if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
         if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
         throw new Error('unexpected fetch: ' + url);
       });
@@ -720,9 +735,9 @@ describe('adm-13/14/21 UX + a11y', () => {
   const shopsMock = (shops: unknown[], impl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) =>
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.includes('/admin/shops') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, shops);
+      if (url.includes('/admin/shops') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, pageOf(shops));
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       if (impl) return impl(input, init);
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
@@ -786,8 +801,8 @@ describe('adm-13/14/21 UX + a11y', () => {
       const url = String(input);
       if (url.includes('/admin/plans')) return jsonResponse(200, plans);
       if (url.includes('/admin/shops/shop-1/subscribe') && init?.method === 'POST') return jsonResponse(201, { id: 'sub-1', status: 'active' });
-      if (url.includes('/admin/shops') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, [shop]);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, pageOf([shop]));
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -828,9 +843,9 @@ describe('adm-13/14/21 UX + a11y', () => {
         if (outboxCalls <= 2) return jsonResponse(500, { message: 'outbox down' });
         return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       }
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       throw new Error('unexpected fetch: ' + url);
     });
     render(<App />);
@@ -851,14 +866,14 @@ describe('adm-13/14/21 UX + a11y', () => {
       const url = String(input);
       if (url.includes('/admin/shops')) return new Promise<Response>((res) => { resolveShops = res; });
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url);
     });
     render(<App />);
     expect(await screen.findByText('Loading shops…')).toBeTruthy();
     expect(screen.queryByText('No shops yet.')).toBeNull();
-    resolveShops(jsonResponse(200, []));
+    resolveShops(jsonResponse(200, emptyPage()));
     expect(await screen.findByText('No shops yet.')).toBeTruthy();
     expect(screen.queryByText('Loading shops…')).toBeNull();
   });
@@ -868,7 +883,7 @@ describe('adm-13/14/21 UX + a11y', () => {
       const url = String(input);
       if (url.includes('/admin/shops')) return jsonResponse(500, { message: 'boom' });
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url);
     });
@@ -885,9 +900,9 @@ describe('adm-13/14/21 UX + a11y', () => {
         return jsonResponse(200, { data: [adminUser], meta: { page: 1, page_size: 20, total: 1 } });
       }
       if (url.includes('/admin/users/u-1/status')) return jsonResponse(200, { ok: true });
-      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/plans')) return jsonResponse(200, []);
-      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
     });
@@ -908,5 +923,165 @@ describe('adm-13/14/21 UX + a11y', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(document.activeElement).toBe(blockBtn);
+  });
+});
+
+describe('Phase 6 adm-09/adm-15/adm-19 console wiring', () => {
+  const shopRow = (overrides: Record<string, unknown> = {}) => ({
+    id: 'shop-1',
+    slug: 'shop-one',
+    name: 'Pending Shop',
+    city: 'Lahore',
+    status: 'pending',
+    planName: 'None',
+    subscriptionCycle: null,
+    subscriptionStatus: null,
+    suspendedReason: null,
+    createdAt: '2026-11-01T00:00:00Z',
+    ...overrides
+  });
+
+  it('adm-09: shops status/search filters reach the API and Load more appends the next keyset page', async () => {
+    const second = shopRow({ id: 'shop-2', slug: 'shop-two', name: 'Second Shop', status: 'approved' });
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 2, approved_shops: 1, pending_shops: 1, suspended_shops: 0,
+          deleted_shops: 0, active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      if (url.includes('/admin/shops')) {
+        if (url.includes('cursor=c1')) return jsonResponse(200, pageOf([second]));
+        return jsonResponse(200, { data: [shopRow()], meta: { next_cursor: 'c1', has_more: true, total: 2 } });
+      }
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+
+    expect(await screen.findByText('Pending Shop')).toBeTruthy();
+    // The KPI cards read /admin/kpis and the truncation label names the range.
+    expect((await screen.findByText('Total shops')).parentElement?.textContent).toMatch(/Total shops2$/);
+    expect(screen.getByText(/Showing first 1 of 2/)).toBeTruthy();
+
+    // Search is debounced and sent as q=.
+    fireEvent.change(screen.getByLabelText('Search shops'), { target: { value: 'pend' } });
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('q=pend'))).toBe(true));
+
+    // Status tab maps to status= (and the count comes from the kpis aggregate).
+    fireEvent.click(screen.getByRole('button', { name: 'Pending (1)' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('status=pending'))).toBe(true));
+
+    // Load more sends the returned cursor and appends the page.
+    const loadMore = await screen.findByRole('button', { name: 'Load more' });
+    fireEvent.click(loadMore);
+    expect(await screen.findByText('Second Shop')).toBeTruthy();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('cursor=c1'))).toBe(true);
+  });
+
+  it('adm-15: audit filters apply server-side, actor renders the joined label, and Load more pages', async () => {
+    const first = {
+      actor: '11111111-1111-4111-8111-111111111111',
+      actorLabel: 'Alice Owner · +923001112222',
+      tenantId: 't-1',
+      tenantName: 'Demo Shop',
+      action: 'shop.approve',
+      resource: 'shop/t-1',
+      reason: 'OK',
+      at: '2026-11-01T00:00:00Z',
+      before: { status: 'pending' },
+      after: { status: 'approved' }
+    };
+    const second = { ...first, actorLabel: 'Bob Admin', action: 'shop.suspend', at: '2026-10-31T00:00:00Z' };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/shops')) return jsonResponse(200, pageOf([shopRow()]));
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) {
+        if (url.includes('cursor=ac1')) return jsonResponse(200, pageOf([second]));
+        if (url.includes('action=shop.approve')) {
+          return jsonResponse(200, { data: [first], meta: { next_cursor: 'ac1', has_more: true, total: 5 } });
+        }
+        return jsonResponse(200, emptyPage());
+      }
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 1, approved_shops: 0, pending_shops: 1, suspended_shops: 0,
+          deleted_shops: 0, active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+
+    fireEvent.change(await screen.findByLabelText('Audit action filter'), { target: { value: 'shop.approve' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+
+    // The joined label (not the raw UUID) renders, with the truncation label.
+    expect(await screen.findByText('Alice Owner · +923001112222')).toBeTruthy();
+    expect(screen.queryByText('11111111-1111-4111-8111-111111111111')).toBeNull();
+    expect(screen.getByText(/Showing first 1 of 5 — narrow the filters or export CSV/)).toBeTruthy();
+    // The per-row expander exposes the before/after diff.
+    expect(screen.getAllByText('Diff').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Bob Admin')).toBeTruthy();
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('cursor=ac1'))).toBe(true);
+  });
+
+  it('adm-19: settings render typed controls from the schema and toggle via PATCH', async () => {
+    const rows = [
+      { key: 'shop.auto_approve', set: false, preview: '••••', type: 'boolean', value: 'false', source: 'schema', doc: 'Auto approve' },
+      { key: 'audit.retention_days', set: false, preview: '••••', type: 'integer', value: '730', source: 'schema', doc: 'Retention' },
+      { key: 'sms.gateway_url', set: true, preview: '••••4242', type: 'string', source: 'schema', doc: 'SMS endpoint' },
+      { key: 'legacy.thing', set: true, preview: '••••', source: 'legacy', legacy: true }
+    ];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/platform/settings')) {
+        if ((init?.method ?? 'GET') === 'PATCH') return jsonResponse(200, { key: 'shop.auto_approve', set: true, preview: '••••' });
+        return jsonResponse(200, rows);
+      }
+      if (url.includes('/admin/shops')) return jsonResponse(200, pageOf([shopRow()]));
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 1, approved_shops: 0, pending_shops: 1, suspended_shops: 0,
+          deleted_shops: 0, active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByText('⚙️ Settings'));
+    expect(await screen.findByText(/Secrets \(API keys, tokens\) are rejected here/)).toBeTruthy();
+
+    // Typed controls: boolean toggle, integer input, string (write-only) input.
+    const toggle = await screen.findByRole('button', { name: 'Toggle shop.auto_approve' });
+    expect(toggle.textContent).toBe('Off');
+    expect(screen.getByLabelText('Value for audit.retention_days').getAttribute('placeholder')).toBe('730');
+    expect(screen.getByLabelText('Value for sms.gateway_url').getAttribute('type')).toBe('password');
+    // Legacy keys are read-only-labelled; the raw editor lives behind a disclosure.
+    expect(screen.getByText('legacy')).toBeTruthy();
+    expect(screen.getByText('Advanced (raw KV)')).toBeTruthy();
+
+    fireEvent.click(toggle);
+    await waitFor(() => {
+      const patches = fetchMock.mock.calls.filter(
+        (c) => String(c[0]).includes('/admin/platform/settings') && (c[1] as RequestInit)?.method === 'PATCH'
+      );
+      expect(patches.length).toBe(1);
+      expect(JSON.parse(String((patches[0][1] as RequestInit).body))).toEqual({
+        key: 'shop.auto_approve',
+        value: 'true'
+      });
+    });
   });
 });

@@ -676,10 +676,38 @@ async function main(): Promise<void> {
     check('non-admin blocked 403', denied.status === 403, denied.status);
 
     const ok = await api('/admin/shops', 'GET', undefined, adminHeaders());
-    check('admin can list shops', ok.status === 200 && Array.isArray(ok.json));
+    check(
+      'admin can list shops (adm-09 envelope)',
+      ok.status === 200 && Array.isArray(ok.json?.data) && ok.json?.meta && typeof ok.json.meta.total === 'number',
+      [ok.status, ok.json?.meta]
+    );
 
     const log = await api('/admin/audit-log', 'GET', undefined, adminHeaders());
-    check('audit log readable', log.status === 200 && Array.isArray(log.json) && log.json.length > 0, log.json?.length);
+    check(
+      'audit log readable (adm-15 envelope)',
+      log.status === 200 && Array.isArray(log.json?.data) && log.json.data.length > 0 && typeof log.json?.meta?.total === 'number',
+      [log.status, log.json?.meta]
+    );
+    // adm-15: server-side action filter narrows the page.
+    const filtered = await api('/admin/audit-log?action=admin.billing.dunning_run&limit=5', 'GET', undefined, adminHeaders());
+    check(
+      'adm-15 audit-log action filter + envelope',
+      filtered.status === 200 &&
+        Array.isArray(filtered.json?.data) &&
+        filtered.json.data.every((r: any) => r.action === 'admin.billing.dunning_run'),
+      [filtered.status, filtered.json?.data?.map((r: any) => r.action)]
+    );
+    // adm-09: status filter + newest-first page envelope.
+    const pending = await api('/admin/shops?status=pending&limit=5', 'GET', undefined, adminHeaders());
+    check(
+      'adm-09 shops status filter + envelope',
+      pending.status === 200 &&
+        Array.isArray(pending.json?.data) &&
+        pending.json.data.every((s: any) => s.status === 'pending'),
+      [pending.status, pending.json?.data?.map((s: any) => s.status)]
+    );
+    const badCursor = await api('/admin/shops?cursor=not-a-cursor', 'GET', undefined, adminHeaders());
+    check('adm-09 shops bad cursor → 400 VALIDATION_ERROR', badCursor.status === 400 && badCursor.json?.code === 'VALIDATION_ERROR', badCursor.json);
   }
 
   console.log('\n=== 9. Storefront (public) ===');
@@ -5026,7 +5054,8 @@ async function main(): Promise<void> {
       csvRes.status === 200 &&
         (csvRes.headers.get('content-type') ?? '').startsWith('text/csv') &&
         csvBody.split(/\r?\n/)[0] === 'at,actor,tenant_id,action,resource,reason' &&
-        csvBody.includes('admin.billing.dunning_run'),
+        csvBody.includes('admin.billing.dunning_run') &&
+        /(^|\r?\n)TOTAL,\d+\r?\n?$/.test(csvBody),
       [csvRes.status, csvRes.headers.get('content-type'), csvBody.slice(0, 120)]
     );
     const badFmt = await api('/admin/audit-log?format=xml', 'GET', undefined, adminH);

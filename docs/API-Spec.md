@@ -173,7 +173,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 
 | Endpoint | Notes |
 | --- | --- |
-| GET /admin/shops?include_deleted | all shops |
+| GET /admin/shops?q&status&plan&include_deleted&limit&cursor | all shops, newest first; server-side search (name/slug/city) + `status` (pending/approved/suspended/deleted) + `plan` (name or id) filters, keyset-paginated via `{ data, meta: { next_cursor, has_more, total } }` (adm-09). The pending queue is `status=pending`; the Deleted tab also sends `include_deleted=true` |
 | GET /admin/shops/{id} | full shop record for the in-console support workspace: owner contact, products/orders/invoices/customers counts, settings, subscription (FR-ADM-001) |
 | POST /admin/shops/{id}/approve | approve a shop (FR-ADM-002) |
 | POST /admin/shops/{id}/reject | { reason? } → sets suspended with reason |
@@ -193,8 +193,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /admin/billing/run-dunning | run an overdue-subscription dunning pass |
 | GET /admin/outbox | outbox stats + stuck + recent events |
 | POST /admin/outbox/{id}/retry | reset a failed/dead/stuck outbox event to pending |
-| GET /admin/platform/settings | platform settings with masked secrets (FR-ADM-007) |
-| PATCH /admin/platform/settings | { key (^[a-z0-9._-]{1,64}$), value (≤512) } |
+| GET /admin/platform/settings | typed platform settings (FR-ADM-007): schema rows with masked previews (raw values exposed only for boolean/integer controls) plus read-only legacy keys |
+| PATCH /admin/platform/settings | { key (^[a-z0-9._-]{1,64}$), value (≤512) }. Only wired keys are writable: `shop.auto_approve` (boolean — auto-approves new registrations), `audit.retention_days` (integer 30-3650 — `prune_audit_log` window), `sms.gateway_url` (http(s) URL, write-only). 400 SETTING_UNKNOWN / SETTING_RESERVED / SETTING_IS_SECRET / SETTING_INVALID_VALUE; an empty value clears back to the schema default |
 | GET /admin/users?search&page&page_size | all users (password_hash/totp_secret never selected) |
 | POST /admin/users/{id}/status | { status: active|blocked } block or unblock a user (FR-ADM-004) |
 | GET /admin/reports?kind=dispute|content&status&page&page_size | dispute & moderation queue (FR-ADM-005/006) |
@@ -203,7 +203,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /admin/reports/{id}/remedy | { action: refund|cancel, amount_paisa?, note? } financial/order remedy |
 | POST /admin/reports/{id}/moderate | { action: approve|remove|ban, note? } content moderation |
 | POST /admin/reports/bulk | { ids[] (≤100), action: resolve|dismiss|approve|remove|ban, resolution? } |
-| GET /admin/audit-log?action&format=json|csv | immutable log (FR-ADM-008) |
+| GET /admin/audit-log?action&actor&tenant_id&from&to&limit&cursor&format=json|csv | immutable log (FR-ADM-008), newest first. JSON returns `{ data, meta: { next_cursor, has_more, total } }` with joined `actor_label`/`tenant_name`; `from`/`to` are inclusive ISO timestamps; `format=csv` streams the FULL filtered range (capped at `REPORT_MAX_EXPORT_ROWS`, 400 REPORT_TOO_LARGE past it) with the header `at,actor,tenant_id,action,resource,reason` and a `TOTAL,<n>` footer (adm-15) |
 
 > GET /admin/analytics/mrr|churn|gmv|commission, GET /admin/disputes, GET /admin/moderation, GET /admin/settings, DELETE /admin/shops/{id} and PATCH /admin/shops/{id}/subscription are **planned (not implemented)** — use the routes above (reports queue, platform/settings, POST delete, subscribe/cancel/verify).
 

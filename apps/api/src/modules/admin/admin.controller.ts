@@ -1,10 +1,12 @@
-﻿import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
+﻿import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import { IsArray, ArrayMaxSize, ArrayMinSize, IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { getTenantContext, requireTenant } from '../../common/tenant/tenant-context';
 import { AdminService } from './admin.service';
+import { AuditLogQueryDto, ListShopsQueryDto } from './dto/admin-query.dto';
 import { NotificationService, type NotificationLang } from '../notifications/notifications.service';
 
 export class SupportSessionDto {
@@ -308,9 +310,16 @@ export class AdminController {
   }
 
   @Get('shops')
-  async shops(@Query('include_deleted') includeDeleted?: string) {
+  async shops(@Query() query: ListShopsQueryDto) {
     this.requireAdmin();
-    return this.admin.listShops(includeDeleted === 'true');
+    return this.admin.listShops({
+      q: query.q,
+      status: query.status,
+      plan: query.plan,
+      includeDeleted: query.include_deleted === true,
+      limit: query.limit,
+      cursor: query.cursor
+    });
   }
 
   // adm-25: in-console shop workspace (FR-ADM-001 / API-Spec section 9).
@@ -508,22 +517,30 @@ export class AdminController {
 
   @Get('audit-log')
   async auditLog(
-    @Query('action') action?: string,
-    @Query('format') formatRaw?: string,
+    @Query() query: AuditLogQueryDto,
     @Res({ passthrough: true }) res?: any
-  ) {
+  ): Promise<unknown | StreamableFile> {
     this.requireAdmin();
-    const format = formatRaw === undefined ? 'json' : String(formatRaw).trim();
-    if (!['json', 'csv'].includes(format)) {
-      throw new HttpException({ code: 'VALIDATION_ERROR', message: 'format must be "json" or "csv"' }, 400);
-    }
-    const rows = await this.audit.list(action);
+    const format = query.format ?? 'json';
+    const filters = {
+      action: query.action,
+      actor: query.actor,
+      tenantId: query.tenant_id,
+      from: query.from,
+      to: query.to
+    };
     if (format === 'csv') {
+      // adm-15: full filtered export, capped and streamed (header + TOTAL footer).
+      const { lines } = await this.admin.auditCsvStream(filters);
       res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res?.setHeader('Content-Disposition', 'attachment; filename="audit-log.csv"');
-      return this.admin.buildAuditCsv(rows);
+      return new StreamableFile(Readable.from(lines));
     }
-    return rows;
+    const page = await this.audit.listPage(filters, query.limit ?? 100, query.cursor);
+    return {
+      data: page.rows,
+      meta: { next_cursor: page.nextCursor, has_more: page.hasMore, total: page.total }
+    };
   }
 
   // E1: overdue subscription lifecycle pass (cron-able; also runs on demand).
@@ -747,6 +764,17 @@ export class ShopPublicController {
       resource: 'shop/' + result.tenant_id,
       after: { slug: result.slug, name: result.name }
     });
+    // adm-19: record the platform-toggle-driven approval as its own event so
+    // the audit trail distinguishes it from a human admin action.
+    if (result.status === 'approved') {
+      this.audit.record({
+        actor: 'system',
+        tenantId: result.tenant_id,
+        action: 'shop.auto_approve',
+        resource: 'shop/' + result.tenant_id,
+        after: { setting: 'shop.auto_approve' }
+      });
+    }
     // APIDB-019: never expose the owner user UUID to unauthenticated callers.
     const { owner_user_id: _ownerUserId, ...publicResult } = result;
     return publicResult;

@@ -15,8 +15,16 @@ import { ShippingRepository } from '../shipping/shipping.repository';
 import { AuthService } from '../auth/auth.service';
 import { OtpService } from '../auth/otp.service';
 import { buildOnboardingSummary, OnboardingSummary } from './onboarding.util';
-import { maskSecretValue } from './settings.util';
+import {
+  maskSecretValue,
+  PLATFORM_SETTINGS_SCHEMA,
+  platformSettingDefault,
+  resolvePlatformSettingValue,
+  validatePlatformSetting
+} from './settings.util';
 import { DEFAULT_LOYALTY_CONFIG, LoyaltyConfig, parseLoyaltyConfig } from '../loyalty/loyalty.repository';
+import { AuditService, type AuditEntry, type AuditListFilters } from '../../common/audit/audit.service';
+import { csvLines, exportRowCap, type ExportColumn } from '../reports/sales-export';
 
 export interface AdminShopRecord {
   id: string;
@@ -33,6 +41,73 @@ export interface ShopOwnerContact {
   name: string;
   phone: string;
   email: string | null;
+}
+
+// adm-09 (6.50): server-side query for the platform shops list.
+export interface AdminShopListQuery {
+  q?: string;
+  status?: 'pending' | 'approved' | 'suspended' | 'deleted';
+  plan?: string;
+  includeDeleted?: boolean;
+  limit?: number;
+  cursor?: string;
+}
+
+export interface AdminShopListRecord extends AdminShopRecord {
+  planId: string | null;
+  planName: string;
+  subscriptionCycle: 'monthly' | 'yearly' | null;
+  subscriptionStatus: string | null;
+  subscriptionPeriodEnd: string | null;
+  mrrPaisa: number;
+}
+
+export interface PageMeta {
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number;
+}
+
+export interface PageResult<T> {
+  data: T[];
+  meta: PageMeta;
+}
+
+export interface PlatformSettingRow {
+  key: string;
+  set: boolean;
+  preview: string;
+  type?: string;
+  /** Raw value for typed non-secret controls (boolean/integer only). */
+  value?: string;
+  reserved?: boolean;
+  legacy?: boolean;
+  source?: 'schema' | 'legacy';
+  doc?: string;
+}
+
+const ADMIN_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// adm-09/adm-15: opaque keyset cursors (base64url JSON).
+function encodeAdminCursor(payload: { t?: string; i?: string; m?: number }): string {
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+}
+
+function decodeAdminCursor(cursor: string): { t?: string; i?: string; m?: number } | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+      t?: unknown;
+      i?: unknown;
+      m?: unknown;
+    };
+    return {
+      t: typeof parsed.t === 'string' ? parsed.t : undefined,
+      i: typeof parsed.i === 'string' ? parsed.i : undefined,
+      m: typeof parsed.m === 'number' ? parsed.m : undefined
+    };
+  } catch {
+    return null;
+  }
 }
 
 export interface AdminShopDetail extends AdminShopRecord {
@@ -75,40 +150,9 @@ export class AdminService {
     private readonly loyaltyRepo: LoyaltyRepository,
     private readonly notifications: NotificationService,
     private readonly otp: OtpService,
+    private readonly audit: AuditService,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
-
-  private async loadShops(includeDeleted = false): Promise<AdminShopRecord[]> {
-    if (!this.dataSource) {
-      return includeDeleted ? this.fallbackShops : this.fallbackShops.filter((s) => s.status !== 'deleted');
-    }
-    const rows: {
-      id: string;
-      slug: string;
-      name: string;
-      city: string | null;
-      status: string;
-      suspended_reason: string | null;
-      created_at: string;
-    }[] = await this.dataSource.query(
-      `SELECT id::text AS id, slug, name, NULLIF(settings->>'city','') AS city,
-              NULLIF(settings->>'suspended_reason','') AS suspended_reason,
-              status::text AS status, created_at::text AS created_at
-       FROM tenants
-       ${includeDeleted ? '' : 'WHERE deleted_at IS NULL'}
-       ORDER BY created_at ASC`
-    );
-    return rows.map((r) => ({
-      id: r.id,
-      tenantId: r.id,
-      slug: r.slug,
-      name: r.name,
-      city: r.city ?? '',
-      status: r.status as AdminShopRecord['status'],
-      suspendedReason: r.suspended_reason ?? null,
-      createdAt: new Date(r.created_at).toISOString()
-    }));
-  }
 
   async findShopById(shopId: string): Promise<AdminShopRecord | undefined> {
     if (!this.dataSource) {
@@ -145,42 +189,150 @@ export class AdminService {
     };
   }
 
-  async listShops(includeDeleted = false): Promise<
-    (AdminShopRecord & {
-      planId: string | null;
-      planName: string;
-      subscriptionCycle: 'monthly' | 'yearly' | null;
-      subscriptionStatus: string | null;
-      subscriptionPeriodEnd: string | null;
-      mrrPaisa: number;
-    })[]
-  > {
-    const [shops, subs, plans] = await Promise.all([
-      this.loadShops(includeDeleted),
-      this.billing.listSubscriptions(),
-      this.billing.listPlans()
-    ]);
-    const planMap = new Map(plans.map((p) => [p.id, p]));
-    return shops.map((s) => {
-      const sub = subs.find((item) => item.tenantId === s.tenantId);
-      const plan = sub ? planMap.get(sub.planId) : undefined;
-      // F-070: Only active subscriptions on approved shops contribute to MRR (exclude trial/dunning/suspended).
-      const mrrPaisa =
-        s.status === 'approved' && sub?.status === 'active' && plan
-          ? sub.cycle === 'yearly'
-            ? Math.round(plan.yearlyPricePaisa / 12)
-            : plan.monthlyPricePaisa
-          : 0;
-      return {
+  // adm-09 (6.50): server-side search/filter + newest-first keyset pagination.
+  // All the per-shop subscription/MRR work happens in SQL (migration 069) so
+  // the list no longer materializes every tenant + subscription + plan row.
+  async listShops(query: AdminShopListQuery = {}): Promise<PageResult<AdminShopListRecord>> {
+    const limit = Math.min(100, Math.max(1, Math.floor(query.limit ?? 25)));
+    const includeDeleted = query.includeDeleted === true;
+    const decoded = query.cursor ? decodeAdminCursor(query.cursor) : null;
+    if (query.cursor && (!decoded || typeof decoded.t !== 'string' || typeof decoded.i !== 'string' || !ADMIN_UUID_RE.test(decoded.i))) {
+      throw new HttpException({ code: 'VALIDATION_ERROR', message: 'Invalid cursor' }, 400);
+    }
+    if (!this.dataSource) {
+      return this.listShopsFromMemory(query, limit, includeDeleted);
+    }
+    type Row = {
+      id: string;
+      slug: string;
+      name: string;
+      city: string | null;
+      status: string;
+      suspended_reason: string | null;
+      created_at: Date | string;
+      plan_id: string | null;
+      plan_name: string | null;
+      subscription_cycle: string | null;
+      subscription_status: string | null;
+      subscription_period_end: Date | string | null;
+      mrr_paisa: string | number | null;
+    };
+    const rows: Row[] = await this.dataSource.query(
+      'SELECT * FROM platform_list_shops($1, $2, $3, $4, $5, $6, $7)',
+      [
+        query.q?.trim() || null,
+        query.status ?? null,
+        query.plan?.trim() || null,
+        includeDeleted,
+        limit + 1,
+        decoded?.t ?? null,
+        decoded?.i ?? null
+      ]
+    );
+    const countRows: { n: string }[] = await this.dataSource.query(
+      'SELECT platform_shops_count($1, $2, $3, $4) AS n',
+      [query.q?.trim() || null, query.status ?? null, query.plan?.trim() || null, includeDeleted]
+    );
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && last ? encodeAdminCursor({ t: new Date(last.created_at).toISOString(), i: last.id }) : null;
+    return {
+      data: pageRows.map((r) => this.mapShopRow(r)),
+      meta: { next_cursor: nextCursor, has_more: hasMore, total: Number(countRows?.[0]?.n ?? 0) }
+    };
+  }
+
+  private mapShopRow(r: {
+    id: string;
+    slug: string;
+    name: string;
+    city: string | null;
+    status: string;
+    suspended_reason: string | null;
+    created_at: Date | string;
+    plan_id: string | null;
+    plan_name: string | null;
+    subscription_cycle: string | null;
+    subscription_status: string | null;
+    subscription_period_end: Date | string | null;
+    mrr_paisa: string | number | null;
+  }): AdminShopListRecord {
+    const cycle = r.subscription_cycle === 'monthly' || r.subscription_cycle === 'yearly' ? r.subscription_cycle : null;
+    return {
+      id: r.id,
+      tenantId: r.id,
+      slug: r.slug,
+      name: r.name,
+      city: r.city ?? '',
+      status: r.status as AdminShopRecord['status'],
+      suspendedReason: r.suspended_reason ?? null,
+      createdAt: new Date(r.created_at).toISOString(),
+      planId: r.plan_id ?? null,
+      planName: r.plan_name ?? 'None',
+      subscriptionCycle: cycle,
+      subscriptionStatus: r.subscription_status ?? null,
+      subscriptionPeriodEnd: r.subscription_period_end ? new Date(r.subscription_period_end).toISOString() : null,
+      mrrPaisa: Number(r.mrr_paisa ?? 0)
+    };
+  }
+
+  // No-database fallback: same client-side filter/sort/paginate semantics.
+  private listShopsFromMemory(
+    query: AdminShopListQuery,
+    limit: number,
+    includeDeleted: boolean
+  ): PageResult<AdminShopListRecord> {
+    const q = query.q?.trim().toLowerCase() ?? '';
+    const filtered = this.fallbackShops
+      .filter((s) => (includeDeleted ? true : s.status !== 'deleted'))
+      .filter((s) => (query.status ? s.status === query.status : true))
+      .filter((s) =>
+        q ? s.name.toLowerCase().includes(q) || s.slug.toLowerCase().includes(q) || s.city.toLowerCase().includes(q) : true
+      )
+      .filter((s) => (query.plan ? 'None'.toLowerCase() === query.plan.toLowerCase() : true))
+      .map<AdminShopListRecord>((s) => ({
         ...s,
-        planId: sub?.planId ?? null,
-        planName: sub?.planName ?? 'None',
-        subscriptionCycle: sub?.cycle ?? null,
-        subscriptionStatus: sub?.status ?? null,
-        subscriptionPeriodEnd: sub?.currentPeriodEnd ?? null,
-        mrrPaisa
-      };
-    });
+        planId: null,
+        planName: 'None',
+        subscriptionCycle: null,
+        subscriptionStatus: null,
+        subscriptionPeriodEnd: null,
+        mrrPaisa: 0
+      }))
+      .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1));
+    const total = filtered.length;
+    if (query.cursor) {
+      const decoded = decodeAdminCursor(query.cursor);
+      if (decoded?.t && decoded.i) {
+        const t = decoded.t;
+        const id = decoded.i;
+        const start = filtered.findIndex((s) => s.createdAt < t || (s.createdAt === t && s.id < id));
+        const pageRows = start < 0 ? [] : filtered.slice(start, start + limit);
+        const hasMore = start >= 0 && start + limit < total;
+        const last = pageRows[pageRows.length - 1];
+        return {
+          data: pageRows,
+          meta: {
+            next_cursor: hasMore && last ? encodeAdminCursor({ t: last.createdAt, i: last.id }) : null,
+            has_more: hasMore,
+            total
+          }
+        };
+      }
+    }
+    const pageRows = filtered.slice(0, limit);
+    const hasMore = pageRows.length < total;
+    const last = pageRows[pageRows.length - 1];
+    return {
+      data: pageRows,
+      meta: {
+        next_cursor: hasMore && last ? encodeAdminCursor({ t: last.createdAt, i: last.id }) : null,
+        has_more: hasMore,
+        total
+      }
+    };
   }
 
   // adm-25 (2.11): full shop record for the in-console support workspace —
@@ -247,6 +399,8 @@ export class AdminService {
     };
   }
 
+  // adm-09 (6.50): one SQL aggregate (migration 069) instead of materializing
+  // every shop + subscription + plan row on each KPI call.
   async getPlatformKpis(): Promise<{
     total_shops: number;
     approved_shops: number;
@@ -256,29 +410,29 @@ export class AdminService {
     active_subscriptions: number;
     mrr_paisa: number;
   }> {
-    const shops = await this.listShops(true);
-    let approved = 0;
-    let pending = 0;
-    let suspended = 0;
-    let deleted = 0;
-    let activeSubs = 0;
-    let mrrPaisa = 0;
-    for (const s of shops) {
-      if (s.status === 'approved') approved++;
-      else if (s.status === 'pending') pending++;
-      else if (s.status === 'suspended') suspended++;
-      else if (s.status === 'deleted') deleted++;
-      if (s.subscriptionStatus === 'active') activeSubs++;
-      mrrPaisa += s.mrrPaisa;
+    if (this.dataSource) {
+      const rows: Record<string, string | number | null>[] = await this.dataSource.query('SELECT * FROM platform_shop_kpis()');
+      const r = rows?.[0] ?? {};
+      return {
+        total_shops: Number(r.total_shops ?? 0),
+        approved_shops: Number(r.approved_shops ?? 0),
+        pending_shops: Number(r.pending_shops ?? 0),
+        suspended_shops: Number(r.suspended_shops ?? 0),
+        deleted_shops: Number(r.deleted_shops ?? 0),
+        active_subscriptions: Number(r.active_subscriptions ?? 0),
+        mrr_paisa: Number(r.mrr_paisa ?? 0)
+      };
     }
+    const shops = this.fallbackShops;
+    const count = (status: AdminShopRecord['status']) => shops.filter((s) => s.status === status).length;
     return {
       total_shops: shops.length,
-      approved_shops: approved,
-      pending_shops: pending,
-      suspended_shops: suspended,
-      deleted_shops: deleted,
-      active_subscriptions: activeSubs,
-      mrr_paisa: mrrPaisa
+      approved_shops: count('approved'),
+      pending_shops: count('pending'),
+      suspended_shops: count('suspended'),
+      deleted_shops: count('deleted'),
+      active_subscriptions: 0,
+      mrr_paisa: 0
     };
   }
 
@@ -617,6 +771,10 @@ export class AdminService {
         createdAt: new Date().toISOString()
       };
       this.fallbackShops.push(rec);
+      // adm-19: shop.auto_approve genuinely changes behavior post-registration.
+      if ((await this.getPlatformSettingValue('shop.auto_approve')) === 'true') {
+        await this.setStatus(id, 'approved').catch(() => undefined);
+      }
       return {
         id,
         tenant_id: id,
@@ -641,12 +799,23 @@ export class AdminService {
       );
       const shop = rows[0].shop;
       const tenantId = shop.tenant_id ?? shop.id ?? '';
+      let status = shop.status;
+      // adm-19: auto-approve newly registered shops when the platform toggle is
+      // on. A failed transition degrades to the normal pending queue.
+      if ((await this.getPlatformSettingValue('shop.auto_approve')) === 'true') {
+        try {
+          await this.setStatus(tenantId, 'approved');
+          status = 'approved';
+        } catch (err) {
+          console.error('[admin] auto-approve failed:', err instanceof Error ? err.message : String(err));
+        }
+      }
       return {
         id: tenantId,
         tenant_id: tenantId,
         slug: shop.slug,
         name: shop.name,
-        status: shop.status,
+        status,
         owner_user_id: shop.owner_user_id
       };
     } catch (err) {
@@ -857,12 +1026,20 @@ export class AdminService {
     if (!this.dataSource) return { outbox: 0, notifications: 0, audit: 0 };
     const outbox = await this.dataSource.query('SELECT prune_outbox_events() AS n');
     const notifications = await this.dataSource.query('SELECT prune_read_notifications() AS n');
-    const audit = await this.dataSource.query('SELECT prune_audit_log() AS n');
+    // adm-19 (6.48): the audit window is a typed platform setting. The default
+    // (730 days) preserves the BR-03 two-year rule from migration 058.
+    const days = this.parseRetentionDays(await this.getPlatformSettingValue('audit.retention_days'));
+    const audit = await this.dataSource.query('SELECT prune_audit_log(make_interval(days => $1)) AS n', [days]);
     return {
       outbox: Number(outbox?.[0]?.n ?? 0),
       notifications: Number(notifications?.[0]?.n ?? 0),
       audit: Number(audit?.[0]?.n ?? 0)
     };
+  }
+
+  private parseRetentionDays(raw: string): number {
+    const n = Number.parseInt(raw, 10);
+    return Number.isInteger(n) && n >= 30 && n <= 3650 ? n : 730;
   }
 
   // ---- E14: platform settings (masked secrets) ----
@@ -874,12 +1051,58 @@ export class AdminService {
     return null;
   }
 
-  async listPlatformSettings(): Promise<{ key: string; set: boolean; preview: string }[]> {
-    if (!this.dataSource) return [];
-    const rows: { key: string; value: string }[] = await this.dataSource.query(
-      'SELECT key, value FROM platform_settings ORDER BY key ASC'
-    );
-    return rows.map((r) => ({ key: r.key, set: true, preview: maskSecretValue(String(r.value)) }));
+  /**
+   * adm-19 (6.48): effective value of a typed platform setting. A missing row
+   * (or an empty stored value) resolves to the schema default. Never throws —
+   * consumers degrade to defaults if the settings table hiccups.
+   */
+  async getPlatformSettingValue(key: string): Promise<string> {
+    if (!this.dataSource) return platformSettingDefault(key) ?? '';
+    try {
+      const rows: { value: string }[] = await this.dataSource.query(
+        'SELECT value FROM platform_settings WHERE key = $1 LIMIT 1',
+        [key]
+      );
+      return resolvePlatformSettingValue(key, rows?.[0]?.value);
+    } catch {
+      return platformSettingDefault(key) ?? '';
+    }
+  }
+
+  // Schema rows first (set or default), then any legacy DB-only keys marked
+  // read-only. Raw values are exposed only for typed boolean/integer controls;
+  // string/URL values stay write-only (masked preview).
+  async listPlatformSettings(): Promise<PlatformSettingRow[]> {
+    const stored = new Map<string, string>();
+    if (this.dataSource) {
+      const rows: { key: string; value: string }[] = await this.dataSource.query(
+        'SELECT key, value FROM platform_settings ORDER BY key ASC'
+      );
+      for (const r of rows) stored.set(r.key, String(r.value));
+    }
+    const out: PlatformSettingRow[] = [];
+    for (const [key, def] of Object.entries(PLATFORM_SETTINGS_SCHEMA)) {
+      const isSet = stored.has(key);
+      const raw = isSet ? (stored.get(key) as string) : def.default;
+      const row: PlatformSettingRow = {
+        key,
+        set: isSet,
+        preview: maskSecretValue(raw),
+        type: def.type,
+        reserved: def.reserved === true,
+        source: 'schema',
+        doc: def.doc
+      };
+      if (!def.reserved && !def.secret && (def.type === 'boolean' || def.type === 'integer')) {
+        row.value = raw;
+      }
+      out.push(row);
+    }
+    for (const [key, raw] of stored) {
+      if (PLATFORM_SETTINGS_SCHEMA[key]) continue;
+      out.push({ key, set: true, preview: maskSecretValue(raw), source: 'legacy', legacy: true });
+    }
+    return out.sort((a, b) => a.key.localeCompare(b.key));
   }
 
   async setPlatformSetting(
@@ -887,8 +1110,15 @@ export class AdminService {
     value: string,
     actor: string
   ): Promise<{ key: string; set: boolean; preview: string }> {
+    // adm-19: type/enum/bounds validation and unknown/secret/reserved rejection
+    // happen BEFORE the upsert (the DTO only guards the key shape and length).
+    const validation = validatePlatformSetting(key, value);
+    if (!validation.ok) {
+      throw new HttpException({ code: validation.code, message: validation.message }, 400);
+    }
+    const normalized = validation.value ?? value;
     if (!this.dataSource) {
-      return { key, set: true, preview: maskSecretValue(value) };
+      return { key, set: true, preview: maskSecretValue(normalized) };
     }
     await this.dataSource.query(
       `INSERT INTO platform_settings (key, value, updated_by, updated_at)
@@ -897,9 +1127,63 @@ export class AdminService {
          SET value = EXCLUDED.value,
              updated_by = EXCLUDED.updated_by,
              updated_at = now()`,
-      [key, value, this.resolveActorId(actor)]
+      [key, normalized, this.resolveActorId(actor)]
     );
-    return { key, set: true, preview: maskSecretValue(value) };
+    return { key, set: true, preview: maskSecretValue(normalized) };
+  }
+
+  // ---- adm-15 (6.46): streamed audit CSV (full filtered range) ----
+
+  private static readonly AUDIT_CSV_COLUMNS: ExportColumn[] = [
+    { key: 'at', label: 'at' },
+    { key: 'actor', label: 'actor' },
+    { key: 'tenant_id', label: 'tenant_id' },
+    { key: 'action', label: 'action' },
+    { key: 'resource', label: 'resource' },
+    { key: 'reason', label: 'reason' }
+  ];
+
+  /**
+   * adm-15: pre-count the filtered range, reject past the export cap, then
+   * stream every row in keyset pages with the byte-identical header row and a
+   * `TOTAL,<n>` footer.
+   */
+  async auditCsvStream(filters: AuditListFilters): Promise<{ total: number; lines: AsyncIterable<string> }> {
+    const total = await this.audit.count(filters);
+    const cap = exportRowCap();
+    if (total > cap) {
+      throw new HttpException(
+        {
+          code: 'REPORT_TOO_LARGE',
+          message: `Audit log has ${total} rows; the export limit is ${cap}. Narrow the filters.`
+        },
+        400
+      );
+    }
+    return { total, lines: this.buildAuditCsvLines(filters, total) };
+  }
+
+  private async *buildAuditCsvLines(filters: AuditListFilters, total: number): AsyncIterable<string> {
+    yield* csvLines(AdminService.AUDIT_CSV_COLUMNS, this.auditCsvRows(filters));
+    yield 'TOTAL,' + total + '\r\n';
+  }
+
+  private async *auditCsvRows(filters: AuditListFilters): AsyncIterable<Record<string, string>> {
+    let cursor: string | null = null;
+    do {
+      const page = await this.audit.listPage(filters, 500, cursor ?? undefined);
+      for (const r of page.rows as AuditEntry[]) {
+        yield {
+          at: r.at,
+          actor: r.actor ?? '',
+          tenant_id: r.tenantId ?? '',
+          action: r.action,
+          resource: r.resource,
+          reason: r.reason ?? ''
+        };
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
   }
 
   // ---- E14: platform user management ----

@@ -52,6 +52,28 @@ interface AuditEntry {
   resource: string;
   reason?: string;
   at: string;
+  // adm-15: joined display fields + before/after diff payload.
+  actorLabel?: string | null;
+  tenantName?: string | null;
+  before?: unknown;
+  after?: unknown;
+}
+
+// adm-15/adm-09: keyset page envelope shared by shops and audit-log.
+interface PageMeta {
+  next_cursor: string | null;
+  has_more: boolean;
+  total: number;
+}
+
+interface ShopListResponse {
+  data: Shop[];
+  meta: PageMeta;
+}
+
+interface AuditListResponse {
+  data: AuditEntry[];
+  meta: PageMeta;
 }
 
 interface PlatformKpis {
@@ -587,6 +609,13 @@ interface PlatformSetting {
   key: string;
   set: boolean;
   preview: string;
+  // adm-19: typed schema metadata (absent on legacy read-only keys).
+  type?: 'boolean' | 'integer' | 'string' | 'enum';
+  value?: string;
+  reserved?: boolean;
+  legacy?: boolean;
+  source?: 'schema' | 'legacy';
+  doc?: string;
 }
 
 async function api(path: string, method = 'GET', body?: unknown, token?: string): Promise<unknown> {
@@ -670,6 +699,15 @@ function OrderCaseBlock({ order }: { order: CaseOrder }) {
   );
 }
 
+// adm-15: date inputs are `YYYY-MM-DD`; convert to an inclusive ISO timestamp.
+function dateInputToIso(raw: string, endOfDay: boolean): string | null {
+  const v = raw.trim();
+  if (!v) return null;
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(v) ? v + (endOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z') : v;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 // Compact number formatting for KPI cards: 999 → "999", 1200 → "1.2k", 3.4 L, 5.6 Cr.
 function compact(n: number): string {
   if (!Number.isFinite(n)) return '—';
@@ -685,6 +723,22 @@ export default function App() {
   const [shops, setShops] = useState<Shop[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
+  // adm-09: shops filters + keyset envelope state.
+  const [shopSearch, setShopSearch] = useState('');
+  const [shopQuery, setShopQuery] = useState('');
+  const [shopStatus, setShopStatus] = useState<'' | Shop['status']>('');
+  const [shopPlan, setShopPlan] = useState('');
+  const [shopMeta, setShopMeta] = useState<PageMeta>({ next_cursor: null, has_more: false, total: 0 });
+  const [shopsLoadingMore, setShopsLoadingMore] = useState(false);
+  // adm-15: audit filters (applied via Apply) + keyset envelope state.
+  const [auditActionInput, setAuditActionInput] = useState('');
+  const [auditActorInput, setAuditActorInput] = useState('');
+  const [auditTenantInput, setAuditTenantInput] = useState('');
+  const [auditFromInput, setAuditFromInput] = useState('');
+  const [auditToInput, setAuditToInput] = useState('');
+  const [auditFilters, setAuditFilters] = useState({ action: '', actor: '', tenant: '', from: '', to: '' });
+  const [auditMeta, setAuditMeta] = useState<PageMeta>({ next_cursor: null, has_more: false, total: 0 });
+  const [auditLoadingMore, setAuditLoadingMore] = useState(false);
   const [outbox, setOutbox] = useState<OutboxData | null>(null);
   // adm-25: in-console shop workspace. adm-06: every dashboard deep link
   // re-mints a fresh single-use support code — the scoped token is NEVER
@@ -731,6 +785,9 @@ export default function App() {
   const [settingKey, setSettingKey] = useState('');
   const [settingValue, setSettingValue] = useState('');
   const [settingSaving, setSettingSaving] = useState(false);
+  // adm-19: draft values for the typed integer/string controls.
+  const [settingDrafts, setSettingDrafts] = useState<Record<string, string>>({});
+  const [settingBusyKey, setSettingBusyKey] = useState<string | null>(null);
   const [reports, setReports] = useState<AdminReport[] | null>(null);
   const [reportsMeta, setReportsMeta] = useState<AdminReportsMeta>({ page: 1, page_size: 20, total: 0 });
   const [reportsLoading, setReportsLoading] = useState(false);
@@ -807,6 +864,40 @@ export default function App() {
     return outboxReq.current;
   }, []);
 
+  // adm-09: /admin/shops query string from the active filters.
+  const buildShopsPath = useCallback(
+    (cursor?: string | null) => {
+      const p = new URLSearchParams();
+      if (shopQuery.trim()) p.set('q', shopQuery.trim());
+      if (shopStatus) p.set('status', shopStatus);
+      if (shopPlan) p.set('plan', shopPlan);
+      if (shopStatus === 'deleted') p.set('include_deleted', 'true');
+      p.set('limit', '25');
+      if (cursor) p.set('cursor', cursor);
+      return '/admin/shops?' + p.toString();
+    },
+    [shopQuery, shopStatus, shopPlan]
+  );
+
+  // adm-15: /admin/audit-log query string from the applied filters.
+  const buildAuditPath = useCallback(
+    (cursor?: string | null, format?: 'json' | 'csv') => {
+      const p = new URLSearchParams();
+      p.set('limit', '25');
+      if (auditFilters.action.trim()) p.set('action', auditFilters.action.trim());
+      if (auditFilters.actor.trim()) p.set('actor', auditFilters.actor.trim());
+      if (auditFilters.tenant.trim()) p.set('tenant_id', auditFilters.tenant.trim());
+      const from = dateInputToIso(auditFilters.from, false);
+      const to = dateInputToIso(auditFilters.to, true);
+      if (from) p.set('from', from);
+      if (to) p.set('to', to);
+      if (format) p.set('format', format);
+      if (cursor) p.set('cursor', cursor);
+      return '/admin/audit-log?' + p.toString();
+    },
+    [auditFilters]
+  );
+
   const refresh = useCallback(async () => {
     // adm-13: track the list load so empty states only render once settled.
     setListLoading(true);
@@ -815,30 +906,103 @@ export default function App() {
       // preserved by allSettled. A failed shops call no longer skips plans/
       // audit-log, and the first failure still lands in the error banner.
       const [shopsR, plansR, auditR] = await Promise.allSettled([
-        api('/admin/shops') as Promise<Shop[]>,
+        api(buildShopsPath()) as Promise<ShopListResponse>,
         // adm-10: the ADMIN catalogue — inactive plans are visible and
         // editable; the public /plans stays active-only for subscribers.
         api('/admin/plans') as Promise<Plan[]>,
-        api('/admin/audit-log') as Promise<AuditEntry[]>
+        api(buildAuditPath()) as Promise<AuditListResponse>
       ]);
-      if (shopsR.status === 'fulfilled') setShops(shopsR.value);
+      if (shopsR.status === 'fulfilled') {
+        setShops(shopsR.value.data);
+        setShopMeta(shopsR.value.meta);
+      }
       if (plansR.status === 'fulfilled') setPlans(plansR.value);
-      if (auditR.status === 'fulfilled') setAudit(auditR.value);
+      if (auditR.status === 'fulfilled') {
+        setAudit(auditR.value.data);
+        setAuditMeta(auditR.value.meta);
+      }
       const failed = [shopsR, plansR, auditR].find((r): r is PromiseRejectedResult => r.status === 'rejected');
       setError(failed ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : '');
       // Outbox metrics are best-effort (endpoint ships with migration 021).
       const nextOutbox = await loadOutbox();
       if (nextOutbox) setOutbox(nextOutbox);
+      // adm-09: KPI cards read the SQL aggregate; best-effort so a KPI hiccup
+      // never blocks the shops list (or pollutes the error banner).
+      try {
+        setKpis((await api('/admin/kpis')) as PlatformKpis);
+      } catch {
+        /* KPI card renders '—' */
+      }
     } finally {
       setListLoading(false);
     }
-  }, [loadOutbox]);
+  }, [buildShopsPath, buildAuditPath, loadOutbox]);
 
   // Initial data load — fetch-on-mount pattern.
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
     void refresh();
   }, [refresh]);
+
+  // adm-09: debounce the shops search (~300ms) so each keystroke does not
+  // re-query; applying a status/plan tab resets the search page immediately.
+  useEffect(() => {
+    const t = window.setTimeout(() => setShopQuery(shopSearch), 300);
+    return () => window.clearTimeout(t);
+  }, [shopSearch]);
+
+  // adm-09: append the next keyset page (Load more).
+  const loadMoreShops = async () => {
+    const cursor = shopMeta.next_cursor;
+    if (!cursor || shopsLoadingMore) return;
+    setShopsLoadingMore(true);
+    try {
+      const res = (await api(buildShopsPath(cursor))) as ShopListResponse;
+      setShops((prev) => [...prev, ...res.data]);
+      setShopMeta(res.meta);
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setShopsLoadingMore(false);
+    }
+  };
+
+  // adm-15: apply the audit filter inputs (reset to page 1 via refresh()).
+  const applyAuditFilters = () => {
+    setAuditFilters({
+      action: auditActionInput,
+      actor: auditActorInput,
+      tenant: auditTenantInput,
+      from: auditFromInput,
+      to: auditToInput
+    });
+  };
+
+  const clearAuditFilters = () => {
+    setAuditActionInput('');
+    setAuditActorInput('');
+    setAuditTenantInput('');
+    setAuditFromInput('');
+    setAuditToInput('');
+    setAuditFilters({ action: '', actor: '', tenant: '', from: '', to: '' });
+  };
+
+  const loadMoreAudit = async () => {
+    const cursor = auditMeta.next_cursor;
+    if (!cursor || auditLoadingMore) return;
+    setAuditLoadingMore(true);
+    try {
+      const res = (await api(buildAuditPath(cursor))) as AuditListResponse;
+      setAudit((prev) => [...prev, ...res.data]);
+      setAuditMeta(res.meta);
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAuditLoadingMore(false);
+    }
+  };
 
   // Users tab — debounced search (~300ms) or Enter applies immediately; both reset to page 1.
   useEffect(() => {
@@ -1140,6 +1304,21 @@ export default function App() {
     }
   };
 
+  // adm-19: typed control save (boolean toggle / integer or string input).
+  const saveTypedSetting = async (key: string, value: string) => {
+    setSettingBusyKey(key);
+    try {
+      await api('/admin/platform/settings', 'PATCH', { key, value });
+      setSettingDrafts((d) => ({ ...d, [key]: '' }));
+      setError('');
+      await loadSettings();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSettingBusyKey(null);
+    }
+  };
+
   // adm-14: lifecycle actions are confirmed (naming the shop and the
   // consequence), a suspension reason is REQUIRED, and the in-flight action
   // disables every other action button (single-flight via shopBusy).
@@ -1376,7 +1555,8 @@ export default function App() {
     setCsvBusy(true);
     setError('');
     try {
-      const res = await fetch(API + '/admin/audit-log?format=csv', {
+      // adm-15: the export honours the currently applied filters.
+      const res = await fetch(API + buildAuditPath(null, 'csv'), {
         method: 'GET',
         headers: buildAdminHeaders()
       });
@@ -1499,15 +1679,12 @@ export default function App() {
     void refresh();
   };
 
-  const pendingCount = shops.filter((s) => s.status === 'pending').length;
-  const suspendedCount = shops.filter((s) => s.status === 'suspended').length;
   const totalPages = Math.max(1, Math.ceil(usersMeta.total / usersMeta.page_size));
   const reportTotalPages = Math.max(1, Math.ceil(reportsMeta.total / reportsMeta.page_size));
   const blockedOnPage = users ? users.filter((u) => u.status === 'blocked').length : 0;
-  // adm-11 (3.16): MRR is computed server-side per shop (approved + active only, F-070).
-  // Summing the server value keeps Shops/Billing in agreement with the Ops
-  // kpis.mrr_paisa. (Ops renders it compact()'ed — cosmetic only.)
-  const mrr = shops.reduce((sum, s) => sum + (s.mrrPaisa || 0), 0);
+  // adm-09: platform KPI cards read /admin/kpis (SQL aggregate) instead of
+  // client-side math over the (now paginated) shops page.
+  const mrrPaisa = kpis?.mrr_paisa ?? null;
 
   return (
     <>
@@ -1590,8 +1767,8 @@ export default function App() {
           <div className="kpis">
             <div className="kpi-card"><span className="label">Plans active</span><span className="num">{plans.filter((p) => p.active).length}</span></div>
             <div className="kpi-card"><span className="label">Plans inactive</span><span className={'num' + (plans.some((p) => !p.active) ? ' warn' : '')}>{plans.filter((p) => !p.active).length}{plans.some((p) => !p.active) && <span className="sr-only"> (warning)</span>}</span></div>
-            <div className="kpi-card"><span className="label">Subscribed shops</span><span className="num">{shops.filter((s) => s.subscriptionStatus === 'active').length}</span></div>
-            <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">Rs {Math.round(mrr / 100)}</span></div>
+            <div className="kpi-card"><span className="label">Subscribed shops</span><span className="num">{kpis ? kpis.active_subscriptions : '—'}</span></div>
+            <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">{mrrPaisa !== null ? 'Rs ' + Math.round(mrrPaisa / 100) : '—'}</span></div>
           </div>
           <div className="row2" style={{ marginBottom: 10 }}>
             <h2 style={{ margin: 0 }}>Plans</h2>
@@ -2041,8 +2218,117 @@ export default function App() {
       )}
       {tab === 'settings' && (
       <>
+      {/* adm-19: typed controls rendered from the platform-settings schema. */}
       <div className="card" style={{ marginBottom: 16 }}>
-        <h3>Set platform setting</h3>
+        <h3>Platform settings</h3>
+        <p className="small" style={{ margin: '0 0 10px' }}>
+          Secrets (API keys, tokens) are rejected here — use environment variables or a secret manager.
+        </p>
+        {settingsLoading && <p className="muted" role="status">Loading…</p>}
+        {!settingsLoading && settings && settings.filter((s) => s.source !== 'legacy').length === 0 && (
+          <p className="muted">No platform settings configured yet.</p>
+        )}
+        {!settingsLoading && settings && settings.filter((s) => s.source !== 'legacy').length > 0 && (
+        <div className="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Setting</th>
+              <th>Value</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {settings.filter((s) => s.source !== 'legacy').map((s) => {
+              const busy = settingBusyKey === s.key;
+              const draft = settingDrafts[s.key] ?? '';
+              return (
+                <tr key={s.key}>
+                  <td>
+                    <code>{s.key}</code>
+                    {s.doc && <div className="small muted">{s.doc}</div>}
+                  </td>
+                  <td className="small">
+                    {s.reserved ? (
+                      <span className="muted">Reserved — not yet wired</span>
+                    ) : s.type === 'boolean' ? (
+                      <button
+                        className="btn small"
+                        aria-label={'Toggle ' + s.key}
+                        aria-pressed={s.value === 'true'}
+                        disabled={busy}
+                        onClick={() => void saveTypedSetting(s.key, s.value === 'true' ? 'false' : 'true')}
+                      >
+                        {busy ? 'Saving…' : s.value === 'true' ? 'On' : 'Off'}
+                      </button>
+                    ) : s.type === 'integer' ? (
+                      <input
+                        aria-label={'Value for ' + s.key}
+                        type="number"
+                        value={draft}
+                        placeholder={s.value ?? ''}
+                        onChange={(e) => setSettingDrafts((d) => ({ ...d, [s.key]: e.target.value }))}
+                      />
+                    ) : (
+                      <input
+                        aria-label={'Value for ' + s.key}
+                        type="password"
+                        value={draft}
+                        placeholder="Paste a new value"
+                        onChange={(e) => setSettingDrafts((d) => ({ ...d, [s.key]: e.target.value }))}
+                      />
+                    )}
+                  </td>
+                  <td><span className={'badge ' + (s.set ? 'ok' : 'warn')}>{s.set ? 'set' : 'default'}</span></td>
+                  <td>
+                    {!s.reserved && s.type !== 'boolean' && (
+                      <>
+                        <button
+                          className="btn small"
+                          aria-label={'Save ' + s.key}
+                          disabled={busy}
+                          onClick={() => void saveTypedSetting(s.key, draft)}
+                        >
+                          {busy ? 'Saving…' : 'Save'}
+                        </button>{' '}
+                      </>
+                    )}
+                    {!s.reserved && (
+                      <button className="btn small ghost" disabled={busy} onClick={() => void clearSetting(s)}>Reset</button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        </div>
+        )}
+      </div>
+      {settings && settings.some((s) => s.source === 'legacy') && (
+      <div className="card" style={{ marginBottom: 16 }}>
+        <h3>Legacy settings (read-only)</h3>
+        <p className="small muted">Keys stored before the typed schema existed; rejected on write — migrate them to a wired key or remove them.</p>
+        <div className="tablewrap">
+        <table>
+          <thead><tr><th>Key</th><th>Value (masked)</th><th>Status</th></tr></thead>
+          <tbody>
+            {settings.filter((s) => s.source === 'legacy').map((s) => (
+              <tr key={s.key}>
+                <td><code>{s.key}</code></td>
+                <td className="small">{s.preview}</td>
+                <td><span className="badge warn">legacy</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+      </div>
+      )}
+      {/* adm-19: the raw KV editor stays available for operators behind a disclosure. */}
+      <details className="card">
+        <summary><b>Advanced (raw KV)</b></summary>
         <div className="search-row" style={{ marginTop: 8 }}>
           <input aria-label="Setting key" placeholder="Setting key" value={settingKey} onChange={(e) => setSettingKey(e.target.value)} />
           <input aria-label="Setting value" placeholder="Value" value={settingValue} onChange={(e) => setSettingValue(e.target.value)} />
@@ -2055,39 +2341,9 @@ export default function App() {
           </button>
         </div>
         <p className="small" style={{ margin: '10px 0 0' }}>
-          Values are stored and shown masked. Never paste production secrets in this demo.
+          Only wired keys are accepted; secret-shaped keys return SETTING_IS_SECRET.
         </p>
-      </div>
-      {settingsLoading && <p className="muted" role="status">Loading…</p>}
-      {!settingsLoading && settings && settings.length === 0 && (
-        <p className="muted">No platform settings configured yet.</p>
-      )}
-      {!settingsLoading && settings && settings.length > 0 && (
-      <div className="tablewrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Key</th>
-            <th>Value (masked)</th>
-            <th>Status</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          {settings.map((s) => (
-            <tr key={s.key}>
-              <td><code>{s.key}</code></td>
-              <td className="small">{s.preview}</td>
-              <td><span className={'badge ' + (s.set ? 'ok' : 'warn')}>{s.set ? 'set' : 'unset'}</span></td>
-              <td>
-                <button className="btn small ghost" onClick={() => void clearSetting(s)}>Clear</button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      </div>
-      )}
+      </details>
       </>
       )}
       {tab === 'ops' && (
@@ -2249,10 +2505,39 @@ export default function App() {
       {!workspace && (
       <>
       <div className="kpis">
-        <div className="kpi-card"><span className="label">Total shops</span><span className="num">{shops.length}</span></div>
-        <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (pendingCount > 0 ? ' warn' : '')}>{pendingCount}{pendingCount > 0 && <span className="sr-only"> (warning)</span>}</span></div>
-        <div className="kpi-card"><span className="label">Suspended</span><span className="num">{suspendedCount}</span></div>
-        <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">Rs {Math.round(mrr / 100)}</span></div>
+        <div className="kpi-card"><span className="label">Total shops</span><span className="num">{kpis ? kpis.total_shops : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (kpis && kpis.pending_shops > 0 ? ' warn' : '')}>{kpis ? kpis.pending_shops : '—'}{kpis && kpis.pending_shops > 0 && <span className="sr-only"> (warning)</span>}</span></div>
+        <div className="kpi-card"><span className="label">Suspended</span><span className="num">{kpis ? kpis.suspended_shops : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">{mrrPaisa !== null ? 'Rs ' + Math.round(mrrPaisa / 100) : '—'}</span></div>
+      </div>
+      {/* adm-09: server-side search + status tabs + plan filter (newest first). */}
+      <div className="search-row" style={{ marginBottom: 10, flexWrap: 'wrap' }}>
+        <input
+          aria-label="Search shops"
+          placeholder="Search name, slug or city"
+          value={shopSearch}
+          onChange={(e) => setShopSearch(e.target.value)}
+        />
+        <select aria-label="Filter by plan" value={shopPlan} onChange={(e) => setShopPlan(e.target.value)}>
+          <option value="">All plans</option>
+          {plans.map((p) => (
+            <option key={p.id} value={p.name}>{p.name}</option>
+          ))}
+        </select>
+      </div>
+      <div className="search-row" style={{ marginBottom: 10, flexWrap: 'wrap' }}>
+        {([['', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['suspended', 'Suspended'], ['deleted', 'Deleted']] as const).map(([value, label]) => (
+          <button
+            key={label}
+            className={'btn small' + (shopStatus === value ? '' : ' ghost')}
+            aria-pressed={shopStatus === value}
+            onClick={() => setShopStatus(value)}
+          >
+            {label}
+            {value === 'pending' && kpis ? ' (' + kpis.pending_shops + ')' : ''}
+            {value === 'suspended' && kpis ? ' (' + kpis.suspended_shops + ')' : ''}
+          </button>
+        ))}
       </div>
       {listLoading && <p className="muted" role="status">Loading shops…</p>}
       {!listLoading && shops.length === 0 && <p className="muted">No shops yet.</p>}
@@ -2306,9 +2591,55 @@ export default function App() {
       </table>
       </div>
       )}
+      {shopMeta.has_more && (
+        <p className="small muted" style={{ marginTop: 8 }}>
+          Showing first {shops.length} of {shopMeta.total} — narrow the filters or load more.
+        </p>
+      )}
+      {shopMeta.has_more && shopMeta.next_cursor && (
+        <button className="btn small" disabled={shopsLoadingMore} onClick={() => void loadMoreShops()}>
+          {shopsLoadingMore ? 'Loading…' : 'Load more'}
+        </button>
+      )}
       </>
       )}
       <h2>Audit log (newest first)</h2>
+      {/* adm-15: server-side filters, applied explicitly so typing does not
+          fire a request per keystroke. */}
+      <div className="search-row" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
+        <input
+          aria-label="Audit action filter"
+          placeholder="Action (e.g. shop.approve)"
+          value={auditActionInput}
+          onChange={(e) => setAuditActionInput(e.target.value)}
+        />
+        <input
+          aria-label="Audit actor filter"
+          placeholder="Actor UUID"
+          value={auditActorInput}
+          onChange={(e) => setAuditActorInput(e.target.value)}
+        />
+        <input
+          aria-label="Audit tenant filter"
+          placeholder="Tenant UUID"
+          value={auditTenantInput}
+          onChange={(e) => setAuditTenantInput(e.target.value)}
+        />
+        <input
+          aria-label="Audit from date"
+          type="date"
+          value={auditFromInput}
+          onChange={(e) => setAuditFromInput(e.target.value)}
+        />
+        <input
+          aria-label="Audit to date"
+          type="date"
+          value={auditToInput}
+          onChange={(e) => setAuditToInput(e.target.value)}
+        />
+        <button className="btn small" onClick={applyAuditFilters}>Apply filters</button>
+        <button className="btn small ghost" onClick={clearAuditFilters}>Clear filters</button>
+      </div>
       <div className="row2" style={{ marginBottom: 10 }}>
         <button className="btn small ghost" disabled={csvBusy} onClick={() => void exportAuditCsv()}>
           {csvBusy ? 'Exporting…' : 'Export CSV'}
@@ -2325,21 +2656,43 @@ export default function App() {
             <th>Action</th>
             <th>Resource</th>
             <th>Reason</th>
+            <th>Details</th>
           </tr>
         </thead>
         <tbody>
-          {audit.slice(0, 25).map((a, i) => (
-            <tr key={i}>
+          {audit.map((a, i) => (
+            <tr key={a.at + '|' + a.action + '|' + i}>
               <td>{new Date(a.at).toLocaleString()}</td>
-              <td>{a.actor}</td>
+              <td>
+                {a.actorLabel ?? a.actor}
+                {a.tenantName && <div className="small muted">{a.tenantName}</div>}
+              </td>
               <td>{a.action}</td>
               <td>{a.resource}</td>
               <td>{a.reason ?? ''}</td>
+              <td>
+                <details>
+                  <summary className="small">Diff</summary>
+                  <pre className="small" style={{ whiteSpace: 'pre-wrap', maxWidth: 360 }}>
+                    {JSON.stringify({ before: a.before ?? null, after: a.after ?? null }, null, 2)}
+                  </pre>
+                </details>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
       </div>
+      )}
+      {auditMeta.has_more && (
+        <p className="small muted" style={{ marginTop: 8 }}>
+          Showing first {audit.length} of {auditMeta.total} — narrow the filters or export CSV for the full range.
+        </p>
+      )}
+      {auditMeta.has_more && auditMeta.next_cursor && (
+        <button className="btn small" disabled={auditLoadingMore} onClick={() => void loadMoreAudit()}>
+          {auditLoadingMore ? 'Loading…' : 'Load more'}
+        </button>
       )}
       </>
       )}

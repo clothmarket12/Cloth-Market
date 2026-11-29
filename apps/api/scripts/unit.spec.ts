@@ -84,7 +84,14 @@ import { InMemoryShippingRepository } from '../src/modules/shipping/in-memory-sh
 import { OrdersRepository } from '../src/modules/orders/orders.repository';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
-import { maskSecretValue, PLATFORM_SETTING_KEY_RE, isValidSettingKey } from '../src/modules/admin/settings.util';
+import {
+  maskSecretValue,
+  PLATFORM_SETTING_KEY_RE,
+  isValidSettingKey,
+  PLATFORM_SETTINGS_SCHEMA,
+  resolvePlatformSettingValue,
+  validatePlatformSetting
+} from '../src/modules/admin/settings.util';
 import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -1901,6 +1908,126 @@ async function runUnitTests(): Promise<void> {
     assert.equal(isValidSettingKey('a'.repeat(65)), false);
     assert.equal(PLATFORM_SETTING_KEY_RE.test('sms.gateway_url'), true);
     assert.equal(PLATFORM_SETTING_KEY_RE.test('sms gateway url'), false);
+  });
+
+  // adm-19 (6.48): typed platform settings — whitelist, secret rejection, bounds.
+  await check('adm-19 validatePlatformSetting: unknown / secret / reserved keys rejected with stable codes', () => {
+    assert.equal(validatePlatformSetting('nope.key', 'x').code, 'SETTING_UNKNOWN');
+    assert.equal(validatePlatformSetting('shop.api_key', 'x').code, 'SETTING_IS_SECRET');
+    assert.equal(validatePlatformSetting('sms.gateway_token', 'x').code, 'SETTING_IS_SECRET');
+    assert.equal(validatePlatformSetting('gateway.password', 'x').code, 'SETTING_IS_SECRET');
+    assert.equal(validatePlatformSetting('gateway.mode', 'live').code, 'SETTING_RESERVED');
+    assert.equal(validatePlatformSetting('pos.pin_threshold_paisa', '100').code, 'SETTING_RESERVED');
+    assert.equal(validatePlatformSetting('announcement.text', 'hi').code, 'SETTING_RESERVED');
+    assert.equal(validatePlatformSetting('Bad Key!', 'x').code, 'SETTING_INVALID_VALUE');
+    // Only wired keys are writable.
+    assert.equal(PLATFORM_SETTINGS_SCHEMA['shop.auto_approve'].reserved, undefined);
+    assert.equal(PLATFORM_SETTINGS_SCHEMA['audit.retention_days'].reserved, undefined);
+    assert.equal(PLATFORM_SETTINGS_SCHEMA['sms.gateway_url'].reserved, undefined);
+  });
+
+  await check('adm-19 validatePlatformSetting: boolean/integer/string validation + normalization', () => {
+    assert.deepEqual(validatePlatformSetting('shop.auto_approve', 'TRUE'), { ok: true, value: 'true' });
+    assert.equal(validatePlatformSetting('shop.auto_approve', 'yes').ok, false);
+    assert.equal(validatePlatformSetting('audit.retention_days', '29').ok, false);
+    assert.equal(validatePlatformSetting('audit.retention_days', '3651').ok, false);
+    assert.equal(validatePlatformSetting('audit.retention_days', '1.5').ok, false);
+    assert.deepEqual(validatePlatformSetting('audit.retention_days', ' 365 '), { ok: true, value: '365' });
+    assert.deepEqual(validatePlatformSetting('sms.gateway_url', 'https://sms.example.com/key-4242'), {
+      ok: true,
+      value: 'https://sms.example.com/key-4242'
+    });
+    assert.equal(validatePlatformSetting('sms.gateway_url', 'ftp://x').ok, false);
+    // Empty clears back to the schema default (the console's Reset action).
+    assert.deepEqual(validatePlatformSetting('audit.retention_days', ''), { ok: true, value: '' });
+  });
+
+  await check('adm-19 resolvePlatformSettingValue: stored non-empty wins, else schema default', () => {
+    assert.equal(resolvePlatformSettingValue('audit.retention_days', null), '730');
+    assert.equal(resolvePlatformSettingValue('audit.retention_days', ''), '730');
+    assert.equal(resolvePlatformSettingValue('audit.retention_days', '365'), '365');
+    assert.equal(resolvePlatformSettingValue('shop.auto_approve', undefined), 'false');
+    assert.equal(resolvePlatformSettingValue('unknown.key', 'x'), 'x');
+  });
+
+  // adm-15 (6.46): in-memory audit filters + keyset pagination (mirrors SQL).
+  await check('adm-15 AuditService.listPage (memory): filters, total, keyset cursor, hasMore', async () => {
+    const svc = new AuditService();
+    const actorA = '00000000-0000-4000-8000-000000000002';
+    const tenantX = '00000000-0000-4000-8000-0000000000c1';
+    for (let i = 0; i < 5; i += 1) {
+      svc.record({
+        actor: i % 2 === 0 ? actorA : 'admin-1',
+        tenantId: i < 3 ? tenantX : null,
+        action: i % 2 === 0 ? 'shop.suspend' : 'shop.approve',
+        resource: 'shop/' + i
+      });
+    }
+    const page1 = await svc.listPage({ action: 'shop.approve' }, 1);
+    assert.equal(page1.total, 2, 'total counts the filtered range');
+    assert.equal(page1.hasMore, true);
+    assert.equal(page1.rows.length, 1);
+    assert.equal(page1.rows[0].action, 'shop.approve');
+    const page2 = await svc.listPage({ action: 'shop.approve' }, 1, page1.nextCursor ?? undefined);
+    assert.equal(page2.rows.length, 1);
+    assert.equal(page2.hasMore, false);
+    assert.notEqual(page2.rows[0].resource, page1.rows[0].resource, 'cursor advances');
+    // actor + tenant filters mirror the SQL predicates.
+    assert.equal((await svc.listPage({ actor: actorA }, 10)).total, 3);
+    assert.equal((await svc.listPage({ tenantId: tenantX }, 10)).total, 3);
+    assert.equal((await svc.count({ action: 'shop.suspend' })), 3);
+    // from/to bounds: everything since a minute ago; nothing before it.
+    assert.equal((await svc.listPage({ from: new Date(Date.now() - 60_000).toISOString() }, 10)).total, 5);
+    assert.equal((await svc.listPage({ to: new Date(Date.now() - 60_000).toISOString() }, 10)).total, 0);
+  });
+
+  // adm-09 (6.50): in-memory shops filter/sort/paginate parity with SQL.
+  await check('adm-09 AdminService.listShops (memory): newest-first keyset pagination + filters', async () => {
+    const stub = {} as never;
+    const svc = new AdminService(
+      stub, stub, stub, stub, stub, stub, stub, stub, stub, stub, stub, new AuditService()
+    );
+    const raw = svc as unknown as {
+      fallbackShops: Array<Record<string, unknown>>;
+    };
+    raw.fallbackShops.push(
+      {
+        id: '00000000-0000-4000-8000-0000000000a1', tenantId: '00000000-0000-4000-8000-0000000000a1',
+        slug: 'pending-one', name: 'Pending One', city: 'Lahore', status: 'pending',
+        suspendedReason: null, createdAt: '2026-11-02T00:00:00.000Z'
+      },
+      {
+        id: '00000000-0000-4000-8000-0000000000a3', tenantId: '00000000-0000-4000-8000-0000000000a3',
+        slug: 'pending-three', name: 'Pending Three', city: 'Karachi', status: 'pending',
+        suspendedReason: null, createdAt: '2026-11-03T00:00:00.000Z'
+      }
+    );
+    const page1 = await svc.listShops({ limit: 1 });
+    assert.equal(page1.meta.total, 3, 'demo shop + two pushed shops');
+    assert.equal(page1.data.length, 1);
+    assert.equal(page1.meta.has_more, true);
+    assert.ok(page1.meta.next_cursor, 'cursor returned while more rows remain');
+    const page2 = await svc.listShops({ limit: 10, cursor: page1.meta.next_cursor ?? undefined });
+    assert.equal(page2.meta.has_more, false);
+    assert.equal(page2.data.length, 2);
+    assert.equal(new Set([...page1.data, ...page2.data].map((s) => s.id)).size, 3, 'no duplicate/omitted rows');
+    // status + q + plan filters.
+    const pending = await svc.listShops({ status: 'pending' });
+    assert.equal(pending.meta.total, 2);
+    assert.ok(pending.data.every((s) => s.status === 'pending'));
+    assert.equal((await svc.listShops({ q: 'demo' })).meta.total, 1);
+    assert.equal((await svc.listShops({ q: 'karachi' })).meta.total, 1);
+    assert.equal((await svc.listShops({ plan: 'None' })).meta.total, 3);
+    assert.equal((await svc.listShops({ plan: 'Pro' })).meta.total, 0);
+    // Invalid cursors are a 400, never a silent full page.
+    await assert.rejects(
+      () => svc.listShops({ cursor: 'not-a-cursor' }),
+      (err: unknown) => (err as HttpException).getStatus?.() === 400
+    );
+    // Fallback KPIs match the in-memory rows.
+    const kpis = await svc.getPlatformKpis();
+    assert.equal(kpis.total_shops, 3);
+    assert.equal(kpis.pending_shops, 2);
   });
 
   // E3: shop onboarding checklist step rules

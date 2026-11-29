@@ -163,11 +163,11 @@ test.describe('t3-admin', () => {
     await expect(page.locator('tr', { hasText: 'Fraud suspicion' })).toBeVisible();
 
     // Server-side confirmation via the shops list the console itself uses.
-    const shops = await admin.client.request<Array<{ id: string; status: string }>>(
+    const shops = await admin.client.request<{ data: Array<{ id: string; status: string }> }>(
       'GET',
       '/admin/shops'
     );
-    expect(shops.data.find((s) => s.id === shopId)?.status).toBe('approved');
+    expect(shops.data.data.find((s) => s.id === shopId)?.status).toBe('approved');
   });
 
   test('outbox and ops tabs render live metrics', async ({ page }) => {

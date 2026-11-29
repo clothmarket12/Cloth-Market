@@ -13,6 +13,7 @@ import { getMetadataStorage } from 'class-validator';
 import { CatalogListQueryDto } from '../src/modules/catalog/dto/catalog.dto';
 import { OrdersListQueryDto } from '../src/modules/orders/dto/orders.dto';
 import { MarketplaceSearchQueryDto, StorefrontProductsQueryDto } from '../src/modules/storefront/dto/storefront.dto';
+import { AuditLogQueryDto, ListShopsQueryDto } from '../src/modules/admin/dto/admin-query.dto';
 
 const API_SRC = join(__dirname, '..', 'src');
 const DOCS_DIR = join(__dirname, '..', '..', '..', 'docs');
@@ -239,7 +240,9 @@ const QUERY_DTO_BY_ROUTE: Record<string, new () => object> = {
   ['GET|' + PREFIX + '/orders']: OrdersListQueryDto,
   ['GET|' + PREFIX + '/s/{slug}/products']: StorefrontProductsQueryDto,
   ['GET|' + PREFIX + '/products']: CatalogListQueryDto,
-  ['GET|' + PREFIX + '/marketplace/search']: MarketplaceSearchQueryDto
+  ['GET|' + PREFIX + '/marketplace/search']: MarketplaceSearchQueryDto,
+  ['GET|' + PREFIX + '/admin/shops']: ListShopsQueryDto,
+  ['GET|' + PREFIX + '/admin/audit-log']: AuditLogQueryDto
 };
 
 function layerDQueryWhitelists(): void {
