@@ -8,7 +8,9 @@ import { JwtService } from '@nestjs/jwt';
 import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
 import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
 import { validateRuntimeEnv } from '../src/runtime-env';
-import { DatabaseModule } from '../src/database/database.module';
+import { DatabaseModule, parseDbPoolConfig } from '../src/database/database.module';
+import { withRead, withTx } from '../src/database/tx-context';
+import { RateLimitMiddleware } from '../src/common/http/rate-limit.middleware';
 import { resolveListenHost } from '../src/common/http/listen-host';
 import {
   buildWebhookBody,
@@ -39,7 +41,7 @@ import { parseProvisionedAdminPhones, assertProvisionedPlatformAdmins } from '..
 import { ProblemFilter } from '../src/common/http/problem.filter';
 import { PinService } from '../src/modules/auth/pin.service';
 import { renderTemplate } from '../src/modules/notifications/notifications.service';
-import { OutboxService } from '../src/modules/notifications/outbox.service';
+import { MAX_CONCURRENT_DELIVERIES, OutboxService, type OutboxEvent } from '../src/modules/notifications/outbox.service';
 import { DunningSchedulerService } from '../src/modules/admin/dunning-scheduler.service';
 import { AdminService } from '../src/modules/admin/admin.service';
 import { AuditService } from '../src/common/audit/audit.service';
@@ -139,6 +141,7 @@ async function runUnitTests(): Promise<void> {
     const prevSmsApi = process.env.SMS_API_URL;
     const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
     const prevSmsRequired = process.env.SMS_REQUIRED;
+    const prevTrustProxy = process.env.TRUST_PROXY;
     try {
       process.env.NODE_ENV = 'production';
       process.env.DEV_AUTH_ENABLED = 'false';
@@ -174,6 +177,8 @@ async function runUnitTests(): Promise<void> {
       process.env.DEV_AUTH_ENABLED = 'false';
       // SEC-011: production boot also requires an SMS gateway URL.
       process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
+      // PERF-002: production boot also requires an explicit TRUST_PROXY.
+      process.env.TRUST_PROXY = 'true';
       assert.doesNotThrow(() => validateRuntimeEnv());
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
@@ -187,6 +192,8 @@ async function runUnitTests(): Promise<void> {
       else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
       if (prevSmsRequired === undefined) delete process.env.SMS_REQUIRED;
       else process.env.SMS_REQUIRED = prevSmsRequired;
+      if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = prevTrustProxy;
     }
   });
 
@@ -200,6 +207,7 @@ async function runUnitTests(): Promise<void> {
     const prevSmsApi = process.env.SMS_API_URL;
     const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
     const prevSmsRequired = process.env.SMS_REQUIRED;
+    const prevTrustProxy = process.env.TRUST_PROXY;
     try {
       delete process.env.NODE_ENV;
       process.env.DEV_AUTH_ENABLED = 'false';
@@ -207,6 +215,8 @@ async function runUnitTests(): Promise<void> {
       assert.throws(() => validateRuntimeEnv(), /JWT_SECRET/);
       process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
       process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
+      // PERF-002: production boot also requires an explicit TRUST_PROXY.
+      process.env.TRUST_PROXY = 'true';
       assert.doesNotThrow(() => validateRuntimeEnv());
     } finally {
       if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
@@ -223,6 +233,8 @@ async function runUnitTests(): Promise<void> {
       else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
       if (prevSmsRequired === undefined) delete process.env.SMS_REQUIRED;
       else process.env.SMS_REQUIRED = prevSmsRequired;
+      if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = prevTrustProxy;
     }
   });
 
@@ -254,10 +266,14 @@ async function runUnitTests(): Promise<void> {
     const prevSmsApi = process.env.SMS_API_URL;
     const prevSmsWebhook = process.env.SMS_WEBHOOK_URL;
     const prevSmsRequired = process.env.SMS_REQUIRED;
+    const prevTrustProxy = process.env.TRUST_PROXY;
     try {
       process.env.NODE_ENV = 'production';
       process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
       process.env.DEV_AUTH_ENABLED = 'false';
+      // PERF-002: pin TRUST_PROXY so the assertions below reach the SMS
+      // check instead of the PERF-002 boot error.
+      process.env.TRUST_PROXY = 'true';
       delete process.env.SMS_GATEWAY_URL;
       delete process.env.SMS_API_URL;
       delete process.env.SMS_WEBHOOK_URL;
@@ -288,6 +304,46 @@ async function runUnitTests(): Promise<void> {
       else process.env.SMS_WEBHOOK_URL = prevSmsWebhook;
       if (prevSmsRequired === undefined) delete process.env.SMS_REQUIRED;
       else process.env.SMS_REQUIRED = prevSmsRequired;
+      if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = prevTrustProxy;
+    }
+  });
+
+  // PERF-002: production boot must refuse while TRUST_PROXY is unset or
+  // malformed (an unset proxy flag silently collapses every client behind a
+  // TLS-terminating proxy into one rate-limit bucket).
+  await check('PERF-002: validateRuntimeEnv refuses production boot when TRUST_PROXY unset or not true/false', () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.JWT_SECRET;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    const prevSms = process.env.SMS_GATEWAY_URL;
+    const prevTrustProxy = process.env.TRUST_PROXY;
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
+      process.env.DEV_AUTH_ENABLED = 'false';
+      process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
+      delete process.env.TRUST_PROXY;
+      assert.throws(() => validateRuntimeEnv(), /TRUST_PROXY/);
+      process.env.TRUST_PROXY = '';
+      assert.throws(() => validateRuntimeEnv(), /TRUST_PROXY/);
+      process.env.TRUST_PROXY = 'yes';
+      assert.throws(() => validateRuntimeEnv(), /TRUST_PROXY/);
+      process.env.TRUST_PROXY = 'true';
+      assert.doesNotThrow(() => validateRuntimeEnv());
+      process.env.TRUST_PROXY = 'false';
+      assert.doesNotThrow(() => validateRuntimeEnv());
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevSecret === undefined) delete process.env.JWT_SECRET;
+      else process.env.JWT_SECRET = prevSecret;
+      if (prevDevAuth === undefined) delete process.env.DEV_AUTH_ENABLED;
+      else process.env.DEV_AUTH_ENABLED = prevDevAuth;
+      if (prevSms === undefined) delete process.env.SMS_GATEWAY_URL;
+      else process.env.SMS_GATEWAY_URL = prevSms;
+      if (prevTrustProxy === undefined) delete process.env.TRUST_PROXY;
+      else process.env.TRUST_PROXY = prevTrustProxy;
     }
   });
 
@@ -419,6 +475,57 @@ async function runUnitTests(): Promise<void> {
     assert.equal(sqls.some((s) => s.includes('DELETE FROM otp_challenges')), true);
     assert.equal(sqls.some((s) => s.includes('DELETE FROM otp_rate_windows')), true);
     assert.equal(sqls.some((s) => s.includes('requested_at = $2::timestamptz')), true);
+  });
+
+  // PERF-007: reads run on one pooled connection without BEGIN/COMMIT; the
+  // RLS GUC is set once and reset before release.
+  await check('PERF-007: withRead sets the RLS context once, never opens a transaction, resets before release', async () => {
+    const sqls: string[] = [];
+    const params: unknown[][] = [];
+    let released = false;
+    const qr = {
+      connect: async () => {},
+      query: async (sql: string, p: unknown[] = []) => {
+        sqls.push(sql);
+        params.push(p);
+        return [];
+      },
+      manager: { query: async () => [] },
+      release: async () => {
+        released = true;
+      }
+    };
+    const ds = {
+      createQueryRunner: () => qr,
+      transaction: async () => {
+        throw new Error('withRead must not open a transaction');
+      }
+    };
+    await withRead(ds as unknown as DataSource, 'tenant-1', async (em) => {
+      await em.query('SELECT 1');
+      await em.query('SELECT 1');
+    });
+    assert.equal(sqls.filter((s) => s === 'SELECT set_config($1, $2, false)').length, 1);
+    assert.deepEqual(params[0], ['app.tenant_id', 'tenant-1']);
+    assert.equal(sqls[sqls.length - 1], "SELECT set_config('app.tenant_id', '', false)");
+    assert.equal(released, true);
+  });
+
+  await check('PERF-007: withRead joins an ambient transaction instead of acquiring a connection', async () => {
+    let acquired = false;
+    const em = { query: async () => [] };
+    const ds = {
+      createQueryRunner: () => {
+        acquired = true;
+        throw new Error('unused');
+      },
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
+    };
+    await withTx(ds as unknown as DataSource, async (outer) => {
+      const out = await withRead(ds as unknown as DataSource, 'tenant-1', async (inner) => inner === outer);
+      assert.equal(out, true);
+    });
+    assert.equal(acquired, false);
   });
 
   // 3b. Host binding policy (SEC-001)
@@ -621,6 +728,103 @@ async function runUnitTests(): Promise<void> {
       () => otp.request('03001234564', 'login'),
       (err: unknown) => err instanceof HttpException && err.getStatus() === 429
     );
+  });
+
+  // PERF-001: standard tier must never touch the database on the request path.
+  await check('PERF-001: standard tier performs zero DB queries on the request path', async () => {
+    const queries: unknown[][] = [];
+    const ds = {
+      isInitialized: true,
+      query: async (...args: unknown[]) => {
+        queries.push(args as unknown[]);
+        return [{ count: 1, reset_at: new Date(Date.now() + 60000) }];
+      }
+    };
+    const rl = new RateLimitMiddleware(ds as never);
+    let allowed = false;
+    rl.use({ originalUrl: '/categories', ip: '192.168.1.7' }, {}, () => {
+      allowed = true;
+    });
+    assert.equal(allowed, true);
+    assert.equal(queries.length, 0);
+  });
+  await check('PERF-001: strict tier keeps the per-request persisted upsert', async () => {
+    const queries: unknown[][] = [];
+    const ds = {
+      isInitialized: true,
+      query: async (...args: unknown[]) => {
+        queries.push(args as unknown[]);
+        return [{ count: 1, reset_at: new Date(Date.now() + 60000) }];
+      }
+    };
+    const rl = new RateLimitMiddleware(ds as never);
+    let allowed = false;
+    rl.use({ originalUrl: '/auth/otp/request', ip: '192.168.1.7' }, {}, () => {
+      allowed = true;
+    });
+    // enforceDbRateLimit is async: next() fires in a microtask after the
+    // upsert promise resolves, so yield one tick before asserting.
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(allowed, true);
+    assert.equal(queries.length, 1);
+    assert.equal(String(queries[0]?.[0]).includes('INSERT INTO rate_limit_buckets'), true);
+  });
+  await check('PERF-001: standard bucket 429s locally once drained, with Retry-After and no DB call', async () => {
+    const queries: unknown[][] = [];
+    const ds = {
+      isInitialized: true,
+      query: async (...args: unknown[]) => {
+        queries.push(args as unknown[]);
+        return [{ count: 1, reset_at: new Date(Date.now() + 60000) }];
+      }
+    };
+    const rl = new RateLimitMiddleware(ds as never);
+    process.env.RATE_LIMIT_MAX = '3';
+    let status = 0;
+    let retryAfter = '';
+    const res = {
+      status(n: number) {
+        status = n;
+        return this;
+      },
+      setHeader(k: string, v: string) {
+        if (k === 'Retry-After') retryAfter = v;
+        return this;
+      },
+      json() {}
+    };
+    for (let i = 0; i < 3; i++) rl.use({ originalUrl: '/categories', ip: '192.168.1.8' }, {}, () => {});
+    rl.use({ originalUrl: '/categories', ip: '192.168.1.8' }, res, () => {});
+    assert.equal(status, 429);
+    assert.ok(Number(retryAfter) >= 1);
+    assert.equal(queries.length, 0);
+    delete process.env.RATE_LIMIT_MAX;
+  });
+  await check('PERF-001: delta sync clamps the local bucket on global overage', async () => {
+    const ds = {
+      isInitialized: true,
+      query: async (...args: unknown[]) => [{ count: 999, reset_at: new Date(Date.now() + 30000) }]
+    };
+    const rl = new RateLimitMiddleware(ds as never);
+    rl.use({ originalUrl: '/categories', ip: '192.168.1.9' }, {}, () => {});
+    (rl as unknown as { lastFlushAt: number }).lastFlushAt = 0;
+    await (rl as unknown as { flushStandardDeltas: (max: number, windowMs: number) => Promise<void> }).flushStandardDeltas(120, 60000);
+    let status = 0;
+    rl.use(
+      { originalUrl: '/categories', ip: '192.168.1.9' },
+      {
+        status(n: number) {
+          status = n;
+          return this;
+        },
+        setHeader() {
+          return this;
+        },
+        json() {}
+      },
+      () => {}
+    );
+    assert.equal(status, 429); // clamped until the global reset_at
   });
 
   // 6. Notification template rendering (E12: bilingual EN/UR catalogue)
@@ -1452,11 +1656,13 @@ async function runUnitTests(): Promise<void> {
 
   await check('validateRuntimeEnv rejects garbage or oversized admin TTL in production', () => {
     // SEC-011: base must carry a gateway URL so the SMS boot check passes and
-    // the TTL assertions below reach their target errors.
+    // the TTL assertions below reach their target errors. PERF-002: it must
+    // also carry an explicit TRUST_PROXY for the same reason.
     const base = {
       NODE_ENV: 'production',
       JWT_SECRET: 'e3b0c44298fc1c149afbf4c8996fb924',
-      SMS_GATEWAY_URL: 'https://sms.example.test/send'
+      SMS_GATEWAY_URL: 'https://sms.example.test/send',
+      TRUST_PROXY: 'true'
     };
     assert.throws(
       () => validateRuntimeEnv({ ...base, JWT_EXPIRES_IN: '900', JWT_ADMIN_EXPIRES_IN: 'abc' }),
@@ -2152,6 +2358,78 @@ async function runUnitTests(): Promise<void> {
     assert.deepEqual(mark('outbox_mark_failed')[1].params, ['e8', 'boom']);
   });
 
+  // PERF-005: the worker must claim only free semaphore capacity so a slow
+  // receiver cannot accumulate unbounded in-flight deliveries.
+  await check('outbox worker claims only free semaphore capacity (PERF-005)', async () => {
+    const claimed: number[] = [];
+    const pending = new Map<number, () => void>();
+    let concurrent = 0;
+    let peak = 0;
+    const fakeDs = {
+      transaction: async (
+        fn: (em: { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }) => Promise<unknown[]>
+      ) =>
+        fn({
+          query: async (sql: string, params: unknown[] = []) => {
+            if (sql.includes('outbox_claim_batch')) {
+              claimed.push(params[0] as number);
+              if (claimed.length === 1) {
+                return Array.from({ length: params[0] as number }, (_, i) => ({
+                  id: 'e' + i,
+                  tenant_id: null,
+                  kind: 'slow',
+                  payload: {},
+                  attempts: 0
+                }));
+              }
+              return [];
+            }
+            return [];
+          }
+        }),
+      query: async () => []
+    } as unknown as DataSource;
+    const svc = new OutboxService(fakeDs);
+    svc.registerHandler('slow', async (e: OutboxEvent) => {
+      concurrent += 1;
+      peak = Math.max(peak, concurrent);
+      try {
+        await new Promise<void>((r) => pending.set(Number(e.id.slice(1)), r));
+      } finally {
+        concurrent -= 1;
+      }
+    });
+    const one = svc as unknown as {
+      pollOnce: () => Promise<void>;
+      activeDeliveries: number;
+      inFlight: Set<Promise<void>>;
+    };
+    await one.pollOnce(); // free budget = MAX_CONCURRENT_DELIVERIES
+    assert.equal(claimed[0], MAX_CONCURRENT_DELIVERIES);
+    assert.equal(one.activeDeliveries, MAX_CONCURRENT_DELIVERIES);
+    assert.equal(peak, MAX_CONCURRENT_DELIVERIES);
+    await one.pollOnce(); // semaphore full: no claim attempted
+    assert.equal(claimed.length, 1);
+    pending.get(0)!(); // one handler settles
+    // PERF-005: capped spin-wait so a decrement regression fails this test
+    // instead of hanging the whole suite (the check harness has no timeout).
+    let spins = 0;
+    while ((one.activeDeliveries as number) !== MAX_CONCURRENT_DELIVERIES - 1 && spins < 200) {
+      await new Promise((r) => setTimeout(r, 0));
+      spins += 1;
+    }
+    assert.equal(one.activeDeliveries, MAX_CONCURRENT_DELIVERIES - 1);
+    await one.pollOnce(); // claims exactly the one freed slot
+    assert.equal(claimed[1], 1);
+    for (const release of pending.values()) release();
+    spins = 0;
+    while (((one.activeDeliveries as number) !== 0 || one.inFlight.size !== 0) && spins < 200) {
+      await new Promise((r) => setTimeout(r, 0));
+      spins += 1;
+    }
+    assert.equal(one.activeDeliveries, 0); // every slot released, no leak
+  });
+
   // adm-08: dunning scheduler — env-gated timer, on-boot pass, audit actor, alerting.
   await check('dunning scheduler disabled by default: no timer, no pass', async () => {
     const prev = process.env.DUNNING_SCHEDULER_ENABLED;
@@ -2524,6 +2802,26 @@ async function runUnitTests(): Promise<void> {
       assert.equal((await loyalty.history(TENANT, '03001112226')).length, 0, 'no loyalty ledger rows');
       assert.equal(events.filter((e) => e.event === 'order.refunded').length, 1, 'webhook fires for walk-in returns');
     }
+  });
+
+  await check('PERF-006: parseDbPoolConfig applies defaults, env overrides, rejects garbage', () => {
+    assert.deepEqual(parseDbPoolConfig({}), {
+      max: 20,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 30_000,
+      idle_in_transaction_session_timeout: 60_000
+    });
+    assert.deepEqual(parseDbPoolConfig({ DB_POOL_MAX: '40', DB_STATEMENT_TIMEOUT_MS: '5000' }), {
+      max: 40,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 5000,
+      idle_in_transaction_session_timeout: 60_000
+    });
+    assert.throws(() => parseDbPoolConfig({ DB_POOL_MAX: 'abc' }), /DB_POOL_MAX must be a positive integer/);
+    assert.throws(() => parseDbPoolConfig({ DB_POOL_IDLE_TIMEOUT_MS: '-5' }), /DB_POOL_IDLE_TIMEOUT_MS must be a positive integer/);
+    assert.doesNotThrow(() => parseDbPoolConfig({ DB_POOL_MAX: '1' }));
   });
 
   if (failed > 0) {

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
-import { withTx } from '../../database/tx-context';
+import { withRead, withTx } from '../../database/tx-context';
 import { NotificationService } from '../notifications/notifications.service';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -77,8 +77,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
 
   // F-47 / F-59: Category filter + SQL pagination on products.
   async listProducts(tenantId: string, filters: ProductFilters): Promise<{ data: ProductRecord[]; total: number }> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const qb = em
         .getRepository(ProductEntity)
         .createQueryBuilder('p')
@@ -115,8 +114,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   }
 
   async findProduct(tenantId: string, productId: string): Promise<ProductRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const p = await em.getRepository(ProductEntity).findOne({
         where: { id: productId, tenantId },
         relations: { variants: { barcodes: true } }
@@ -126,8 +124,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   }
 
   async findVariant(tenantId: string, variantId: string) {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const v = await em.getRepository(VariantEntity).findOne({
         where: { id: variantId, tenantId },
         relations: { product: true, barcodes: true }
@@ -138,8 +135,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   }
 
   async findVariantByCode(tenantId: string, code: string) {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const v = await em
         .getRepository(VariantEntity)
         .createQueryBuilder('v')
@@ -155,8 +151,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   }
 
   async findVariantBySku(tenantId: string, sku: string) {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const v = await em.getRepository(VariantEntity).findOne({
         where: { sku, tenantId },
         relations: { product: true, barcodes: true }
@@ -380,8 +375,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     tenantId: string,
     filters: StockMovementFilters
   ): Promise<{ data: StockMovementRecord[]; total: number }> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const qb = em
         .getRepository(StockMovementEntity)
         .createQueryBuilder('m')
@@ -439,8 +433,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
 
   // F-11: Categories CRUD backed by the categories table.
   async listCategories(tenantId: string): Promise<CategoryRecord[]> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rows: { id: string; tenant_id: string; name: string; parent_id: string | null; sort_order: number }[] =
         await em.query(
           `SELECT id::text AS id, tenant_id::text AS tenant_id, name, parent_id::text AS parent_id, sort_order
@@ -555,8 +548,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   }
 
   async countLowStock(tenantId: string): Promise<number> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rows: { count: string }[] = await em.query(
         'SELECT count(*)::text AS count FROM variants WHERE tenant_id = $1 AND low_stock_threshold > 0 AND stock <= low_stock_threshold',
         [tenantId]
@@ -566,8 +558,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   }
 
   async listLowStock(tenantId: string, limit = 5): Promise<LowStockRecord[]> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rows: { sku: string; stock: number; threshold: number; product_name: string }[] = await em.query(
         `SELECT v.sku, v.stock, v.low_stock_threshold AS threshold, p.name AS product_name
            FROM variants v

@@ -2948,9 +2948,20 @@ async function main(): Promise<void> {
     let hasStandardBucket = false;
     let prunedCount = -1;
     try {
-      const bucketRows = await clientSec29.query("SELECT key FROM rate_limit_buckets WHERE key LIKE '%:strict' OR key LIKE '%:standard'");
+      let bucketRows = await clientSec29.query("SELECT key FROM rate_limit_buckets WHERE key LIKE '%:strict' OR key LIKE '%:standard'");
       hasStrictBucket = bucketRows.rows.some((r: { key: string }) => r.key.endsWith(':strict'));
-      hasStandardBucket = bucketRows.rows.some((r: { key: string }) => r.key.endsWith(':standard'));
+      // PERF-001: the standard row arrives via the background delta sync
+      // (RATE_LIMIT_SYNC_MS, default 10s), not the request path — earlier
+      // sections' periodic flushes may already have created it, so this is a
+      // presence check, not a proof that section 29's GET created the row.
+      const deadline = Date.now() + 15_000;
+      do {
+        if (Date.now() >= deadline) break;
+        bucketRows = await clientSec29.query("SELECT key FROM rate_limit_buckets WHERE key LIKE '%:standard'");
+        hasStandardBucket = bucketRows.rows.some((r: { key: string }) => r.key.endsWith(':standard'));
+        if (hasStandardBucket) break;
+        await new Promise((r) => setTimeout(r, 500));
+      } while (true);
 
       // P5-DB01 / PR4-01: verify prune_rate_limit_buckets function executes without SQL errors
       const pruneRes = await clientSec29.query("SELECT prune_rate_limit_buckets('0 seconds'::interval) AS pruned");
@@ -2959,7 +2970,7 @@ async function main(): Promise<void> {
       await clientSec29.end();
     }
     check(
-      'P5-B02 & PR4-01: Rate limit route tiering tracks both :strict and :standard composite keys',
+      'P5-B02 & PR4-01: strict tier tracked immediately; standard row present via background delta sync',
       hasStrictBucket && hasStandardBucket,
       { hasStrictBucket, hasStandardBucket }
     );

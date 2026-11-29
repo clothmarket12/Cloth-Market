@@ -48,6 +48,17 @@ export function validateRuntimeEnv(env: NodeJS.ProcessEnv = process.env): void {
     if (env.DEV_AUTH_ENABLED === 'true') {
       throw new Error('DEV_AUTH_ENABLED cannot be enabled when NODE_ENV is not development');
     }
+    // PERF-002: an unset or malformed TRUST_PROXY silently collapses every
+    // client behind a TLS-terminating proxy into one rate-limit bucket (the
+    // strict 20/min tier then 429s the whole platform). Require an explicit
+    // choice; 'false' is the documented direct-exposure mode (real socket IPs).
+    if (env.TRUST_PROXY !== 'true' && env.TRUST_PROXY !== 'false') {
+      throw new Error(
+        'TRUST_PROXY must be explicitly set to "true" or "false" in non-development environments (PERF-002). ' +
+          'Set TRUST_PROXY=true behind a TLS-terminating proxy so X-Forwarded-For is trusted; ' +
+          'set TRUST_PROXY=false only when clients connect directly and their IPs are real.'
+      );
+    }
     // SEC-011: OTP/notification SMS must never silently no-op in production.
     // A configured gateway is required at boot unless the operator explicitly
     // opts out (SMS_REQUIRED=false: PIN-only deployments whose OTP requests

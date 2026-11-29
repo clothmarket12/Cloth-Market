@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { withTx } from '../../database/tx-context';
+import { withRead, withTx } from '../../database/tx-context';
 import { OutboxService, type OutboxEvent } from './outbox.service';
 import { SmsGatewayService } from './sms-gateway.service';
 
@@ -369,17 +369,16 @@ export class NotificationService {
           id: string; tenant_id: string | null; channel: string; template: string; recipient: string | null;
           payload: Record<string, unknown>; status: string; error: string | null; sent_at: Date | null; created_at: Date | null;
           read_at: Date | null;
-        }[] = await withTx(this.dataSource, async (em) => {
-          await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-          return em.query(
+        }[] = await withRead(this.dataSource, tenantId, (em) =>
+          em.query(
             `SELECT id, tenant_id, channel, template, recipient, payload, status, error, sent_at, created_at, read_at
                FROM notifications
               WHERE ${conditions.join(' AND ')}
               ORDER BY COALESCE(sent_at, created_at) DESC
               LIMIT $2`,
             params
-          );
-        });
+          )
+        );
         return rows.map((r) => ({
           id: r.id,
           tenantId: r.tenant_id,
@@ -444,8 +443,7 @@ export class NotificationService {
     if (!this.dataSource) {
       return { count: this.local.filter((n) => !n.readAt).length };
     }
-    return withTx(this.dataSource, async (em) => {
-      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rows: { count: number }[] = await em.query(
         'SELECT count(*)::int AS count FROM notifications WHERE tenant_id = $1 AND read_at IS NULL',
         [tenantId]

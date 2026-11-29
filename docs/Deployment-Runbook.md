@@ -25,11 +25,15 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | `JWT_ADMIN_EXPIRES_IN` | Platform-admin access-token TTL; falls back to `JWT_EXPIRES_IN` when unset; production boot rejects garbage values or an admin TTL longer than the regular TTL |
 | `PLATFORM_ADMIN_PHONES` | Comma-separated phone numbers that may hold platform-admin accounts (DB-001); provision with `pnpm --filter @clothmarket/api admin:provision` |
 | `DATABASE_URL` | App role (least privilege; RLS fail-closed) |
+| `DB_POOL_MAX` | pg pool size per API instance (default `20`); size as `max_connections / (API instances + 1)`, min 5; non-positive-integer values fail boot |
+| `DB_POOL_IDLE_TIMEOUT_MS` / `DB_POOL_CONNECT_TIMEOUT_MS` | Idle connection recycle / connection timeout (defaults `30000` / `10000`) |
+| `DB_STATEMENT_TIMEOUT_MS` | Per-statement cap (default `30000`); a runaway query is aborted instead of holding a pool connection forever. Deployments running large scheduled passes or heavy full-range reports (e.g. 366-day exports) may need a higher value |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | Aborts sessions idle inside an open transaction (default `60000`) |
 | `PG_SUPER_URL` | Only for `migrate:super`; never used by the runtime |
 | `MIGRATE_LOCK_TIMEOUT` | Per-file lock timeout in ms (default `3000`; `0` disables) — migrations fail fast instead of queueing behind long writes |
 | `MIGRATE_LOCK_RETRIES` | Lock-timeout retries with exponential backoff (default `5`, max `60`) |
 | `CORS_ORIGINS` | Exact allowlist of browser origins |
-| `TRUST_PROXY` | Set behind a TLS-terminating proxy so client IP rate limits resolve |
+| `TRUST_PROXY` | REQUIRED in production (PERF-002): `true` behind a TLS-terminating proxy (X-Forwarded-For trusted); `false` only for direct exposure — boot refuses while unset |
 | `S3_*` | Production requires full S3 config for media uploads |
 | `LOCAL_MEDIA_UPLOAD_ENABLED` | Local-disk upload (`POST /catalog/media/upload`) is rejected with 503 outside development/test unless set to `true` |
 | `SMS_GATEWAY_URL` (aliases `SMS_API_URL`/`SMS_WEBHOOK_URL`), `SMS_API_KEY`, `SMS_REQUIRED` | REQUIRED in production — the API refuses to boot without a gateway URL (SEC-011); `SMS_REQUIRED=false` is the explicit PIN-only opt-out |
@@ -108,8 +112,7 @@ Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
   is deployed (then disable via env and run the same app with a worker flag).
 - `health` reports `degraded` (503) when the DB is down or outbox events are
   stuck — wire this to your load balancer.
-- Rate limiting is fixed-window per client IP persisted in PostgreSQL; set
-  `TRUST_PROXY` correctly or limits collapse to the proxy IP.
+- Rate limiting is fixed-window per identity (verified JWT sub) or client IP, persisted in PostgreSQL; production boot refuses while TRUST_PROXY is unset. Checkout uses RATE_LIMIT_CHECKOUT_MAX (60/min) instead of the strict OTP/auth tier.
 
 ## 7. Release gates (CI)
 

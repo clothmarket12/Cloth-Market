@@ -504,6 +504,8 @@ async function runChallengerVerification() {
         process.env.JWT_SECRET = 'e3b0c44298fc1c149afbf4c8996fb924';
         // SEC-011: non-dev boot also requires an SMS gateway URL.
         process.env.SMS_GATEWAY_URL = 'https://sms.example.test/send';
+        // PERF-002: non-dev boot also requires an explicit TRUST_PROXY.
+        process.env.TRUST_PROXY = 'true';
         assert.doesNotThrow(() => validateRuntimeEnv());
       } finally {
         process.env = prevEnv;
@@ -1150,6 +1152,97 @@ async function runChallengerVerification() {
     assert.ok(standardAllowed);
     const pruned = await rl.pruneExpiredBuckets();
     assert.equal(typeof pruned, 'number');
+  });
+
+  // PERF-002: identity-keyed buckets for verified Bearer tokens, IP fallback
+  // for garbage tokens, and the dedicated checkout tier.
+  await test('5.5a PERF-002 identity keying: verified sub shares one bucket across IPs; garbage token falls back to IP; checkout tier split', () => {
+    const jwt = new JwtService({ secret: 'e3b0c44298fc1c149afbf4c8996fb924', signOptions: { algorithm: 'HS256' } });
+    const rlIdentity = new RateLimitMiddleware(undefined, jwt);
+    const token = jwt.sign({ sub: 'user-1' });
+    rlIdentity.use({ originalUrl: '/auth/otp/request', ip: '10.0.0.1', headers: { authorization: 'Bearer ' + token } }, {}, () => {});
+    rlIdentity.use({ originalUrl: '/auth/otp/request', ip: '10.0.0.2', headers: { authorization: 'Bearer ' + token } }, {}, () => {});
+    const identityKeys = [...(rlIdentity as any).hits.keys()];
+    assert.equal(identityKeys.filter((k: string) => k.startsWith('u:user-1:')).length, 1);
+    rlIdentity.use({ originalUrl: '/auth/otp/request', ip: '10.0.0.1', headers: { authorization: 'Bearer nonsense' } }, {}, () => {});
+    const fallbackKeys = [...(rlIdentity as any).hits.keys()];
+    assert.ok(fallbackKeys.includes('10.0.0.1:strict'));
+    const rlCheckout = new RateLimitMiddleware(undefined, jwt);
+    rlCheckout.use({ originalUrl: '/pos/carts/x/checkout', ip: '10.0.0.1' }, {}, () => {});
+    const checkoutKeys = [...(rlCheckout as any).hits.keys()];
+    assert.ok(checkoutKeys.some((k: string) => k.endsWith(':checkout')));
+  });
+
+  // 5.5b PERF-025: hard cap keeps the in-memory fallback map bounded.
+  await test('5.5b PERF-025: in-memory fallback map is hard-capped at 10000 keys', () => {
+    const rlCap = new RateLimitMiddleware(undefined);
+    for (let i = 0; i < 10010; i++) {
+      const ip = '10.' + Math.floor(i / 254) + '.' + (i % 254) + '.1';
+      rlCap.use({ originalUrl: '/catalog/products', ip }, {}, () => {});
+    }
+    assert.equal(rlCap.memoryBucketCount, 10000);
+  });
+
+  // 5.5c PERF-025: true LRU via Map insertion order — an active key survives
+  // the cap while an older idle key is evicted.
+  await test('5.5c PERF-025: recently-used key survives the hard cap eviction (true LRU)', () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.RATE_LIMIT_MAX = '3';
+      const rlLru = new RateLimitMiddleware(undefined);
+      rlLru.use({ originalUrl: '/catalog/products', ip: '192.168.9.1' }, {}, () => {});
+      rlLru.use({ originalUrl: '/catalog/products', ip: '192.168.9.1' }, {}, () => {});
+      for (let i = 0; i < 9998; i++) {
+        const ip = '10.' + Math.floor(i / 254) + '.' + (i % 254) + '.1';
+        rlLru.use({ originalUrl: '/catalog/products', ip }, {}, () => {});
+      }
+      // ipA is touched AFTER the flood: delete+set moves it to the end of the
+      // insertion order, so it can never be the LRU victim.
+      let allowed = false;
+      rlLru.use({ originalUrl: '/catalog/products', ip: '192.168.9.1' }, {}, () => { allowed = true; });
+      assert.ok(allowed);
+      assert.equal(rlLru.memoryBucketCount, 9999);
+      // Two more distinct IPs: the second forces one LRU eviction — the first
+      // flood key, not ipA.
+      rlLru.use({ originalUrl: '/catalog/products', ip: '10.99.99.1' }, {}, () => {});
+      rlLru.use({ originalUrl: '/catalog/products', ip: '10.99.99.2' }, {}, () => {});
+      assert.equal(rlLru.memoryBucketCount, 10000);
+      // ipA survived with count=3: the next request must hit the 429 path.
+      const res = {
+        statusCode: 0,
+        status(c: number) {
+          this.statusCode = c;
+          return this;
+        },
+        setHeader() {
+          return this;
+        },
+        json() {
+          return this;
+        }
+      };
+      rlLru.use({ originalUrl: '/catalog/products', ip: '192.168.9.1' }, res, () => {});
+      assert.equal(res.statusCode, 429);
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
+  // 5.5d PERF-025: the sweep prunes expired in-memory buckets independent of
+  // the current env (RATE_LIMIT_WINDOW_MS min is 1000).
+  await test('5.5d PERF-025: pruneMemoryBuckets drops entries past their own window', async () => {
+    const prevEnv = { ...process.env };
+    try {
+      process.env.RATE_LIMIT_WINDOW_MS = '1000';
+      const rlSweep = new RateLimitMiddleware(undefined);
+      rlSweep.use({ originalUrl: '/catalog/products', ip: '192.168.9.2' }, {}, () => {});
+      assert.equal(rlSweep.memoryBucketCount, 1);
+      await new Promise((r) => setTimeout(r, 1100));
+      assert.equal(rlSweep.pruneMemoryBuckets(), 1);
+      assert.equal(rlSweep.memoryBucketCount, 0);
+    } finally {
+      process.env = prevEnv;
+    }
   });
 
   // 5.6 Gateway Boundaries & Timeouts (P5-B06 / PR4-02)

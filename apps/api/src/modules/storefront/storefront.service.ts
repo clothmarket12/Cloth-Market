@@ -3,7 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { calculateOrderTotals, normalizePhone, TaxClassConfig } from '@clothmarket/shared';
-import { getTxEntityManager, withTx } from '../../database/tx-context';
+import { getTxEntityManager, withRead, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { OtpService } from '../auth/otp.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
@@ -857,8 +857,7 @@ export class StorefrontService {
     }
     // F-012: Enforce shop status on customer account reads/writes.
     await this.assertTenantActive(tenantId);
-    return withTx(this.dataSource, async (em) => {
-      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rawOrders: {
         number: string;
         status: string;

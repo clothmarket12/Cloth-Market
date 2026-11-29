@@ -38,6 +38,50 @@ export async function withTx<T>(dataSource: DataSource, fn: (em: EntityManager) 
   throw lastError;
 }
 /**
+ * PERF-007: read path without an explicit transaction. Acquires ONE pooled
+ * connection, sets the RLS context once (session-local) and runs the callback
+ * in autocommit — no BEGIN/COMMIT round trips and no open transaction slot,
+ * so a single-statement read drops from 4 to 3 round trips and the pool no
+ * longer churns transactions for GET traffic. The setting is reset to ''
+ * before release, and new pooled connections start with an empty GUC (see
+ * database.module.ts), so a stale tenant context can only survive a failed
+ * reset on a reused connection — and every consumer sets the GUC before
+ * querying (withRead or scope), so the exposure is theoretical (RLS
+ * fail-closed). When an ambient UnitOfWork transaction is running, the
+ * callback joins it and the GUC is set transaction-locally for exact parity
+ * with the per-call scope() semantics.
+ */
+export async function withRead<T>(
+  dataSource: DataSource,
+  tenantId: string,
+  fn: (em: EntityManager) => Promise<T>
+): Promise<T> {
+  const ambient = getTxEntityManager();
+  if (ambient) {
+    // Exact parity with scope(): set transaction-locally so a nested read
+    // never runs under the wrong tenant's GUC even if the outer UoW skipped
+    // its own scope() (pos.service.ts multi-tenant compositions).
+    await ambient.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+    return fn(ambient);
+  }
+  const qr = dataSource.createQueryRunner();
+  try {
+    await qr.connect();
+    try {
+      await qr.query('SELECT set_config($1, $2, false)', ['app.tenant_id', tenantId]);
+      return await fn(qr.manager);
+    } finally {
+      try {
+        await qr.query("SELECT set_config('app.tenant_id', '', false)");
+      } catch (err) {
+        console.error('[db] withRead reset failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
+  } finally {
+    await qr.release();
+  }
+}
+/**
  * Run async work OUTSIDE any ambient transaction context. Background jobs
  * (e.g. the outbox worker) must use this so they never join a caller's
  * transaction — joining would bind them to a query runner that gets released

@@ -231,7 +231,7 @@ Missing scopes → 403 API_KEY_SCOPE_FORBIDDEN. Keys are tenant-scoped and carry
 
 **Pagination.** `page` is 1-based; `page_size` clamps to 1–100 (default 20).
 
-**Rate limits.** Standard per-IP fixed window: 429 RATE_LIMITED with Retry-After; production default 120 requests/min (`RATE_LIMIT_MAX`, 60s window; 5000 in dev/test). /health is exempt.
+**Rate limits.** Standard fixed window per identity (verified JWT `sub`) or client IP: 429 RATE_LIMITED with Retry-After; production default 120 requests/min (`RATE_LIMIT_MAX`, 60s window; 5000 in dev/test). /health is exempt. The standard tier is enforced by an in-process token bucket per API instance (no database write per request); each instance pushes its consumed delta to `rate_limit_buckets` every `RATE_LIMIT_SYNC_MS` (default 10s) and clamps its local bucket while the global count exceeds the limit, so multi-instance deployments stay near the configured ceiling. The strict tier (auth/OTP, POS checkout, returns, void, order tracking) and the checkout tier (storefront/POS-cart checkout, `RATE_LIMIT_CHECKOUT_MAX` 60/min) keep the per-request persisted path for cluster-accurate limits.
 
 **Versioning.** `/pub/v1` is the URL-path version. Breaking changes get a new version path (`/pub/v2`, …); existing keys remain valid across versions. One pre-announcement correction: GET /pub/v1/orders adopted the {data, total, meta} envelope in place (Phase 3, APIDB-010) — the bare-array shape had been documented for one commit with zero known consumers, so no /pub/v2 was opened; this is not precedent for future in-place breaking changes.
 

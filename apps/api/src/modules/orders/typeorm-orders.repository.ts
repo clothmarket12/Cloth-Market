@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
-import { withTx } from '../../database/tx-context';
+import { withRead, withTx } from '../../database/tx-context';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 import { InvoiceEntity } from './entities/invoice.entity';
@@ -284,8 +284,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     tenantId: string,
     filters: { status?: string; q?: string; from?: string; to?: string; page?: number; pageSize?: number }
   ): Promise<{ data: OrderRecord[]; total: number }> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rawSize = Number(filters.pageSize);
       const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
       const rawPage = Number(filters.page);
@@ -330,8 +329,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   }
 
   async findOrder(tenantId: string, orderId: string): Promise<OrderRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    return withRead(this.dataSource, tenantId, async (em) => {
       const o = await em.getRepository(OrderEntity).findOne({
         where: { id: orderId, tenantId },
         relations: { items: true, payments: true }

@@ -14,6 +14,12 @@ export type OutboxHandler = (event: OutboxEvent) => Promise<void>;
 
 const POLL_MS = 1500;
 const BATCH_SIZE = 25;
+// PERF-005: hard cap on in-flight deliveries per instance. A webhook
+// handler can block ~10s (fetch timeout) plus DNS; unbounded, the 1.5s
+// tick accumulates ~10s/1.5s * 25 ~= 175 concurrent handlers and starves
+// the pg pool (PERF-006). 10 is the low end of the audit's 10-20 range
+// and fits inside the unconfigured 10-connection pool default.
+export const MAX_CONCURRENT_DELIVERIES = 10;
 // Must comfortably exceed the longest single handler attempt (webhook fetch
 // timeout is 10s) so an in-flight event is never re-claimed while the worker
 // is healthy. Matches the claim_batch attempts cap (attempts < MAX_ATTEMPTS)
@@ -40,6 +46,11 @@ const RETRY_MAX_SECONDS = 600;
  *   queue.
  * - `kick()` triggers an immediate poll so low-latency paths (webhooks) are
  *   not gated on the interval.
+ * - Deliveries are bounded by MAX_CONCURRENT_DELIVERIES (PERF-005): each
+ *   poll claims only the free capacity, so a slow webhook receiver can
+ *   never accumulate unbounded in-flight handlers or starve the pg pool.
+ *   Per-endpoint pacing remains a follow-up: one slow receiver can still
+ *   occupy all slots for its blocking window, but the burst is capped.
  *
  * Redis/BullMQ can replace this implementation later without touching the
  * enqueue contract.
@@ -80,6 +91,7 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
    * "query runner was already released" once the caller commits.
    */
   kick(): void {
+    if (this.stopped) return;
     void runWithoutTx(() => this.pollOnce());
   }
 
@@ -92,7 +104,17 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
   // (bounded), instead of aborting mid-delivery on every deploy.
   private readonly inFlight = new Set<Promise<void>>();
 
+  // PERF-005: events whose handler promise is pending. pollOnce claims at
+  // most MAX_CONCURRENT_DELIVERIES minus this counter, so a slow receiver
+  // can never accumulate unbounded in-flight handlers or exhaust the pool.
+  private activeDeliveries = 0;
+
+  // PERF-005: set once shutdown begins so a batch settling during the drain
+  // cannot kick a fresh poll that would exit mid-delivery (PERF-018 strict).
+  private stopped = false;
+
   async onApplicationShutdown(): Promise<void> {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     if (this.inFlight.size === 0) return;
     console.log(`[outbox] draining ${this.inFlight.size} in-flight batch(es) on shutdown…`);
@@ -105,17 +127,31 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   private async pollOnce(): Promise<void> {
-    if (!this.dataSource || this.running) return;
+    if (!this.dataSource || this.running || this.stopped) return;
     this.running = true;
     try {
-      const batch = await this.claim();
+      // PERF-005: claim only the free part of the delivery budget.
+      const free = Math.max(0, MAX_CONCURRENT_DELIVERIES - this.activeDeliveries);
+      // Semaphore full: the next tick retries. outbox_requeue_stale is
+      // delayed at most one slow batch (~10s) by this early return — negligible
+      // against STALE_AFTER_SECONDS=300 — so do not "fix" it to run anyway.
+      if (free === 0) return;
+      const batch = await this.claim(Math.min(BATCH_SIZE, free));
       if (batch.length > 0) {
         // Process detached: the poll loop must keep ticking every POLL_MS so
         // the queue keeps draining while slow handlers (webhook fetches) are
         // still in flight. Retried events are only claimable again once their
         // next_attempt_at delay elapses, and rows stuck in 'processing' are
         // recovered by outbox_requeue_stale (STALE_AFTER_SECONDS).
-        const run = this.processBatch(batch).finally(() => this.inFlight.delete(run));
+        this.activeDeliveries += batch.length;
+        const run = this.processBatch(batch)
+          .finally(() => this.inFlight.delete(run))
+          .finally(() => {
+            // Re-poll as soon as this batch settles: the 1.5s tick alone
+            // would leave freed capacity idle and throttle fast kinds
+            // (email/sms) behind one slow webhook batch.
+            this.kick();
+          });
         this.inFlight.add(run);
       }
     } catch (err) {
@@ -128,39 +164,44 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
   private async processBatch(batch: OutboxEvent[]): Promise<void> {
     await Promise.allSettled(
       batch.map(async (event) => {
-        const handler = this.handlers.get(event.kind);
         try {
-          if (!handler) throw new Error('No handler registered for kind: ' + event.kind);
-          await handler(event);
-          await this.dataSource!.query('SELECT outbox_mark_done($1)', [event.id]);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          // DB-003: claim returns the PRE-increment attempts (migration 033
-          // counts failed attempts, not claims), so a row claimed at
-          // attempts = 7 is on its 8th and final delivery attempt. Migration
-          // 037 also flips outbox_mark_retry to 'failed' inside one UPDATE
-          // when the increment reaches the cap, so a stale predicate here can
-          // never again strand a row as 'pending' with attempts >= 8.
-          if (event.attempts + 1 >= MAX_ATTEMPTS) {
-            console.error('[outbox] giving up after ' + (event.attempts + 1) + ' attempts:', event.kind, message);
-            await this.dataSource!.query('SELECT outbox_mark_failed($1, $2)', [event.id, message]);
-          } else {
-            const delay = Math.round(Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (event.attempts - 1)));
-            await this.dataSource!.query('SELECT outbox_mark_retry($1, $2, $3)', [event.id, delay, message]);
+          const handler = this.handlers.get(event.kind);
+          try {
+            if (!handler) throw new Error('No handler registered for kind: ' + event.kind);
+            await handler(event);
+            await this.dataSource!.query('SELECT outbox_mark_done($1)', [event.id]);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            // DB-003: claim returns the PRE-increment attempts (migration 033
+            // counts failed attempts, not claims), so a row claimed at
+            // attempts = 7 is on its 8th and final delivery attempt. Migration
+            // 037 also flips outbox_mark_retry to 'failed' inside one UPDATE
+            // when the increment reaches the cap, so a stale predicate here can
+            // never again strand a row as 'pending' with attempts >= 8.
+            if (event.attempts + 1 >= MAX_ATTEMPTS) {
+              console.error('[outbox] giving up after ' + (event.attempts + 1) + ' attempts:', event.kind, message);
+              await this.dataSource!.query('SELECT outbox_mark_failed($1, $2)', [event.id, message]);
+            } else {
+              const delay = Math.round(Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (event.attempts - 1)));
+              await this.dataSource!.query('SELECT outbox_mark_retry($1, $2, $3)', [event.id, delay, message]);
+            }
           }
+        } finally {
+          // PERF-005: release the delivery slot exactly once per event.
+          this.activeDeliveries -= 1;
         }
       })
     );
   }
 
-  private async claim(): Promise<OutboxEvent[]> {
+  private async claim(max: number): Promise<OutboxEvent[]> {
     // Use a dedicated transaction (never withTx): claiming must happen on its
     // own connection so it only sees committed events from other sessions.
+    // max is the free delivery budget (PERF-005), so a claim never takes
+    // more events than the worker can service concurrently.
     return this.dataSource!.transaction(async (em) => {
       await em.query('SELECT outbox_requeue_stale($1)', [STALE_AFTER_SECONDS]);
-      return em.query('SELECT id, tenant_id, kind, payload, attempts FROM outbox_claim_batch($1)', [
-        BATCH_SIZE
-      ]);
+      return em.query('SELECT id, tenant_id, kind, payload, attempts FROM outbox_claim_batch($1)', [max]);
     });
   }
 }
