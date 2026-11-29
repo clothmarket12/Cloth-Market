@@ -6,11 +6,13 @@ import {
   IsEmail,
   IsIn,
   IsInt,
+  IsISO8601,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
   Matches,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -43,6 +45,19 @@ export class StorefrontItemDto {
   qty!: number;
 }
 
+// cms-012 (4.24): stateless cart quote — same pricing path as checkout.
+export class StorefrontCartQuoteDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => StorefrontItemDto)
+  items!: StorefrontItemDto[];
+
+  @IsOptional()
+  @IsString()
+  zone_id?: string;
+}
+
 export class StorefrontCheckoutDto {
   @ValidateNested()
   @Type(() => StorefrontCustomerDto)
@@ -64,6 +79,14 @@ export class StorefrontCheckoutDto {
   @IsInt()
   @Min(0)
   redeem_points?: number;
+
+  // cms-012 (4.24): expected pre-loyalty grand total from /cart/quote. A live
+  // price/shipping change since the quote rejects with 409 PRICE_CHANGED
+  // carrying a fresh quote instead of silently charging a different total.
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expected_total_paisa?: number;
 
   @IsArray()
   @ArrayMinSize(1)
@@ -199,6 +222,43 @@ export class StorefrontProductsQueryDto {
   @IsOptional()
   @IsString()
   page_size?: string;
+}
+
+// PERF-009 (4.9) + PERF-022 (4.16): marketplace search binds this whitelisted
+// DTO. Keyset pagination (before + before_id) replaces the offset `page`
+// param (no client sends page>1); max_price is a server-side SQL predicate.
+export class MarketplaceSearchQueryDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city?: string;
+
+  // PERF-022: integer paisa cap, applied in SQL before pagination. The
+  // /^\d+$/ guard gives a clean 400 for floats instead of a SQL 22P02.
+  @IsOptional()
+  @Matches(/^\d+$/)
+  @MaxLength(19)
+  max_price?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  page_size?: number;
+
+  @IsOptional()
+  @IsISO8601()
+  before?: string;
+
+  @IsOptional()
+  @IsUUID()
+  before_id?: string;
 }
 
 // E14 (CM-077): public content report for a shop or product.

@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, HttpException, Param, Patch, Post, Query } from '@nestjs/common';
 import { ShippingRepository } from '../shipping/shipping.repository';
-import { ReturnByTokenCreateDto, ReturnCreateDto, StorefrontAddressesDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontProductsQueryDto, StorefrontProfileDto, StorefrontReportDto } from './dto/storefront.dto';
+import { ReturnByTokenCreateDto, ReturnCreateDto, StorefrontAddressesDto, StorefrontCartQuoteDto, StorefrontCheckoutDto, StorefrontDisputeDto, StorefrontOtpRequestDto, StorefrontOtpVerifyDto, StorefrontProductsQueryDto, StorefrontProfileDto, StorefrontReportDto } from './dto/storefront.dto';
 import { StorefrontService } from './storefront.service';
 
 // Public routes (no tenant middleware; tenant resolves from the slug).
@@ -11,6 +11,9 @@ export class StorefrontController {
     private readonly shipping: ShippingRepository
   ) {}
 
+  // PERF-008: shared public catalog — cache at browser/edge for 60s
+  // (matches the storefront's revalidate=60); revalidate via the ETag.
+  @Header('Cache-Control', 'public, max-age=60')
   @Get('s/:slug')
   async shop(@Param('slug') slug: string) {
     return this.storefront.shopInfo(slug);
@@ -24,6 +27,7 @@ export class StorefrontController {
     return this.shipping.listZones(tenantId);
   }
 
+  @Header('Cache-Control', 'public, max-age=60')
   @Get('s/:slug/products')
   products(@Param('slug') slug: string, @Query() query: StorefrontProductsQueryDto) {
     return this.storefront.products(slug, {
@@ -34,9 +38,22 @@ export class StorefrontController {
     });
   }
 
+  @Header('Cache-Control', 'public, max-age=60')
   @Get('s/:slug/products/:productId')
   product(@Param('slug') slug: string, @Param('productId') productId: string) {
     return this.storefront.product(slug, productId);
+  }
+
+  // cms-012 (4.24): server-authoritative cart quote — line totals, tax,
+  // shipping and grand total from the same pricing path as checkout.
+  // APIDB-013: openapi.yaml documents 200 for the quote.
+  @Post('s/:slug/cart/quote')
+  @HttpCode(200)
+  cartQuote(@Param('slug') slug: string, @Body() dto: StorefrontCartQuoteDto) {
+    return this.storefront.cartQuote(slug, {
+      items: dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
+      zoneId: dto.zone_id
+    });
   }
 
   @Post('s/:slug/checkout')
@@ -54,6 +71,7 @@ export class StorefrontController {
         items: dto.items.map((i) => ({ variantId: i.variantId, qty: i.qty })),
         zoneId: dto.zone_id,
         redeemPoints: dto.redeem_points ?? 0,
+        expectedTotalPaisa: dto.expected_total_paisa,
         authorization
       },
       idempotencyKey

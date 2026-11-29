@@ -1012,6 +1012,65 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PageOfProducts" }
+  /s/{slug}/cart/quote:
+    post:
+      tags: [Storefront (public)]
+      summary: Read-only cart quote — server-computed line totals, tax, shipping, grand total (same pricing path as checkout; no persistence, no stock side effects)
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [variantId, qty]
+                    properties:
+                      variantId: { type: string, format: uuid }
+                      qty: { type: integer, minimum: 1 }
+                zone_id: { type: string }
+      responses:
+        "200":
+          description: Cart quote (paisa totals + per-line stock for the qty stepper)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        variantId: { type: string, format: uuid }
+                        name: { type: string }
+                        sku: { type: string }
+                        qty: { type: integer }
+                        unitPricePaisa: { type: integer }
+                        taxClass: { type: string }
+                        stock: { type: integer }
+                  subtotalPaisa: { type: integer }
+                  taxPaisa: { type: integer }
+                  shippingPaisa: { type: integer }
+                  totalPaisa: { type: integer }
+                  taxBreakdown:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        taxClass: { type: string }
+                        rateBps: { type: integer }
+                        amountPaisa: { type: integer }
+        "404": { description: VARIANT_NOT_FOUND }
+        "409": { description: PRODUCT_UNAVAILABLE (archived/draft) }
   /s/{slug}/checkout:
     post:
       tags: [Storefront (public)]
@@ -1044,6 +1103,13 @@ paths:
                     Loyalty points to redeem as an order discount (FR-CRM-005).
                     Balance-checked (409 INSUFFICIENT_POINTS) and capped at
                     ceil(total / PAISA_PER_POINT).
+                expected_total_paisa:
+                  type: integer
+                  minimum: 0
+                  description: >-
+                    Expected pre-loyalty grand total from /cart/quote. A price
+                    change since the quote rejects with 409 PRICE_CHANGED whose
+                    body carries a fresh quote (cms-012).
                 items:
                   type: array
                   minItems: 1
@@ -1066,6 +1132,7 @@ paths:
                     type: string
                     description: Unguessable per-order tracking token (F-035-TOKEN)
                   trackUrl: { type: string }
+        "409": { description: PRICE_CHANGED (with fresh quote), PRODUCT_UNAVAILABLE, STOCK_INSUFFICIENT, CHECKOUT_IN_PROGRESS, IDEMPOTENCY_KEY_REUSED }
   /track/{orderNumber}:
     get:
       tags: [Storefront (public)]
@@ -2102,8 +2169,10 @@ paths:
       parameters:
         - { name: q, in: query, schema: { type: string } }
         - { name: city, in: query, schema: { type: string } }
-        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: max_price, in: query, schema: { type: integer, minimum: 1 }, description: price cap in paisa, applied before pagination }
         - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: before, in: query, schema: { type: string, format: date-time }, description: "Keyset cursor: echo the `cursor` string of the last row of the previous page verbatim" }
+        - { name: before_id, in: query, schema: { type: string, format: uuid }, description: "Keyset tiebreaker: product_id of the last row of the previous page" }
       responses:
         "200": { description: Marketplace products }
   /marketplace/shops:
@@ -2112,7 +2181,12 @@ paths:
       summary: Public marketplace shop directory
       security: []
       responses:
-        "200": { description: Shop directory }
+        "200":
+          description: Shop directory
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              description: public, max-age=60 (PERF-010 CDN caching)
 
   # ============ Reports ============
   /reports/sales/trend:

@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../components/LangToggle';
+import CardImage from '../../components/CardImage';
 import { Ltr, useI18n } from '@/lib/i18n';
 import { addToCart, loadCart } from '@/lib/cart';
-import { formatPaisa, getShop, getShopProduct, getShopProducts, Product, ShopInfo } from '@/lib/api';
+import { formatPaisa, getShop, getShopProducts, Product, ShopInfo } from '@/lib/api';
 import ReportForm from './ReportForm';
 
 const PAGE_SIZE = 24;
@@ -20,13 +21,11 @@ export default function ShopBrowser(props: {
   initialShop: ShopInfo | null;
   initialProducts: Product[] | null;
   initialTotal: number;
-  initialQuery: string;
-  focusProduct: string;
 }) {
-  const { slug, initialShop, initialProducts, initialTotal, initialQuery, focusProduct } = props;
+  const { slug, initialShop, initialProducts, initialTotal } = props;
   const { t } = useI18n();
-  const [query, setQuery] = useState(initialQuery);
-  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(initialTotal);
@@ -43,10 +42,18 @@ export default function ShopBrowser(props: {
   // the first page (SSR). Search/filter/pagination still fetch as before.
   const [skipInitialProducts] = useState(() => initialProducts != null);
 
+  // cms-004: ?q= deep links seed the filter client-side (the server page no
+  // longer reads searchParams, keeping the route static/ISR). One-shot read
+  // of window.location per the Next docs (an event-handler/mount read avoids
+  // useSearchParams, which suspends during prerendering); hydration-safe
+  // (effect-only), the server HTML initializes the input to ''.
   useEffect(() => {
-    setQuery(initialQuery);
-    setDebouncedQuery(initialQuery);
-  }, [initialQuery]);
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) {
+      setQuery(q);
+      setDebouncedQuery(q);
+    }
+  }, []);
 
   // F-066: Debounce search input by 250ms so typing does not fire duplicate API calls per keystroke.
   useEffect(() => {
@@ -91,20 +98,15 @@ export default function ShopBrowser(props: {
     if (!slug || notFound) return;
     const ctrl = new AbortController();
     if (skipInitialProducts && page === 1 && !debouncedQuery && !categoryId) {
-      // Server seeded page 1; only proceed for deep-link prepends.
-      if (!focusProduct) return;
+      // Server seeded the unfiltered first page.
+      return;
     }
     setLoadingProducts(true);
     getShopProducts(slug, page, PAGE_SIZE, debouncedQuery, categoryId, ctrl.signal)
-      .then(async (p) => {
+      .then((p) => {
         if (ctrl.signal.aborted) return;
-        let list = p.data ?? [];
+        const list = p.data ?? [];
         setTotal(p.meta?.total ?? list.length);
-        // P4-M04: Ensure deep-linked product (?product=<id>) is fetched and prepended if beyond page 1.
-        if (page === 1 && focusProduct && !list.some((item) => item.id === focusProduct)) {
-          const single = await getShopProduct(slug, focusProduct);
-          if (single) list = [single, ...list];
-        }
         setCatalog((prev) => (page === 1 ? list : [...prev, ...list.filter((item) => !prev.some((x) => x.id === item.id))]));
       })
       .catch(() => {
@@ -115,17 +117,7 @@ export default function ShopBrowser(props: {
       });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, debouncedQuery, categoryId, page, focusProduct, notFound, skipInitialProducts]);
-
-  // FR-MKT-003: deep links from marketplace search scroll to the product.
-  useEffect(() => {
-    if (!focusProduct || !shop) return;
-    const el = document.getElementById('product-' + focusProduct);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.classList.add('highlight');
-    }
-  }, [focusProduct, shop, catalog]);
+  }, [slug, debouncedQuery, categoryId, page, notFound, skipInitialProducts]);
 
   const add = (p: Product) => {
     const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
@@ -293,14 +285,13 @@ export default function ShopBrowser(props: {
                 href={'/s/' + encodeURIComponent(slug) + '/p/' + encodeURIComponent(p.id)}
               >
                 {p.images?.[0] && !brokenImages[p.id] ? (
-                  <img
-                    className="card-img"
-                    src={p.images[0]}
-                    alt={p.name}
-                    loading="lazy"
-                    decoding="async"
-                    onError={() => setBrokenImages((prev) => ({ ...prev, [p.id]: true }))}
-                  />
+                  <div className="card-img-box">
+                    <CardImage
+                      src={p.images[0]}
+                      alt={p.name}
+                      onBroken={() => setBrokenImages((prev) => ({ ...prev, [p.id]: true }))}
+                    />
+                  </div>
                 ) : (
                   <div className="ph">{variant?.sku ?? p.name}</div>
                 )}

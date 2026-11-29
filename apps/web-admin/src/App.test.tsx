@@ -629,4 +629,53 @@ describe('Reports case workflow (adm-16)', () => {
       expect(JSON.parse(String((calls[0][1] as RequestInit).body)).amount_paisa).toBe(50000);
     });
   });
+
+  describe('PERF-023 shared loaders', () => {
+    it('Refresh on the Ops tab issues one /admin/outbox request (shared loader)', async () => {
+      fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/admin/shops')) return jsonResponse(200, []);
+        if (url.includes('/admin/plans')) return jsonResponse(200, []);
+        if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+        if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+        if (url.includes('/admin/kpis')) {
+          return jsonResponse(200, { total_shops: 0, approved_shops: 0, pending_shops: 0, suspended_shops: 0, deleted_shops: 0, active_subscriptions: 0, mrr_paisa: 0 });
+        }
+        if (url.includes('/health')) return jsonResponse(200, { status: 'ok', db: 'ok', uptime: 1, env: 'test' });
+        throw new Error('unexpected fetch: ' + url);
+      });
+      const outboxGets = () =>
+        fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/outbox') && !String(c[0]).includes('/retry'));
+      render(<App />);
+      fireEvent.click(await screen.findByText('📈 Ops'));
+      await screen.findByText(/uptime 1s/); // health loaded -> ops tab settled
+      await waitFor(() => expect(outboxGets().length).toBe(2)); // mount refresh + tab switch
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+      await waitFor(() => expect(outboxGets().length).toBe(3)); // exactly ONE new request
+      await new Promise((r) => setTimeout(r, 50)); // settle guard: no hidden duplicate
+      expect(outboxGets().length).toBe(3);
+    });
+
+    it('refresh fires shops/plans/audit-log in parallel and still surfaces a shops failure', async () => {
+      let resolveShops!: (r: Response) => void;
+      fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/admin/shops')) return new Promise<Response>((res) => { resolveShops = res; });
+        if (url.includes('/admin/plans')) return jsonResponse(200, []);
+        if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+        if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+        throw new Error('unexpected fetch: ' + url);
+      });
+      render(<App />);
+      // plans + audit-log must be requested while shops is still pending —
+      // impossible under the old serial awaits.
+      await waitFor(() => {
+        const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+        expect(urls.some((u) => u.includes('/admin/plans'))).toBe(true);
+        expect(urls.some((u) => u.includes('/admin/audit-log'))).toBe(true);
+      });
+      resolveShops(jsonResponse(500, { message: 'shops exploded' }));
+      expect(await screen.findByText(/shops exploded/)).toBeTruthy(); // allSettled error path
+    });
+  });
 });

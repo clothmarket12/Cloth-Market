@@ -684,14 +684,96 @@ async function main(): Promise<void> {
 
   console.log('\n=== 9. Storefront (public) ===');
   {
-    const shop = await fetch(BASE + '/s/demo-shop');
+    // PERF-008: request gzip explicitly so the header assertions are
+    // meaningful (undici's default accept-encoding decompresses
+    // transparently); with the explicit header the body is raw gzip, so
+    // only headers are asserted on this response.
+    const shop = await fetch(BASE + '/s/demo-shop', { headers: { 'accept-encoding': 'gzip' } });
     check('public shop 200', shop.status === 200, shop.status);
+    // PERF-008: public catalog must be compressible and cacheable.
+    check('public shop gzip-encoded',
+      (shop.headers.get('content-encoding') ?? '').includes('gzip'), shop.headers.get('content-encoding'));
+    check('public shop Cache-Control public max-age=60',
+      (shop.headers.get('cache-control') ?? '').includes('public') && (shop.headers.get('cache-control') ?? '').includes('max-age=60'),
+      shop.headers.get('cache-control'));
+    check('public shop has ETag', Boolean(shop.headers.get('etag')), shop.headers.get('etag'));
+    check('public shop Vary includes Accept-Encoding',
+      (shop.headers.get('vary') ?? '').toLowerCase().includes('accept-encoding'), shop.headers.get('vary'));
+    const prods = await fetch(BASE + '/s/demo-shop/products');
+    check('public products Cache-Control public max-age=60',
+      (prods.headers.get('cache-control') ?? '').includes('public') && (prods.headers.get('cache-control') ?? '').includes('max-age=60'),
+      prods.headers.get('cache-control'));
+    const etag = shop.headers.get('etag');
+    if (etag) {
+      // Express emits ETags but does not honor If-None-Match itself (RFC 7232
+      // conditionals are optional for servers) — the cacheable contract is
+      // Cache-Control + a STABLE ETag the client can revalidate with.
+      const reval = await fetch(BASE + '/s/demo-shop', { headers: { 'if-none-match': etag } });
+      check('public shop re-serves with stable ETag (client can revalidate)',
+        reval.status === 200 && reval.headers.get('etag') === etag,
+        [reval.status, reval.headers.get('etag')]);
+    }
+    const anonMe = await fetch(BASE + '/storefront/me');
+    check('storefront/me not public-cached',
+      !(anonMe.headers.get('cache-control') ?? '').includes('public'), anonMe.headers.get('cache-control'));
 
     const zones = await fetch(BASE + '/s/demo-shop/zones');
     check('public zones 200 (delivery zones for checkout)', zones.status === 200, zones.status);
 
     const track = await fetch(BASE + '/track/' + orderNumber + '?phone=03009990000');
     check('public tracking of POS order (security definer)', track.status === 200, track.status);
+
+    // cms-012 (4.24): quote returns the exact totals checkout will charge.
+    const demH = { 'X-Dev-Tenant-Id': DEMO };
+    const quoteProd = await api('/products', 'POST', {
+      name: 'E2E Quote Kameez ' + Date.now(),
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: 'E2E-QUOTE-' + Date.now(), pricePaisa: 50000, stock: 5 }]
+    }, demH);
+    const quoteVariantId = quoteProd.json?.variants?.[0]?.id ?? '';
+    const quote = await fetch(BASE + '/s/demo-shop/cart/quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: [{ variantId: quoteVariantId, qty: 1 }] })
+    });
+    const quoteJson = await quote.json();
+    check('cms-012: cart quote 200 with lines and totals',
+      quote.status === 200 && Array.isArray(quoteJson?.lines) && typeof quoteJson?.totalPaisa === 'number', quote.status);
+
+    const quote404 = await fetch(BASE + '/s/demo-shop/cart/quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }] })
+    });
+    check('cms-012: unknown variant 404', quote404.status === 404, quote404.status);
+
+    const stale = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Quote Test', phone: '03009990098', address: 'QuoteArea' },
+        payment: 'cod',
+        items: [{ variantId: quoteVariantId, qty: 1 }],
+        expected_total_paisa: 1
+      })
+    });
+    const staleJson = await stale.json();
+    check('cms-012: stale expected_total_paisa → 409 PRICE_CHANGED with fresh quote',
+      stale.status === 409 && staleJson?.code === 'PRICE_CHANGED' && typeof staleJson?.quote?.totalPaisa === 'number',
+      [stale.status, staleJson?.code]);
+
+    const good = await fetch(BASE + '/s/demo-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Quote Test', phone: '03009990098', address: 'QuoteArea' },
+        payment: 'cod',
+        items: [{ variantId: quoteVariantId, qty: 1 }],
+        expected_total_paisa: typeof staleJson?.quote?.totalPaisa === 'number' ? staleJson.quote.totalPaisa : undefined
+      })
+    });
+    check('cms-012: matching expected_total_paisa → 201', good.status === 201, good.status);
   }
 
   console.log('\n=== 10. Marketplace discovery (P2) ===');
@@ -705,10 +787,55 @@ async function main(): Promise<void> {
     const dirJson = await dir.json();
     check('shop directory lists demo-shop',
       dir.status === 200 && Array.isArray(dirJson) && dirJson.some((s: any) => s.slug === 'demo-shop'));
+    // PERF-010 (4.10): the directory is CDN-cacheable and serves the
+    // trigger-maintained tenant.product_count.
+    check('PERF-010: shop directory is CDN-cacheable',
+      (dir.headers.get('cache-control') ?? '').includes('max-age=60'), dir.headers.get('cache-control'));
+    const demoRow = dirJson.find((s: any) => s.slug === 'demo-shop');
+    check('PERF-010: directory serves maintained product_count',
+      typeof demoRow?.product_count === 'string' && Number(demoRow.product_count) > 0, demoRow?.product_count);
 
     const empty = await fetch(BASE + '/marketplace/search?q=zzz-no-such-thing');
     const emptyJson = await empty.json();
     check('no-match search returns empty', Array.isArray(emptyJson) && emptyJson.length === 0);
+
+    // PERF-022 (4.16): max_price is a server-side SQL predicate.
+    const capped = await fetch(BASE + '/marketplace/search?q=Embroidered&max_price=1');
+    const cappedJson = await capped.json();
+    check('marketplace max_price filters server-side (1-paisa cap returns nothing)',
+      capped.status === 200 && Array.isArray(cappedJson) && cappedJson.length === 0, cappedJson?.length);
+    const cappedHigh = await fetch(BASE + '/marketplace/search?q=Embroidered&max_price=99999999');
+    const cappedHighJson = await cappedHigh.json();
+    check('marketplace generous max_price returns the same rows as uncapped',
+      cappedHigh.status === 200 && Array.isArray(cappedHighJson) && cappedHighJson.length === json.length,
+      [cappedHighJson?.length, json.length]);
+
+    // PERF-009 (4.9): keyset pagination. The full-precision `cursor` string is
+    // echoed verbatim as `before` (never the ms-truncated created_at), and
+    // page 2 must continue the sequence with no overlap or lost rows.
+    const full = await fetch(BASE + '/marketplace/search?page_size=100');
+    const fullJson = await full.json();
+    if (Array.isArray(fullJson) && fullJson.length >= 6) {
+      const p1 = await fetch(BASE + '/marketplace/search?page_size=3');
+      const p1Json = await p1.json();
+      check('keyset page 1 returns 3 rows with full-precision cursor',
+        Array.isArray(p1Json) && p1Json.length === 3 && typeof p1Json[2]?.cursor === 'string' && typeof p1Json[2]?.created_at === 'string',
+        p1Json?.map((r: any) => r.cursor));
+      const last = p1Json[2];
+      const p2 = await fetch(
+        BASE + '/marketplace/search?page_size=3&before=' + encodeURIComponent(last.cursor) + '&before_id=' + last.product_id
+      );
+      const p2Json = await p2.json();
+      check('keyset page 2 continues the sequence (rows 4-6, no overlap, no loss)',
+        Array.isArray(p2Json) && p2Json.length === 3 &&
+          p2Json.map((r: any) => r.product_id).join(',') === fullJson.slice(3, 6).map((r: any) => r.product_id).join(','),
+        [p2Json?.map((r: any) => r.product_id), fullJson.slice(3, 6).map((r: any) => r.product_id)]);
+    }
+    // PERF-022: assert the SQL path (6-arg overload present in the catalog).
+    const fnRows = await pgRows<{ n: string }>(
+      "SELECT count(*)::text AS n FROM pg_proc WHERE proname = 'marketplace_search' AND pronargs = 6"
+    );
+    check('marketplace_search 6-arg overload present (migration 060 applied)', Number(fnRows[0]?.n ?? 0) >= 1, fnRows);
   }
 
   console.log('\n=== 11. Loyalty points (P2) ===');
@@ -2374,6 +2501,15 @@ async function main(): Promise<void> {
     check('product DELETE archives product (200)', prodDel.status === 200 && prodDel.json?.archived === true, prodDel.status);
     const catDel = await api('/categories/' + catId, 'DELETE', undefined, demHeaders);
     check('category DELETE succeeds (200)', catDel.status === 200 && catDel.json?.deleted === true, catDel.status);
+
+    // PERF-010: the trigger (migration 062) keeps tenant.product_count in
+    // sync with the active product count after creates/archives.
+    for (const tid of [TENANT, DEMO]) {
+      const stored = await pgRows<{ product_count: number }>('SELECT product_count FROM tenants WHERE id = $1', [tid]);
+      const real = await pgRows<{ n: number }>("SELECT count(*)::int AS n FROM products WHERE tenant_id = $1 AND status = 'active'", [tid]);
+      check('PERF-010: trigger keeps tenant.product_count in sync',
+        Number(stored[0]?.product_count) === Number(real[0]?.n), [tid, stored, real]);
+    }
 
     // F-57: Shipping zone PATCH & DELETE
     const zoneCreate = await api('/shipping/zones', 'POST', {

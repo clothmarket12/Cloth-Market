@@ -594,8 +594,16 @@ export class PosService {
           })
           .filter((p) => p.amountPaisa > 0);
 
+        // PERF-004: set-based checkout — one validation SELECT and one
+        // guarded stock UPDATE for the whole cart instead of two per-line
+        // loops (each line was a lookup + movement write while the
+        // transaction held row locks). Error messages are unchanged.
+        const lookups = await this.catalog.findVariantsForCheckout(
+          tenantId,
+          cart.lines.map((l) => l.variantId)
+        );
         for (const line of cart.lines) {
-          const lookup = await this.catalog.findVariant(tenantId, line.variantId);
+          const lookup = lookups.get(line.variantId);
           if (!lookup || lookup.variant.stock < line.qty) {
             throw new HttpException(
               { code: 'STOCK_INSUFFICIENT', message: 'Not enough stock for ' + line.sku },
@@ -612,9 +620,11 @@ export class PosService {
             );
           }
         }
-        for (const line of cart.lines) {
-          await this.catalog.adjustStock(tenantId, line.variantId, -line.qty, 'sale', 'pos checkout', userId);
-        }
+        await this.catalog.adjustStocks(
+          tenantId,
+          cart.lines.map((line) => ({ variantId: line.variantId, delta: -line.qty, reason: 'sale', note: 'pos checkout' })),
+          userId
+        );
 
         const now = new Date().toISOString();
         const order = await this.orders.addOrder({
@@ -1027,9 +1037,14 @@ export class PosService {
 
       const amountPaisa = Math.min(order.paidPaisa, totalLineRefundPaisa);
 
-      for (const item of aggregatedItems) {
-        await this.catalog.adjustStock(tenantId, item.variantId, item.qty, 'return', item.reason ?? 'pos return', userId);
-      }
+      // PERF-004: one batch restore + movement write for the whole return
+      // (still inside uow.run, so the DB-008 QTY_EXCEEDS backstop rollback
+      // below also reverts this batch).
+      await this.catalog.adjustStocks(
+        tenantId,
+        aggregatedItems.map((item) => ({ variantId: item.variantId, delta: item.qty, reason: 'return', note: item.reason ?? 'pos return' })),
+        userId
+      );
       try {
         await this.orders.restoreOrderItems(tenantId, order.id, aggregatedItems);
       } catch (err) {

@@ -4,6 +4,10 @@ import { DataSource } from 'typeorm';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { mkdirSync } from 'node:fs';
 import helmet from 'helmet';
+// PERF-008: @types/compression declares `export =`, so this module has no
+// interop `.default` — import = require is the canonical form under
+// module: commonjs without esModuleInterop.
+import compression = require('compression');
 import { AppModule } from './app.module';
 import { validateRuntimeEnv } from './runtime-env';
 import { ProblemFilter } from './common/http/problem.filter';
@@ -21,6 +25,13 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.setGlobalPrefix('api/v1');
   app.use(helmet());
+  // PERF-008: gzip/br/deflate for JSON responses above the 1KB threshold.
+  // Adds Vary: Accept-Encoding and skips non-compressible content types
+  // (image/* uploads served from /uploads pass through untouched).
+  app.use(compression());
+  // PERF-008: weak ETags on every response (the Express default, pinned here
+  // so a future adapter/settings change cannot silently drop them).
+  app.set('etag', 'weak');
   // CORS_ORIGINS is a comma-separated allowlist; unknown origins are denied.
   // Requests without an Origin header (curl, mobile, server-to-server) pass.
   const corsOrigins = (

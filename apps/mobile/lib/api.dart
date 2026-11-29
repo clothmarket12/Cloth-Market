@@ -289,6 +289,24 @@ class ApiClient {
     return CheckoutIdempotencyProbe(status, receipt);
   }
 
+  /// F-007 / PERF-014: atomic single-call checkout used by the offline replay
+  /// path (POST /pos/checkout). The server resolves current prices, tax,
+  /// stock and PIN from the payload and honours Idempotency-Key — one request
+  /// replaces the old create-cart + per-item POST + discount/customer/checkout
+  /// sequence, so a queued sale costs 1 request instead of N+1 and can never
+  /// leave a half-built cart behind. Note: a same-payload retry whose first
+  /// response was lost may 409 IDEMPOTENCY_KEY_REUSED (the direct-checkout
+  /// request hash differs from the stored cart-path hash) — the caller probes
+  /// first and falls back to the stored receipt on that code.
+  Future<dynamic> directCheckout({
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+    Map<String, String> extra = const {},
+  }) {
+    return post('/pos/checkout', payload,
+        extra: {...extra, 'Idempotency-Key': idempotencyKey});
+  }
+
   /// mob-10: read-only server-side totals preview (tax + discount aware) for
   /// the dead-letter Modify Items flow. The server resolves CURRENT variant
   /// prices and tenant tax classes, so the returned total is exactly what

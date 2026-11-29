@@ -2,9 +2,10 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, formatPaisa } from '@/lib/api';
 import { Ltr, useI18n } from '@/lib/i18n';
+import CardImage from './CardImage';
 
 interface Result {
   product_id: string;
@@ -29,41 +30,52 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
   const [error, setError] = useState('');
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
+  const abortRef = useRef<AbortController | null>(null);
+
+  // PERF-022: every input is an argument, so the callback is memoized on [t]
+  // only (t is a useCallback in lib/i18n, referentially stable). The URL
+  // effect below therefore fires once per searchParams (or locale) change,
+  // and each request aborts its predecessor so a slow response can never
+  // overwrite a newer one.
   const search = useCallback(
-    async (overrideQuery?: string, overrideCity?: string, overrideMaxPrice?: number | null) => {
-      const queryText = overrideQuery !== undefined ? overrideQuery : q;
-      const cityText = overrideCity !== undefined ? overrideCity : city;
-      const priceCap = overrideMaxPrice !== undefined ? overrideMaxPrice : maxPricePaisa;
+    async (queryText: string, cityText: string, priceCap: number | null) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       setBusy(true);
       setError('');
       try {
         // FR-MKT-003 / F-027: city filter runs in SQL on the API; validate response status and Array shape.
+        // PERF-022: max_price is a server-side SQL predicate (migration 060).
         const res = await fetch(
           API_BASE +
             '/marketplace/search?q=' +
             encodeURIComponent(queryText) +
             '&city=' +
-            encodeURIComponent(cityText.trim())
+            encodeURIComponent(cityText.trim()) +
+            (priceCap && priceCap > 0 ? '&max_price=' + encodeURIComponent(String(priceCap)) : ''),
+          { signal: controller.signal }
         );
         if (!res.ok) {
           throw new Error(t('search.unavailable'));
         }
         const data: unknown = await res.json();
-        const rows = Array.isArray(data) ? (data as Result[]) : [];
-        const filtered =
-          priceCap && priceCap > 0 ? rows.filter((r) => Number(r.price_paisa) <= priceCap) : rows;
-        setResults(filtered);
+        setResults(Array.isArray(data) ? (data as Result[]) : []);
         setSearched(true);
       } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return; // superseded
         setResults([]);
         setError(err instanceof Error ? err.message : t('search.failed'));
         setSearched(true);
       } finally {
-        setBusy(false);
+        if (abortRef.current === controller) setBusy(false);
       }
     },
-    [q, city, maxPricePaisa, t]
+    [t]
   );
+
+  // Abort the in-flight request on unmount.
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   // F-027: React to URL searchParams changes when clicking homepage chips or bento links.
   useEffect(() => {
@@ -107,7 +119,7 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
       {error && (
         <div className="notice warn" style={{ marginTop: 14, alignItems: 'center', justifyContent: 'space-between' }}>
           <span>{error}</span>
-          <button type="button" className="btn small ghost" onClick={() => void search()}>
+          <button type="button" className="btn small ghost" onClick={() => void search(q, city, maxPricePaisa)}>
             {t('common.retry')}
           </button>
         </div>
@@ -120,14 +132,13 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
             return (
               <div className="card" key={imgKey}>
                 {r.image && !brokenImages[imgKey] ? (
-                  <img
-                    className="card-img"
-                    src={r.image}
-                    alt={r.product_name}
-                    loading="lazy"
-                    decoding="async"
-                    onError={() => setBrokenImages((prev) => ({ ...prev, [imgKey]: true }))}
-                  />
+                  <div className="card-img-box">
+                    <CardImage
+                      src={r.image}
+                      alt={r.product_name}
+                      onBroken={() => setBrokenImages((prev) => ({ ...prev, [imgKey]: true }))}
+                    />
+                  </div>
                 ) : (
                   <div className="ph">{r.sku}</div>
                 )}

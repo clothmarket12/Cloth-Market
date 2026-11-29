@@ -27,21 +27,25 @@ export class OrdersService {
     return this.uow.run(async () => {
       const order = await this.orders.transition(tenantId, orderId, 'cancelled', by, { reason });
       let restoredItems = 0;
+      const restored: { variantId: string; qty: number }[] = [];
       for (const item of order.items) {
         if (item.status === 'deducted' || item.status === 'reserved') {
           const unreturnedQty = Math.max(0, item.qty - (item.returnedQty ?? 0));
           if (unreturnedQty > 0) {
-            await this.catalog.adjustStock(
-              tenantId,
-              item.variantId,
-              unreturnedQty,
-              'return',
-              'order cancelled ' + order.number,
-              by
-            );
+            restored.push({ variantId: item.variantId, qty: unreturnedQty });
             restoredItems += unreturnedQty;
           }
         }
+      }
+      if (restored.length > 0) {
+        // PERF-004: one batch restore + movement write for the whole order
+        // instead of a per-line round trip (duplicate variantIds from legacy
+        // lines are merged by the repository's guard).
+        await this.catalog.adjustStocks(
+          tenantId,
+          restored.map((r) => ({ variantId: r.variantId, delta: r.qty, reason: 'return', note: 'order cancelled ' + order.number })),
+          by
+        );
       }
       await this.orders.markItemsRestored(tenantId, orderId);
       const phone = order.customerSnapshot?.phone;
@@ -98,20 +102,23 @@ export class OrdersService {
         const order = await this.orders.findOrder(tenantId, invoice.orderId);
         if (order && order.status !== 'cancelled' && order.status !== 'returned') {
           const priorPaidPaisa = Math.max(0, order.paidPaisa);
+          const restored: { variantId: string; qty: number }[] = [];
           for (const item of order.items) {
             if (item.status === 'deducted' || item.status === 'reserved') {
               const unreturnedQty = Math.max(0, item.qty - (item.returnedQty ?? 0));
               if (unreturnedQty > 0) {
-                await this.catalog.adjustStock(
-                  tenantId,
-                  item.variantId,
-                  unreturnedQty,
-                  'return',
-                  'invoice voided ' + invoice.number,
-                  by
-                );
+                restored.push({ variantId: item.variantId, qty: unreturnedQty });
               }
             }
+          }
+          if (restored.length > 0) {
+            // PERF-004: one batch restore + movement write for the whole
+            // order instead of a per-line round trip.
+            await this.catalog.adjustStocks(
+              tenantId,
+              restored.map((r) => ({ variantId: r.variantId, delta: r.qty, reason: 'return', note: 'invoice voided ' + invoice.number })),
+              by
+            );
           }
           await this.orders.markItemsRestored(tenantId, order.id);
           await this.orders.setPaidPaisa(tenantId, order.id, 0);

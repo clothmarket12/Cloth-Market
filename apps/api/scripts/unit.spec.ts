@@ -44,6 +44,7 @@ import { renderTemplate, NotificationService } from '../src/modules/notification
 import { MAX_CONCURRENT_DELIVERIES, OutboxService, type OutboxEvent } from '../src/modules/notifications/outbox.service';
 import { NotificationsRetentionSchedulerService } from '../src/modules/notifications/notifications-retention-scheduler.service';
 import { DunningSchedulerService } from '../src/modules/admin/dunning-scheduler.service';
+import { CartPrunerService } from '../src/modules/pos/cart-pruner.service';
 import { RetentionSchedulerService } from '../src/modules/admin/retention-scheduler.service';
 import { AdminService } from '../src/modules/admin/admin.service';
 import { AuditService } from '../src/common/audit/audit.service';
@@ -1671,6 +1672,86 @@ async function runUnitTests(): Promise<void> {
     assert.equal(ghost.total, 0, 'unknown variant filter returns empty');
   });
 
+  // PERF-004 (4.4): set-based checkout lookups and batch stock adjustments.
+  await check('PERF-004: findVariantsForCheckout returns stock/price/status and omits unknown ids', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const tenant = '00000000-0000-4000-8000-00000000c2d3';
+    const seeded = await repo.listProducts(tenant, {});
+    const v = seeded.data[0].variants[0];
+    const map = await repo.findVariantsForCheckout(tenant, [v.id, '11111111-2222-4333-8444-555555555555']);
+    assert.equal(map.size, 1, 'unknown id omitted');
+    const got = map.get(v.id);
+    assert.ok(got, 'known id present');
+    assert.equal(got!.variant.stock, v.stock);
+    assert.equal(got!.variant.pricePaisa, v.pricePaisa);
+    assert.equal(got!.product.status, 'active');
+    assert.equal(got!.product.name, seeded.data[0].name);
+  });
+
+  await check('PERF-004: adjustStocks applies all deltas with one movement per delta and fails atomically', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const tenant = '00000000-0000-4000-8000-00000000c2d4';
+    const seeded = await repo.listProducts(tenant, {});
+    const a = seeded.data[0].variants[0];
+    const b = seeded.data[1].variants[0];
+    const stockA = a.stock;
+    const stockB = b.stock;
+    await repo.adjustStocks(
+      tenant,
+      [
+        { variantId: a.id, delta: -2, reason: 'sale', note: 'unit' },
+        { variantId: b.id, delta: 3, reason: 'received' },
+        { variantId: a.id, delta: -1, reason: 'sale', note: 'unit second' } // duplicate variantId: merged to -3 for stock
+      ],
+      'staff-1'
+    );
+    const after = await repo.listProducts(tenant, {});
+    const aAfter = after.data.find((p) => p.id === seeded.data[0].id)!.variants.find((v) => v.id === a.id)!;
+    const bAfter = after.data.find((p) => p.id === seeded.data[1].id)!.variants.find((v) => v.id === b.id)!;
+    assert.equal(aAfter.stock, stockA - 3, 'duplicate deltas merged by sum');
+    assert.equal(bAfter.stock, stockB + 3);
+    const ledger = await repo.listStockMovements(tenant, { page: 1, pageSize: 10 });
+    assert.equal(ledger.total, 3, 'one movement per original delta');
+    const deltas = ledger.data.map((m) => m.delta).sort((x, y) => x - y);
+    assert.deepEqual(deltas, [-2, -1, 3]);
+  });
+
+  await check('PERF-004: adjustStocks throws STOCK_INSUFFICIENT leaving ALL stocks untouched (atomic pre-check)', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const tenant = '00000000-0000-4000-8000-00000000c2d5';
+    const seeded = await repo.listProducts(tenant, {});
+    const a = seeded.data[0].variants[0];
+    const b = seeded.data[1].variants[0];
+    await assert.rejects(
+      () =>
+        repo.adjustStocks(
+          tenant,
+          [
+            { variantId: a.id, delta: -2, reason: 'sale' },
+            { variantId: b.id, delta: -(b.stock + 100), reason: 'sale' }
+          ],
+          'staff-1'
+        ),
+      /STOCK_INSUFFICIENT/
+    );
+    const after = await repo.listProducts(tenant, {});
+    assert.equal(after.data.find((p) => p.id === seeded.data[0].id)!.variants.find((v) => v.id === a.id)!.stock, a.stock, 'first delta rolled back');
+    assert.equal(after.data.find((p) => p.id === seeded.data[1].id)!.variants.find((v) => v.id === b.id)!.stock, b.stock);
+    const ledger = await repo.listStockMovements(tenant, { page: 1, pageSize: 10 });
+    assert.equal(ledger.total, 0, 'no movements on failure');
+  });
+
+  await check('PERF-004: adjustStock return still carries correct stock after RETURNING change', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const tenant = '00000000-0000-4000-8000-00000000c2d6';
+    const seeded = await repo.listProducts(tenant, {});
+    const v = seeded.data[0].variants[0];
+    const before = v.stock;
+    const updated = await repo.adjustStock(tenant, v.id, -1, 'sale', 'unit', 'staff-1');
+    assert.equal(updated.stock, before - 1);
+    assert.equal(updated.sku, v.sku);
+  });
+
   await check('buildStatementsPdf: %PDF- header, %%EOF footer, title, headers, formatPaisa totals row', () => {
     const pdf = buildStatementsPdf(stmtRows, '2026-11-24', '2026-11-24').toString('latin1');
     assert.ok(pdf.startsWith('%PDF-'));
@@ -2357,6 +2438,68 @@ async function runUnitTests(): Promise<void> {
     assert.ok(sql.includes('notifications_read_prune_idx'));
   });
 
+  await check('migrate: 060 marketplace keyset search is non-transactional and compliant (PERF-009/022)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '060_marketplace_search_keyset.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('products_marketplace_created_idx'));
+    assert.ok(sql.includes('marketplace_search('));
+    // PERF-022 review fix: the new overload must declare NO defaults so
+    // 2/3/4-arg calls stay unambiguous against the legacy 4-arg overload.
+    assert.ok(!/p_limit integer\s+DEFAULT/i.test(sql), 'no DEFAULTs on the new overload');
+    // PERF-009 review fixes: q predicate inside the LATERAL (any-variant SKU
+    // match semantics) and a full-precision cursor column.
+    assert.ok(sql.includes('to_char(p.created_at AT TIME ZONE'));
+    assert.ok(sql.includes('cursor text'));
+    const lateral = sql.split('JOIN LATERAL (')[1] ?? '';
+    assert.ok(lateral.includes("p.name ILIKE '%' || p_q"), 'q predicate moved into the LATERAL');
+    const outerWhere = sql.split("WHERE p.status = 'active'")[1] ?? '';
+    assert.ok(!outerWhere.includes('p_q'), 'q predicate not in the outer WHERE');
+  });
+
+  await check('migrate: 061 drops legacy marketplace_search overloads (PERF-009 contract)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '061_marketplace_search_drop_legacy.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), false);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('DROP FUNCTION IF EXISTS marketplace_search(text, integer, text, integer)'));
+    assert.ok(sql.includes('DROP FUNCTION IF EXISTS marketplace_search(text, integer, text)'));
+    assert.ok(sql.includes('DROP FUNCTION IF EXISTS marketplace_search(text, integer)'));
+  });
+
+  await check('migrate: 062 tenant product_count trigger is transactional and compliant (PERF-010)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '062_tenant_product_count.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), false);
+    assert.deepEqual(expandContractViolations(sql), []);
+    // PERF-010 review fix: block concurrent product writers for the
+    // sub-second migration so no committed write can escape both the
+    // backfill snapshot and the (not-yet-visible) trigger.
+    assert.ok(sql.includes('LOCK TABLE products IN SHARE ROW EXCLUSIVE MODE'));
+    assert.ok(sql.includes('maintain_tenant_product_count()'));
+    assert.ok(sql.includes('CREATE TRIGGER products_tenant_count_trg'));
+    assert.ok(sql.includes('SELECT t.slug, t.name, NULLIF(t.settings->>\'city\', \'\'), t.product_count'));
+  });
+
+  await check('migrate: 063 pos_cart_prune wrapper is transactional and compliant (PERF-014)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '063_pos_cart_prune.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), false);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('pos_expire_stale_carts'));
+    assert.ok(sql.includes("status IN ('open', 'held')"));
+    assert.ok(sql.includes('SECURITY DEFINER'));
+    assert.ok(sql.includes('GRANT EXECUTE ON FUNCTION pos_expire_stale_carts(integer) TO clothmarket'));
+  });
+
+  await check('migrate: 064 products/barcodes indexes are non-transactional and compliant (PERF-021)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '064_products_tenant_created_idx.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('(tenant_id, created_at DESC, id DESC)'));
+    assert.ok(sql.includes('barcodes_tenant_variant_idx'));
+    assert.ok(sql.includes('ON barcodes (tenant_id, variant_id, is_active DESC, created_at ASC)'));
+  });
+
   // dash-08: repository state machine (no DB — in-memory implementation).
   await check('dash-08: InMemoryBillingRepository pending capture, verify, cancel, supersede', async () => {
     const repo = new InMemoryBillingRepository();
@@ -2699,6 +2842,55 @@ async function runUnitTests(): Promise<void> {
       });
       assert.equal((await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).length, 0);
     });
+
+    // cms-012 (4.24): cart quote + expected-total DTOs.
+    const { StorefrontCartQuoteDto } = await import('../src/modules/storefront/dto/storefront.dto');
+    await check('cms-012: cart quote DTO rejects empty items', async () => {
+      const dto = plainToInstance(StorefrontCartQuoteDto, { items: [] });
+      const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+      assert.ok(errors.some((e) => e.property === 'items'));
+    });
+    await check('cms-012: cart quote DTO accepts items + zone_id', async () => {
+      const dto = plainToInstance(StorefrontCartQuoteDto, {
+        items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }],
+        zone_id: 'z'
+      });
+      assert.equal((await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).length, 0);
+    });
+    await check('cms-012: checkout DTO accepts expected_total_paisa, rejects negative', async () => {
+      const base = {
+        customer: { name: 'A', phone: '03001234567', address: 'abc' },
+        payment: 'cod',
+        items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }]
+      };
+      const ok = plainToInstance(StorefrontCheckoutDto, { ...base, expected_total_paisa: 50000 });
+      assert.equal((await validate(ok, { whitelist: true, forbidNonWhitelisted: true })).length, 0);
+      const bad = plainToInstance(StorefrontCheckoutDto, { ...base, expected_total_paisa: -1 });
+      const errors = await validate(bad, { whitelist: true, forbidNonWhitelisted: true });
+      assert.ok(errors.some((e) => e.property === 'expected_total_paisa'));
+    });
+    // PERF-009/022: marketplace search query DTO (keyset + max_price).
+    const { MarketplaceSearchQueryDto } = await import('../src/modules/storefront/dto/storefront.dto');
+    await check('marketplace search DTO accepts q/city/max_price/page_size/before/before_id', async () => {
+      const dto = plainToInstance(MarketplaceSearchQueryDto, {
+        q: 'Lawn',
+        city: 'Lahore',
+        max_price: '200000',
+        page_size: '3',
+        before: '2026-11-29T12:00:00.123456Z',
+        before_id: '00000000-0000-4000-8000-000000000000'
+      });
+      assert.equal((await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).length, 0);
+      assert.equal(dto.page_size, 3, 'page_size transformed to number');
+    });
+    await check('marketplace search DTO rejects float max_price and invalid cursor', async () => {
+      const bad = plainToInstance(MarketplaceSearchQueryDto, { max_price: '1.5' });
+      let errors = await validate(bad, { whitelist: true, forbidNonWhitelisted: true });
+      assert.ok(errors.some((e) => e.property === 'max_price'));
+      const badCursor = plainToInstance(MarketplaceSearchQueryDto, { before: 'not-a-date' });
+      errors = await validate(badCursor, { whitelist: true, forbidNonWhitelisted: true });
+      assert.ok(errors.some((e) => e.property === 'before'));
+    });
   }
 
   // 12. Fail-closed DATABASE_URL boot (DEV-002)
@@ -3002,6 +3194,116 @@ async function runUnitTests(): Promise<void> {
     }
   });
 
+  // PERF-014 (4.11): cart pruner — env-gated timer, SECURITY DEFINER wrapper
+  // call, single-flight, failure logging (house background-loop pattern).
+  await check('cart pruner disabled by default: no timer, no query', async () => {
+    const prev = process.env.CART_PRUNE_ENABLED;
+    delete process.env.CART_PRUNE_ENABLED;
+    try {
+      let queryCalls = 0;
+      const svc = new CartPrunerService({
+        isInitialized: true,
+        query: async () => {
+          queryCalls += 1;
+          return [];
+        }
+      } as unknown as DataSource);
+      svc.onApplicationBootstrap();
+      svc.onApplicationShutdown();
+      assert.equal(queryCalls, 0);
+    } finally {
+      if (prev !== undefined) process.env.CART_PRUNE_ENABLED = prev;
+    }
+  });
+
+  await check('cart pruner enabled: boot pass calls pos_expire_stale_carts, interval cadence, single-flight', async () => {
+    const prevEnabled = process.env.CART_PRUNE_ENABLED;
+    const prevInterval = process.env.CART_PRUNE_INTERVAL_HOURS;
+    const prevMaxAge = process.env.CART_PRUNE_MAX_AGE_HOURS;
+    const origSetInterval = global.setInterval;
+    const origClearInterval = global.clearInterval;
+    process.env.CART_PRUNE_ENABLED = 'true';
+    process.env.CART_PRUNE_INTERVAL_HOURS = '6';
+    process.env.CART_PRUNE_MAX_AGE_HOURS = '48';
+    let capturedCb: (() => void) | null = null;
+    let capturedMs = 0;
+    let cleared = false;
+    try {
+      (global as { setInterval: unknown }).setInterval = ((cb: () => void, ms: number) => {
+        capturedCb = cb;
+        capturedMs = ms;
+        return { fake: true } as unknown as NodeJS.Timeout;
+      }) as typeof setInterval;
+      (global as { clearInterval: unknown }).clearInterval = (() => {
+        cleared = true;
+      }) as typeof clearInterval;
+      const calls: unknown[][] = [];
+      const svc = new CartPrunerService({
+        isInitialized: true,
+        query: async (sql: string, params?: unknown[]) => {
+          calls.push([sql, params]);
+          return [{ expired: 3 }];
+        }
+      } as unknown as DataSource);
+      svc.onApplicationBootstrap();
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0][0], 'SELECT pos_expire_stale_carts($1) AS expired');
+      assert.deepEqual(calls[0][1], [48]);
+      assert.equal(capturedMs, 6 * 3600 * 1000);
+      assert.ok(capturedCb);
+      // Single-flight: a pass already running returns 0 immediately.
+      const inFlight = svc.runOnce();
+      const concurrent = await svc.runOnce();
+      assert.equal(concurrent, 0);
+      const first = await inFlight;
+      assert.equal(first, 3);
+      (capturedCb as () => void)();
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(calls.length, 3); // boot pass + explicit runOnce + interval tick
+      svc.onApplicationShutdown();
+      assert.equal(cleared, true);
+    } finally {
+      global.setInterval = origSetInterval;
+      global.clearInterval = origClearInterval;
+      if (prevEnabled === undefined) delete process.env.CART_PRUNE_ENABLED;
+      else process.env.CART_PRUNE_ENABLED = prevEnabled;
+      if (prevInterval === undefined) delete process.env.CART_PRUNE_INTERVAL_HOURS;
+      else process.env.CART_PRUNE_INTERVAL_HOURS = prevInterval;
+      if (prevMaxAge === undefined) delete process.env.CART_PRUNE_MAX_AGE_HOURS;
+      else process.env.CART_PRUNE_MAX_AGE_HOURS = prevMaxAge;
+    }
+  });
+
+  await check('cart pruner: failing pass logs a warning and returns 0; uninitialized DataSource is inert', async () => {
+    const prevWarn = console.warn;
+    const warnLogs: string[] = [];
+    console.warn = (msg: unknown) => {
+      warnLogs.push(String(msg));
+    };
+    try {
+      const svc = new CartPrunerService({
+        isInitialized: true,
+        query: async () => {
+          throw new Error('db down');
+        }
+      } as unknown as DataSource);
+      assert.equal(await svc.runOnce(), 0);
+      assert.ok(warnLogs.some((w) => w.includes('db down')));
+
+      const cold = new CartPrunerService({
+        isInitialized: false,
+        query: async () => {
+          throw new Error('must not run');
+        }
+      } as unknown as DataSource);
+      assert.equal(await cold.runOnce(), 0);
+    } finally {
+      console.warn = prevWarn;
+    }
+  });
+
   // PERF-016 (4.13): notifications retention scheduler — env-gated timer,
   // on-boot pass, audit actor, alerting (mirrors the dunning tests above).
   await check('notifications retention scheduler disabled by default: no timer, no query, no audit', async () => {
@@ -3226,6 +3528,15 @@ async function runUnitTests(): Promise<void> {
         events.push('adjustStock');
         return super.adjustStock(tenantId, variantId, delta, reason, note, staffId, allowNegative);
       }
+      // PERF-004: checkout now deduces stock through the batch path.
+      async adjustStocks(
+        tenantId: string,
+        deltas: { variantId: string; delta: number; reason: string; note?: string }[],
+        staffId: string
+      ): Promise<void> {
+        events.push('adjustStocks');
+        return super.adjustStocks(tenantId, deltas, staffId);
+      }
     }
     const T = '00000000-0000-4000-8000-00000000c2e1';
     const catalog = new RecordingCatalog();
@@ -3256,8 +3567,8 @@ async function runUnitTests(): Promise<void> {
     )) as { order?: { number: string } };
     assert.ok(result.order?.number, 'order number allocated');
     const firstOrd = events.indexOf('nextNumber:ORD');
-    const lastStock = events.lastIndexOf('adjustStock');
-    assert.ok(firstOrd !== -1 && lastStock !== -1, 'allocation/adjustStock ran: ' + events.join(','));
+    const lastStock = events.lastIndexOf('adjustStocks');
+    assert.ok(firstOrd !== -1 && lastStock !== -1, 'allocation/adjustStocks ran: ' + events.join(','));
     assert.ok(firstOrd > lastStock, `number allocated before stock locks: ${events.join(',')}`);
   });
 

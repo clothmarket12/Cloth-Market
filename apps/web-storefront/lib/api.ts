@@ -133,10 +133,9 @@ export async function requestReturnByToken(
 }
 
 export async function getShop(slug: string, signal?: AbortSignal): Promise<ShopInfo> {
-  const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), {
-    cache: 'no-store',
-    signal
-  });
+  // PERF-008: the API answers catalog reads with Cache-Control: public,
+  // max-age=60 + ETag; drop no-store so the browser can reuse/revalidate.
+  const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), { signal });
   if (res.status === 404) throw new Error('SHOP_NOT_FOUND');
   if (!res.ok) throw new Error('SHOP_LOAD_FAILED');
   return res.json() as Promise<ShopInfo>;
@@ -153,8 +152,8 @@ export async function getShopProducts(
   const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
   if (search.trim()) qs.set('q', search.trim());
   if (category.trim()) qs.set('category', category.trim());
+  // PERF-008: cacheable public catalog (Cache-Control + ETag from the API).
   const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/products?' + qs.toString(), {
-    cache: 'no-store',
     signal
   });
   if (!res.ok) return { data: [] };
@@ -162,12 +161,43 @@ export async function getShopProducts(
 }
 
 export async function getShopProduct(slug: string, productId: string): Promise<Product | null> {
+  // PERF-008: cacheable public catalog (Cache-Control + ETag from the API).
   const res = await fetch(
-    API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId),
-    { cache: 'no-store' }
+    API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId)
   );
   if (!res.ok) return null;
   return res.json() as Promise<Product>;
+}
+
+// cms-012 (4.24): server-authoritative cart quote — same pricing path as
+// POST /s/:slug/checkout. Thrown errors carry { status, code, quote }.
+export interface CartQuoteLine {
+  variantId: string; name: string; sku: string; qty: number;
+  unitPricePaisa: number; taxClass: string; stock: number;
+}
+export interface CartQuote {
+  lines: CartQuoteLine[];
+  subtotalPaisa: number; taxPaisa: number; shippingPaisa: number; totalPaisa: number;
+  taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
+}
+export async function getCartQuote(
+  slug: string,
+  items: { variantId: string; qty: number }[],
+  zoneId?: string
+): Promise<CartQuote> {
+  const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/cart/quote', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items, zone_id: zoneId || undefined })
+  });
+  if (!res.ok) {
+    const json = await res.json().catch(() => ({}));
+    throw Object.assign(
+      new Error(typeof json?.message === 'string' ? json.message : 'Quote failed'),
+      { status: res.status, code: json?.code, quote: json?.quote }
+    );
+  }
+  return res.json() as Promise<CartQuote>;
 }
 
 // FR-STF-006: customer account — OTP session + authenticated profile.

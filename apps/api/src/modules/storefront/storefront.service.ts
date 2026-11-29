@@ -159,6 +159,94 @@ export class StorefrontService {
     return p;
   }
 
+  // cms-012 (4.24): shared pricing path for cart/quote and checkout — per-line
+  // live variant lookup (set-based, PERF-004), active-only gate, and unified
+  // totals math. Deliberately does NOT 409 on insufficient stock: the quote
+  // previews stock for the qty stepper, and enforcement stays at checkout.
+  private async priceLines(
+    shop: ShopInfo,
+    items: { variantId: string; qty: number }[]
+  ): Promise<{
+    lines: { variantId: string; name: string; sku: string; qty: number; unitPricePaisa: number; taxClass: string; stock: number }[];
+    lineTotals: { variantId: string; discountPaisa: number; taxPaisa: number }[];
+    subtotalPaisa: number;
+    taxPaisa: number;
+    taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
+  }> {
+    // PERF-004: one batch lookup for the whole cart (map keys are lowercased
+    // by the repository, so client-cased ids match).
+    const lookups = await this.catalog.findVariantsForCheckout(
+      shop.tenantId,
+      items.map((i) => i.variantId)
+    );
+    const lines = [];
+    for (const item of items) {
+      const lookup = lookups.get(item.variantId.toLowerCase());
+      if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
+      // F-22: Draft or archived products cannot be purchased via storefront checkout.
+      if (lookup.product.status !== 'active') {
+        throw new HttpException(
+          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
+          409
+        );
+      }
+      lines.push({
+        variantId: lookup.variant.id,
+        name: lookup.product.name,
+        sku: lookup.variant.sku,
+        qty: item.qty,
+        unitPricePaisa: lookup.variant.pricePaisa,
+        taxClass: lookup.product.taxClass,
+        stock: lookup.variant.stock
+      });
+    }
+    const calculated = calculateOrderTotals(
+      lines.map((l) => ({ variantId: l.variantId, qty: l.qty, unitPricePaisa: l.unitPricePaisa, taxClass: l.taxClass })),
+      shop.taxClasses,
+      null
+    );
+    return {
+      lines,
+      lineTotals: calculated.lines.map((l) => ({ variantId: l.variantId ?? '', discountPaisa: l.discountPaisa, taxPaisa: l.taxPaisa })),
+      subtotalPaisa: calculated.subtotalPaisa,
+      taxPaisa: calculated.taxPaisa,
+      taxBreakdown: calculated.taxBreakdown.map((t) => ({ taxClass: t.taxClass, rateBps: t.rateBps, amountPaisa: t.amountPaisa }))
+    };
+  }
+
+  // cms-012 (4.24): read-only cart quote — exact totals checkout will charge,
+  // per-line stock for the qty stepper; no persistence, no stock side effects.
+  async cartQuote(
+    slug: string,
+    input: { items: { variantId: string; qty: number }[]; zoneId?: string }
+  ): Promise<unknown> {
+    const shop = await this.resolveShop(slug);
+    await this.assertTenantActive(shop.tenantId);
+    if (input.items.length === 0) throw new HttpException('CART_EMPTY', 400);
+    const priced = await this.priceLines(shop, input.items);
+    let shippingPaisa = 0;
+    if (input.zoneId !== undefined) {
+      if (!input.zoneId.trim()) {
+        throw new HttpException({ code: 'ZONE_NOT_FOUND', message: 'Delivery zone not found' }, 400);
+      }
+      const zone = await this.shipping.findZone(shop.tenantId, input.zoneId);
+      if (!zone || !zone.active) {
+        throw new HttpException({ code: 'ZONE_NOT_FOUND', message: 'Delivery zone not found' }, 400);
+      }
+      if (!(zone.freeAbovePaisa && priced.subtotalPaisa >= zone.freeAbovePaisa)) {
+        shippingPaisa = zone.chargePaisa;
+      }
+    }
+    return {
+      lines: priced.lines,
+      subtotalPaisa: priced.subtotalPaisa,
+      taxPaisa: priced.taxPaisa,
+      shippingPaisa,
+      totalPaisa: priced.subtotalPaisa + priced.taxPaisa + shippingPaisa,
+      taxBreakdown: priced.taxBreakdown
+    };
+  }
+
   // FR-STF-004: guest/registered checkout, COD only (prepaid removed from the contract, cs-11).
   async checkout(
     slug: string,
@@ -169,6 +257,8 @@ export class StorefrontService {
       zoneId?: string;
       redeemPoints?: number;
       authorization?: string;
+      // cms-012 (4.24): expected pre-loyalty grand total from /cart/quote.
+      expectedTotalPaisa?: number;
     },
     idempotencyKey?: string
   ): Promise<unknown> {
@@ -211,69 +301,34 @@ export class StorefrontService {
       }
     }
 
-    const rawLines: {
-      variantId: string;
-      name: string;
-      sku: string;
-      qty: number;
-      unitPricePaisa: number;
-      taxClass: string;
-    }[] = [];
-    for (const [variantId, qty] of mergedItems.entries()) {
-      const lookup = await this.catalog.findVariant(shop.tenantId, variantId);
-      if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
-      // F-22: Draft or archived products cannot be purchased via storefront checkout.
-      if (lookup.product.status !== 'active') {
-        throw new HttpException(
-          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
-          409
-        );
-      }
-      if (lookup.variant.stock < qty) {
-        throw new HttpException(
-          { code: 'STOCK_INSUFFICIENT', message: 'Not enough stock for ' + lookup.variant.sku },
-          409
-        );
-      }
-      rawLines.push({
-        variantId: lookup.variant.id,
-        name: lookup.product.name,
-        sku: lookup.variant.sku,
-        qty,
-        unitPricePaisa: lookup.variant.pricePaisa,
-        taxClass: lookup.product.taxClass
-      });
-    }
-
-    // F-020: Use unified calculateOrderTotals with tenant tax_classes.
-    const calculated = calculateOrderTotals(
-      rawLines.map((l) => ({
-        variantId: l.variantId,
-        qty: l.qty,
-        unitPricePaisa: l.unitPricePaisa,
-        taxClass: l.taxClass
-      })),
-      shop.taxClasses,
-      null
+    // cms-012 (4.24) + PERF-004: pricing via the shared quote path (one batch
+    // variant lookup), then stock enforcement, then the order line mapping.
+    const priced = await this.priceLines(
+      shop,
+      [...mergedItems.entries()].map(([variantId, qty]) => ({ variantId, qty }))
     );
-    const subtotalPaisa = calculated.subtotalPaisa;
-    const taxPaisa = calculated.taxPaisa;
-    const lines: OrderLineRecord[] = rawLines.map((l, idx) => ({
+    for (const l of priced.lines) {
+      if (l.stock < l.qty) {
+        throw new HttpException(
+          { code: 'STOCK_INSUFFICIENT', message: 'Not enough stock for ' + l.sku },
+          409
+        );
+      }
+    }
+    const subtotalPaisa = priced.subtotalPaisa;
+    const taxPaisa = priced.taxPaisa;
+    const lines: OrderLineRecord[] = priced.lines.map((l, idx) => ({
       variantId: l.variantId,
       name: l.name,
       sku: l.sku,
       qty: l.qty,
       unitPricePaisa: l.unitPricePaisa,
-      discountPaisa: calculated.lines[idx]?.discountPaisa ?? 0,
-      taxPaisa: calculated.lines[idx]?.taxPaisa ?? 0,
+      discountPaisa: priced.lineTotals[idx]?.discountPaisa ?? 0,
+      taxPaisa: priced.lineTotals[idx]?.taxPaisa ?? 0,
       status: 'deducted' as const,
       returnedQty: 0
     }));
-    const taxBreakdown = calculated.taxBreakdown.map((t) => ({
-      taxClass: t.taxClass,
-      rateBps: t.rateBps,
-      amountPaisa: t.amountPaisa
-    }));
+    const taxBreakdown = priced.taxBreakdown;
 
     let shippingPaisa = 0;
     if (input.zoneId !== undefined) {
@@ -290,6 +345,28 @@ export class StorefrontService {
     }
 
     const totalPaisa = subtotalPaisa + taxPaisa + shippingPaisa;
+    // cms-012 (4.24): the page quotes before submit and sends the expected
+    // pre-loyalty total; a price/shipping change since the quote rejects with
+    // a fresh quote so the customer re-confirms instead of being charged a
+    // different total than the button promised. Before uow.run(), so no
+    // transaction starts and the idempotency key stays retry-able.
+    if (input.expectedTotalPaisa !== undefined && input.expectedTotalPaisa !== totalPaisa) {
+      throw new HttpException(
+        {
+          code: 'PRICE_CHANGED',
+          message: 'Prices changed since your cart was quoted. Please review the updated total.',
+          quote: {
+            lines: priced.lines,
+            subtotalPaisa,
+            taxPaisa,
+            shippingPaisa,
+            totalPaisa,
+            taxBreakdown
+          }
+        },
+        409
+      );
+    }
     const now = new Date().toISOString();
     // Unguessable public tracking token (migration 035): lets the customer
     // track without exposing phone+number in the URL.
@@ -324,9 +401,12 @@ export class StorefrontService {
             );
           }
         }
-        for (const [variantId, qty] of mergedItems.entries()) {
-          await this.catalog.adjustStock(shop.tenantId, variantId, -qty, 'sale', 'storefront checkout', 'customer');
-        }
+        // PERF-004: one batch deduction + movement write for the whole cart.
+        await this.catalog.adjustStocks(
+          shop.tenantId,
+          [...mergedItems.entries()].map(([variantId, qty]) => ({ variantId, delta: -qty, reason: 'sale', note: 'storefront checkout' })),
+          'customer'
+        );
         await this.customers.upsertByPhone(shop.tenantId, {
           phone: normalizedPhone,
           name: input.customer.name,

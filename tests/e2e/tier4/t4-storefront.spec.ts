@@ -361,4 +361,54 @@ test.describe('t4-storefront', () => {
       clearAdminLoginCache(state.apiUrl);
     }
   });
+
+  test('shop ?q= deep link seeds the filter client-side (cms-004)', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `QSeed Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 149000,
+      stock: 3
+    });
+    try {
+      // The unfiltered SSR page may already carry the heading (single-product
+      // shop); the search box VALUE proves the client seeded ?q= and fetched
+      // the filtered page after hydration.
+      await page.goto(`${state.storeUrl}/s/${shop.slug}?q=${encodeURIComponent(product.name)}`, {
+        waitUntil: 'domcontentloaded',
+        timeout: 90_000
+      });
+      await expect(page.getByRole('heading', { level: 3, name: product.name })).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByRole('textbox', { name: /Filter products/ })).toHaveValue(product.name);
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
+  test('homepage is server-rendered (shop directory links without JavaScript)', async ({
+    browser
+  }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${state.storeUrl}/`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+      // cms-008: the directory link must be present in the server HTML.
+      await expect(page.locator(`a[href="/s/${shop.slug}"]`)).toBeVisible({ timeout: 60_000 });
+    } finally {
+      await context.close();
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
 });

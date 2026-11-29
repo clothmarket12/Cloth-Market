@@ -89,6 +89,13 @@ export interface VariantLookup {
   variant: VariantRecord;
 }
 
+// PERF-004 (4.4): set-based checkout lookup — only the fields checkout
+// validation and pricing need, so the batch SELECT stays narrow.
+export interface CheckoutVariantLookup {
+  product: Pick<ProductRecord, 'name' | 'status' | 'taxClass'>;
+  variant: VariantRecord;
+}
+
 export interface StockMovementRecord {
   id: string;
   variantId: string;
@@ -157,4 +164,17 @@ export abstract class CatalogRepository {
     staffId: string,
     allowNegative?: boolean
   ): Promise<VariantRecord>;
+  // PERF-004 (4.4): batch checkout lookups — one SELECT for the whole cart
+  // instead of a per-line round trip inside the transaction.
+  abstract findVariantsForCheckout(
+    tenantId: string,
+    variantIds: string[]
+  ): Promise<Map<string, CheckoutVariantLookup>>;
+  // PERF-004 (4.4): batch stock adjustments — one guarded UPDATE plus one
+  // multi-row movements INSERT, atomically (all-or-nothing per call).
+  abstract adjustStocks(
+    tenantId: string,
+    deltas: { variantId: string; delta: number; reason: string; note?: string }[],
+    staffId: string
+  ): Promise<void>;
 }

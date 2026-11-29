@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CatalogRepository,
   CategoryRecord,
+  CheckoutVariantLookup,
   CreateProductRecord,
   LowStockRecord,
   ProductFilters,
@@ -341,5 +342,63 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     });
     this.movementsByTenant.set(tenantId, list);
     return variant;
+  }
+
+  // PERF-004 (4.4): mirror of the typeorm batch lookup — keys lowercased so
+  // client-cased ids match, unknown ids omitted.
+  async findVariantsForCheckout(
+    tenantId: string,
+    variantIds: string[]
+  ): Promise<Map<string, CheckoutVariantLookup>> {
+    const m = new Map<string, CheckoutVariantLookup>();
+    for (const id of variantIds) {
+      const f = await this.findVariant(tenantId, id);
+      if (f) m.set(id.toLowerCase(), f);
+    }
+    return m;
+  }
+
+  // PERF-004 (4.4): validate the merged delta set first (atomic pre-check —
+  // a failure leaves ALL stocks untouched), then apply the merged changes and
+  // append one movement per original delta (same ledger shape as typeorm).
+  async adjustStocks(
+    tenantId: string,
+    deltas: { variantId: string; delta: number; reason: string; note?: string }[],
+    staffId: string
+  ): Promise<void> {
+    const merged = new Map<string, number>();
+    for (const d of deltas) {
+      const key = d.variantId.toLowerCase();
+      merged.set(key, (merged.get(key) ?? 0) + d.delta);
+    }
+    for (const [variantId, delta] of merged) {
+      const f = await this.findVariant(tenantId, variantId);
+      if (!f) throw new Error('VARIANT_NOT_FOUND');
+      if (delta < 0 && f.variant.stock + delta < 0) throw new Error('STOCK_INSUFFICIENT');
+    }
+    for (const [variantId, delta] of merged) {
+      const f = await this.findVariant(tenantId, variantId);
+      if (!f) throw new Error('VARIANT_NOT_FOUND');
+      f.variant.stock += delta;
+    }
+    const list = this.movementsByTenant.get(tenantId) ?? [];
+    for (const d of deltas) {
+      const f = await this.findVariant(tenantId, d.variantId);
+      if (!f) throw new Error('VARIANT_NOT_FOUND');
+      list.push({
+        id: randomUUID(),
+        variantId: d.variantId,
+        sku: f.variant.sku,
+        productName: f.product.name,
+        delta: d.delta,
+        reason: d.reason,
+        refType: null,
+        refId: null,
+        note: d.note ?? null,
+        staffId,
+        createdAt: new Date().toISOString()
+      });
+    }
+    this.movementsByTenant.set(tenantId, list);
   }
 }

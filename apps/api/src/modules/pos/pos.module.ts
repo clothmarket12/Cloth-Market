@@ -7,6 +7,7 @@ import { IntegrationsModule } from '../integrations/integrations.module';
 import { LoyaltyModule } from '../loyalty/loyalty.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrdersModule } from '../orders/orders.module';
+import { CartPrunerService } from './cart-pruner.service';
 import { PosController } from './pos.controller';
 import { PosService } from './pos.service';
 
@@ -14,6 +15,6 @@ import { PosService } from './pos.service';
 @Module({
   imports: [AuthModule, CatalogModule, OrdersModule, NotificationsModule, CustomersModule, LoyaltyModule, IntegrationsModule, RefundAccountingModule],
   controllers: [PosController],
-  providers: [PosService]
+  providers: [PosService, CartPrunerService]
 })
 export class PosModule {}

@@ -155,6 +155,11 @@ class PendingSalesStore extends ChangeNotifier {
   List<PendingSale> _items = [];
   bool _syncing = false;
 
+  /// PERF-014: whether the most recent sync attempt reached the server at
+  /// all (network-level failures = false). The home shell reads this after
+  /// each syncNow() to walk its retry timer up/down the backoff ladder.
+  bool lastAttemptReachedServer = true;
+
   List<PendingSale> get items => List.unmodifiable(
         _items.where((s) => s.tenantId == null || s.tenantId == api.tenantId),
       );
@@ -296,6 +301,7 @@ class PendingSalesStore extends ChangeNotifier {
   Future<int> syncNow() async {
     if (_syncing || _items.isEmpty) return items.length;
     _syncing = true;
+    lastAttemptReachedServer = true;
     notifyListeners();
     try {
       // mob-04: 'Sync All' also retries business-failed sales — the idempotency
@@ -335,48 +341,32 @@ class PendingSalesStore extends ChangeNotifier {
           } catch (_) {
             // Probe unreachable: the network is down and the normal attempt
             // below would fail the same way. Keep pending and stop this cycle.
+            lastAttemptReachedServer = false;
             break;
           }
-          final cartRes = await api.post(
-            '/pos/carts',
-            {'device_id': sale.deviceId},
-            extra: extraAuth,
-          );
-          final cartId = cartRes['id'] as String;
-          for (final item in sale.items) {
-            await api.post(
-              '/pos/carts/$cartId/items',
-              {
-                'variantId': item['variantId'],
-                'qty': item['qty'],
-              },
-              extra: extraAuth,
-            );
-          }
-          if (sale.discount != null) {
-            await api.post(
-              '/pos/carts/$cartId/discount',
-              sale.discount!,
-              extra: {
-                ...extraAuth,
-                if (sale.elevationToken != null && sale.elevationToken!.isNotEmpty)
-                  'X-Elevation-Token': sale.elevationToken!,
-              },
-            );
-          }
-          if (sale.customerPhone != null && sale.customerPhone!.isNotEmpty) {
-            await api.post(
-              '/pos/carts/$cartId/customer',
-              {'phone': sale.customerPhone},
-              extra: extraAuth,
-            );
-          }
-          await api.post(
-            '/pos/carts/$cartId/checkout',
-            {'payments': sale.payments},
+          // PERF-014: replay through the atomic single-call checkout — one
+          // request per sale instead of create-cart + N item POSTs, and no
+          // abandoned 'open' cart row on a mid-sequence failure. Note: a
+          // same-payload retry after a lost response may 409
+          // IDEMPOTENCY_KEY_REUSED (the direct checkout hash differs from
+          // the legacy cart-path hash), so the probe above and the fallback
+          // below remain the committed-sale guarantee.
+          await api.directCheckout(
+            payload: {
+              'device_id': sale.deviceId,
+              'items': sale.items
+                  .map((i) => {'variantId': i['variantId'], 'qty': i['qty']})
+                  .toList(),
+              if (sale.discount != null) 'discount': sale.discount,
+              if (sale.customerPhone != null && sale.customerPhone!.isNotEmpty)
+                'customer': {'phone': sale.customerPhone},
+              'payments': sale.payments,
+            },
+            idempotencyKey: sale.id,
             extra: {
               ...extraAuth,
-              'Idempotency-Key': sale.id,
+              if (sale.elevationToken != null && sale.elevationToken!.isNotEmpty)
+                'X-Elevation-Token': sale.elevationToken!,
             },
           );
           _items.removeWhere((s) => s.id == sale.id);
@@ -413,6 +403,7 @@ class PendingSalesStore extends ChangeNotifier {
           sale.attempts += 1;
         } catch (_) {
           // Network-level failure: API still unreachable; keep as pending.
+          lastAttemptReachedServer = false;
           break;
         }
       }
@@ -435,6 +426,16 @@ class PendingSalesStore extends ChangeNotifier {
       // Best effort
     }
   }
+}
+
+/// PERF-014: retry-delay ladder for the home-shell sync timer. Starts at 15s
+/// and doubles per consecutive network failure, capped at 5 minutes.
+Duration syncBackoff(int consecutiveFailures) {
+  var seconds = 15;
+  for (var i = 0; i < consecutiveFailures && seconds < 300; i++) {
+    seconds *= 2;
+  }
+  return Duration(seconds: seconds > 300 ? 300 : seconds);
 }
 
 final PendingSalesStore pendingSales = PendingSalesStore();

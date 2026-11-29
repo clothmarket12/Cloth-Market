@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../components/LangToggle';
+import CardImage from '../../../../components/CardImage';
 import { addToCart, loadCart } from '@/lib/cart';
 import { formatPaisa, getShopProduct, Product } from '@/lib/api';
 import { Ltr, useI18n } from '@/lib/i18n';
@@ -116,12 +117,13 @@ export default function ProductDetails(props: {
       {product && (
         <div className="card" style={{ marginTop: 28, maxWidth: 480 }}>
           {product.images?.[0] && !brokenImage ? (
-            <img
-              className="card-img"
-              src={product.images[0]}
-              alt={product.name}
-              onError={() => setBrokenImage(true)}
-            />
+            <div className="card-img-box">
+              <CardImage
+                src={product.images[0]}
+                alt={product.name}
+                onBroken={() => setBrokenImage(true)}
+              />
+            </div>
           ) : (
             <div className="ph">{variant?.sku ?? product.name}</div>
           )}

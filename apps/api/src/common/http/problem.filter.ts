@@ -68,6 +68,9 @@ export class ProblemFilter implements ExceptionFilter {
         // validity in seconds).
         if (typeof b.enroll_token === 'string') extra.enroll_token = b.enroll_token;
         if (typeof b.expires_in === 'number') extra.expires_in = b.expires_in;
+        // cms-012 (4.24): PRICE_CHANGED carries a fresh cart quote so the
+        // checkout page can apply it and let the customer re-confirm.
+        if (b.quote && typeof b.quote === 'object') extra.quote = b.quote;
       }
       if (status >= 500) {
         this.logger.error(`${req.method ?? ''} ${req.originalUrl ?? ''}: ${detail}`);

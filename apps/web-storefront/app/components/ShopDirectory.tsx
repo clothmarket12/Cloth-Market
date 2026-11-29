@@ -1,24 +1,21 @@
 'use client';
 
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { API_BASE } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import type { ShopDirectoryShop } from '@/lib/server-catalog';
 
-interface Shop {
-  slug: string;
-  shop_name: string;
-  city: string | null;
-  product_count: string;
-}
-
-export default function ShopDirectory() {
+export default function ShopDirectory(props: {
+  /** Server-seeded directory (SSR + revalidate=300); null when the server fetch failed. */
+  shops: ShopDirectoryShop[] | null;
+  /** Raw ?city= value resolved server-side so the first paint is filtered. */
+  city: string;
+}) {
   const { t } = useI18n();
-  const searchParams = useSearchParams();
-  const cityFilter = (searchParams.get('city') ?? '').trim().toLowerCase();
-  const [shops, setShops] = useState<Shop[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cityFilter = props.city.trim().toLowerCase();
+  const [shops, setShops] = useState<ShopDirectoryShop[]>(props.shops ?? []);
+  const [loading, setLoading] = useState(props.shops === null);
   const [error, setError] = useState('');
 
   const loadShops = useCallback(async () => {
@@ -28,7 +25,7 @@ export default function ShopDirectory() {
       const res = await fetch(API_BASE + '/marketplace/shops');
       if (!res.ok) throw new Error(t('dir.loadShops'));
       const data: unknown = await res.json();
-      setShops(Array.isArray(data) ? (data as Shop[]) : []);
+      setShops(Array.isArray(data) ? (data as ShopDirectoryShop[]) : []);
     } catch {
       setError(t('dir.loadFailed'));
     } finally {
@@ -36,9 +33,11 @@ export default function ShopDirectory() {
     }
   }, [t]);
 
+  // Fetch on mount only when the server did not seed the directory
+  // (API unreachable at render time); the error notice retry is unchanged.
   useEffect(() => {
-    void loadShops();
-  }, [loadShops]);
+    if (props.shops === null) void loadShops();
+  }, [props.shops, loadShops]);
 
   const visibleShops = cityFilter
     ? shops.filter((s) => (s.city ?? '').toLowerCase() === cityFilter)
@@ -49,7 +48,7 @@ export default function ShopDirectory() {
       <div className="section-head">
         <h2>
           {cityFilter
-            ? t('dir.shopsIn', { city: searchParams.get('city') ?? '' })
+            ? t('dir.shopsIn', { city: props.city })
             : t('dir.allShops')}
         </h2>
         {cityFilter && <Link href="/#shops">{t('dir.showAllCities')}</Link>}
@@ -66,7 +65,7 @@ export default function ShopDirectory() {
       {!loading && !error && visibleShops.length === 0 && (
         <p className="muted">
           {t('dir.none')}
-          {cityFilter ? t('dir.inCity', { city: searchParams.get('city') ?? '' }) : ''}.
+          {cityFilter ? t('dir.inCity', { city: props.city }) : ''}.
         </p>
       )}
       <div className="grid">

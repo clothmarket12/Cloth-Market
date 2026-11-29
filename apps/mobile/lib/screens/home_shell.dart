@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -25,29 +26,83 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   // (IndexedStack keeps them alive, otherwise lists go stale after a sale).
   final ValueNotifier<int> _tab = ValueNotifier<int>(0);
   Timer? _syncTimer;
+  StreamSubscription<List<ConnectivityResult>>? _connSub;
+  bool _paused = false;
+  int _consecutiveOffline = 0;
   int _unread = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    pendingSales.addListener(_onPendingChanged);
     pendingSales.load();
-    pendingSales.syncNow();
     _loadUnread();
-    _syncTimer = Timer.periodic(const Duration(seconds: 15), (_) => pendingSales.syncNow());
+    // PERF-014: sync only when a connection exists — the stream below fires
+    // the catch-up attempt the moment the device comes back online.
+    _connSub = Connectivity().onConnectivityChanged.listen((results) {
+      if (results.every((r) => r == ConnectivityResult.none)) return;
+      _consecutiveOffline = 0;
+      _armSync(immediately: true);
+    });
+    _armSync(immediately: true);
+  }
+
+  /// A sale was queued (or the last one cleared): re-arm the one-shot timer
+  /// so a non-empty queue is retried without waiting for a fixed tick.
+  void _onPendingChanged() => _armSync();
+
+  /// Schedules the next sync attempt. No timer runs while the app is
+  /// backgrounded or the queue has nothing pending, so an idle foreground
+  /// app no longer wakes up 4x/minute.
+  void _armSync({bool immediately = false}) {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    if (_paused || pendingSales.pendingCount == 0) return;
+    if (immediately) {
+      _runSync();
+      return;
+    }
+    _syncTimer = Timer(syncBackoff(_consecutiveOffline), _runSync);
+  }
+
+  Future<void> _runSync() async {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    if (_paused || pendingSales.pendingCount == 0) return;
+    var online = true;
+    try {
+      final results = await Connectivity().checkConnectivity();
+      online = results.any((r) => r != ConnectivityResult.none);
+    } catch (_) {
+      // Plugin unavailable (tests / desktop): assume online, like before.
+    }
+    if (!online) return; // no timer while offline; the stream re-arms on reconnect
+    await pendingSales.syncNow();
+    _consecutiveOffline =
+        pendingSales.lastAttemptReachedServer ? 0 : _consecutiveOffline + 1;
+    _armSync();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      pendingSales.syncNow();
+      _paused = false;
+      _consecutiveOffline = 0;
+      _armSync(immediately: true);
       _loadUnread();
+    } else {
+      _paused = true;
+      _syncTimer?.cancel();
+      _syncTimer = null;
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    pendingSales.removeListener(_onPendingChanged);
+    _connSub?.cancel();
     _syncTimer?.cancel();
     _tab.dispose();
     super.dispose();

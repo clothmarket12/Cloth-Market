@@ -79,6 +79,14 @@ NODE_ENV=production pnpm migrate:super   # applies 001-034, checksum ledger
   live-exposed.
 - **Rollback:** there is no down-migration. Restore the database from backup,
   or apply a compensating migration.
+- **060/061 ordering (PERF-009 expand/contract):** `060_marketplace_search_keyset.sql`
+  adds the keyset+max_price overload; `061_marketplace_search_drop_legacy.sql`
+  drops the legacy 2/3/4-arg overloads. The runner applies ALL pending super
+  files in one `migrate:super` pass, so do NOT run 061 in the same release as
+  the API deploy that ships the 060 controller — pre-upgrade API instances
+  fall back to the legacy 4-arg overload on 42883 and would 500 once it is
+  gone. Sequence: deploy 060 + API → drain old instances → run 061 (and only
+  then remove the controller's 42883 fallback).
 
 ## 5. Start services
 

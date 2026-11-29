@@ -47,6 +47,7 @@ import {
 import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
 import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
 import {
+  StorefrontCartQuoteDto,
   StorefrontCheckoutDto,
   StorefrontCustomerDto,
   ReturnCreateDto,
@@ -204,6 +205,51 @@ async function layer1WorkedExamples(): Promise<void> {
   });
   check('Example A: POST /pos/carts/{id}/checkout returns 201', a.status === 201, a.json);
   check('Example A: change_due_paisa is 0 as documented', a.status === 201 && a.json?.change_due_paisa === 0, a.json);
+
+  // PERF-004 (4.4): set-based multi-line checkout — per-variant stock
+  // decrements by line qty and one stock_movement row per line.
+  const multiSeed = await api(
+    '/products',
+    'POST',
+    {
+      name: 'Contract Multi Checkout ' + Date.now(),
+      taxClass: 'zero',
+      status: 'active',
+      variants: [
+        { sku: 'CONTRACT-MULTI-A-' + Date.now(), pricePaisa: 10000, stock: 4 },
+        { sku: 'CONTRACT-MULTI-B-' + Date.now(), pricePaisa: 20000, stock: 3 }
+      ]
+    },
+    headers
+  );
+  const multiVariants = (multiSeed.json?.variants ?? []) as { id: string; stock: number }[];
+  check('PERF-004: contract multi-line seed created', multiSeed.status === 201 && multiVariants.length === 2, multiSeed.json);
+  if (multiVariants.length === 2) {
+    const multiCart = await api('/pos/carts', 'POST', { device_id: 'contract-multi' }, headers);
+    await api('/pos/carts/' + multiCart.json.id + '/items', 'POST', { variantId: multiVariants[0].id, qty: 2 }, headers);
+    await api('/pos/carts/' + multiCart.json.id + '/items', 'POST', { variantId: multiVariants[1].id, qty: 3 }, headers);
+    const multi = await api('/pos/carts/' + multiCart.json.id + '/checkout', 'POST', { payments: [{ method: 'cash', amountPaisa: 80000 }] }, {
+      ...headers,
+      'Idempotency-Key': crypto.randomUUID()
+    });
+    check('PERF-004: 5-line POS checkout returns 201', multi.status === 201, multi.json);
+    const afterA = await api('/products/' + multiSeed.json.id, 'GET', undefined, headers);
+    const afterAVariants = (afterA.json?.variants ?? []) as { id: string; stock: number }[];
+    check(
+      'PERF-004: per-variant stock decremented by line qty',
+      afterA.status === 200 &&
+        afterAVariants.find((v) => v.id === multiVariants[0].id)?.stock === multiVariants[0].stock - 2 &&
+        afterAVariants.find((v) => v.id === multiVariants[1].id)?.stock === multiVariants[1].stock - 3,
+      afterA.json
+    );
+    const movA = await api('/stock-movements?variant=' + multiVariants[0].id + '&page_size=100', 'GET', undefined, headers);
+    const movB = await api('/stock-movements?variant=' + multiVariants[1].id + '&page_size=100', 'GET', undefined, headers);
+    check(
+      'PERF-004: one stock_movement row per checkout line',
+      (movA.json?.meta?.total ?? 0) >= 1 && (movB.json?.meta?.total ?? 0) >= 1,
+      [movA.json, movB.json]
+    );
+  }
 }
 
 // --- Layer 2: every documented request body must validate against its DTO ---
@@ -251,6 +297,7 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /customers': { dto: CreateCustomerDto },
   'PATCH /customers/{customerId}': { dto: UpdateCustomerDto },
   'POST /s/{slug}/checkout': { dto: StorefrontCheckoutDto },
+  'POST /s/{slug}/cart/quote': { dto: StorefrontCartQuoteDto },
   'POST /returns': { dto: ReturnCreateDto },
   'POST /returns/{id}/approve': { dto: ApproveReturnDto },
   'POST /returns/{id}/reject': { dto: RejectReturnDto },

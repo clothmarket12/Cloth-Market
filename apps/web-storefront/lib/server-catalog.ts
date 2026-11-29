@@ -63,3 +63,54 @@ export async function serverFetchProduct(slug: string, productId: string): Promi
     return { status: 'failed' };
   }
 }
+
+// cms-004: approved shop slugs for generateStaticParams. Same source as
+// sitemap.ts — marketplace_shops() returns only status='approved' and
+// deleted_at IS NULL tenants (migrations/008_marketplace.sql:29-40).
+// ARCH-001 fail closed: [] when unreachable -> pages still generate
+// statically on first visit instead of going fully dynamic.
+export async function serverFetchShopSlugs(): Promise<{ slug: string }[]> {
+  try {
+    const res = await fetch(API_BASE + '/marketplace/shops', {
+      next: { revalidate: 300 }
+    });
+    if (!res.ok) return [];
+    const body: unknown = await res.json();
+    if (!Array.isArray(body)) return [];
+    const slugs: { slug: string }[] = [];
+    for (const row of body) {
+      const slug = (row as { slug?: unknown } | null)?.slug;
+      if (typeof slug === 'string' && slug.length > 0) slugs.push({ slug });
+    }
+    return slugs;
+  } catch {
+    return [];
+  }
+}
+
+// cms-008 (4.25): marketplace directory type shared by the server fetch and
+// the client ShopDirectory (matches the marketplace_shops() SQL projection).
+export type ShopDirectoryShop = {
+  slug: string;
+  shop_name: string;
+  city: string | null;
+  product_count: string;
+};
+
+// cms-008 (4.25): server-side directory fetch for the homepage (ISR: 300s).
+// Returns null on any failure so the page can serve the app shell and let
+// the client refetch. The timeout hardens the new public surface against an
+// API that accepts the connection but never responds (review fix).
+export async function serverFetchShops(): Promise<ShopDirectoryShop[] | null> {
+  try {
+    const res = await fetch(API_BASE + '/marketplace/shops', {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    return Array.isArray(data) ? (data as ShopDirectoryShop[]) : null;
+  } catch {
+    return null;
+  }
+}

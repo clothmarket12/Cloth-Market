@@ -9,10 +9,11 @@ import { CartLine, clearCart, loadCart, saveCart, updateCartQty } from '@/lib/ca
 import {
   API_BASE,
   calculateOrderTotals,
+  CartQuote,
   formatPaisa,
+  getCartQuote,
   getCustomerMe,
   getShop,
-  getShopProducts,
   normalizePhone,
   requestCustomerOtp,
   TaxClassConfig,
@@ -57,6 +58,10 @@ export default function CheckoutPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [devCode, setDevCode] = useState<string | undefined>(undefined);
+  // cms-012 (4.24): server quote for the exact cart lines; submit stays
+  // disabled until a fresh quote exists.
+  const [quote, setQuote] = useState<CartQuote | null>(null);
+  const [quoteError, setQuoteError] = useState('');
 
   const loadCheckoutData = useCallback(async () => {
     if (!slug) return;
@@ -66,10 +71,9 @@ export default function CheckoutPage() {
     setZonesLoading(true);
     setZonesError('');
     try {
-      const [zonesRes, shopInfo, catalogRes] = await Promise.all([
+      const [zonesRes, shopInfo] = await Promise.all([
         fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/zones'),
-        getShop(slug).catch(() => null),
-        getShopProducts(slug, 1, 100).catch(() => ({ data: [] }))
+        getShop(slug).catch(() => null)
       ]);
       if (!zonesRes.ok) {
         throw new Error(t('checkout.zonesFailed'));
@@ -83,39 +87,6 @@ export default function CheckoutPage() {
       if (shopInfo?.tax_classes) {
         setTaxClasses(shopInfo.tax_classes);
       }
-      // F-028: Revalidate cached cart prices, taxClass, and stock against live shop catalog.
-      if (localLines.length > 0 && catalogRes.data.length > 0) {
-        const variantMap = new Map<string, { pricePaisa: number; stock: number; taxClass?: string; name: string }>();
-        for (const prod of catalogRes.data) {
-          for (const v of prod.variants) {
-            variantMap.set(v.id, {
-              pricePaisa: v.pricePaisa,
-              stock: v.stock,
-              taxClass: prod.taxClass,
-              name: prod.name
-            });
-          }
-        }
-        let changed = false;
-        const refreshed = localLines.map((line) => {
-          const live = variantMap.get(line.variantId);
-          if (!live) return line;
-          if (live.pricePaisa !== line.unitPricePaisa || (live.taxClass ?? 'std') !== (line.taxClass ?? 'std')) {
-            changed = true;
-          }
-          return {
-            ...line,
-            unitPricePaisa: live.pricePaisa,
-            taxClass: live.taxClass ?? line.taxClass ?? 'std',
-            maxStock: live.stock
-          };
-        });
-        if (changed) {
-          saveCart(refreshed, slug);
-          setCart(refreshed);
-          setPriceNotice(t('checkout.priceUpdated'));
-        }
-      }
     } catch {
       setZonesError(t('checkout.zonesRetry'));
     } finally {
@@ -126,6 +97,43 @@ export default function CheckoutPage() {
   useEffect(() => {
     void loadCheckoutData();
   }, [loadCheckoutData]);
+
+  // cms-012 (4.24): quote the exact cart lines from the server instead of
+  // revalidating against the first 100 catalog products. Re-quotes on cart or
+  // zone change; submit stays disabled until a fresh quote exists.
+  useEffect(() => {
+    if (!slug || cart.length === 0 || zonesLoading) return;
+    // Review fix: clear the stale quote while the re-quote is in flight so
+    // submit cannot send a previous expected_total_paisa.
+    setQuote(null);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const q = await getCartQuote(slug, cart.map((l) => ({ variantId: l.variantId, qty: l.qty })), zoneId || undefined);
+        if (cancelled) return;
+        setQuote(q);
+        setQuoteError('');
+        const refreshed = cart.map((line) => {
+          const live = q.lines.find((l) => l.variantId === line.variantId);
+          if (!live) return line;
+          return { ...line, unitPricePaisa: live.unitPricePaisa, taxClass: live.taxClass ?? 'std', maxStock: live.stock };
+        });
+        if (refreshed.some((l, i) => l.unitPricePaisa !== cart[i].unitPricePaisa || (l.taxClass ?? 'std') !== (cart[i].taxClass ?? 'std'))) {
+          saveCart(refreshed, slug);
+          setCart(refreshed);
+          setPriceNotice(t('checkout.priceUpdated'));
+        }
+      } catch (e) {
+        // Review fix (MEDIUM): surface the server's own message (e.g.
+        // "X is not available for purchase" on PRODUCT_UNAVAILABLE) so the
+        // customer learns which line is un-quotable instead of a dead form.
+        if (!cancelled) {
+          setQuoteError(e instanceof Error && e.message ? e.message : t('checkout.quoteFailed'));
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [slug, cart, zoneId, zonesLoading, t]);
 
   // F-020: Use unified calculateOrderTotals from @clothmarket/shared with tenant tax_classes.
   const totals = calculateOrderTotals(
@@ -218,12 +226,31 @@ export default function CheckoutPage() {
           payment: 'cod',
           zone_id: zoneId || undefined,
           items: cart.map((l) => ({ variantId: l.variantId, qty: l.qty })),
+          ...(quote ? { expected_total_paisa: quote.totalPaisa } : {}),
           ...(loyalty.effectivePoints > 0 ? { redeem_points: loyalty.effectivePoints } : {})
         })
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         const code = typeof body?.code === 'string' ? body.code : '';
+        // cms-012: a price changed since the quote — apply the fresh quote,
+        // show the notice, keep the same Idempotency-Key (no order was
+        // created by the 409).
+        if (code === 'PRICE_CHANGED' && Array.isArray(body?.quote?.lines)) {
+          const q = body.quote as CartQuote;
+          const refreshed = cart.map((line) => {
+            const live = q.lines.find((l) => l.variantId === line.variantId);
+            return live
+              ? { ...line, unitPricePaisa: live.unitPricePaisa, taxClass: live.taxClass ?? 'std', maxStock: live.stock }
+              : line;
+          });
+          saveCart(refreshed, slug);
+          setCart(refreshed);
+          setQuote(q);
+          setPriceNotice(t('checkout.priceUpdated'));
+          setError('');
+          return; // stays on the form; customer re-confirms the new total
+        }
         const msg =
           typeof body?.detail === 'string'
             ? body.detail
@@ -346,6 +373,12 @@ export default function CheckoutPage() {
           <button type="button" className="btn small ghost" onClick={() => void loadCheckoutData()}>
             {t('common.retry')}
           </button>
+        </div>
+      )}
+
+      {quoteError && (
+        <div className="notice warn" style={{ marginBottom: 16 }}>
+          <span>{quoteError}</span>
         </div>
       )}
 
@@ -574,6 +607,8 @@ export default function CheckoutPage() {
               busy ||
               zonesLoading ||
               !!zonesError ||
+              !!quoteError ||
+              !quote ||
               !name.trim() ||
               !phone.trim() ||
               address.trim().length < 3 ||

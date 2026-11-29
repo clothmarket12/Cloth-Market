@@ -140,7 +140,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | GET /s/{slug}/zones | public shop delivery zones |
 | GET /s/{slug}/products?category&q&page&page_size | public catalog (FR-STF-002) |
 | GET /s/{slug}/products/{id} | public product detail |
-| POST /s/{slug}/checkout | { customer: {name, phone, address (min 3)} | customer_token, zone_id?, payment: cod, redeem_points?, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + trackingToken + trackUrl (FR-STF-004) |
+| POST /s/{slug}/checkout | { customer: {name, phone, address (min 3)} | customer_token, zone_id?, payment: cod, redeem_points?, expected_total_paisa?, items: [{ variantId, qty }], Idempotency-Key } → order + invoice + trackingToken + trackUrl (FR-STF-004) |
+| POST /s/{slug}/cart/quote | { items: [{ variantId, qty }], zone_id? } → per-line live price/tax/stock + subtotal/tax/shipping/total paisa — same pricing path as checkout, no persistence (cms-012). Checkout accepts optional expected_total_paisa → 409 PRICE_CHANGED with a fresh quote |
 | GET /track/{orderNumber}?phone=&slug= | public order status timeline (FR-STF-005); strict rate tier — prefer /track/by-token/{token} |
 | GET /track/by-token/{token} | public order status timeline by unguessable per-order token — no phone/number in the URL (F-035-TOKEN) |
 | POST /returns | public return request { order_number, phone, order_item_id, qty, reason } (FR-ORD-008) |
@@ -148,8 +149,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | GET /returns?status | return request queue for the shop (staff/owner) |
 | POST /returns/{id}/approve | { restock?, resolution? } approve + BR-05 ledger (shop) |
 | POST /returns/{id}/reject | { note? } reject (shop) |
-| GET /marketplace/search?q&city&page&page_size | public marketplace product search |
-| GET /marketplace/shops | public marketplace shop directory |
+| GET /marketplace/search?q&city&max_price&page_size&before&before_id | public marketplace product search (keyset pagination, PERF-009); max_price in paisa filtered in SQL before pagination (PERF-022) |
+| GET /marketplace/shops | public marketplace shop directory (Cache-Control: public, max-age=60, PERF-010) |
 | POST /shops/register | { slug, name, owner_phone, code, city?, owner_name? } → registered pending shop; phone proven by shop_register OTP; no owner UUID in response (public onboarding) |
 
 ## 8. Reports (FR-RPT-001…003)
@@ -231,7 +232,7 @@ Missing scopes → 403 API_KEY_SCOPE_FORBIDDEN. Keys are tenant-scoped and carry
 
 **PII redaction** (orders). Unless the key carries `orders:pii` or `*`: `customerSnapshot.address` is dropped, `customerSnapshot.phone` is masked to its last 4 digits, and `customerSnapshot.name` is kept. Every `timeline` entry is reduced to `{ status, at }` — this reduction applies even when PII is granted.
 
-**Pagination.** `page` is 1-based; `page_size` clamps to 1–100 (default 20).
+**Pagination.** `page` is 1-based; `page_size` clamps to 1–100 (default 20). Exception: GET /marketplace/search is keyset-paginated — pass `before`+`before_id` (the `cursor` string and `product_id` of the last row of the previous page; echo `cursor` verbatim, never the ms-truncated `created_at`); rows are a bare array and include `created_at` + `cursor` (PERF-009).
 
 **Rate limits.** Standard fixed window per identity (verified JWT `sub`) or client IP: 429 RATE_LIMITED with Retry-After; production default 120 requests/min (`RATE_LIMIT_MAX`, 60s window; 5000 in dev/test). /health is exempt. The standard tier is enforced by an in-process token bucket per API instance (no database write per request); each instance pushes its consumed delta to `rate_limit_buckets` every `RATE_LIMIT_SYNC_MS` (default 10s) and clamps its local bucket while the global count exceeds the limit, so multi-instance deployments stay near the configured ceiling. The strict tier (auth/OTP, POS checkout, returns, void, order tracking) and the checkout tier (storefront/POS-cart checkout, `RATE_LIMIT_CHECKOUT_MAX` 60/min) keep the per-request persisted path for cluster-accurate limits.
 

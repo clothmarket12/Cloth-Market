@@ -1,7 +1,10 @@
 import type { MetadataRoute } from 'next';
 import { API_BASE } from '@/lib/api';
 
-export const dynamic = 'force-dynamic';
+// PERF-010: crawlers regenerate this route at most once per hour instead of
+// forcing a fresh projection (previously a full-table aggregate) per crawl.
+// The fail-closed try/catch below (ARCH-001) is unchanged.
+export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://clothmarket.pk';
@@ -15,7 +18,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // URL (the old /s/demo-shop entry reached search engines even after
   // production migrations suspend demo-shop).
   try {
-    const res = await fetch(API_BASE + '/marketplace/shops', { cache: 'no-store' });
+    const res = await fetch(API_BASE + '/marketplace/shops');
     if (!res.ok) return entries;
     const shops: unknown = await res.json();
     if (!Array.isArray(shops)) return entries;

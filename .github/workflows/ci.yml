@@ -23,6 +23,8 @@ jobs:
       # apps/web-storefront) and import it at runtime
       # (apps/api/scripts/unit.spec.ts).
       - run: pnpm -r build
+      - name: Assert storefront shop pages are static/ISR (cms-004)
+        run: pnpm --filter @clothmarket/web-storefront test:prerender
       - run: pnpm -r lint
       # qa-02: NODE_ENV=test keeps the API's runtime env guards (and the
       # DatabaseModule boot gate) from treating the CI machine as production

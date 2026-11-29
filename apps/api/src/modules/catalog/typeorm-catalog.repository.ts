@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, SelectQueryBuilder } from 'typeorm';
 import { withRead, withTx } from '../../database/tx-context';
 import { NotificationService } from '../notifications/notifications.service';
 
@@ -19,6 +19,7 @@ import { VariantEntity } from './entities/variant.entity';
 import {
   CatalogRepository,
   CategoryRecord,
+  CheckoutVariantLookup,
   CreateProductRecord,
   LowStockRecord,
   ProductFilters,
@@ -44,7 +45,7 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
   }
 
-  private toVariantRecord(v: VariantEntity): VariantRecord {
+  private toVariantRecord(v: VariantEntity, barcodeCode?: string): VariantRecord {
     return {
       id: v.id,
       sku: v.sku,
@@ -54,11 +55,11 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
       compareAtPaisa: v.compareAtPaisa ?? undefined,
       stock: v.stock,
       lowStockThreshold: v.lowStockThreshold,
-      barcode: v.barcodes?.[0]?.code
+      barcode: barcodeCode ?? v.barcodes?.[0]?.code
     };
   }
 
-  private toProductRecord(p: ProductEntity): ProductRecord {
+  private toProductRecord(p: ProductEntity, barcodeByVariant?: Map<string, string>): ProductRecord {
     return {
       id: p.id,
       tenantId: p.tenantId,
@@ -69,46 +70,68 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
       taxClass: p.taxClass,
       status: p.status as ProductRecord['status'],
       images: p.images ?? [],
-      variants: (p.variants ?? []).map((v) => this.toVariantRecord(v)),
+      variants: (p.variants ?? []).map((v) => this.toVariantRecord(v, barcodeByVariant?.get(v.id))),
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString()
     };
   }
 
   // F-47 / F-59: Category filter + SQL pagination on products.
+  // PERF-021: no barcodes eager join (row multiplication + full barcode
+  // payload per page) — primary barcodes for the page are fetched in one
+  // batch query; the count runs on a join-free QB; (createdAt DESC,
+  // id DESC) ordering is deterministic so OFFSET pages never overlap or
+  // drop rows.
   async listProducts(tenantId: string, filters: ProductFilters): Promise<{ data: ProductRecord[]; total: number }> {
     return withRead(this.dataSource, tenantId, async (em) => {
+      const searchExists = `EXISTS (
+        SELECT 1 FROM products p2
+        LEFT JOIN variants v2 ON v2.product_id = p2.id
+        LEFT JOIN barcodes b2 ON b2.variant_id = v2.id
+        WHERE p2.id = p.id
+          AND (p2.name ILIKE :q OR v2.sku ILIKE :q OR b2.code ILIKE :q)
+      )`;
+      const applyFilters = (qb: SelectQueryBuilder<ProductEntity>) => {
+        if (filters.status) qb.andWhere('p.status = :status', { status: filters.status });
+        if (filters.category && UUID_RE.test(filters.category)) {
+          qb.andWhere('p.categoryId = :category', { category: filters.category });
+        }
+        if (filters.search) qb.andWhere(searchExists, { q: '%' + filters.search + '%' });
+      };
+
+      const countQb = em
+        .getRepository(ProductEntity)
+        .createQueryBuilder('p')
+        .where('p.tenantId = :tenantId', { tenantId });
+      applyFilters(countQb);
+      const total = await countQb.getCount();
+
       const qb = em
         .getRepository(ProductEntity)
         .createQueryBuilder('p')
         .leftJoinAndSelect('p.variants', 'v')
-        .leftJoinAndSelect('v.barcodes', 'b')
         .where('p.tenantId = :tenantId', { tenantId })
-        .orderBy('p.createdAt', 'DESC');
-      if (filters.status) qb.andWhere('p.status = :status', { status: filters.status });
-      if (filters.category && UUID_RE.test(filters.category)) {
-        qb.andWhere('p.categoryId = :category', { category: filters.category });
-      }
-      if (filters.search) {
-        qb.andWhere(
-          `EXISTS (
-             SELECT 1 FROM products p2
-             LEFT JOIN variants v2 ON v2.product_id = p2.id
-             LEFT JOIN barcodes b2 ON b2.variant_id = v2.id
-             WHERE p2.id = p.id
-               AND (p2.name ILIKE :q OR v2.sku ILIKE :q OR b2.code ILIKE :q)
-           )`,
-          { q: '%' + filters.search + '%' }
-        );
-      }
-      const total = await qb.getCount();
+        .orderBy('p.createdAt', 'DESC')
+        .addOrderBy('p.id', 'DESC');
+      applyFilters(qb);
       if (filters.page && filters.pageSize) {
         const size = Math.min(Math.max(Math.floor(filters.pageSize), 1), 100);
         const page = Math.max(Math.floor(filters.page), 1);
         qb.skip((page - 1) * size).take(size);
       }
       const rows = await qb.getMany();
-      const data = rows.map((p) => this.toProductRecord(p));
+      const variantIds = rows.flatMap((p) => (p.variants ?? []).map((v) => v.id));
+      const barcodeRows: { variant_id: string; code: string }[] = variantIds.length
+        ? await em.query(
+            `SELECT DISTINCT ON (variant_id) variant_id::text AS variant_id, code
+               FROM barcodes
+              WHERE tenant_id = $1 AND variant_id = ANY($2::uuid[])
+              ORDER BY variant_id, is_active DESC, created_at ASC`,
+            [tenantId, variantIds]
+          )
+        : [];
+      const barcodeByVariant = new Map(barcodeRows.map((r) => [r.variant_id, r.code]));
+      const data = rows.map((p) => this.toProductRecord(p, barcodeByVariant));
       return { data, total };
     });
   }
@@ -158,6 +181,48 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
       });
       if (!v) return undefined;
       return { product: this.toProductRecord(v.product), variant: this.toVariantRecord(v) };
+    });
+  }
+
+  // PERF-004 (4.4): one SELECT for the whole cart. Keys are lowercased
+  // (uuid::text is lowercase on the wire) so client-cased lookups match.
+  async findVariantsForCheckout(
+    tenantId: string,
+    variantIds: string[]
+  ): Promise<Map<string, CheckoutVariantLookup>> {
+    const ids = variantIds.map((id) => id.toLowerCase()).filter((id) => UUID_RE.test(id));
+    if (ids.length === 0) return new Map();
+    return withRead(this.dataSource, tenantId, async (em) => {
+      const rows: {
+        id: string;
+        sku: string;
+        stock: number;
+        low_stock_threshold: number;
+        price_paisa: string;
+        product_name: string;
+        product_status: string;
+        tax_class: string;
+      }[] = await em.query(
+        `SELECT v.id::text AS id, v.sku, v.stock, v.low_stock_threshold, v.price_paisa::text AS price_paisa,
+                p.name AS product_name, p.status AS product_status, p.tax_class
+           FROM variants v JOIN products p ON p.id = v.product_id
+          WHERE v.tenant_id = $1 AND v.id = ANY($2::uuid[])`,
+        [tenantId, ids]
+      );
+      const map = new Map<string, CheckoutVariantLookup>();
+      for (const r of rows) {
+        map.set(r.id, {
+          product: { name: r.product_name, status: r.product_status as ProductRecord['status'], taxClass: r.tax_class },
+          variant: {
+            id: r.id,
+            sku: r.sku,
+            stock: r.stock,
+            lowStockThreshold: r.low_stock_threshold,
+            pricePaisa: Number(r.price_paisa)
+          }
+        });
+      }
+      return map;
     });
   }
 
@@ -586,13 +651,18 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     staffId: string,
     allowNegative = false
   ): Promise<VariantRecord> {
-    await withTx(this.dataSource, async (em) => {
+    return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       const guard = delta < 0 && !allowNegative ? ' AND stock >= ' + Math.abs(delta) : '';
-      const raw: { id: string; sku: string; stock: number; low_stock_threshold: number }[] = await em.query(
-        'UPDATE variants SET stock = stock + $1, updated_at = now() WHERE id = $2 AND tenant_id = $3' + guard + ' RETURNING id, sku, stock, low_stock_threshold',
-        [delta, variantId, tenantId]
-      );
+      // PERF-004: RETURNING carries the full record so the trailing re-read
+      // (an extra query) is dropped; the returned variant keeps pricePaisa.
+      const raw: { id: string; sku: string; stock: number; low_stock_threshold: number; price_paisa: string }[] =
+        await em.query(
+          'UPDATE variants SET stock = stock + $1, updated_at = now() WHERE id = $2 AND tenant_id = $3' +
+            guard +
+            ' RETURNING id::text AS id, sku, stock, low_stock_threshold, price_paisa::text AS price_paisa',
+          [delta, variantId, tenantId]
+        );
       const rows = (Array.isArray(raw?.[0]) ? raw[0] : raw) as typeof raw;
       if (!rows || rows.length === 0) {
         throw new Error(delta < 0 ? 'STOCK_INSUFFICIENT' : 'VARIANT_NOT_FOUND');
@@ -621,9 +691,79 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
           payload: { sku: after.sku, stock: after.stock }
         });
       }
+      return {
+        id: after.id,
+        sku: after.sku,
+        stock: after.stock,
+        lowStockThreshold: after.low_stock_threshold,
+        pricePaisa: Number(after.price_paisa)
+      };
     });
-    const found = await this.findVariant(tenantId, variantId);
-    if (!found) throw new Error('VARIANT_NOT_FOUND');
-    return found.variant;
+  }
+
+  // PERF-004 (4.4): batch stock adjustment — one guarded UPDATE (merged by
+  // variantId so repeated deltas cannot be silently dropped by the unnest
+  // join) plus one multi-row movements INSERT. A guard failure throws inside
+  // the ambient transaction, so every stock change rolls back together.
+  async adjustStocks(
+    tenantId: string,
+    deltas: { variantId: string; delta: number; reason: string; note?: string }[],
+    staffId: string
+  ): Promise<void> {
+    // PERF-004 review fix: lowercase client-cased ids so the byId guard
+    // below always matches the DB-cased (lowercase) RETURNING rows.
+    const rows = deltas
+      .map((d) => ({ ...d, variantId: d.variantId.toLowerCase() }))
+      .filter((d) => UUID_RE.test(d.variantId));
+    if (rows.length === 0) return;
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      // PERF-004 review fix: UPDATE ... FROM unnest() applies exactly one
+      // join row per target row, so unmerged duplicate variantIds would
+      // silently under-apply stock while the guard below still passed
+      // (legacy order lines written before line-merge can repeat a
+      // variantId). Merge by SUM for the UPDATE; the ledger INSERT below
+      // keeps one movement row per original delta.
+      const merged = new Map<string, number>();
+      for (const d of rows) merged.set(d.variantId, (merged.get(d.variantId) ?? 0) + d.delta);
+      const uIds = [...merged.keys()];
+      const uDeltas = [...merged.values()];
+      const raw: { id: string; sku: string; stock: number; low_stock_threshold: number }[] = await em.query(
+        `UPDATE variants v SET stock = v.stock + d.dq, updated_at = now()
+           FROM unnest($2::uuid[], $3::int[]) AS d(vid, dq)
+          WHERE v.id = d.vid AND v.tenant_id = $1 AND (d.dq >= 0 OR v.stock + d.dq >= 0)
+          RETURNING v.id::text AS id, v.sku, v.stock, v.low_stock_threshold`,
+        [tenantId, uIds, uDeltas]
+      );
+      const updated = (Array.isArray(raw?.[0]) ? raw[0] : raw) as typeof raw;
+      const byId = new Map(updated.map((u) => [u.id, u]));
+      for (const d of rows) {
+        if (!byId.has(d.variantId)) throw new Error(d.delta < 0 ? 'STOCK_INSUFFICIENT' : 'VARIANT_NOT_FOUND');
+      }
+      await em.query(
+        `INSERT INTO stock_movements (id, tenant_id, variant_id, delta, reason, ref_type, ref_id, note, staff_id, created_at)
+         SELECT gen_random_uuid(), $1, d.vid, d.dq, d.rsn::stock_reason, NULL, NULL, d.nt, $6::uuid, now()
+           FROM unnest($2::uuid[], $3::int[], $4::text[], $5::text[]) AS d(vid, dq, rsn, nt)`,
+        [
+          tenantId,
+          rows.map((r) => r.variantId),
+          rows.map((r) => r.delta),
+          rows.map((r) => r.reason),
+          rows.map((r) => r.note ?? null),
+          UUID_RE.test(staffId ?? '') ? staffId : null
+        ]
+      );
+      for (const u of updated) {
+        if (u.low_stock_threshold > 0 && u.stock <= u.low_stock_threshold) {
+          await this.notifications.send({
+            tenantId,
+            channel: 'in_app',
+            template: 'low_stock',
+            recipient: 'shop',
+            payload: { sku: u.sku, stock: u.stock }
+          });
+        }
+      }
+    });
   }
 }

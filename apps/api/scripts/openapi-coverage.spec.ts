@@ -12,7 +12,7 @@ import { load } from 'js-yaml';
 import { getMetadataStorage } from 'class-validator';
 import { CatalogListQueryDto } from '../src/modules/catalog/dto/catalog.dto';
 import { OrdersListQueryDto } from '../src/modules/orders/dto/orders.dto';
-import { StorefrontProductsQueryDto } from '../src/modules/storefront/dto/storefront.dto';
+import { MarketplaceSearchQueryDto, StorefrontProductsQueryDto } from '../src/modules/storefront/dto/storefront.dto';
 
 const API_SRC = join(__dirname, '..', 'src');
 const DOCS_DIR = join(__dirname, '..', '..', '..', 'docs');
@@ -118,6 +118,7 @@ const PUBLIC_EMPTY: Record<string, true> = {
   'GET|/s/{slug}/products': true,
   'GET|/s/{slug}/products/{productId}': true,
   'POST|/s/{slug}/checkout': true,
+  'POST|/s/{slug}/cart/quote': true,
   'GET|/track/{orderNumber}': true,
   'GET|/track/by-token/{token}': true,
   'POST|/returns': true,
@@ -237,7 +238,8 @@ function layerCSecurityAnnotations(): void {
 const QUERY_DTO_BY_ROUTE: Record<string, new () => object> = {
   ['GET|' + PREFIX + '/orders']: OrdersListQueryDto,
   ['GET|' + PREFIX + '/s/{slug}/products']: StorefrontProductsQueryDto,
-  ['GET|' + PREFIX + '/products']: CatalogListQueryDto
+  ['GET|' + PREFIX + '/products']: CatalogListQueryDto,
+  ['GET|' + PREFIX + '/marketplace/search']: MarketplaceSearchQueryDto
 };
 
 function layerDQueryWhitelists(): void {

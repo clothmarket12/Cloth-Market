@@ -174,9 +174,12 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         updatedAt: now
       });
       await em.save(entity);
-      for (const item of order.items) {
-        await em.save(
-          em.create(OrderItemEntity, {
+      // PERF-004: single multi-row INSERT per relation instead of one
+      // query per line/payment inside the transaction.
+      if (order.items.length > 0) {
+        await em.insert(
+          OrderItemEntity,
+          order.items.map((item) => ({
             id: randomUUID(),
             orderId: order.id,
             variantId: item.variantId,
@@ -189,12 +192,13 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
             taxPaisa: item.taxPaisa,
             status: item.status,
             createdAt: now
-          })
+          }))
         );
       }
-      for (const p of order.payments) {
-        await em.save(
-          em.create(PaymentEntity, {
+      if (order.payments.length > 0) {
+        await em.insert(
+          PaymentEntity,
+          order.payments.map((p) => ({
             id: randomUUID(),
             tenantId: order.tenantId,
             invoiceId: null,
@@ -207,7 +211,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
             refunds: [],
             idempotencyKey: randomUUID(),
             createdAt: now
-          })
+          }))
         );
       }
       const saved = await em.getRepository(OrderEntity).findOne({

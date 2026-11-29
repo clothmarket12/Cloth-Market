@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ADMIN_TOKEN_KEY,
   API,
@@ -617,24 +617,41 @@ export default function App() {
     return new Promise<string | null>((resolve) => setPromptReq({ message, defaultValue, resolve }));
   }, []);
 
+  // PERF-023: a single shared outbox loader. refresh() and the Ops tab join
+  // the same in-flight request instead of issuing two concurrent
+  // /admin/outbox calls when Refresh is clicked on the Ops tab.
+  const outboxReq = useRef<Promise<OutboxData | null> | null>(null);
+  const loadOutbox = useCallback((): Promise<OutboxData | null> => {
+    if (!outboxReq.current) {
+      outboxReq.current = (api('/admin/outbox') as Promise<OutboxData>)
+        .catch(() => null)
+        .finally(() => {
+          outboxReq.current = null;
+        });
+    }
+    return outboxReq.current;
+  }, []);
+
   const refresh = useCallback(async () => {
-    try {
-      setShops((await api('/admin/shops')) as Shop[]);
+    // PERF-023: independent reads fire together; per-call error isolation is
+    // preserved by allSettled. A failed shops call no longer skips plans/
+    // audit-log, and the first failure still lands in the error banner.
+    const [shopsR, plansR, auditR] = await Promise.allSettled([
+      api('/admin/shops') as Promise<Shop[]>,
       // adm-10: the ADMIN catalogue — inactive plans are visible and
       // editable; the public /plans stays active-only for subscribers.
-      setPlans((await api('/admin/plans')) as Plan[]);
-      setAudit((await api('/admin/audit-log')) as AuditEntry[]);
-      setError('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+      api('/admin/plans') as Promise<Plan[]>,
+      api('/admin/audit-log') as Promise<AuditEntry[]>
+    ]);
+    if (shopsR.status === 'fulfilled') setShops(shopsR.value);
+    if (plansR.status === 'fulfilled') setPlans(plansR.value);
+    if (auditR.status === 'fulfilled') setAudit(auditR.value);
+    const failed = [shopsR, plansR, auditR].find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    setError(failed ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : '');
     // Outbox metrics are best-effort (endpoint ships with migration 021).
-    try {
-      setOutbox((await api('/admin/outbox')) as OutboxData);
-    } catch {
-      /* ignore */
-    }
-  }, []);
+    const nextOutbox = await loadOutbox();
+    if (nextOutbox) setOutbox(nextOutbox);
+  }, [loadOutbox]);
 
   // Initial data load — fetch-on-mount pattern.
   useEffect(() => {
@@ -737,7 +754,9 @@ export default function App() {
     }
   }, [tab, loadSettings]);
 
-  // Ops tab — re-fetches all three feeds (KPIs, outbox, health) on switch and on Refresh.
+  // Ops tab — loads KPIs, outbox and health on switch and on Refresh. The
+  // outbox read goes through the shared loader (PERF-023): Refresh while on
+  // this tab joins refresh()'s in-flight request instead of doubling it.
   const loadOps = useCallback(async () => {
     setOpsLoading(true);
     try {
@@ -747,12 +766,8 @@ export default function App() {
       setKpis(null);
       setError(e instanceof Error ? e.message : String(e));
     }
-    // Outbox metrics are best-effort (endpoint ships with migration 021).
-    try {
-      setOutbox((await api('/admin/outbox')) as OutboxData);
-    } catch {
-      /* ignore */
-    }
+    const nextOutbox = await loadOutbox();
+    if (nextOutbox) setOutbox(nextOutbox);
     // API health is best-effort: a degraded DB should render as a badge, not a hard error.
     try {
       const res = await fetch(API + '/health');
@@ -762,7 +777,7 @@ export default function App() {
       setHealth({ data: null, ok: false });
     }
     setOpsLoading(false);
-  }, []);
+  }, [loadOutbox]);
 
   useEffect(() => {
     if (tab === 'ops') {

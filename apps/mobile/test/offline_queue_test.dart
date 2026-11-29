@@ -79,7 +79,7 @@ void main() {
     expect(pendingSales.items.first.lastError, isNull);
   });
 
-  test('syncNow proceeds with a normal checkout when the probe reports not_found', () async {
+  test('syncNow replays a pending sale through one POST /pos/checkout', () async {
     final log = <String>[];
     api.client = MockClient((request) async {
       final path = request.url.path;
@@ -88,27 +88,21 @@ void main() {
         return http.Response(jsonEncode({'status': 'not_found', 'receipt': null}), 200,
             headers: {'content-type': 'application/json'});
       }
-      if (request.method == 'POST' && path.endsWith('/pos/carts')) {
-        log.add('CREATE_CART');
-        return http.Response(jsonEncode({'id': 'cart-1'}), 201,
-            headers: {'content-type': 'application/json'});
-      }
-      if (request.method == 'POST' && path.endsWith('/items')) {
-        return http.Response(jsonEncode({'totalPaisa': 150000}), 201,
-            headers: {'content-type': 'application/json'});
-      }
-      if (request.method == 'POST' && path.endsWith('/checkout')) {
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
         log.add('CHECKOUT');
         return http.Response(jsonEncode(_receipt), 201,
             headers: {'content-type': 'application/json'});
       }
+      log.add(request.method + ' ' + path);
       return http.Response('{"message":"unexpected"}', 500);
     });
 
     await _enqueueSale('sale-1');
     await pendingSales.syncNow();
 
-    expect(log, ['PROBE', 'CREATE_CART', 'CHECKOUT']);
+    // PERF-014: one atomic checkout call replaces the create-cart + N item
+    // POST sequence; no /pos/carts traffic at all.
+    expect(log, ['PROBE', 'CHECKOUT']);
     expect(pendingSales.items, isEmpty);
   });
 
@@ -127,16 +121,7 @@ void main() {
         return http.Response(jsonEncode({'status': 'completed', 'receipt': _receipt}), 200,
             headers: {'content-type': 'application/json'});
       }
-      if (request.method == 'POST' && path.endsWith('/pos/carts')) {
-        log.add('CREATE_CART');
-        return http.Response(jsonEncode({'id': 'cart-1'}), 201,
-            headers: {'content-type': 'application/json'});
-      }
-      if (request.method == 'POST' && path.endsWith('/items')) {
-        return http.Response(jsonEncode({'totalPaisa': 150000}), 201,
-            headers: {'content-type': 'application/json'});
-      }
-      if (request.method == 'POST' && path.endsWith('/checkout')) {
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
         log.add('CHECKOUT');
         return http.Response(
             jsonEncode({'code': 'IDEMPOTENCY_KEY_REUSED', 'message': 'already used'}), 409,
@@ -148,8 +133,28 @@ void main() {
     await _enqueueSale('sale-1');
     await pendingSales.syncNow();
 
-    expect(log, ['PROBE1', 'CREATE_CART', 'CHECKOUT', 'PROBE2']);
+    // PERF-014 review fix: a same-payload retry of POST /pos/checkout can
+    // 409 IDEMPOTENCY_KEY_REUSED (direct-checkout request hash differs from
+    // the legacy cart-path hash) — the hash-agnostic probe still confirms
+    // the committed sale, never a double charge.
+    expect(log, ['PROBE1', 'CHECKOUT', 'PROBE2']);
     expect(pendingSales.items, isEmpty);
     expect(pendingSales.failedCount, 0);
+  });
+
+  test('syncNow flags lastAttemptReachedServer=false on a network failure', () async {
+    api.client = MockClient((request) async => throw http.ClientException('connection refused'));
+    await _enqueueSale('sale-1');
+    await pendingSales.syncNow();
+    expect(pendingSales.items.single.status, 'pending');
+    expect(pendingSales.lastAttemptReachedServer, isFalse);
+  });
+
+  test('syncBackoff ladder doubles per failure and caps at 5 minutes', () {
+    expect(syncBackoff(0), const Duration(seconds: 15));
+    expect(syncBackoff(1), const Duration(seconds: 30));
+    expect(syncBackoff(4), const Duration(seconds: 240));
+    expect(syncBackoff(5), const Duration(seconds: 300));
+    expect(syncBackoff(99), const Duration(minutes: 5));
   });
 }

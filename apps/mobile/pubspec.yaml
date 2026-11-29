@@ -48,6 +48,8 @@ dependencies:
   # dep pinned at 2.1.6 in pubspec.lock — promoting it changes no versions)
   # and the native share sheet for receipt print/share.
   path_provider: ^2.1.6
+  # PERF-014: connectivity-gated sync timer in the home shell.
+  connectivity_plus: ^6.1.4
   share_plus: ^11.0.0
 
 dev_dependencies:
