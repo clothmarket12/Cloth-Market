@@ -10,6 +10,7 @@ import {
   ProductRecord,
   StockMovementFilters,
   StockMovementRecord,
+  StockMovementRef,
   UpdateProductRecord,
   UpdateVariantRecord,
   VariantInputRecord,
@@ -314,7 +315,8 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     _reason: string,
     _note: string | undefined,
     _staffId: string,
-    allowNegative = false
+    allowNegative = false,
+    ref?: StockMovementRef
   ): Promise<VariantRecord> {
     const found = await this.findVariant(tenantId, variantId);
     if (!found) {
@@ -334,8 +336,8 @@ export class InMemoryCatalogRepository extends CatalogRepository {
       productName: found.product.name,
       delta,
       reason: _reason,
-      refType: null,
-      refId: null,
+      refType: ref?.refType ?? null,
+      refId: ref?.refId ?? null,
       note: _note ?? null,
       staffId: _staffId,
       createdAt: new Date().toISOString()
@@ -363,7 +365,7 @@ export class InMemoryCatalogRepository extends CatalogRepository {
   // append one movement per original delta (same ledger shape as typeorm).
   async adjustStocks(
     tenantId: string,
-    deltas: { variantId: string; delta: number; reason: string; note?: string }[],
+    deltas: { variantId: string; delta: number; reason: string; note?: string; refType?: string; refId?: string | null }[],
     staffId: string
   ): Promise<void> {
     const merged = new Map<string, number>();
@@ -392,8 +394,8 @@ export class InMemoryCatalogRepository extends CatalogRepository {
         productName: f.product.name,
         delta: d.delta,
         reason: d.reason,
-        refType: null,
-        refId: null,
+        refType: d.refType ?? null,
+        refId: d.refId ?? null,
         note: d.note ?? null,
         staffId,
         createdAt: new Date().toISOString()

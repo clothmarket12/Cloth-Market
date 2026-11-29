@@ -43,7 +43,14 @@ export class OrdersService {
         // lines are merged by the repository's guard).
         await this.catalog.adjustStocks(
           tenantId,
-          restored.map((r) => ({ variantId: r.variantId, delta: r.qty, reason: 'return', note: 'order cancelled ' + order.number })),
+          restored.map((r) => ({
+            variantId: r.variantId,
+            delta: r.qty,
+            reason: 'return',
+            note: 'order cancelled ' + order.number,
+            refType: 'order',
+            refId: orderId
+          })),
           by
         );
       }
@@ -116,7 +123,14 @@ export class OrdersService {
             // order instead of a per-line round trip.
             await this.catalog.adjustStocks(
               tenantId,
-              restored.map((r) => ({ variantId: r.variantId, delta: r.qty, reason: 'return', note: 'invoice voided ' + invoice.number })),
+              restored.map((r) => ({
+                variantId: r.variantId,
+                delta: r.qty,
+                reason: 'return',
+                note: 'invoice voided ' + invoice.number,
+                refType: 'invoice',
+                refId: invoiceId
+              })),
               by
             );
           }

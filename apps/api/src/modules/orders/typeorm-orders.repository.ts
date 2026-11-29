@@ -843,20 +843,19 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
           GROUP BY 1 ORDER BY 1`,
         [tenantId, from, to]
       );
-      // P4-M01 parity: 'refund:original' nets against the order's first
-      // payment ONLY when that order is a non-cancelled sale inside the
-      // window (the JS targetOrder = sales.find(...) gate); otherwise it
-      // falls back to 'cash'. First-payment resolution via ORDER BY
-      // created_at, id assumes the at-most-one-payment-row-per-order
-      // invariant (recordPayment enforces it in both repos), so it coincides
-      // with the entity relation's array order for current data.
+      // rpt-02 (6.42): 'refund:original' nets against the source order's
+      // first payment method WITHOUT the order-side window/status gate — a
+      // refund issued in this window for an order created earlier must still
+      // attribute to that order's actual method (gateway/pos/...), not fall
+      // back to 'cash' (which would silently shift the payment-mix and COD
+      // reconciliation numbers). 'cash' remains only the genuine fallback
+      // when the order has no payment row at all. First-payment resolution
+      // via ORDER BY created_at, id assumes the at-most-one-payment-row-per-
+      // order invariant (recordPayment enforces it in both repos).
       const refunds: { method: string; amount_paisa: string | number }[] = await em.query(
         `SELECT CASE WHEN c.tax_breakdown->0->>'taxClass' = 'refund:original'
                       THEN COALESCE((SELECT p2.method::text FROM payments p2
-                                      JOIN orders o2 ON o2.id = p2.order_id
                                      WHERE p2.order_id = c.order_id AND p2.tenant_id = c.tenant_id
-                                       AND o2.tenant_id = c.tenant_id AND o2.status <> 'cancelled'
-                                       AND o2.created_at BETWEEN $2 AND $3
                                      ORDER BY p2.created_at, p2.id LIMIT 1), 'cash')
                       ELSE 'cash' END AS method,
                 COALESCE(SUM(c.total_paisa), 0)::bigint AS amount_paisa

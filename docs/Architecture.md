@@ -78,6 +78,8 @@ The modular monolith is organized as NestJS modules mapped 1:1 to backlog epics:
 
 Inter-module communication is via in-process domain events; anything that must survive a crash (notifications, webhooks, exports) flows through an **outbox table** to the worker fleet.
 
+**Outbox payload data classification (SEC-013):** `outbox_events.payload` is classified *non-PII* by construction. Notification events carry only `{notificationId, tenantId, lang}` — the worker re-reads the persisted `notifications` row (recipient, template, body) at dispatch time (platform rows via the `platform_read_notification` SECURITY DEFINER helper). Webhook events carry business identifiers (order number, totals, tracking) but never customer names, addresses, or phone numbers; the delivery endpoint itself is HTTPS + HMAC-signed.
+
 Maintenance loops run in-process: the audit flusher and the outbox poller always run; the AdminModule dunning scheduler is opt-in via `DUNNING_SCHEDULER_ENABLED` (default 24h interval, on-boot catch-up pass). The dunning pass itself executes as the idempotent `platform_run_dunning()` SECURITY DEFINER function (migration 033), so concurrent runs in a multi-instance deployment settle on the same state. The notifications retention pass is likewise opt-in via `NOTIFICATIONS_RETENTION_ENABLED` (default 24h interval, on-boot catch-up) and executes the idempotent `prune_notifications()` SECURITY DEFINER function (migration 055); the broader retention pass (`RETENTION_SCHEDULER_ENABLED`: outbox done 7d / failed 90d, read notifications 12m, audit_log 2y) runs the `prune_outbox_events()` / `prune_read_notifications()` / `prune_audit_log()` pruners from migration 058 (DB-019).
 
 ## 5. Multi-Tenancy Strategy

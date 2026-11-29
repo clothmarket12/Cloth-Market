@@ -110,6 +110,15 @@ export interface StockMovementRecord {
   createdAt: string;
 }
 
+// DB-009 (6.31): business-document reference for a stock movement row.
+// refType per the 001 column comment: 'order' | 'invoice' | 'adjustment'
+// (manual admin adjustments use 'adjustment' with null refId; public returns
+// use 'return_request').
+export interface StockMovementRef {
+  refType: string;
+  refId?: string | null;
+}
+
 export interface StockMovementFilters {
   variant?: string;
   from?: string;
@@ -162,7 +171,10 @@ export abstract class CatalogRepository {
     reason: string,
     note: string | undefined,
     staffId: string,
-    allowNegative?: boolean
+    allowNegative?: boolean,
+    // DB-009 (6.31): business-document reference for the ledger row
+    // ('order' | 'invoice' | 'adjustment' | 'return_request').
+    ref?: StockMovementRef
   ): Promise<VariantRecord>;
   // PERF-004 (4.4): batch checkout lookups — one SELECT for the whole cart
   // instead of a per-line round trip inside the transaction.
@@ -174,7 +186,7 @@ export abstract class CatalogRepository {
   // multi-row movements INSERT, atomically (all-or-nothing per call).
   abstract adjustStocks(
     tenantId: string,
-    deltas: { variantId: string; delta: number; reason: string; note?: string }[],
+    deltas: { variantId: string; delta: number; reason: string; note?: string; refType?: string; refId?: string | null }[],
     staffId: string
   ): Promise<void>;
 }

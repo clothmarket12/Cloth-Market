@@ -1,6 +1,7 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { parse } from 'ipaddr.js';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
 import { AuditService } from '../../common/audit/audit.service';
@@ -20,46 +21,19 @@ export interface WebhookEndpointRecord {
 // IPv4-mapped IPv6 (::ffff:...), NAT64 (64:ff9b::/96), Teredo (2001:0000::/32),
 // 6to4 (2002::/16), CGNAT (100.64.0.0/10), link-local, site-local, multicast,
 // and reserved addresses.
-const BLOCKED_IPV4_RE =
-  /^(0\.|10\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.0\.0\.|192\.0\.2\.|192\.168\.|198\.1[89]\.|198\.51\.100\.|203\.0\.113\.|22[4-9]\.|23\d\.|24\d\.|25[0-5]\.)/;
-
+// SEC-012 (6.40): maintained range data (ipaddr.js) instead of a hand-rolled
+// regex — every non-unicast range is blocked (private, loopback, linkLocal,
+// carrierGradeNat, uniqueLocal, multicast, reserved/benchmarking, ipv4Mapped,
+// rfc6052 NAT64, 6to4, teredo, unspecified, broadcast). Unparseable input
+// (a DNS name, not a literal IP) is not blockable here — the DNS-resolution
+// check at registration handles those.
 export function isPrivateOrReservedAddr(addr: string): boolean {
   const clean = addr.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (clean.startsWith('::ffff:')) {
-    const mapped = clean.slice('::ffff:'.length);
-    if (mapped.includes('.')) {
-      return BLOCKED_IPV4_RE.test(mapped);
-    }
-    // Hex-encoded IPv4-mapped IPv6 (e.g. ::ffff:7f00:1 or ::ffff:a9fe:a9fe)
-    return true;
+  try {
+    return parse(clean).range() !== 'unicast';
+  } catch {
+    return false;
   }
-  if (clean.includes(':')) {
-    return (
-      clean === '::' ||
-      clean === '::1' ||
-      clean === '0:0:0:0:0:0:0:1' ||
-      clean === '0:0:0:0:0:0:0:0' ||
-      clean.startsWith('64:ff9b:') ||
-      clean.startsWith('2001:db8:') ||
-      clean.startsWith('2001:0:') ||
-      clean.startsWith('2001:0000:') ||
-      clean.startsWith('2001::') ||
-      clean.startsWith('2002:') ||
-      clean.startsWith('fc') ||
-      clean.startsWith('fd') ||
-      clean.startsWith('fe8') ||
-      clean.startsWith('fe9') ||
-      clean.startsWith('fea') ||
-      clean.startsWith('feb') ||
-      clean.startsWith('fec') ||
-      clean.startsWith('fed') ||
-      clean.startsWith('fee') ||
-      clean.startsWith('fef') ||
-      clean.startsWith('ff') ||
-      clean.startsWith('100::')
-    );
-  }
-  return BLOCKED_IPV4_RE.test(clean);
 }
 
 // APIDB-014 delivery contract v1 (docs/API-Spec.md §11):

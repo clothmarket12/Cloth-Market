@@ -80,6 +80,11 @@ export class ReportsService {
   }
 
   // FR-RPT-001: dashboard KPIs.
+  // rpt-03 (6.43): refunds are periodized by the credit note's ISSUE period
+  // (created_at), not the source sale's period — an operational cash-flow
+  // view: an in-window refund of an older sale reduces this window's
+  // netSalesPaisa, and a refund issued after the window ends does not touch
+  // it. salesTrend buckets credit notes by c.created_at with the same rule.
   async kpis(tenantId: string, from?: string, to?: string): Promise<unknown> {
     const { fromDate, toDate } = this.window(from, to);
     // PERF-003: aggregates come from SQL; only the per-method rows cross the

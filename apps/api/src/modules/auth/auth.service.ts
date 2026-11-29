@@ -24,6 +24,8 @@ export interface ResolvedIdentity {
 
 const PIN_MAX_ATTEMPTS = 5;
 const PIN_LOCKOUT_MS = 15 * 60 * 1000;
+// F-001: the seeded default '1234' hash — always rejected as "not configured"
+// so a user whose PIN was never set must enroll through the OTP-gated flow.
 const LEGACY_DEFAULT_1234_HASH = createHash('sha256').update('cm_pin_v1:1234').digest('hex');
 
 export function hashManagerPin(pin: string, saltHex?: string): string {
@@ -43,12 +45,12 @@ export function verifyManagerPinHash(pin: string, storedHash: string | null | un
     const b = Buffer.from(expectedHex, 'hex');
     return a.length === b.length && timingSafeEqual(a, b);
   }
-  // Reject legacy unsalted default '1234' seed hash (F-001)
-  if (storedHash === LEGACY_DEFAULT_1234_HASH) {
-    return false;
-  }
-  const legacy = createHash('sha256').update('cm_pin_v1:' + pin).digest('hex');
-  return legacy === storedHash;
+  // SEC-010 (6.39): legacy unsalted SHA-256 v1 hashes (including the seeded
+  // default '1234') are no longer accepted — they are offline-crackable.
+  // scripts/upgrade-legacy-pins.ts rehashes (or NULLs) any remaining rows
+  // before this fallback's removal; the transparent on-verify rehash in
+  // verifyManagerPin also migrates stragglers.
+  return false;
 }
 
 function deterministicUuidFromPhone(phone: string): string {
@@ -362,8 +364,21 @@ export class AuthService {
         );
         // Cycle-1 hardening: transparently re-hash legacy v1 (unsalted
         // SHA-256) PINs to salted scrypt v2 on next successful verify.
+        // SEC-010 (6.39): awaited so a failed upgrade is visible, not silently
+        // swallowed (the old fire-and-forget could leave a crackable legacy
+        // hash in place with no trace).
         if (user.manager_pin_hash && !user.manager_pin_hash.startsWith('scryptv1:')) {
-          void this.setManagerPin(phone, pin);
+          await this.setManagerPin(phone, pin).catch((err) =>
+            console.error(
+              JSON.stringify({
+                level: 'error',
+                type: 'PIN_REHASH_FAILED',
+                phone,
+                error: err instanceof Error ? err.message : String(err),
+                timestamp: new Date().toISOString()
+              })
+            )
+          );
         }
         return true;
       }

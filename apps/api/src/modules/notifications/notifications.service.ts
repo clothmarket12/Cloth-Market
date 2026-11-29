@@ -300,13 +300,13 @@ export class NotificationService {
         const rows = Array.isArray(raw?.[0]) ? raw[0] : raw;
         id = (rows?.[0]?.id as string | undefined) ?? null;
       }
+      // SEC-013 (6.41): the outbox payload carries ONLY the row reference +
+      // locale — never the recipient (phone) or message body, so a leak of
+      // outbox_events exposes no PII. The worker re-reads the row at
+      // dispatch time.
       await this.outbox!.enqueue(em, 'notification', input.tenantId, {
         notificationId: id,
         tenantId: input.tenantId,
-        channel: input.channel,
-        template: input.template,
-        recipient: input.recipient,
-        payload: input.payload,
         lang: input.lang ?? 'en'
       });
     });
@@ -317,17 +317,36 @@ export class NotificationService {
   /** Outbox handler: render + dispatch, then update the queued record. */
   async processOutboxEvent(event: OutboxEvent): Promise<void> {
     const p = event.payload as {
-      notificationId: string | null;
+      notificationId?: string | null;
       tenantId: string | null;
+      channel?: NotificationInput['channel'];
+      template?: string;
+      recipient?: string;
+      payload?: Record<string, unknown>;
+      lang?: NotificationInput['lang'];
+    };
+    // SEC-013 (6.41): re-read the notification row so the outbox payload can
+    // stay PII-free. Legacy pre-deploy events still carry the fields inline
+    // and keep working.
+    let row: {
       channel: NotificationInput['channel'];
       template: string;
       recipient: string;
       payload: Record<string, unknown>;
-      lang?: NotificationInput['lang'];
-    };
-    const body = renderTemplate(p.template, p.lang ?? 'en', p.payload);
+    } | null = null;
+    if (this.dataSource && p.notificationId) {
+      row = await this.readNotificationRow(p.notificationId, p.tenantId);
+    }
+    const channel = row?.channel ?? p.channel;
+    const template = row?.template ?? p.template;
+    const recipient = row?.recipient ?? p.recipient;
+    const payload = row?.payload ?? p.payload;
+    if (!channel || !template || recipient === undefined || !payload) {
+      throw new Error('notification row missing and no inline payload (SEC-013 compact event)');
+    }
+    const body = renderTemplate(template, p.lang ?? 'en', payload);
     const result = await this.dispatch(
-      { tenantId: p.tenantId, channel: p.channel, template: p.template, recipient: p.recipient, payload: p.payload },
+      { tenantId: p.tenantId, channel, template, recipient, payload },
       body
     );
     if (this.dataSource && p.notificationId) {
@@ -349,6 +368,34 @@ export class NotificationService {
       });
     }
     if (result.status === 'failed') throw new Error(result.error ?? 'dispatch failed');
+  }
+
+  /** SEC-013 (6.41): re-read the dispatch fields from the persisted row. */
+  private async readNotificationRow(
+    id: string,
+    tenantId: string | null
+  ): Promise<{
+    channel: NotificationInput['channel'];
+    template: string;
+    recipient: string;
+    payload: Record<string, unknown>;
+  } | null> {
+    return withTx(this.dataSource!, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId ?? '']);
+      const raw = tenantId === null
+        ? await em.query('SELECT channel, template, recipient, payload FROM platform_read_notification($1::uuid)', [id])
+        : await em.query(
+            'SELECT channel, template, recipient, payload FROM notifications WHERE id = $1 AND tenant_id = $2',
+            [id, tenantId]
+          );
+      const rows = (Array.isArray(raw?.[0]) ? raw[0] : raw) as {
+        channel: NotificationInput['channel'];
+        template: string;
+        recipient: string;
+        payload: Record<string, unknown>;
+      }[];
+      return rows?.[0] ?? null;
+    });
   }
 
   private pushLocal(record: NotificationRecord): void {

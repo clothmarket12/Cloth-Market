@@ -218,14 +218,22 @@ export class CatalogController {
         );
       }
     }
+    // DB-007 (6.30): mark the ledger row itself so a negative-stock override
+    // is self-evident in stock_movements (not only in the audit log).
+    const note = dto.allow_negative === true
+      ? (dto.note ? dto.note + ' [negative-stock override]' : '[negative-stock override]')
+      : dto.note;
     const updated = await this.repo.adjustStock(
       ctx.tenantId,
       variantId,
       dto.delta,
       dto.reason,
-      dto.note,
+      note,
       ctx.userId,
-      dto.allow_negative === true
+      dto.allow_negative === true,
+      // DB-009 (6.31): manual admin adjustments are 'adjustment' with no
+      // business-document reference.
+      { refType: 'adjustment', refId: null }
     );
     this.audit.record({
       actor: ctx.userId,

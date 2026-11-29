@@ -165,6 +165,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 
 > Exports (format=csv|pdf) and the COD CSV export are capped at `REPORT_MAX_EXPORT_ROWS` (default 20,000 rows); exceeding returns 400 `{ code: REPORT_TOO_LARGE }`. The COD JSON path is uncapped. KPI, trend, Z-report and COD totals are computed in SQL aggregates (PERF-003); CSV exports stream (PERF-003/PERF-020) and PDFs are built off the event loop in a worker thread (PERF-020).
 
+> **Refund periodization (rpt-03):** refunds count in the window where the credit note was *issued* (its `created_at`), not the source sale's window — an operational cash-flow view. An in-window refund of an older sale reduces that window's net sales; a refund issued after the window ends does not touch it. `refund:original` credit notes attribute to the source order's first payment method regardless of when that order was created (rpt-02).
+
 > GET /reports/inventory, GET /reports/tax, GET /reports/customers and GET /reports/refunds are **planned (not implemented)**.
 
 ## 9. Admin (FR-ADM-001…009)

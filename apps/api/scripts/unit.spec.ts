@@ -1,7 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { ArgumentsHost, HttpException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
@@ -33,7 +33,7 @@ import { PLAN_IDS } from '../src/modules/billing/billing.repository';
 import { OtpService } from '../src/modules/auth/otp.service';
 import { StorefrontService } from '../src/modules/storefront/storefront.service';
 import { SmsGatewayService } from '../src/modules/notifications/sms-gateway.service';
-import { AuthService } from '../src/modules/auth/auth.service';
+import { AuthService, hashManagerPin, verifyManagerPinHash } from '../src/modules/auth/auth.service';
 import { AuthController, adminAccessTtl } from '../src/modules/auth/auth.controller';
 import { TotpService } from '../src/modules/auth/totp.service';
 import { parseTtlSeconds } from '../src/runtime-env';
@@ -554,7 +554,7 @@ async function runUnitTests(): Promise<void> {
   });
 
   // 4. Webhook SSRF protection (F-07)
-  await check('isPrivateOrReservedAddr blocks IPv4-mapped IPv6, CGNAT, and bogon ranges', () => {
+  await check('isPrivateOrReservedAddr blocks IPv4-mapped IPv6, CGNAT, and bogon ranges (ipaddr.js)', () => {
     assert.equal(isPrivateOrReservedAddr('127.0.0.1'), true);
     assert.equal(isPrivateOrReservedAddr('10.0.0.1'), true);
     assert.equal(isPrivateOrReservedAddr('100.64.0.1'), true);
@@ -565,6 +565,19 @@ async function runUnitTests(): Promise<void> {
     assert.equal(isPrivateOrReservedAddr('fe80::1'), true);
     assert.equal(isPrivateOrReservedAddr('fc00::1'), true);
     assert.equal(isPrivateOrReservedAddr('93.184.216.34'), false);
+    // SEC-012 additions: NAT64, Teredo, 6to4, multicast, unspecified, and
+    // doc ranges are blocked; public v6 unicast and DNS names are not.
+    assert.equal(isPrivateOrReservedAddr('64:ff9b::1'), true);
+    assert.equal(isPrivateOrReservedAddr('2001:0:4136:e378:8000:63bf:3fff:fdd2'), true);
+    assert.equal(isPrivateOrReservedAddr('2002::1'), true);
+    assert.equal(isPrivateOrReservedAddr('2001:db8::1'), true);
+    assert.equal(isPrivateOrReservedAddr('ff00::1'), true);
+    assert.equal(isPrivateOrReservedAddr('::'), true);
+    assert.equal(isPrivateOrReservedAddr('0.0.0.0'), true);
+    assert.equal(isPrivateOrReservedAddr('192.0.2.1'), true);
+    assert.equal(isPrivateOrReservedAddr('2606:4700:4700::1111'), false);
+    assert.equal(isPrivateOrReservedAddr('example.com'), false, 'DNS name is not a literal IP — resolution check handles it');
+    assert.equal(isPrivateOrReservedAddr('[::1]'), true, 'bracketed loopback still blocked');
   });
 
   // APIDB-014: webhook delivery contract — tenant_slug payload, signed timestamp.
@@ -603,6 +616,29 @@ async function runUnitTests(): Promise<void> {
     assert.ok(out.includes('https://hooks.example.com/x'), out);
     assert.ok(out.includes('20'), out);
     assert.ok(renderTemplate('webhook_disabled', 'ur', { url: 'x' }).length > 0);
+  });
+
+  // 5. Static 4-6 digit Manager PIN & Single-Use Elevation Token (F-17, F-18)
+  await check('SEC-010: verifyManagerPinHash accepts scrypt, rejects tampering and legacy v1 hashes', () => {
+    // scrypt roundtrip: correct PIN verifies, wrong PIN does not.
+    const stored = hashManagerPin('4829');
+    assert.equal(stored.startsWith('scryptv1:'), true);
+    assert.equal(verifyManagerPinHash('4829', stored), true);
+    assert.equal(verifyManagerPinHash('9999', stored), false);
+    // Tampered salt/derived hex fails closed.
+    const parts = stored.split(':');
+    const tamperedSalt = '00'.repeat(16) + ':' + parts[2];
+    assert.equal(verifyManagerPinHash('4829', 'scryptv1:' + tamperedSalt), false);
+    assert.equal(verifyManagerPinHash('4829', 'scryptv1:zz:' + parts[2]), false);
+    assert.equal(verifyManagerPinHash('4829', 'scryptv1:'), false);
+    // Legacy v1 unsalted SHA-256 (and the seeded default '1234') is rejected
+    // outright — no crackable fallback remains.
+    const legacy = createHash('sha256').update('cm_pin_v1:4829').digest('hex');
+    assert.equal(verifyManagerPinHash('4829', legacy), false);
+    assert.equal(verifyManagerPinHash('1234', createHash('sha256').update('cm_pin_v1:1234').digest('hex')), false);
+    // Null/absent hashes never verify.
+    assert.equal(verifyManagerPinHash('4829', null), false);
+    assert.equal(verifyManagerPinHash('4829', undefined), false);
   });
 
   // 5. Static 4-6 digit Manager PIN & Single-Use Elevation Token (F-17, F-18)
@@ -1479,6 +1515,40 @@ async function runUnitTests(): Promise<void> {
     assert.deepEqual(trend, oldTrend);
   });
 
+  await check('rpt-02/rpt-03: out-of-window refunds attribute to the source order method and periodize by issue date', async () => {
+    const repo = new InMemoryOrdersRepository();
+    const T = '00000000-0000-4000-8000-00000000c2e1';
+    const base = Date.parse('2026-11-24T05:00:00Z');
+    const iso = (t: number) => new Date(t).toISOString();
+    // Source order created OUTSIDE the report window, paid by card.
+    await repo.addOrder({
+      id: 'o-old', tenantId: T, number: 'ORD-OLD', source: 'storefront', status: 'delivered',
+      customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+      totalPaisa: 80000, paidPaisa: 80000, codFlag: false,
+      payments: [{ method: 'card', amountPaisa: 80000 }], items: [], timeline: [],
+      createdAt: iso(base - 30 * 86_400_000)
+    });
+    // refund:original issued INSIDE the window.
+    await repo.addCreditNote({
+      id: 'cn-old', tenantId: T, orderId: 'o-old', number: 'CN-OLD', invoiceNumber: 'INV-OLD',
+      amountPaisa: 20000, refundMethod: 'original', createdAt: iso(base + 3600_000)
+    });
+    const from = new Date(base - 1000);
+    const to = new Date(base + 86_400_000);
+    const agg = await repo.salesAggregates(T, from, to);
+    const refundMethods = Object.fromEntries(agg.refundsByMethod.map((r) => [r.method, r.amountPaisa]));
+    assert.equal(refundMethods['card'], 20000, 'rpt-02: out-of-window refund attributes to the source order real method');
+    assert.equal(refundMethods['cash'], undefined, 'rpt-02: no bogus cash fallback for an attributable refund');
+    // Periodization: the sale's day (30d ago) must not appear in the trend;
+    // the refund's issue day carries only the refund amount.
+    const trend = await repo.salesTrend(T, from, to);
+    const days = Object.fromEntries(trend.map((r) => [r.date, r]));
+    assert.equal(days[iso(base - 30 * 86_400_000).slice(0, 10)], undefined, 'rpt-03: out-of-window sale absent from trend');
+    const refundDay = new Date(base + 3600_000 + 5 * 3600_000).toISOString().slice(0, 10);
+    assert.equal(days[refundDay].refundsPaisa, 20000, 'rpt-03: refund periodized by issue day');
+    assert.equal(days[refundDay].salesPaisa, 0, 'rpt-03: refund-only day carries no sales');
+  });
+
   await check('zReport: SQL aggregates pass through; gross cash captured BEFORE netting (no double refund subtraction)', async () => {
     let capturedStaff: string | undefined;
     const fakeOrders = {
@@ -1699,9 +1769,9 @@ async function runUnitTests(): Promise<void> {
     await repo.adjustStocks(
       tenant,
       [
-        { variantId: a.id, delta: -2, reason: 'sale', note: 'unit' },
+        { variantId: a.id, delta: -2, reason: 'sale', note: 'unit', refType: 'order', refId: '11111111-2222-4333-8444-555555555555' },
         { variantId: b.id, delta: 3, reason: 'received' },
-        { variantId: a.id, delta: -1, reason: 'sale', note: 'unit second' } // duplicate variantId: merged to -3 for stock
+        { variantId: a.id, delta: -1, reason: 'sale', note: 'unit second', refType: 'order', refId: '11111111-2222-4333-8444-555555555555' } // duplicate variantId: merged to -3 for stock
       ],
       'staff-1'
     );
@@ -1714,6 +1784,12 @@ async function runUnitTests(): Promise<void> {
     assert.equal(ledger.total, 3, 'one movement per original delta');
     const deltas = ledger.data.map((m) => m.delta).sort((x, y) => x - y);
     assert.deepEqual(deltas, [-2, -1, 3]);
+    // DB-009 (6.31): refs are recorded per movement row.
+    const refd = ledger.data.filter((m) => m.refType === 'order');
+    assert.equal(refd.length, 2, 'order movements carry refType order');
+    assert.ok(refd.every((m) => m.refId === '11111111-2222-4333-8444-555555555555'), 'order movements carry the order refId');
+    const unreferenced = ledger.data.find((m) => m.delta === 3);
+    assert.equal(unreferenced!.refType, null, 'ref-less delta stays null');
   });
 
   await check('PERF-004: adjustStocks throws STOCK_INSUFFICIENT leaving ALL stocks untouched (atomic pre-check)', async () => {
@@ -1750,6 +1826,34 @@ async function runUnitTests(): Promise<void> {
     const updated = await repo.adjustStock(tenant, v.id, -1, 'sale', 'unit', 'staff-1');
     assert.equal(updated.stock, before - 1);
     assert.equal(updated.sku, v.sku);
+  });
+
+  await check('DB-007: adjustStock allowNegative override reaches negative stock and records staffId + note marker', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const tenant = '00000000-0000-4000-8000-00000000c2d7';
+    const seeded = await repo.listProducts(tenant, {});
+    const v = seeded.data[0].variants[0];
+    // Without the override, driving below zero throws and leaves stock untouched.
+    await assert.rejects(
+      () => repo.adjustStock(tenant, v.id, -(v.stock + 5), 'sale', 'unit', 'staff-1'),
+      /STOCK_INSUFFICIENT/
+    );
+    // With the override, the stock goes negative and the ledger row carries
+    // the staff id + the controller's override note marker.
+    const updated = await repo.adjustStock(
+      tenant,
+      v.id,
+      -(v.stock + 5),
+      'adjustment',
+      'clearance [negative-stock override]',
+      'staff-1',
+      true
+    );
+    assert.equal(updated.stock, -5);
+    const ledger = await repo.listStockMovements(tenant, { page: 1, pageSize: 20 });
+    const row = ledger.data.find((m) => m.note === 'clearance [negative-stock override]');
+    assert.ok(row, 'override movement row carries the note marker');
+    assert.equal(row!.staffId, 'staff-1', 'override movement row records the acting staff id');
   });
 
   await check('buildStatementsPdf: %PDF- header, %%EOF footer, title, headers, formatPaisa totals row', () => {
@@ -3306,6 +3410,44 @@ async function runUnitTests(): Promise<void> {
 
   // PERF-016 (4.13): notifications retention scheduler — env-gated timer,
   // on-boot pass, audit actor, alerting (mirrors the dunning tests above).
+  await check('SEC-013: notification outbox payload carries only {notificationId, tenantId, lang} (no PII)', async () => {
+    let captured: Record<string, unknown> | null = null;
+    const em = {
+      query: async (sql: string) => {
+        if (sql.startsWith('SELECT set_config')) return [];
+        if (sql.startsWith('INSERT INTO notifications')) return [{ id: 'notif-1' }];
+        return [];
+      }
+    };
+    const fakeDs = {
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em),
+      isInitialized: true
+    } as unknown as DataSource;
+    const fakeOutbox = {
+      registerHandler: () => {},
+      enqueue: async (_em: unknown, _kind: string, _t: string | null, payload: Record<string, unknown>) => {
+        captured = payload;
+      },
+      kick: () => {}
+    } as unknown as OutboxService;
+    const svc = new NotificationService(fakeDs, fakeOutbox, undefined);
+    await svc.send({
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      channel: 'sms',
+      template: 'otp',
+      recipient: '+923001234567',
+      payload: { code: '123456' },
+      lang: 'en'
+    });
+    const cap = captured as Record<string, unknown> | null;
+    assert.ok(cap, 'outbox enqueue happened');
+    assert.equal(cap.notificationId, 'notif-1');
+    assert.equal(cap.tenantId, '11111111-1111-4111-8111-111111111111');
+    assert.equal(cap.lang, 'en');
+    assert.equal('recipient' in cap, false, 'no recipient (phone) in the outbox payload');
+    assert.equal('template' in cap, false, 'no template in the outbox payload');
+    assert.equal('payload' in cap, false, 'no message body in the outbox payload');
+  });
   await check('notifications retention scheduler disabled by default: no timer, no query, no audit', async () => {
     const prev = process.env.NOTIFICATIONS_RETENTION_ENABLED;
     delete process.env.NOTIFICATIONS_RETENTION_ENABLED;

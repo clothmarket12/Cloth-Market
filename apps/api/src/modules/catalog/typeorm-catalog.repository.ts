@@ -26,6 +26,7 @@ import {
   ProductRecord,
   StockMovementFilters,
   StockMovementRecord,
+  StockMovementRef,
   UpdateProductRecord,
   UpdateVariantRecord,
   VariantInputRecord,
@@ -642,6 +643,11 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     });
   }
 
+  // DB-007 (6.30) single-writer invariant: variants.stock may only change
+  // through createVariant (initial stock), adjustStock (this method — the
+  // only negative-stock override path, PIN-gated by the caller) and
+  // adjustStocks (batch path, NO override). No other SQL/entity code writes
+  // variants.stock — grep-verified. Keep it that way.
   async adjustStock(
     tenantId: string,
     variantId: string,
@@ -649,7 +655,8 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     reason: string,
     note: string | undefined,
     staffId: string,
-    allowNegative = false
+    allowNegative = false,
+    ref?: StockMovementRef
   ): Promise<VariantRecord> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -667,6 +674,10 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
       if (!rows || rows.length === 0) {
         throw new Error(delta < 0 ? 'STOCK_INSUFFICIENT' : 'VARIANT_NOT_FOUND');
       }
+      // DB-009 (6.31): the ledger row carries the business-document reference
+      // so stock_movements can be joined back to order/invoice/return.
+      const refType = ref?.refType ?? null;
+      const refId = ref?.refId ?? null;
       await em.save(
         em.create(StockMovementEntity, {
           id: randomUUID(),
@@ -674,8 +685,8 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
           variantId,
           delta,
           reason,
-          refType: null,
-          refId: null,
+          refType,
+          refId: refId && UUID_RE.test(refId) ? refId : null,
           note: note ?? null,
           staffId: UUID_RE.test(staffId ?? '') ? staffId : null,
           createdAt: new Date()
@@ -705,9 +716,12 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   // variantId so repeated deltas cannot be silently dropped by the unnest
   // join) plus one multi-row movements INSERT. A guard failure throws inside
   // the ambient transaction, so every stock change rolls back together.
+  // DB-007 (6.30): the batch writer hard-guards (delta >= 0 OR stock + delta
+  // >= 0) with NO override — sell-side flows must never drive stock negative;
+  // only the PIN-gated single adjustStock path may (and marks its ledger row).
   async adjustStocks(
     tenantId: string,
-    deltas: { variantId: string; delta: number; reason: string; note?: string }[],
+    deltas: { variantId: string; delta: number; reason: string; note?: string; refType?: string; refId?: string | null }[],
     staffId: string
   ): Promise<void> {
     // PERF-004 review fix: lowercase client-cased ids so the byId guard
@@ -742,15 +756,17 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
       }
       await em.query(
         `INSERT INTO stock_movements (id, tenant_id, variant_id, delta, reason, ref_type, ref_id, note, staff_id, created_at)
-         SELECT gen_random_uuid(), $1, d.vid, d.dq, d.rsn::stock_reason, NULL, NULL, d.nt, $6::uuid, now()
-           FROM unnest($2::uuid[], $3::int[], $4::text[], $5::text[]) AS d(vid, dq, rsn, nt)`,
+         SELECT gen_random_uuid(), $1, d.vid, d.dq, d.rsn::stock_reason, d.rt, d.rid, d.nt, $6::uuid, now()
+           FROM unnest($2::uuid[], $3::int[], $4::text[], $5::text[], $7::text[], $8::uuid[]) AS d(vid, dq, rsn, nt, rt, rid)`,
         [
           tenantId,
           rows.map((r) => r.variantId),
           rows.map((r) => r.delta),
           rows.map((r) => r.reason),
           rows.map((r) => r.note ?? null),
-          UUID_RE.test(staffId ?? '') ? staffId : null
+          UUID_RE.test(staffId ?? '') ? staffId : null,
+          rows.map((r) => r.refType ?? null),
+          rows.map((r) => (r.refId && UUID_RE.test(r.refId) ? r.refId : null))
         ]
       );
       for (const u of updated) {

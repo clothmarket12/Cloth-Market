@@ -404,7 +404,14 @@ export class StorefrontService {
         // PERF-004: one batch deduction + movement write for the whole cart.
         await this.catalog.adjustStocks(
           shop.tenantId,
-          [...mergedItems.entries()].map(([variantId, qty]) => ({ variantId, delta: -qty, reason: 'sale', note: 'storefront checkout' })),
+          [...mergedItems.entries()].map(([variantId, qty]) => ({
+            variantId,
+            delta: -qty,
+            reason: 'sale',
+            note: 'storefront checkout',
+            refType: 'order',
+            refId: orderId
+          })),
           'customer'
         );
         await this.customers.upsertByPhone(shop.tenantId, {

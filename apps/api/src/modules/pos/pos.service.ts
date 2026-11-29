@@ -629,15 +629,25 @@ export class PosService {
             );
           }
         }
+        // DB-009 (6.31): generate the order id BEFORE the stock write so the
+        // ledger rows can reference the order they belong to.
+        const orderId = randomUUID();
         await this.catalog.adjustStocks(
           tenantId,
-          cart.lines.map((line) => ({ variantId: line.variantId, delta: -line.qty, reason: 'sale', note: 'pos checkout' })),
+          cart.lines.map((line) => ({
+            variantId: line.variantId,
+            delta: -line.qty,
+            reason: 'sale',
+            note: 'pos checkout',
+            refType: 'order',
+            refId: orderId
+          })),
           userId
         );
 
         const now = new Date().toISOString();
         const order = await this.orders.addOrder({
-          id: randomUUID(),
+          id: orderId,
           tenantId,
           // DB-020: allocate at document insert. next_tenant_seq's (tenant_id,
           // kind) row lock is held to commit, so allocating before the stock
@@ -1051,7 +1061,14 @@ export class PosService {
       // below also reverts this batch).
       await this.catalog.adjustStocks(
         tenantId,
-        aggregatedItems.map((item) => ({ variantId: item.variantId, delta: item.qty, reason: 'return', note: item.reason ?? 'pos return' })),
+        aggregatedItems.map((item) => ({
+          variantId: item.variantId,
+          delta: item.qty,
+          reason: 'return',
+          note: item.reason ?? 'pos return',
+          refType: 'order',
+          refId: order.id
+        })),
         userId
       );
       try {

@@ -171,7 +171,10 @@ export class ReturnsService {
         if (!variants[0]?.variant_id) {
           throw new HttpException({ code: 'VARIANT_NOT_FOUND', message: 'Variant no longer exists' }, 404);
         }
-        await this.catalog.adjustStock(tenantId, variants[0].variant_id, req.qty, 'return', 'return request ' + requestId, userId);
+        await this.catalog.adjustStock(tenantId, variants[0].variant_id, req.qty, 'return', 'return request ' + requestId, userId, false, {
+          refType: 'return_request',
+          refId: requestId
+        });
       }
 
       const resolvedByUuid = UUID_RE.test(userId) ? userId : null;

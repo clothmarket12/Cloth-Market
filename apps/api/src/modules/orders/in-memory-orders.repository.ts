@@ -283,7 +283,13 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     }
     const refunds: Record<string, number> = {};
     for (const cn of creditNotes) {
-      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
+      // rpt-02 (6.42): resolve the source order's first payment without the
+      // in-window gate — a refund issued this period for an older order must
+      // attribute to that order's real method, not fall back to 'cash'.
+      const targetOrder = cn.orderId
+        ? (sales.find((o) => o.id === cn.orderId) ??
+          this.orders.find((o) => o.id === cn.orderId && o.tenantId === tenantId))
+        : undefined;
       const method =
         cn.refundMethod === 'cash' ? 'cash' : (targetOrder?.payments?.[0]?.method ?? 'cash');
       refunds[method] = (refunds[method] ?? 0) + cn.amountPaisa;
