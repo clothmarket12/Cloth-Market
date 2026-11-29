@@ -114,6 +114,7 @@ const PUBLIC_EMPTY: Record<string, true> = {
   'POST|/auth/refresh': true,
   'POST|/auth/logout': true,
   'GET|/health': true,
+  'GET|/metrics': true,
   'GET|/s/{slug}': true,
   'GET|/s/{slug}/zones': true,
   'GET|/s/{slug}/products': true,
@@ -287,6 +288,8 @@ function main(): void {
   layerARouteCoverage(appRoutes, specOps);
   check('sanity: sentinel GET /api/v1/health is documented', specOps.has('GET|' + PREFIX + '/health'));
   check('sanity: sentinel GET /api/v1/health has a controller route', appRoutes.some((r) => r.key === 'GET|' + PREFIX + '/health'));
+  check('sanity: sentinel GET /api/v1/metrics is documented', specOps.has('GET|' + PREFIX + '/metrics'));
+  check('sanity: sentinel GET /api/v1/metrics has a controller route', appRoutes.some((r) => r.key === 'GET|' + PREFIX + '/metrics'));
   layerBApiSpecRows(specOps);
   layerCSecurityAnnotations();
   layerDQueryWhitelists();

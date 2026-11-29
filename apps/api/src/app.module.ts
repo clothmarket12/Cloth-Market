@@ -2,6 +2,7 @@ import './load-env';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { AuditModule } from './common/audit/audit.module';
+import { ObservabilityModule } from './common/observability/observability.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthController } from './health.controller';
 import { RateLimitMiddleware } from './common/http/rate-limit.middleware';
@@ -38,6 +39,7 @@ const jwtExpiresIn = (/^\d+$/.test(rawTtl) ? rawTtl + 's' : rawTtl) as unknown a
       signOptions: { algorithm: 'HS256', expiresIn: jwtExpiresIn }
     }),
     AuditModule,
+    ObservabilityModule,
     AuthModule,
     CatalogModule,
     CustomersModule,

@@ -3,10 +3,12 @@
 // Imported by scripts/unit.spec.ts.
 
 import * as assert from 'node:assert/strict';
-import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, HttpException, PayloadTooLargeException } from '@nestjs/common';
 import { unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { CatalogService } from '../src/modules/catalog/catalog.service';
+import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
+import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
 import { PresignedMediaUrlDto } from '../src/modules/catalog/dto/catalog.dto';
 import { UPLOADS_ROOT } from '../src/common/media/media.config';
 import { UnitCheck } from './lib/check';
@@ -38,7 +40,7 @@ function withEnv(patch: Record<string, string | undefined>, fn: () => void | Pro
 
 export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
   await check('CatalogService.generatePresignedMediaUrl rejects oversized and non-image uploads', async () => {
-    const svc = new CatalogService();
+    const svc = new CatalogService({} as CatalogRepository);
     await assert.rejects(
       () => svc.generatePresignedMediaUrl(TENANT, { filename: 'a.jpg', contentType: 'image/jpeg', sizeBytes: 5 * 1024 * 1024 + 1 }),
       BadRequestException
@@ -50,7 +52,7 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
   });
 
   await check('CatalogService.generatePresignedMediaUrl produces a SigV4-signed PUT URL (F-016)', async () => {
-    const svc = new CatalogService();
+    const svc = new CatalogService({} as CatalogRepository);
     const res = await svc.generatePresignedMediaUrl(TENANT, { filename: 'photo.JPG', contentType: 'image/jpeg', sizeBytes: 1234 });
     assert.ok(res.storageKey.startsWith('tenants/' + TENANT + '/products/'), res.storageKey);
     assert.ok(res.storageKey.endsWith('.jpg'), 'extension derived from the filename');
@@ -66,7 +68,7 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
   });
 
   await check('CatalogService.generatePresignedMediaUrl fails closed without S3 config in production', async () => {
-    const svc = new CatalogService();
+    const svc = new CatalogService({} as CatalogRepository);
     await withEnv(
       { NODE_ENV: 'production', S3_ENDPOINT: undefined, S3_BUCKET: undefined, S3_ACCESS_KEY: undefined, S3_SECRET_KEY: undefined },
       async () => {
@@ -79,7 +81,7 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
   });
 
   await check('CatalogService.saveLocalMedia fails closed outside development/test (DEV-017)', async () => {
-    const svc = new CatalogService();
+    const svc = new CatalogService({} as CatalogRepository);
     await withEnv({ NODE_ENV: 'production', LOCAL_MEDIA_UPLOAD_ENABLED: undefined }, async () => {
       await assert.rejects(
         () => svc.saveLocalMedia(TENANT, { buffer: Buffer.from('x'), mimetype: 'image/png', size: 1 }),
@@ -89,7 +91,7 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
   });
 
   await check('CatalogService.saveLocalMedia rejects missing file, bad tenant and unsupported types', async () => {
-    const svc = new CatalogService();
+    const svc = new CatalogService({} as CatalogRepository);
     await assert.rejects(() => svc.saveLocalMedia(TENANT, undefined), BadRequestException);
     await assert.rejects(() => svc.saveLocalMedia(TENANT, { buffer: Buffer.alloc(0), mimetype: 'image/png' }), BadRequestException);
     await assert.rejects(() => svc.saveLocalMedia('not-a-uuid', { buffer: Buffer.from('x'), mimetype: 'image/png' }), BadRequestException);
@@ -97,7 +99,7 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
   });
 
   await check('CatalogService.saveLocalMedia rejects >5MB files even when the parser is bypassed', async () => {
-    const svc = new CatalogService();
+    const svc = new CatalogService({} as CatalogRepository);
     await assert.rejects(
       () => svc.saveLocalMedia(TENANT, { buffer: Buffer.from('x'), mimetype: 'image/png', size: 5 * 1024 * 1024 + 1 }),
       PayloadTooLargeException
@@ -105,7 +107,7 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
   });
 
   await check('CatalogService.saveLocalMedia writes the buffer under the uploads root and returns its key', async () => {
-    const svc = new CatalogService();
+    const svc = new CatalogService({} as CatalogRepository);
     const res = await svc.saveLocalMedia(TENANT, { buffer: Buffer.from('PNGDATA'), mimetype: 'image/png', size: 7 });
     assert.equal(res.contentType, 'image/png');
     assert.equal(res.sizeBytes, 7);
@@ -115,5 +117,73 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
     assert.ok(filePath.startsWith(root), 'path stays under the uploads root');
     assert.equal(require('node:fs').readFileSync(filePath, 'utf8'), 'PNGDATA');
     await unlink(filePath); // hygiene: this is a unit-test artifact
+  });
+
+  // ---- ARCH-011 (6.4): reserveForCheckout facade over the in-memory seam ----
+
+  await check('CatalogService.reserveForCheckout deducts stock through one batch adjustment (ARCH-011)', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const svc = new CatalogService(repo);
+    const product = await repo.createProduct(TENANT, {
+      name: 'Kurta',
+      taxClass: 'std',
+      status: 'active',
+      variants: [{ sku: 'RES-1', pricePaisa: 100000, stock: 5, lowStockThreshold: 1 }]
+    });
+    const variantId = product.variants[0].id;
+    await svc.reserveForCheckout(
+      TENANT,
+      [{ variantId, qty: 3, sku: 'RES-1' }],
+      '00000000-0000-4000-8000-00000000c2e1',
+      'staff-1',
+      'pos checkout'
+    );
+    const after = await repo.findVariant(TENANT, variantId);
+    assert.equal(after?.variant.stock, 2, '3 of 5 deducted');
+    const movements = await repo.listStockMovements(TENANT, {});
+    assert.equal(movements.data.length, 1);
+    assert.equal(movements.data[0].delta, -3);
+    assert.equal(movements.data[0].reason, 'sale');
+  });
+
+  await check('CatalogService.reserveForCheckout guards stock and product status with 409s (ARCH-011)', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const svc = new CatalogService(repo);
+    const active = await repo.createProduct(TENANT, {
+      name: 'Active',
+      taxClass: 'std',
+      status: 'active',
+      variants: [{ sku: 'RES-2', pricePaisa: 50000, stock: 1, lowStockThreshold: 0 }]
+    });
+    const draft = await repo.createProduct(TENANT, {
+      name: 'Draft',
+      taxClass: 'std',
+      status: 'draft',
+      variants: [{ sku: 'RES-3', pricePaisa: 50000, stock: 10, lowStockThreshold: 0 }]
+    });
+    const activeId = active.variants[0].id;
+    const draftId = draft.variants[0].id;
+    // Insufficient stock -> 409 STOCK_INSUFFICIENT, no deduction.
+    await assert.rejects(
+      () => svc.reserveForCheckout(TENANT, [{ variantId: activeId, qty: 2, sku: 'RES-2' }], '00000000-0000-4000-8000-00000000c2e1', 'staff-1'),
+      (e: unknown) =>
+        e instanceof HttpException &&
+        e.getStatus() === 409 &&
+        (e.getResponse() as { code?: string }).code === 'STOCK_INSUFFICIENT'
+    );
+    assert.equal((await repo.findVariant(TENANT, activeId))?.variant.stock, 1, 'nothing deducted');
+    // Unknown variant -> 409 STOCK_INSUFFICIENT (same guard as PosService.checkout).
+    await assert.rejects(
+      () => svc.reserveForCheckout(TENANT, [{ variantId: '00000000-0000-4000-8000-00000000ffff', qty: 1, sku: 'NOPE' }], '00000000-0000-4000-8000-00000000c2e1', 'staff-1'),
+      (e: unknown) => e instanceof HttpException && e.getStatus() === 409
+    );
+    // Draft product -> 409 PRODUCT_UNAVAILABLE.
+    await assert.rejects(
+      () => svc.reserveForCheckout(TENANT, [{ variantId: draftId, qty: 1, sku: 'RES-3' }], '00000000-0000-4000-8000-00000000c2e1', 'staff-1'),
+      (e: unknown) =>
+        e instanceof HttpException &&
+        e.getStatus() === 409 &&
+        (e.getResponse() as { code?: string }).code === 'PRODUCT_UNAVAILABLE'
+    );
   });
 }

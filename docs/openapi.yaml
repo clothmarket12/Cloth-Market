@@ -2881,6 +2881,18 @@ paths:
       security: []
       responses:
         "200": { description: Healthy }
+  /metrics:
+    get:
+      tags: [Admin]
+      summary: In-process Prometheus metrics (gated by METRICS_ENABLED=true; 404 when disabled)
+      security: []
+      responses:
+        "200":
+          description: Prometheus text exposition format (in-process HTTP counters)
+          content:
+            text/plain:
+              schema: { type: string }
+        "404": { description: Metrics disabled (METRICS_ENABLED is not true) }
 components:
   securitySchemes:
     bearerAuth:

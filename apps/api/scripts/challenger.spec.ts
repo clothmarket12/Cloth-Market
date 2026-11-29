@@ -17,6 +17,7 @@ import { validate } from 'class-validator';
 import { CreateProductDto, PresignedMediaUrlDto } from '../src/modules/catalog/dto/catalog.dto';
 import { BulkReportsDto, ModerateReportDto, RemedyReportDto, ResolveReportDto } from '../src/modules/admin/admin.controller';
 import { CatalogService } from '../src/modules/catalog/catalog.service';
+import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { RateLimitMiddleware } from '../src/common/http/rate-limit.middleware';
 import { ShippingService } from '../src/modules/shipping/shipping.service';
 
@@ -1303,7 +1304,7 @@ async function runChallengerVerification() {
 
   // 5.4 Catalog Presigned URL Generation (P5-B05 / PR4-03)
   await test('5.4 Catalog Presigned URL: Generates signed upload URL and public CDN URL', async () => {
-    const catalogService = new CatalogService();
+    const catalogService = new CatalogService({} as CatalogRepository);
     const presignedDto = plainToInstance(PresignedMediaUrlDto, {
       filename: 'summer-collection.jpg',
       contentType: 'image/jpeg',
@@ -1322,7 +1323,7 @@ async function runChallengerVerification() {
     try {
       process.env.NODE_ENV = 'production';
       delete process.env.LOCAL_MEDIA_UPLOAD_ENABLED;
-      const svc = new CatalogService();
+      const svc = new CatalogService({} as CatalogRepository);
       await assert.rejects(
         svc.saveLocalMedia(tenantA, { buffer: Buffer.from('x'), mimetype: 'image/png', size: 1 }),
         (err: unknown) => {
@@ -1343,7 +1344,7 @@ async function runChallengerVerification() {
     try {
       process.env.NODE_ENV = 'staging';
       delete process.env.LOCAL_MEDIA_UPLOAD_ENABLED;
-      const svc = new CatalogService();
+      const svc = new CatalogService({} as CatalogRepository);
       await assert.rejects(
         () => svc.saveLocalMedia(tenantA, { buffer: Buffer.from('x'), mimetype: 'image/png', size: 1 }),
         (err: unknown) => err instanceof HttpException && err.getStatus() === 503
@@ -1366,7 +1367,7 @@ async function runChallengerVerification() {
   await test('5.4d DEV-017: development and test keep local upload enabled without the flag', async () => {
     const prevEnv = { ...process.env };
     try {
-      const svc = new CatalogService();
+      const svc = new CatalogService({} as CatalogRepository);
       for (const env of ['development', 'test']) {
         process.env.NODE_ENV = env;
         delete process.env.LOCAL_MEDIA_UPLOAD_ENABLED;

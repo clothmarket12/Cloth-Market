@@ -1,9 +1,43 @@
 import { HttpException, Injectable, Optional } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
 import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../loyalty/loyalty.repository';
-import { InvoiceRecord, OrderRecord, OrdersRepository } from './orders.repository';
+import {
+  InvoiceRecord,
+  OrderLineRecord,
+  OrderRecord,
+  OrdersRepository,
+  PaymentLineRecord
+} from './orders.repository';
+
+// ARCH-011 (6.4): the document side of a checkout — everything the domain
+// writes to the order book when a POS or storefront sale completes. Kept as a
+// plain input record (no business logic inside fulfillCheckout) so the two
+// aggregate services stay responsible for their own pricing/loyalty rules.
+export interface FulfillCheckoutInput {
+  id: string;
+  source: 'pos' | 'storefront';
+  status: 'confirmed' | 'pending';
+  trackingToken?: string;
+  customerSnapshot: { name?: string; phone?: string; address?: string };
+  subtotalPaisa: number;
+  discountPaisa: number;
+  taxPaisa: number;
+  shippingPaisa: number;
+  totalPaisa: number;
+  paidPaisa: number;
+  codFlag: boolean;
+  payments: PaymentLineRecord[];
+  items: OrderLineRecord[];
+  timeline: { status: string; at: string; by: string }[];
+  createdAt: string;
+  createdBy?: string;
+  /** loy-01: paisa value of loyalty points redeemed at checkout (0 = none). */
+  loyaltyRedeemedPaisa?: number;
+  taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
+}
 
 // Order orchestration that must be atomic across modules.
 @Injectable()
@@ -15,6 +49,85 @@ export class OrdersService {
     @Optional() private readonly customers?: CustomerRepository,
     @Optional() private readonly loyalty?: LoyaltyRepository
   ) {}
+
+  // ARCH-011 (6.4): the checkout document-write facade consumed by
+  // PosService/StorefrontService. Creates the order (sequence number
+  // allocated at document insert, DB-020), links the loyalty redemption and
+  // the sale invoice, and attaches the net payments — all through the ambient
+  // UnitOfWork transaction the caller wraps (stock locks always precede the
+  // sequence lock, so callers must reserve stock first).
+  async fulfillCheckout(
+    tenantId: string,
+    input: FulfillCheckoutInput
+  ): Promise<{ order: OrderRecord; invoice: InvoiceRecord }> {
+    const order = await this.orders.addOrder({
+      id: input.id,
+      tenantId,
+      // DB-020: allocate at document insert. next_tenant_seq's (tenant_id,
+      // kind) row lock is held to commit, so allocating before the stock
+      // checks would serialize same-shop checkouts and lock the sequence row
+      // before the variant rows (storefront locks stock first — deadlock
+      // hazard). Stock locks always precede the sequence lock.
+      number: await this.orders.nextNumber(tenantId, 'ORD'),
+      source: input.source,
+      status: input.status,
+      trackingToken: input.trackingToken,
+      customerSnapshot: input.customerSnapshot,
+      subtotalPaisa: input.subtotalPaisa,
+      discountPaisa: input.discountPaisa,
+      taxPaisa: input.taxPaisa,
+      shippingPaisa: input.shippingPaisa,
+      totalPaisa: input.totalPaisa,
+      paidPaisa: input.paidPaisa,
+      codFlag: input.codFlag,
+      payments: input.payments,
+      items: input.items,
+      timeline: input.timeline,
+      createdBy: input.createdBy,
+      createdAt: input.createdAt
+    });
+    // loy-01: durable linkage so reversal paths credit the points back
+    // idempotently (reuses migration 040's column — no new migration).
+    if (input.loyaltyRedeemedPaisa && input.loyaltyRedeemedPaisa > 0) {
+      await this.orders.setLoyaltyRedeemedPaisa(tenantId, order.id, input.loyaltyRedeemedPaisa);
+    }
+    const invoice = await this.orders.addInvoice({
+      id: randomUUID(),
+      tenantId,
+      orderId: order.id,
+      type: 'sale',
+      number: await this.orders.nextNumber(tenantId, 'INV'),
+      totalPaisa: input.totalPaisa,
+      taxBreakdown: input.taxBreakdown,
+      voided: false,
+      createdAt: input.createdAt
+    });
+    if (input.payments.length > 0) {
+      await this.orders.attachInvoiceToPayments(tenantId, order.id, invoice.id);
+    }
+    return { order, invoice };
+  }
+
+  // ARCH-011 (6.4): checkout idempotency pass-throughs. Aggregate services
+  // (PosService, StorefrontService) claim/complete/release keys through the
+  // domain facade instead of mutating the repository directly.
+  async tryClaimCheckout(tenantId: string, key: string, requestHash?: string): Promise<boolean> {
+    return this.orders.tryClaimCheckout(tenantId, key, requestHash);
+  }
+
+  async completeCheckout(
+    tenantId: string,
+    key: string,
+    orderNumber: string,
+    response: unknown,
+    requestHash?: string
+  ): Promise<void> {
+    await this.orders.completeCheckout(tenantId, key, orderNumber, response, requestHash);
+  }
+
+  async releaseCheckout(tenantId: string, key: string): Promise<void> {
+    await this.orders.releaseCheckout?.(tenantId, key);
+  }
 
   // BR-05/BR-11 / F-25 / P4-H03: cancelling an order restores only the unreturned portion
   // of deducted/reserved stock, marks the lines restored, and reverses customer spend/loyalty.

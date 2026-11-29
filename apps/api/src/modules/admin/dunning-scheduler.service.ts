@@ -1,5 +1,6 @@
 import { Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { AuditService } from '../../common/audit/audit.service';
+import { logJson } from '../../common/observability/json-log';
 import { AdminService } from './admin.service';
 
 // adm-08: scheduled dunning pass. The on-demand endpoint (POST
@@ -16,9 +17,10 @@ function parseIntervalHours(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === '') return DEFAULT_INTERVAL_HOURS;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1 || n > MAX_INTERVAL_HOURS) {
-    console.warn(
-      `[dunning] invalid DUNNING_SCHEDULER_INTERVAL_HOURS "${raw}" — using default ${DEFAULT_INTERVAL_HOURS}h`
-    );
+    logJson('warn', '[dunning] invalid DUNNING_SCHEDULER_INTERVAL_HOURS', {
+      raw,
+      fallbackHours: DEFAULT_INTERVAL_HOURS
+    });
     return DEFAULT_INTERVAL_HOURS;
   }
   return n;
@@ -66,13 +68,14 @@ export class DunningSchedulerService implements OnApplicationBootstrap, OnApplic
         after: { ...result, scheduled: true }
       });
       if (result.dunning > 0 || result.suspended > 0) {
-        console.log(
-          `[dunning] scheduled pass: ${result.dunning} overdue subscription(s) → dunning, ${result.suspended} → suspended`
-        );
+        logJson('info', '[dunning] scheduled pass', {
+          dunning: result.dunning,
+          suspended: result.suspended
+        });
       }
       return result;
     } catch (err) {
-      console.error('[dunning] scheduled pass failed:', err instanceof Error ? err.message : String(err));
+      logJson('error', '[dunning] scheduled pass failed', { error: err instanceof Error ? err.message : String(err) });
       return null;
     } finally {
       this.running = false;

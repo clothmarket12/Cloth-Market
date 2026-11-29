@@ -49,6 +49,9 @@ dependencies:
   share_plus: ^11.0.0
   # mob-24: external clothmarket:// deep links (cold start + running app).
   app_links: ^6.4.0
+  # DEV-014 (6.25): crash reporting. Inert in dev/profile — initialized only
+  # in release builds with a --dart-define=SENTRY_DSN=... at build time.
+  sentry_flutter: ^9.0.0
 
 dev_dependencies:
   flutter_test:

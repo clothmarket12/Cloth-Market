@@ -1,4 +1,5 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { captureError } from '../observability/sentry';
 
 // M-10 / API-Spec: every error is an RFC 7807 application/problem+json
 // document: { type, title, status, detail, code, field }. The legacy
@@ -74,6 +75,14 @@ export class ProblemFilter implements ExceptionFilter {
       }
       if (status >= 500) {
         this.logger.error(`${req.method ?? ''} ${req.originalUrl ?? ''}: ${detail}`);
+        // DEV-014 (6.25): 5xx responses are exactly the class errors worth
+        // shipping — capture with the request context (no-op without SENTRY_DSN).
+        captureError(exception, {
+          method: req.method,
+          url: req.originalUrl ?? req.url ?? '',
+          status,
+          code
+        });
       }
       // F-38: Never leak raw SQL/TypeORM error strings in 5xx or catch-all responses
       if (
@@ -98,6 +107,9 @@ export class ProblemFilter implements ExceptionFilter {
     } else {
       // Unexpected errors must not leak internals; log the full stack.
       this.logger.error(exception instanceof Error ? (exception.stack ?? exception.message) : String(exception));
+      // DEV-014 (6.25): non-Http exceptions are 500s by definition — report
+      // them (no-op without SENTRY_DSN).
+      captureError(exception, { method: req.method, url: req.originalUrl ?? req.url ?? '' });
       if (
         exception instanceof Error &&
         /invalid input syntax for type uuid/i.test(exception.message)

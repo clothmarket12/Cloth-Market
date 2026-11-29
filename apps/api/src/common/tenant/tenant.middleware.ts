@@ -27,6 +27,10 @@ export class TenantMiddleware implements NestMiddleware {
     if (
       path.startsWith('/api/v1/auth') ||
       path.startsWith('/api/v1/health') ||
+      // DEV-011 (6.23): metrics expose in-process counters only (no tenant
+      // data), so Prometheus scrapes without a bearer token; the endpoint
+      // itself stays gated by METRICS_ENABLED (404 when off).
+      path.startsWith('/api/v1/metrics') ||
       path.startsWith('/api/v1/s/') ||
       path.startsWith('/api/v1/track/') ||
       path.startsWith('/api/v1/storefront/') ||

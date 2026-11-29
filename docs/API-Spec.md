@@ -295,6 +295,7 @@ Missing scopes → 403 API_KEY_SCOPE_FORBIDDEN. Keys are tenant-scoped and carry
 | GET /shop/settings | own shop settings (owner) |
 | PATCH /shop/settings | { name?, city?, phone?, address?, logo_url?, banner_url?, return_policy?, invoice_prefix? (≤10), tax_classes?, loyalty_config?, extra? } (owner) |
 | GET /shop/onboarding | read-only shop setup checklist (owner) |
+| GET /metrics | Prometheus text metrics (in-process HTTP counters, DEV-011); gated by `METRICS_ENABLED=true` — 404 when disabled (public, no tenant data) |
 
 ## 15. Worked Examples
 

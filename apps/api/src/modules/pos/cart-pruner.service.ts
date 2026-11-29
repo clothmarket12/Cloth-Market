@@ -1,5 +1,6 @@
 import { Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { logJson } from '../../common/observability/json-log';
 
 // PERF-014: stale open-cart expiry. Nothing today ever moves an abandoned
 // 'open' pos_carts row to 'expired'. This background pass expires open/held
@@ -39,10 +40,10 @@ export class CartPrunerService implements OnApplicationBootstrap, OnApplicationS
       // the owner function (pattern: 015, 050).
       const rows = await this.dataSource.query('SELECT pos_expire_stale_carts($1) AS expired', [maxAgeHours]);
       const expired = Number(rows?.[0]?.expired ?? 0);
-      if (expired > 0) console.log(`[cart-pruner] expired ${expired} stale open cart(s)`);
+      if (expired > 0) logJson('info', '[cart-pruner] expired stale open carts', { expired });
       return expired;
     } catch (err) {
-      console.warn(`[cart-pruner] pass failed: ${err instanceof Error ? err.message : String(err)}`);
+      logJson('warn', '[cart-pruner] pass failed', { error: err instanceof Error ? err.message : String(err) });
       return 0;
     } finally {
       this.running = false;
@@ -53,7 +54,7 @@ export class CartPrunerService implements OnApplicationBootstrap, OnApplicationS
     if (raw === undefined || raw.trim() === '') return fallback;
     const n = Number(raw);
     if (!Number.isInteger(n) || n < 1) {
-      console.warn(`[cart-pruner] invalid hours value "${raw}" — using ${fallback}h`);
+      logJson('warn', '[cart-pruner] invalid hours value', { raw, fallbackHours: fallback });
       return fallback;
     }
     return n;

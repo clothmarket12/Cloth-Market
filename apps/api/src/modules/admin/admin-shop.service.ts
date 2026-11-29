@@ -5,6 +5,7 @@ import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { normalizePhone } from '@clothmarket/shared';
+import { logJson } from '../../common/observability/json-log';
 import { OtpService } from '../auth/otp.service';
 import { ShippingRepository } from '../shipping/shipping.repository';
 import { CatalogRepository } from '../catalog/catalog.repository';
@@ -217,7 +218,7 @@ async registerShop(input: {
           await this.setStatus(tenantId, 'approved');
           status = 'approved';
         } catch (err) {
-          console.error('[admin] auto-approve failed:', err instanceof Error ? err.message : String(err));
+          logJson('warn', '[admin] auto-approve failed', { error: err instanceof Error ? err.message : String(err) });
         }
       }
       return {

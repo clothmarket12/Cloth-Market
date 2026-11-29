@@ -12,6 +12,7 @@ import {
   MEDIA_MIME_EXTENSIONS,
   UPLOADS_ROOT
 } from '../../common/media/media.config';
+import { CatalogRepository } from './catalog.repository';
 import { PresignedMediaUrlDto } from './dto/catalog.dto';
 
 export interface PresignedMediaUrlResult {
@@ -28,11 +29,71 @@ export interface LocalMediaUploadResult {
   sizeBytes: number;
 }
 
+// ARCH-011 (6.4): a checkout reservation line — variantId + qty (the quantity
+// the order is deducting) and the SKU for the client-facing stock error.
+export interface ReserveForCheckoutLine {
+  variantId: string;
+  qty: number;
+  sku: string;
+}
+
 const TENANT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // PR4-03 / P5-B05 / F-016: Service managing catalog media upload presigned URLs and assets
 @Injectable()
 export class CatalogService {
+  constructor(private readonly catalog: CatalogRepository) {}
+
+  // ARCH-011 (6.4): the checkout stock-reservation facade shared by POS and
+  // storefront checkouts. One batch lookup (PERF-004), the stock + active
+  // guards (same 409 codes/messages both checkouts used), then one guarded
+  // batch UPDATE via the repository's adjustStocks writer (the stock guard at
+  // typeorm-catalog.repository.ts — negative deltas can never drive stock
+  // below zero). Runs inside the caller's ambient UnitOfWork transaction.
+  async reserveForCheckout(
+    tenantId: string,
+    lines: ReserveForCheckoutLine[],
+    orderId: string,
+    by: string,
+    note = 'checkout'
+  ): Promise<void> {
+    const lookups = await this.catalog.findVariantsForCheckout(
+      tenantId,
+      lines.map((l) => l.variantId)
+    );
+    for (const line of lines) {
+      // Map keys are lowercased DB ids (typeorm-catalog.repository.ts), so
+      // client-cased variantIds match after lowercasing (PERF-004 note in
+      // storefront.service.ts priceLines).
+      const lookup = lookups.get(line.variantId.toLowerCase());
+      if (!lookup || lookup.variant.stock < line.qty) {
+        throw new HttpException(
+          { code: 'STOCK_INSUFFICIENT', message: 'Not enough stock for ' + line.sku },
+          409
+        );
+      }
+      // F-22 / cs-13 (3.12): draft and archived products cannot be sold.
+      if (lookup.product.status !== 'active') {
+        throw new HttpException(
+          { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
+          409
+        );
+      }
+    }
+    await this.catalog.adjustStocks(
+      tenantId,
+      lines.map((l) => ({
+        variantId: l.variantId,
+        delta: -l.qty,
+        reason: 'sale',
+        note,
+        refType: 'order',
+        refId: orderId
+      })),
+      by
+    );
+  }
+
   async generatePresignedMediaUrl(
     tenantId: string,
     dto: PresignedMediaUrlDto

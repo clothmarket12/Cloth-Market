@@ -1,11 +1,18 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'api.dart';
 import 'l10n/app_localizations.dart';
 import 'locale.dart';
 import 'screens/dev_login.dart';
 import 'screens/home_shell.dart';
+
+// DEV-014 (6.25): crash reporting. Inert by default — the DSN is compiled in
+// at release time via --dart-define=SENTRY_DSN=...; dev/profile builds and
+// builds without the define skip Sentry entirely (zero behavior change).
+const _sentryDsn = String.fromEnvironment('SENTRY_DSN');
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -18,7 +25,21 @@ void main() async {
   // ApiClient.onSessionExpired.
   final hasSavedSession = (api.accessToken?.isNotEmpty ?? false) ||
       (api.refreshToken?.isNotEmpty ?? false);
-  runApp(ClothMarketApp(locale: locale, signedIn: hasSavedSession));
+
+  if (_sentryDsn.isNotEmpty && kReleaseMode) {
+    // SentryFlutter.init wraps the app runner in runZonedGuarded and wires
+    // FlutterError.onError; uncaught zones and framework errors ship to the
+    // DSN while the app keeps its normal start-up path.
+    await SentryFlutter.init(
+      (options) {
+        options.dsn = _sentryDsn;
+        options.tracesSampleRate = 0.1;
+      },
+      appRunner: () => runApp(ClothMarketApp(locale: locale, signedIn: hasSavedSession))
+    );
+  } else {
+    runApp(ClothMarketApp(locale: locale, signedIn: hasSavedSession));
+  }
 }
 
 // ClothMarket design tokens (see mockups/assets/design-tokens.css)

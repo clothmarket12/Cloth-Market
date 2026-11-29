@@ -1,5 +1,6 @@
 import { DynamicModule, Global, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { logJson } from '../common/observability/json-log';
 import { SnakeNamingStrategy } from './snake-naming.strategy';
 import { NoopUnitOfWork, UnitOfWork } from './unit-of-work';
 
@@ -62,11 +63,9 @@ export class DatabaseModule {
 
     if (!url) {
       if (process.env.ALLOW_IN_MEMORY_DB === 'true') {
-        console.warn(
-          '[db] ALLOW_IN_MEMORY_DB=true — running with in-memory repositories (non-persistent)'
-        );
+        logJson('warn', '[db] ALLOW_IN_MEMORY_DB=true — running with in-memory repositories (non-persistent)');
       } else {
-        console.log('[db] DATABASE_URL not set — running with in-memory repositories');
+        logJson('info', '[db] DATABASE_URL not set — running with in-memory repositories');
       }
       return {
         module: DatabaseModule,

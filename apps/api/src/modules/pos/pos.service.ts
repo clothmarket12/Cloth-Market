@@ -15,11 +15,13 @@ import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { PinService } from '../auth/pin.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
+import { CatalogService } from '../catalog/catalog.service';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
 import { LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersRepository } from '../orders/orders.repository';
+import { OrdersService } from '../orders/orders.service';
 import { SingleCheckoutDto } from './dto/pos.dto';
 import { allocateChange, parseDiscountThresholdPercent, selectApplicableDiscount, type PaymentLine } from './pricing';
 
@@ -64,10 +66,18 @@ export class PosService {
   private readonly logger = new Logger(PosService.name);
   private readonly carts = new Map<string, Cart>();
 
+  // ARCH-011 (6.4): repositories are injected for READS only (cart lookups,
+  // order/report reads, idempotency replays). Every checkout mutation routes
+  // through the domain-service facades — CatalogService.reserveForCheckout
+  // (stock guard + deduction) and OrdersService.fulfillCheckout
+  // (order/invoice/loyalty/payment writes) plus the claim pass-throughs —
+  // so no mutation-path repository call remains in this aggregate.
   constructor(
     private readonly catalog: CatalogRepository,
     private readonly orders: OrdersRepository,
     private readonly uow: UnitOfWork,
+    private readonly catalogService: CatalogService,
+    private readonly ordersService: OrdersService,
     private readonly notifications: NotificationService,
     private readonly customers: CustomerRepository,
     private readonly loyalty: LoyaltyRepository,
@@ -522,7 +532,7 @@ export class PosService {
     try {
       response = await this.uow.run(async () => {
         if (idempotencyKey) {
-          const owned = await this.orders.tryClaimCheckout(tenantId, idempotencyKey, requestHash);
+          const owned = await this.ordersService.tryClaimCheckout(tenantId, idempotencyKey, requestHash);
           if (!owned) {
             const replay = await this.orders.getCheckoutReplay(tenantId, idempotencyKey, requestHash);
             if (replay) return replay;
@@ -578,60 +588,28 @@ export class PosService {
         // qa-08 (6.10): the allocation itself is the pure allocateChange in pos/pricing.ts.
         const netPayments: PaymentLine[] = allocateChange(payments, changeDuePaisa);
 
-        // PERF-004: set-based checkout — one validation SELECT and one
-        // guarded stock UPDATE for the whole cart instead of two per-line
-        // loops (each line was a lookup + movement write while the
-        // transaction held row locks). Error messages are unchanged.
-        const lookups = await this.catalog.findVariantsForCheckout(
-          tenantId,
-          cart.lines.map((l) => l.variantId)
-        );
-        for (const line of cart.lines) {
-          const lookup = lookups.get(line.variantId);
-          if (!lookup || lookup.variant.stock < line.qty) {
-            throw new HttpException(
-              { code: 'STOCK_INSUFFICIENT', message: 'Not enough stock for ' + line.sku },
-              409
-            );
-          }
-          // F-22 / cs-13 (3.12): re-check the product status at checkout so a
-          // line added while active (or persisted pre-deploy) cannot be sold
-          // after the product moves to draft/archived.
-          if (lookup.product.status !== 'active') {
-            throw new HttpException(
-              { code: 'PRODUCT_UNAVAILABLE', message: lookup.product.name + ' is not available for purchase' },
-              409
-            );
-          }
-        }
         // DB-009 (6.31): generate the order id BEFORE the stock write so the
         // ledger rows can reference the order they belong to.
         const orderId = randomUUID();
-        await this.catalog.adjustStocks(
+        // ARCH-011 (6.4): reservation through the catalog domain facade —
+        // one batch validation SELECT + the guarded batch stock UPDATE
+        // (PERF-004), with the F-22 active-product re-check. Stock locks
+        // always precede the sequence lock (DB-020), so the order documents
+        // are created after this call.
+        await this.catalogService.reserveForCheckout(
           tenantId,
-          cart.lines.map((line) => ({
-            variantId: line.variantId,
-            delta: -line.qty,
-            reason: 'sale',
-            note: 'pos checkout',
-            refType: 'order',
-            refId: orderId
-          })),
-          userId
+          cart.lines.map((l) => ({ variantId: l.variantId, qty: l.qty, sku: l.sku })),
+          orderId,
+          userId,
+          'pos checkout'
         );
 
         const now = new Date().toISOString();
-        const order = await this.orders.addOrder({
+        // ARCH-011 (6.4): document writes through the orders domain facade —
+        // order (sequence allocated at insert), loyalty linkage, sale invoice
+        // and net payment attachment, all inside this UnitOfWork transaction.
+        const { order, invoice } = await this.ordersService.fulfillCheckout(tenantId, {
           id: orderId,
-          tenantId,
-          // DB-020: allocate at document insert. next_tenant_seq's (tenant_id,
-          // kind) row lock is held to commit, so allocating before the stock
-          // checks serialized same-shop checkouts and locked the sequence row
-          // before the variant rows (storefront locks stock first — deadlock
-          // hazard). Stock locks now always precede the sequence lock; a
-          // same-phone concurrent POS+storefront checkout can still cycle on
-          // the customer row, bounded by the withTx serialization retry.
-          number: await this.orders.nextNumber(tenantId, 'ORD'),
           source: 'pos',
           status: 'confirmed',
           customerSnapshot: { phone },
@@ -656,26 +634,10 @@ export class PosService {
           })),
           timeline: [{ status: 'confirmed', at: now, by: userId }],
           createdBy: userId,
-          createdAt: now
+          createdAt: now,
+          loyaltyRedeemedPaisa,
+          taxBreakdown
         });
-        if (loyaltyRedeemedPaisa > 0) {
-          await this.orders.setLoyaltyRedeemedPaisa(tenantId, order.id, loyaltyRedeemedPaisa);
-        }
-
-        const invoice = await this.orders.addInvoice({
-          id: randomUUID(),
-          tenantId,
-          orderId: order.id,
-          type: 'sale',
-          number: await this.orders.nextNumber(tenantId, 'INV'),
-          totalPaisa,
-          taxBreakdown,
-          voided: false,
-          createdAt: now
-        });
-        if (netPayments.length > 0) {
-          await this.orders.attachInvoiceToPayments(tenantId, order.id, invoice.id);
-        }
 
         if (phone) {
           await this.customers.upsertByPhone(tenantId, { phone });
@@ -712,14 +674,14 @@ export class PosService {
           change_due_paisa: changeDuePaisa
         };
         if (idempotencyKey) {
-          await this.orders.completeCheckout(tenantId, idempotencyKey, order.number, result, requestHash);
+          await this.ordersService.completeCheckout(tenantId, idempotencyKey, order.number, result, requestHash);
         }
         return result;
       });
     } catch (err) {
       cart.status = 'open';
       if (idempotencyKey) {
-        await this.orders.releaseCheckout?.(tenantId, idempotencyKey);
+        await this.ordersService.releaseCheckout(tenantId, idempotencyKey);
       }
       const message = err instanceof Error ? err.message : String(err);
       if (message === 'IDEMPOTENCY_KEY_REUSED') {
@@ -962,7 +924,7 @@ export class PosService {
           // claim back, so the key stays retry-able, and a concurrent
           // duplicate blocks on the PK insert and then replays the stored
           // result once the first commits.
-          const owned = await this.orders.tryClaimCheckout(tenantId, nsKey, requestHash);
+          const owned = await this.ordersService.tryClaimCheckout(tenantId, nsKey, requestHash);
           if (!owned) {
             const replay = await this.orders.getCheckoutReplay(tenantId, nsKey, requestHash);
             if (replay) return replay as { credit_note: unknown; restored: boolean };
@@ -1089,7 +1051,7 @@ export class PosService {
       });
       const result = { credit_note: note, restored: true };
       if (nsKey) {
-        await this.orders.completeCheckout(tenantId, nsKey, note.number, result, requestHash);
+        await this.ordersService.completeCheckout(tenantId, nsKey, note.number, result, requestHash);
       }
       return result;
       });

@@ -1,5 +1,6 @@
 import { Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { AuditService } from '../../common/audit/audit.service';
+import { logJson } from '../../common/observability/json-log';
 import { AdminService } from './admin.service';
 
 // DB-019 (Phase 4 item 4.21): scheduled retention pass over the append-only
@@ -14,9 +15,10 @@ function parseIntervalHours(raw: string | undefined): number {
   if (raw === undefined || raw.trim() === '') return DEFAULT_INTERVAL_HOURS;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1 || n > MAX_INTERVAL_HOURS) {
-    console.warn(
-      `[retention] invalid RETENTION_SCHEDULER_INTERVAL_HOURS "${raw}" — using default ${DEFAULT_INTERVAL_HOURS}h`
-    );
+    logJson('warn', '[retention] invalid RETENTION_SCHEDULER_INTERVAL_HOURS', {
+      raw,
+      fallbackHours: DEFAULT_INTERVAL_HOURS
+    });
     return DEFAULT_INTERVAL_HOURS;
   }
   return n;
@@ -64,13 +66,15 @@ export class RetentionSchedulerService implements OnApplicationBootstrap, OnAppl
         after: { ...result, scheduled: true }
       });
       if (result.outbox > 0 || result.notifications > 0 || result.audit > 0) {
-        console.log(
-          `[retention] scheduled pass: ${result.outbox} outbox + ${result.notifications} notifications + ${result.audit} audit row(s) pruned`
-        );
+        logJson('info', '[retention] scheduled pass', {
+          outbox: result.outbox,
+          notifications: result.notifications,
+          audit: result.audit
+        });
       }
       return result;
     } catch (err) {
-      console.error('[retention] scheduled pass failed:', err instanceof Error ? err.message : String(err));
+      logJson('error', '[retention] scheduled pass failed', { error: err instanceof Error ? err.message : String(err) });
       return null;
     } finally {
       this.running = false;

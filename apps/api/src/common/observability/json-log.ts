@@ -1,0 +1,44 @@
+// DEV-011 (6.23): one JSON line per log event to stdout —
+// { timestamp, level, msg, requestId, tenantId, ...fields } — so log
+// collectors can index structured fields without parsing prose. requestId
+// comes from the request-id middleware's AsyncLocalStorage; tenantId from
+// the tenant middleware's context when the request is scoped. Reuses the
+// 6.24 redaction principle: sensitive fields (phones, tokens, OTP codes,
+// bodies) are masked before the line is emitted.
+
+import { getRequestId } from './request-id.middleware';
+import { getTenantContext } from '../tenant/tenant-context';
+
+// Field names matching these patterns are masked ('[REDACTED]'). Covers the
+// PII the API touches: phones/recipients, tokens/secrets, PINs, OTP codes,
+// authorization headers and free-form bodies (6.24's notification-body rule
+// generalized to the JSON logger).
+const SENSITIVE_KEY_RE = /phone|recipient|token|secret|password|pin|otp|authorization|body/i;
+
+export type LogLevel = 'info' | 'warn' | 'error';
+
+function redactFields(fields: Record<string, unknown> | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(fields ?? {})) {
+    out[key] = SENSITIVE_KEY_RE.test(key) ? '[REDACTED]' : value;
+  }
+  return out;
+}
+
+/** Emit one JSON line to stdout. Never throws — logging must not break the caller. */
+export function logJson(level: LogLevel, msg: string, fields?: Record<string, unknown>): void {
+  const ctx = getTenantContext();
+  const line: Record<string, unknown> = {
+    timestamp: new Date().toISOString(),
+    level,
+    msg,
+    requestId: getRequestId() ?? null,
+    tenantId: ctx?.tenantId ?? null
+  };
+  if (fields) Object.assign(line, redactFields(fields));
+  try {
+    process.stdout.write(JSON.stringify(line) + '\n');
+  } catch {
+    // Last-resort: the JSON formatter itself must never take the process down.
+  }
+}

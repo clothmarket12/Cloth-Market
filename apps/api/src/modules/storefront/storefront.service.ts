@@ -7,11 +7,13 @@ import { getTxEntityManager, withRead, withTx } from '../../database/tx-context'
 import { UnitOfWork } from '../../database/unit-of-work';
 import { OtpService } from '../auth/otp.service';
 import { CatalogRepository } from '../catalog/catalog.repository';
+import { CatalogService } from '../catalog/catalog.service';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
 import { LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrderLineRecord, OrdersRepository } from '../orders/orders.repository';
+import { OrdersService } from '../orders/orders.service';
 import { ShippingRepository } from '../shipping/shipping.repository';
 import { StorefrontProfileDto } from './dto/storefront.dto';
 
@@ -43,10 +45,16 @@ interface ShopInfo {
 
 @Injectable()
 export class StorefrontService {
+  // ARCH-011 (6.4): repositories are injected for READS only (public
+  // catalog/order lookups, idempotency replays). Checkout mutations route
+  // through the domain-service facades — CatalogService.reserveForCheckout
+  // and OrdersService.fulfillCheckout plus the claim pass-throughs.
   constructor(
     private readonly catalog: CatalogRepository,
     private readonly orders: OrdersRepository,
     private readonly uow: UnitOfWork,
+    private readonly catalogService: CatalogService,
+    private readonly ordersService: OrdersService,
     private readonly shipping: ShippingRepository,
     private readonly customers: CustomerRepository,
     private readonly loyalty: LoyaltyRepository,
@@ -380,7 +388,7 @@ export class StorefrontService {
     try {
       result = await this.uow.run(async () => {
         if (idempotencyKey) {
-          const owned = await this.orders.tryClaimCheckout(shop.tenantId, idempotencyKey, requestHash);
+          const owned = await this.ordersService.tryClaimCheckout(shop.tenantId, idempotencyKey, requestHash);
           if (!owned) {
             const replay = await this.orders.getCheckoutReplay(shop.tenantId, idempotencyKey, requestHash);
             // cs-09: new rows store camelCase; rows written before the rename
@@ -401,18 +409,15 @@ export class StorefrontService {
             );
           }
         }
-        // PERF-004: one batch deduction + movement write for the whole cart.
-        await this.catalog.adjustStocks(
+        // ARCH-011 (6.4): reservation through the catalog domain facade —
+        // one batch validation SELECT + one guarded batch stock deduction
+        // (PERF-004), same 409 codes/messages as the pre-quote stock guard.
+        await this.catalogService.reserveForCheckout(
           shop.tenantId,
-          [...mergedItems.entries()].map(([variantId, qty]) => ({
-            variantId,
-            delta: -qty,
-            reason: 'sale',
-            note: 'storefront checkout',
-            refType: 'order',
-            refId: orderId
-          })),
-          'customer'
+          priced.lines.map((l) => ({ variantId: l.variantId, qty: l.qty, sku: l.sku })),
+          orderId,
+          'customer',
+          'storefront checkout'
         );
         await this.customers.upsertByPhone(shop.tenantId, {
           phone: normalizedPhone,
@@ -481,10 +486,12 @@ export class StorefrontService {
         // (ShippingService.codDelivered); the prepaid immediate-earn branch
         // left with the prepaid contract (cs-11).
 
-        const created = await this.orders.addOrder({
+        // ARCH-011 (6.4): document writes through the orders domain facade —
+        // order (sequence allocated at insert), loyalty linkage and the sale
+        // invoice (F-017: storefront orders get an invoice so GET
+        // /orders/:id/invoice and return workflows behave like POS orders).
+        const { order: created, invoice } = await this.ordersService.fulfillCheckout(shop.tenantId, {
           id: orderId,
-          tenantId: shop.tenantId,
-          number: await this.orders.nextNumber(shop.tenantId, 'ORD'),
           source: 'storefront',
           status: 'pending',
           trackingToken: trackingToken,
@@ -505,27 +512,9 @@ export class StorefrontService {
           payments: [],
           items: lines,
           timeline: [{ status: 'pending', at: now, by: 'customer' }],
-          createdAt: now
-        });
-
-        // loy-01: durable linkage so reversal paths credit the points back
-        // idempotently (reuses migration 040's column — no new migration).
-        if (loyaltyRedeemedPaisa > 0) {
-          await this.orders.setLoyaltyRedeemedPaisa(shop.tenantId, created.id, loyaltyRedeemedPaisa);
-        }
-
-        // F-017: Issue a sale invoice for storefront orders so GET /orders/:id/invoice
-        // and invoice/return workflows operate consistently across POS and Storefront.
-        const invoice = await this.orders.addInvoice({
-          id: randomUUID(),
-          tenantId: shop.tenantId,
-          orderId: created.id,
-          type: 'sale',
-          number: await this.orders.nextNumber(shop.tenantId, 'INV'),
-          totalPaisa: finalTotalPaisa,
-          taxBreakdown,
-          voided: false,
-          createdAt: now
+          createdAt: now,
+          loyaltyRedeemedPaisa,
+          taxBreakdown
         });
         // cs-11: COD orders have no payment lines, so there is nothing to
         // attach the invoice to (the prepaid branch left with the contract).
@@ -559,13 +548,13 @@ export class StorefrontService {
           trackUrl: '/api/v1/track/by-token/' + encodeURIComponent(trackingToken)
         };
         if (idempotencyKey) {
-          await this.orders.completeCheckout(shop.tenantId, idempotencyKey, created.number, response, requestHash);
+          await this.ordersService.completeCheckout(shop.tenantId, idempotencyKey, created.number, response, requestHash);
         }
         return response;
       });
     } catch (err) {
       if (idempotencyKey) {
-        await this.orders.releaseCheckout?.(shop.tenantId, idempotencyKey);
+        await this.ordersService.releaseCheckout(shop.tenantId, idempotencyKey);
       }
       if (err instanceof HttpException) throw err;
       const msg = err instanceof Error ? err.message : String(err);

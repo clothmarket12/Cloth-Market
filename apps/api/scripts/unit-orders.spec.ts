@@ -233,4 +233,84 @@ export async function runOrdersSpecs(check: UnitCheck): Promise<void> {
     await svc.voidInvoice(TENANT, sale.id, 'once', 'u1');
     await assert.rejects(() => svc.voidInvoice(TENANT, sale.id, 'twice', 'u1'), /ALREADY_VOIDED/);
   });
+
+  // ---- ARCH-011 (6.4): fulfillCheckout + claim pass-throughs ----
+
+  await check('OrdersService.fulfillCheckout creates order + invoice, links loyalty and attaches payments (ARCH-011)', async () => {
+    const orders = new InMemoryOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const svc = new OrdersService(orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork);
+    const now = new Date().toISOString();
+    const { order, invoice } = await svc.fulfillCheckout(TENANT, {
+      id: randomUUID(),
+      source: 'pos',
+      status: 'confirmed',
+      customerSnapshot: { phone: '03001112222' },
+      subtotalPaisa: 100000,
+      discountPaisa: 0,
+      taxPaisa: 17000,
+      shippingPaisa: 0,
+      totalPaisa: 117000,
+      paidPaisa: 117000,
+      codFlag: false,
+      payments: [{ method: 'cash', amountPaisa: 117000 }],
+      items: [],
+      timeline: [{ status: 'confirmed', at: now, by: 'u1' }],
+      createdBy: 'u1',
+      createdAt: now,
+      loyaltyRedeemedPaisa: 0,
+      taxBreakdown: [{ taxClass: 'std', rateBps: 1700, amountPaisa: 17000 }]
+    });
+    assert.ok(order.number.startsWith('ORD-'), 'order number allocated');
+    assert.equal(order.totalPaisa, 117000);
+    assert.equal(invoice.orderId, order.id);
+    assert.equal(invoice.totalPaisa, 117000);
+    const stored = await orders.findOrder(TENANT, order.id);
+    assert.equal(stored?.payments[0]?.invoiceId, invoice.id, 'net payments attached to the invoice');
+    assert.equal(stored?.loyaltyRedeemedPaisa ?? 0, 0, 'zero redemption leaves the column unset');
+  });
+
+  await check('OrdersService.fulfillCheckout persists loyalty redemption and skips empty payments (ARCH-011)', async () => {
+    const orders = new InMemoryOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const svc = new OrdersService(orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork);
+    const now = new Date().toISOString();
+    const { order } = await svc.fulfillCheckout(TENANT, {
+      id: randomUUID(),
+      source: 'storefront',
+      status: 'pending',
+      trackingToken: 'tok-123',
+      customerSnapshot: { name: 'A', phone: '03001112222', address: 'Lahore' },
+      subtotalPaisa: 50000,
+      discountPaisa: 5000,
+      taxPaisa: 0,
+      shippingPaisa: 0,
+      totalPaisa: 45000,
+      paidPaisa: 0,
+      codFlag: true,
+      payments: [],
+      items: [],
+      timeline: [{ status: 'pending', at: now, by: 'customer' }],
+      createdAt: now,
+      loyaltyRedeemedPaisa: 5000,
+      taxBreakdown: []
+    });
+    const stored = await orders.findOrder(TENANT, order.id);
+    assert.equal(stored?.loyaltyRedeemedPaisa, 5000, 'loy-01 linkage persisted');
+    assert.equal(stored?.trackingToken, 'tok-123');
+    assert.equal(stored?.codFlag, true);
+  });
+
+  await check('OrdersService claim pass-throughs delegate to the repository (ARCH-011)', async () => {
+    const orders = new InMemoryOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const svc = new OrdersService(orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork);
+    const key = randomUUID();
+    assert.equal(await svc.tryClaimCheckout(TENANT, key, 'h1'), true, 'first claim owns the key');
+    assert.equal(await svc.tryClaimCheckout(TENANT, key, 'h1'), false, 'second claim is refused');
+    const receipt = { order: { number: 'ORD-1' } };
+    await svc.completeCheckout(TENANT, key, 'ORD-1', receipt, 'h1');
+    assert.equal(await orders.getCheckoutReplay(TENANT, key, 'h1'), receipt, 'completed response replays');
+    await svc.releaseCheckout(TENANT, key);
+  });
 }

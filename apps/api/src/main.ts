@@ -11,6 +11,8 @@ import compression = require('compression');
 import { AppModule } from './app.module';
 import { validateRuntimeEnv } from './runtime-env';
 import { ProblemFilter } from './common/http/problem.filter';
+import { requestIdMiddleware } from './common/observability/request-id.middleware';
+import { initSentry } from './common/observability/sentry';
 import { resolveListenHost } from './common/http/listen-host';
 import { assertProvisionedPlatformAdmins } from './common/security/platform-admin-assert';
 import { UPLOADS_ROOT } from './common/media/media.config';
@@ -20,11 +22,26 @@ async function bootstrap() {
   // Runs here instead of at AppModule import, so tests and tooling can import
   // app.module without production env (qa-02).
   validateRuntimeEnv();
+  // DEV-014 (6.25): error reporting — inert (no-op) when SENTRY_DSN is unset;
+  // the SDK is only required/initialized once a DSN is configured.
+  const sentry = initSentry();
   // P5-B05: ensure the local (S3-free) media root exists before serving it.
   mkdirSync(UPLOADS_ROOT, { recursive: true });
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  if (sentry.initialized) {
+    // DEV-014 (6.25): hook the Sentry error handler into the Express chain
+    // (v11 API). Nest exception filters still answer the client — this layer
+    // ships crash reports for anything that reaches Express's error handling,
+    // and ProblemFilter captures the rest via captureError.
+    sentry.module!.setupExpressErrorHandler(app.getHttpAdapter().getInstance());
+  }
   app.setGlobalPrefix('api/v1');
   app.use(helmet());
+  // DEV-011 (6.23): request-id correlation + in-process HTTP counters. Runs
+  // before every other middleware so downstream handlers, logJson call sites
+  // and the metrics counters all see the same request id. Pure read-only
+  // bookkeeping — it never blocks or rewrites the request.
+  app.use(requestIdMiddleware);
   // PERF-008: gzip/br/deflate for JSON responses above the 1KB threshold.
   // Adds Vary: Accept-Encoding and skips non-compressible content types
   // (image/* uploads served from /uploads pass through untouched).

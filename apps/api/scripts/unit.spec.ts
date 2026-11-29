@@ -2,7 +2,7 @@ import * as assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
-import { ArgumentsHost, HttpException } from '@nestjs/common';
+import { ArgumentsHost, HttpException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS, toPktDateKey } from '@clothmarket/shared';
@@ -12,6 +12,12 @@ import { DatabaseModule, parseDbPoolConfig } from '../src/database/database.modu
 import { withRead, withTx } from '../src/database/tx-context';
 import { RateLimitMiddleware } from '../src/common/http/rate-limit.middleware';
 import { resolveListenHost } from '../src/common/http/listen-host';
+import { getRequestId, requestIdMiddleware } from '../src/common/observability/request-id.middleware';
+import { getMetricsSnapshot, renderMetrics, requestFinished } from '../src/common/observability/metrics';
+import { MetricsController } from '../src/common/observability/metrics.controller';
+import { logJson } from '../src/common/observability/json-log';
+import { captureError, initSentry, parseTracesSampleRate } from '../src/common/observability/sentry';
+import type * as SentryModuleImport from '@sentry/node';
 import {
   buildWebhookBody,
   isPrivateOrReservedAddr,
@@ -83,7 +89,9 @@ import { ReportsService } from '../src/modules/reports/reports.service';
 import { ShippingService } from '../src/modules/shipping/shipping.service';
 import { InMemoryShippingRepository } from '../src/modules/shipping/in-memory-shipping.repository';
 import { OrdersRepository } from '../src/modules/orders/orders.repository';
+import { OrdersService } from '../src/modules/orders/orders.service';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
+import { CatalogService } from '../src/modules/catalog/catalog.service';
 import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
 import {
   maskSecretValue,
@@ -1574,6 +1582,8 @@ async function runUnitTests(): Promise<void> {
       {} as CatalogRepository,
       fakeOrders,
       new NoopUnitOfWork() as unknown as UnitOfWork,
+      {} as CatalogService,
+      {} as OrdersService,
       {} as unknown as NotificationService,
       {} as CustomerRepository,
       {} as LoyaltyRepository,
@@ -3002,7 +3012,7 @@ async function runUnitTests(): Promise<void> {
     const svc = new StorefrontService(
       {} as any,
       { findOrderPublic: async () => ({ id: 'o-1', tenantId: '11111111-1111-4111-8111-111111111111', number: 'ORD-2026-000001', status: 'delivered' }) } as any,
-      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
       fakeDs
     );
     await assert.rejects(
@@ -3027,7 +3037,7 @@ async function runUnitTests(): Promise<void> {
     const svc = new StorefrontService(
       {} as any,
       { findOrderPublic: async () => ({ id: 'o-1', tenantId: '11111111-1111-4111-8111-111111111111', number: 'ORD-2026-000001', status: 'delivered' }) } as any,
-      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
       fakeDs
     );
     await assert.rejects(
@@ -3394,6 +3404,16 @@ async function runUnitTests(): Promise<void> {
       console.warn = (msg: unknown) => {
         warnLogs.push(String(msg));
       };
+      // DEV-011 (6.23): the scheduler now emits structured JSON lines
+      // (logJson) instead of console.warn — capture both surfaces so the
+      // content assertions below stay identical.
+      const origStdoutWrite = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        const line = String(chunk);
+        warnLogs.push(line);
+        errorLogs.push(line);
+        return true;
+      }) as unknown as typeof process.stdout.write;
       const svc = new DunningSchedulerService(
         {
           runDunning: async () => {
@@ -3409,6 +3429,7 @@ async function runUnitTests(): Promise<void> {
       assert.ok(errorLogs.some((e) => e.includes('db down'))); // alerting signal
       const result = await svc.runOnce(); // direct call must not throw
       assert.equal(result, null);
+      process.stdout.write = origStdoutWrite;
     } finally {
       global.setInterval = origSetInterval;
       console.error = origError;
@@ -3508,6 +3529,13 @@ async function runUnitTests(): Promise<void> {
     console.warn = (msg: unknown) => {
       warnLogs.push(String(msg));
     };
+    // DEV-011 (6.23): the pruner now emits a structured JSON line (logJson) —
+    // capture stdout too so the content assertion below stays identical.
+    const prevStdoutWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      warnLogs.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
     try {
       const svc = new CartPrunerService({
         isInitialized: true,
@@ -3525,6 +3553,7 @@ async function runUnitTests(): Promise<void> {
         }
       } as unknown as DataSource);
       assert.equal(await cold.runOnce(), 0);
+      process.stdout.write = prevStdoutWrite;
     } finally {
       console.warn = prevWarn;
     }
@@ -3805,10 +3834,16 @@ async function runUnitTests(): Promise<void> {
     const T = '00000000-0000-4000-8000-00000000c2e1';
     const catalog = new RecordingCatalog();
     const orders = new RecordingOrders();
+    // ARCH-011 (6.4): the aggregate consumes the domain facades — the
+    // recording repositories stay the seams the events are observed on.
+    const catalogService = new CatalogService(catalog);
+    const ordersService = new OrdersService(orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork);
     const svc = new PosService(
       catalog,
       orders,
       new NoopUnitOfWork() as unknown as UnitOfWork,
+      catalogService,
+      ordersService,
       { send: async () => undefined } as unknown as NotificationService,
       new InMemoryCustomerRepository(),
       new InMemoryLoyaltyRepository(),
@@ -4133,6 +4168,170 @@ async function runUnitTests(): Promise<void> {
     assert.equal(selectApplicableDiscount({ type: 'amount', value: 20001 }, 20, 100000), true);
     assert.equal(selectApplicableDiscount({ type: 'amount', value: 20000 }, 20, 100000), false);
     assert.equal(selectApplicableDiscount({ type: 'amount', value: 999999 }, 20, 0), false, 'zero-subtotal cart can never exceed');
+  });
+
+  // ---- DEV-011 (6.23): request-id middleware + JSON logs + gated /metrics ----
+
+  await check('request-id: echoes the client X-Request-Id and exposes it in the request context', () => {
+    let sawId: string | undefined;
+    const headers: Record<string, string> = {};
+    const req: any = { headers: { 'x-request-id': 'req-abc-123' }, method: 'GET', originalUrl: '/api/v1/pos/carts' };
+    const res: any = {
+      statusCode: 200,
+      setHeader: (name: string, value: string) => {
+        headers[name] = value;
+      },
+      on: () => undefined
+    };
+    requestIdMiddleware(req, res, () => {
+      sawId = getRequestId();
+    });
+    assert.equal(sawId, 'req-abc-123');
+    assert.equal(headers['X-Request-Id'], 'req-abc-123');
+  });
+
+  await check('request-id: mints and echoes a UUID when the header is missing or smuggled', () => {
+    const seen: string[] = [];
+    const run = (rawHeader: unknown) => {
+      const headers: Record<string, string> = {};
+      const req: any = { headers: rawHeader === undefined ? {} : { 'x-request-id': rawHeader }, method: 'POST', originalUrl: '/api/v1/s/demo/checkout' };
+      const res: any = {
+        statusCode: 0,
+        setHeader: (name: string, value: string) => {
+          headers[name] = value;
+        },
+        on: () => undefined
+      };
+      requestIdMiddleware(req, res, () => {
+        seen.push(getRequestId() ?? '');
+        seen.push(headers['X-Request-Id'] ?? '');
+      });
+    };
+    run(undefined);
+    run('a,b');
+    run('evil\r\nSet-Cookie: x');
+    assert.equal(seen.length, 6, 'three runs each recorded context + header');
+    for (const id of seen) {
+      assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'fresh UUID minted: ' + id);
+    }
+    // The context id and the echoed header are the same string per request —
+    // one fresh UUID per run, three runs, three unique ids.
+    assert.equal(new Set(seen).size, 3, 'every request gets its own id');
+    assert.equal(seen[0], seen[1]);
+    assert.equal(seen[2], seen[3]);
+    assert.equal(seen[4], seen[5]);
+  });
+
+  await check('metrics: counters increment on finish with route normalization and 4xx/5xx classification', () => {
+    const before = getMetricsSnapshot();
+    const finish = (method: string, path: string, code: number) => requestFinished(method, path, code);
+    finish('GET', '/api/v1/health', 200);
+    finish('POST', '/api/v1/pos/carts/00000000-0000-4000-8000-00000000c2e1/checkout', 409);
+    finish('POST', '/api/v1/pos/carts/00000000-0000-4000-8000-00000000c2e1/checkout?x=1', 201);
+    finish('GET', '/api/v1/orders/123', 500);
+    const after = getMetricsSnapshot();
+    assert.equal(after.requestsTotal - before.requestsTotal, 4);
+    assert.equal(after.status4xx - before.status4xx, 1);
+    assert.equal(after.status5xx - before.status5xx, 1);
+    const routeCount = after.byRoute['POST /api/v1/pos/carts/:id/checkout'] ?? 0;
+    const beforeRoute = before.byRoute['POST /api/v1/pos/carts/:id/checkout'] ?? 0;
+    assert.equal(routeCount - beforeRoute, 2, 'uuid ids and query strings normalize into one route series');
+    const orderRouteCount = after.byRoute['GET /api/v1/orders/:id'] ?? 0;
+    const orderRouteBefore = before.byRoute['GET /api/v1/orders/:id'] ?? 0;
+    assert.equal(orderRouteCount - orderRouteBefore, 1, 'numeric segments normalize too');
+  });
+
+  await check('metrics: renderMetrics emits Prometheus text with escaped route labels', () => {
+    requestFinished('GET', '/api/v1/health', 200);
+    const text = renderMetrics();
+    assert.match(text, /^# HELP clothmarket_http_requests_total /m);
+    assert.match(text, /^# TYPE clothmarket_http_requests_total counter$/m);
+    assert.match(text, /^clothmarket_http_requests_total \d+$/m);
+    assert.match(text, /^clothmarket_http_requests_in_flight \d+$/m);
+    assert.match(text, /clothmarket_http_requests_by_route_total\{route="GET \/api\/v1\/health"\} \d+/);
+    assert.equal(text.endsWith('\n'), true);
+  });
+
+  await check('metrics controller: 404 when METRICS_ENABLED is off; Prometheus text when on', () => {
+    const controller = new MetricsController();
+    const prev = process.env.METRICS_ENABLED;
+    try {
+      delete process.env.METRICS_ENABLED;
+      assert.throws(() => controller.metrics(), (e: unknown) => e instanceof NotFoundException);
+      process.env.METRICS_ENABLED = 'true';
+      const body = controller.metrics();
+      assert.match(body, /^# HELP /m);
+    } finally {
+      if (prev === undefined) delete process.env.METRICS_ENABLED;
+      else process.env.METRICS_ENABLED = prev;
+    }
+  });
+
+  await check('json-log: one JSON line per event with requestId/tenantId and redacted sensitive fields', () => {
+    const lines: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
+    try {
+      logJson('warn', 'gateway fallback', { channel: 'sms', recipient: '03001234567', durationMs: 12 });
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+    assert.equal(lines.length, 1, 'exactly one line emitted');
+    const parsed = JSON.parse(lines[0]) as Record<string, unknown>;
+    assert.equal(parsed.level, 'warn');
+    assert.equal(parsed.msg, 'gateway fallback');
+    assert.equal(typeof parsed.timestamp, 'string');
+    assert.ok(Object.prototype.hasOwnProperty.call(parsed, 'requestId'));
+    assert.ok(Object.prototype.hasOwnProperty.call(parsed, 'tenantId'));
+    assert.equal(parsed.recipient, '[REDACTED]', 'phone-shaped field masked (6.24 principle)');
+    assert.equal(parsed.durationMs, 12);
+  });
+
+  // ---- DEV-014 (6.25): env-gated Sentry init ----
+
+  await check('sentry: init is skipped entirely when SENTRY_DSN is unset (zero-cost default)', () => {
+    const calls: string[] = [];
+    const fakeModule = {
+      init: (opts: unknown) => {
+        calls.push(JSON.stringify(opts));
+      },
+      setupExpressErrorHandler: () => undefined,
+      captureException: () => undefined
+    } as unknown as typeof SentryModuleImport;
+    const r1 = initSentry({}, fakeModule);
+    assert.equal(r1.initialized, false);
+    const r2 = initSentry({ SENTRY_DSN: '   ' }, fakeModule);
+    assert.equal(r2.initialized, false);
+    assert.equal(calls.length, 0, 'no init call for empty/whitespace DSNs');
+    // captureError stays a silent no-op while nothing was initialized.
+    captureError(new Error('boom'));
+  });
+
+  await check('sentry: init reads DSN/NODE_ENV/traces sample rate and captureError forwards', () => {
+    let initOpts: Record<string, unknown> | undefined;
+    let captured: unknown;
+    const fakeModule = {
+      init: (opts: Record<string, unknown>) => {
+        initOpts = opts;
+      },
+      setupExpressErrorHandler: () => undefined,
+      captureException: (err: unknown) => {
+        captured = err;
+      }
+    } as unknown as typeof SentryModuleImport;
+    const r = initSentry({ SENTRY_DSN: 'https://x@y/1', NODE_ENV: 'production', SENTRY_TRACES_SAMPLE_RATE: '0.5' }, fakeModule);
+    assert.equal(r.initialized, true);
+    assert.equal(initOpts?.dsn, 'https://x@y/1');
+    assert.equal(initOpts?.environment, 'production');
+    assert.equal(initOpts?.tracesSampleRate, 0.5);
+    const boom = new Error('boom');
+    captureError(boom, { url: '/x' });
+    assert.equal(captured, boom);
+    assert.equal(parseTracesSampleRate(undefined), 0.1, 'default sample rate');
+    assert.equal(parseTracesSampleRate('2'), 0.1, 'out-of-range falls back');
   });
 
   // ---- qa-08 (6.10): per-module unit specs (services against repository seams) ----
