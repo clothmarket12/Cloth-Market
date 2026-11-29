@@ -1,5 +1,5 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
-import { createHash, randomInt } from 'node:crypto';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { withTx } from '../../database/tx-context';
@@ -12,8 +12,19 @@ interface OtpRecord {
   attempts: number;
 }
 
-function hashOtpCode(code: string): string {
-  return createHash('sha256').update('cm_otp_v1:' + code).digest('hex');
+// DB-018: key the OTP code hash so a DB dump alone cannot brute-force the
+// 6-digit code space (the old sha256('cm_otp_v1:' + code) was trivially
+// invertible offline). The key is a domain-separated HMAC derived from
+// JWT_SECRET (already boot-validated for strength in production by
+// runtime-env.ts); dev/test fall back to the dev secret. Binding phone +
+// purpose means the same code hashes differently across challenges.
+function otpHmacKey(): Buffer {
+  const secret = process.env.JWT_SECRET ?? 'dev-secret-change-me-at-least-32-chars-long';
+  return createHmac('sha256', secret).update('cm_otp_hmac_v1').digest();
+}
+
+function hashOtpCode(phone: string, purpose: string, code: string): string {
+  return createHmac('sha256', otpHmacKey()).update(`${phone}:${purpose}:${code}`).digest('hex');
 }
 
 // SEC-011: the console SMS seam moved into SmsGatewayService (its dev/test
@@ -36,7 +47,7 @@ export class OtpService {
     await this.enforceRateLimit(phone);
     // F-084: randomInt upper bound is exclusive, so use 1000000 to include 999999.
     const code = String(randomInt(100000, 1000000));
-    const codeHash = hashOtpCode(code);
+    const codeHash = hashOtpCode(phone, purpose, code);
     const expiresAtMs = Date.now() + 5 * 60 * 1000;
 
     this.store.set(phone + ':' + purpose, {
@@ -104,7 +115,7 @@ export class OtpService {
   async peekVerify(rawPhone: string, purpose: string, code: string): Promise<boolean> {
     const phone = normalizePhone(rawPhone);
     const key = phone + ':' + purpose;
-    const expectedHash = hashOtpCode(code);
+    const expectedHash = hashOtpCode(phone, purpose, code);
 
     if (this.dataSource?.isInitialized) {
       try {
@@ -148,7 +159,10 @@ export class OtpService {
       this.store.delete(key);
       return false;
     }
-    if (record.codeHash !== expectedHash) {
+    // DB-018: constant-time compare on the hex digests (both fixed 64 chars).
+    const stored = Buffer.from(record.codeHash, 'hex');
+    const expected = Buffer.from(expectedHash, 'hex');
+    if (stored.length !== expected.length || !timingSafeEqual(stored, expected)) {
       record.attempts += 1;
       return false;
     }
