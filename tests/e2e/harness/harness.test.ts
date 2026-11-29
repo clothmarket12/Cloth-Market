@@ -407,12 +407,15 @@ describe('Server env, host consistency, timeouts & DB migrate command (servers.t
       adminPort: 4126
     });
     assert.equal(web.apiUrl, 'http://127.0.0.1:4123/api/v1');
-    assert.equal(web.storeUrl, 'http://127.0.0.1:4124');
+    // The storefront deliberately serves on localhost: Next's proxy rewrites
+    // 127.0.0.1 -> localhost, which would mismatch the BFF sameOrigin CSRF
+    // check (Origin vs Host) and 403 mutating BFF routes.
+    assert.equal(web.storeUrl, 'http://localhost:4124');
     assert.equal(web.dashUrl, 'http://127.0.0.1:4125');
     assert.equal(web.adminUrl, 'http://127.0.0.1:4126');
     assert.equal(web.storeEnv.NEXT_PUBLIC_API_BASE, 'http://127.0.0.1:4123/api/v1');
     assert.equal(web.storeEnv.NEXT_PUBLIC_API_URL, 'http://127.0.0.1:4123/api/v1');
-    assert.equal(web.storeEnv.NEXT_PUBLIC_SITE_URL, 'http://127.0.0.1:4124');
+    assert.equal(web.storeEnv.NEXT_PUBLIC_SITE_URL, 'http://localhost:4124');
     assert.equal(web.dashEnv.VITE_API_URL, 'http://127.0.0.1:4123/api/v1');
     assert.equal(web.adminEnv.VITE_API_URL, 'http://127.0.0.1:4123/api/v1');
     assert.equal(web.adminEnv.VITE_DASHBOARD_URL, 'http://127.0.0.1:4125');

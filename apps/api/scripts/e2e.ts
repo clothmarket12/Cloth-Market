@@ -3286,11 +3286,11 @@ async function main(): Promise<void> {
     const p4H = { 'X-Dev-Tenant-Id': TENANT };
     const p4LtvPhone = '0300' + String(7000000 + Math.floor(Math.random() * 1999999));
     const p4Cart = await api('/pos/carts', 'POST', { device_id: 'e2e-p4-pos' + TENANT_NS }, p4H);
-    await api('/pos/carts/' + p4Cart.json.id + '/items', 'POST', {
+    const p4Items = await api('/pos/carts/' + p4Cart.json.id + '/items', 'POST', {
       variantId: p3VarId,
       qty: 1
     }, p4H);
-    await api('/pos/carts/' + p4Cart.json.id + '/customer', 'POST', {
+    const p4Attach = await api('/pos/carts/' + p4Cart.json.id + '/customer', 'POST', {
       name: 'Pass-4 Buyer',
       phone: p4LtvPhone
     }, p4H);
@@ -3300,7 +3300,22 @@ async function main(): Promise<void> {
     check('P4-H03: POS checkout succeeds for LTV/Loyalty reversal test', p4Chk.status === 201, p4Chk.status);
     const p4BalAfterSale = await api('/loyalty?phone=' + p4LtvPhone, 'GET', undefined, p4H);
     const p4PtsEarned = p4BalAfterSale.json?.balance ?? 0;
-    check('P4-H03: POS checkout earned loyalty points (15)', p4PtsEarned === 15, p4PtsEarned);
+    // Diagnostics for the CI-only earned-0 failure: the earn depends on the
+    // customer attach having stored cart.customerPhone — capture the attach
+    // and items responses so a CI failure names the real cause.
+    check(
+      'P4-H03: POS checkout earned loyalty points (15)',
+      p4PtsEarned === 15,
+      {
+        p4PtsEarned,
+        attachStatus: p4Attach.status,
+        attachBody: p4Attach.json,
+        itemsStatus: p4Items.status,
+        itemsBody: p4Items.json,
+        cartId: p4Cart.json?.id,
+        tenant: TENANT
+      }
+    );
 
     // Void the invoice and verify customer LTV and loyalty points are reversed
     const p4VoidElev = await elevationToken();
