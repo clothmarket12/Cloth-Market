@@ -3279,21 +3279,26 @@ async function main(): Promise<void> {
     );
 
     // P4-H03 & P4-M01: Full Return / Void reverses Customer LTV & Loyalty Points and nets payment_mix
+    // Pin every call to THIS run's tenant: with no X-Dev-Tenant-Id the API
+    // resolves a default tenant from the dev identity's memberships, which
+    // earlier sections (user management) mutate — a shard can end up with the
+    // checkout, the loyalty read and the customer read on different tenants.
+    const p4H = { 'X-Dev-Tenant-Id': TENANT };
     const p4LtvPhone = '0300' + String(7000000 + Math.floor(Math.random() * 1999999));
-    const p4Cart = await api('/pos/carts', 'POST', { device_id: 'e2e-p4-pos' + TENANT_NS });
+    const p4Cart = await api('/pos/carts', 'POST', { device_id: 'e2e-p4-pos' + TENANT_NS }, p4H);
     await api('/pos/carts/' + p4Cart.json.id + '/items', 'POST', {
       variantId: p3VarId,
       qty: 1
-    });
+    }, p4H);
     await api('/pos/carts/' + p4Cart.json.id + '/customer', 'POST', {
       name: 'Pass-4 Buyer',
       phone: p4LtvPhone
-    });
+    }, p4H);
     const p4Chk = await api('/pos/carts/' + p4Cart.json.id + '/checkout', 'POST', {
       payments: [{ method: 'cash', amountPaisa: 150000 }]
-    });
+    }, p4H);
     check('P4-H03: POS checkout succeeds for LTV/Loyalty reversal test', p4Chk.status === 201, p4Chk.status);
-    const p4BalAfterSale = await api('/loyalty?phone=' + p4LtvPhone, 'GET');
+    const p4BalAfterSale = await api('/loyalty?phone=' + p4LtvPhone, 'GET', undefined, p4H);
     const p4PtsEarned = p4BalAfterSale.json?.balance ?? 0;
     check('P4-H03: POS checkout earned loyalty points (15)', p4PtsEarned === 15, p4PtsEarned);
 
@@ -3303,16 +3308,16 @@ async function main(): Promise<void> {
       '/invoices/' + p4Chk.json.invoice.id + '/void',
       'POST',
       { reason: 'P4 reversal test' },
-      { 'X-Elevation-Token': p4VoidElev }
+      { ...p4H, 'X-Elevation-Token': p4VoidElev }
     );
     check('P4-H03: Invoice void succeeds', p4Void.status === 201, p4Void.status);
-    const p4BalAfterVoid = await api('/loyalty?phone=' + p4LtvPhone, 'GET');
+    const p4BalAfterVoid = await api('/loyalty?phone=' + p4LtvPhone, 'GET', undefined, p4H);
     check(
       'P4-H03: Invoice void claws back earned loyalty points to 0',
       p4BalAfterVoid.status === 200 && p4BalAfterVoid.json?.balance === 0,
       p4BalAfterVoid.json
     );
-    const p4CustList = await api('/customers?q=' + encodeURIComponent(p4LtvPhone), 'GET');
+    const p4CustList = await api('/customers?q=' + encodeURIComponent(p4LtvPhone), 'GET', undefined, p4H);
     const p4CustArr = Array.isArray(p4CustList.json?.data) ? p4CustList.json.data : [];
     const p4CustRec = p4CustArr.find((c: { phone: string }) => c.phone === p4LtvPhone);
     check(
