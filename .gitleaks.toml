@@ -1,0 +1,16 @@
+# gitleaks configuration (6.21 / 6.29).
+#
+# Extends the default rules; only known NON-SECRET test fixtures are
+# allowlisted. Each entry is a precise literal match, not a path-wide
+# exclusion, so a real secret in the same file is still reported.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public CI/test fixtures: CI test JWT, e2e global handle key, RFC 6238 TOTP test vector"
+regexTarget = "match"
+regexes = [
+  '''JWT_SECRET:\s*ci-test-jwt-secret-[0-9a-f]{32}''',
+  '''GLOBAL_HANDLES_KEY\s*=\s*['"]__clothmarketE2eHandles['"]''',
+  '''RFC_SECRET_BASE32\s*=\s*['"]GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ['"]''',
+]

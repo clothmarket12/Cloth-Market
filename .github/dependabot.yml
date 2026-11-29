@@ -1,0 +1,31 @@
+# 6.21 (DEV-008): Dependabot version + security updates.
+#
+# - npm covers the pnpm workspace (root lockfile; pnpm 9 lockfile format is
+#   supported for both version and security updates).
+# - github-actions proposes SHA bumps for pinned `uses:` refs; it reads the
+#   human-readable version from each pin's trailing `# vX.Y.Z` comment, so
+#   keep those comments on every action ref.
+# - apps/mobile is Flutter (pub); Dependabot does not support pub. Run
+#   `flutter pub outdated` on a monthly cadence instead (see
+#   docs/Deployment-Runbook.md §8).
+#
+# One-time repo-admin settings that no YAML can toggle (see runbook §8):
+# enable Dependabot security updates, secret scanning + push protection.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait 7 days after a release before proposing it: supply-chain attacks
+    # are usually caught within days, and the lockfile stays stable.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10

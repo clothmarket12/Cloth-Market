@@ -1,6 +1,10 @@
 packages:
   - "apps/*"
   - "packages/*"
+  # 6.28 (DEV-021): tests/e2e is a workspace package too, so the root
+  # security overrides and lockfile govern its graph. Its Playwright `test`
+  # script must stay excluded from `pnpm -r test` (see root package.json).
+  - "tests/*"
 allowBuilds:
   '@nestjs/core': true
   msgpackr-extract: true
@@ -9,6 +13,7 @@ allowBuilds:
   sharp: true
   '@parcel/watcher': true
   unrs-resolver: true
+  playwright: true
 overrides:
   "multer": ">=2.5.0"
   "body-parser": ">=1.20.9 <2.0.0"

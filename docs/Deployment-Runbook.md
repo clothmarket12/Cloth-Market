@@ -132,25 +132,106 @@ Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
 
 ## 7. Release gates (CI)
 
-`.github/workflows/ci.yml` runs on push/PR:
+Workflows run on push/PR (security also weekly):
 
-1. `build` — pnpm install, lint, test, build across the monorepo
-2. `e2e` — migrations → API boot → e2e (290), challenger (59), financial (14),
-   prod-auth (10)
-3. `browser-e2e` — Playwright chromium + harness checks + tier specs
-4. `mobile` — Flutter analyze + test
+1. `build` (.github/workflows/ci.yml) — pnpm install, lint, test, build across
+   the monorepo (tests/e2e included in the workspace since 6.28)
+2. `e2e` (ci.yml) — migrations → API boot → e2e (290), challenger (59),
+   financial (14), prod-auth (10)
+3. `browser-e2e` (ci.yml) — Playwright chromium + harness checks + tier specs
+4. `mobile` (ci.yml) — Flutter analyze + test
+5. `sca` (.github/workflows/security.yml) — `pnpm audit --audit-level=high` is a
+   hard gate; license inventory is informational
+6. `secret-scan` (security.yml) — gitleaks over full history
+7. `analyze` (.github/workflows/codeql.yml) — CodeQL javascript-typescript
+   (SARIF upload)
+8. `actionlint` / `zizmor` (.github/workflows/workflow-lint.yml) — workflow
+   static analysis; warnings fail
+9. `drill` (.github/workflows/restore-drill.yml, weekly + manual) — migrations
+   → pg_dump → pg_restore into a scratch DB → row-count parity → API health
 
-A failed health wait, test suite, or browser tier fails the pipeline.
+A failed health wait, test suite, browser tier, audit finding, secret finding,
+CodeQL upload, workflow lint, or restore drill fails the pipeline.
+
+All `uses:` refs are pinned to commit SHAs with a trailing `# vX.Y.Z` comment;
+Dependabot proposes updates (`.github/dependabot.yml`). Keep the comment on
+every pin or Dependabot cannot resolve the human-readable version.
 
 ## 8. Backups & secrets
 
-- Take PostgreSQL logical/physical backups per your provider; no WAL tooling is
-  provisioned in this repo yet.
+### Backups (6.27)
+
+- Take a dump before every deploy:
+  `bash scripts/pg-backup.sh` → `backups/clothmarket_<UTC>.dump`
+  (custom format, compressed, verified with `pg_restore --list`).
+  It uses `PG_BACKUP_URL`, else `PG_SUPER_URL`, else `DATABASE_URL`: the app
+  role is least-privilege and cannot read `audit_pending`, so production should
+  set a dedicated `PG_BACKUP_URL` (read-only backup role).
+- Retention: the last 7 daily + 4 weekly dumps are kept automatically.
+- Offsite copy is an opt-in hook: set `S3_BACKUP_BUCKET` (uses `aws s3 cp` or
+  `rclone` when installed).
+- Restore/verify: `bash scripts/pg-restore.sh --dump <file>` creates a scratch
+  database, restores it, and asserts table-list + per-table row-count parity
+  against the source. **Switchover is manual** — the script never changes the
+  live database. The weekly `restore-drill` workflow (above) runs the same
+  roundtrip against a fresh Postgres and boots the API on the restored DB.
+- Targets: RPO ≤ 15 min, RTO ≤ 4 h. The CI drill validates the restore path,
+  not production RPO/RTO.
+- **DEFERRED — needs infra access:** provider-managed backups, PITR/WAL
+  archiving (`archive_mode=on`, `archive_command` to an offsite bucket), backup
+  monitoring/alerting, and a quarterly human restore drill on staging. These
+  require a provisioned production database, which does not exist in-repo.
+
+### Secrets (6.29)
+
 - Keep secrets out of the repo: `.env` is gitignored; `JWT_SECRET`,
   `PG_SUPER_URL`, `S3_SECRET_KEY`, `SMS_API_KEY` are never logged (the app
   redacts connection strings in logs).
+- Each developer uses their own local DB password:
+  `bash scripts/init-local-db.sh` (compose reads `POSTGRES_PASSWORD` from
+  `.env`; Postgres binds `127.0.0.1` only). The old public `clothmarket_dev`
+  password is treated as leaked.
+- Install the committed pre-commit secret scan once per clone:
+  `bash scripts/install-git-hooks.sh` (zero dependencies; `.githooks/`).
+  gitleaks in CI is the full-history backstop.
+- Rotation procedures and the leak-response checklist:
+  `docs/Credential-Rotation.md`.
+- Dependencies: Dependabot covers the pnpm workspace and GitHub Actions
+  weekly. Flutter (`apps/mobile`) is not supported by Dependabot — run
+  `cd apps/mobile && flutter pub outdated` monthly and update `pubspec.lock`.
+- **One-time repo-admin checklist** (no YAML can toggle these): enable
+  Dependabot security updates; enable secret scanning + push protection;
+  protect `master` (require `build`, `e2e`, `browser-e2e`, `mobile`, `sca`,
+  `secret-scan`, CodeQL, workflow-lint); create the `production` Environment
+  with required reviewers and a wait timer; add `DEPLOY_HOST` only when a host
+  exists.
 
-## 9. Known limitations (see docs/Release-Notes.md)
+## 9. Release, deploy & rollback (6.26)
+
+Release artifacts are reproducible and attached to a GitHub Release:
+
+1. Tag: `git tag v1.2.3 && git push origin v1.2.3`.
+2. `.github/workflows/release.yml` installs from the frozen lockfile, builds,
+   packages per-app tarballs (API incl. migrations, storefront `.next`, admin/
+   dashboard `dist`), generates an SPDX SBOM with pinned syft, writes
+   `SHA256SUMS.txt`, uploads artifacts, and creates the Release.
+   A manual `workflow_dispatch` run builds artifacts without publishing.
+3. Deploy (on the target host, from a repo checkout):
+   `bash scripts/deploy-release.sh v1.2.3` — downloads the Release, verifies
+   checksums, takes a backup, runs `migrate:super`, swaps the `current`
+   symlink, restarts the service, and requires `GET /api/v1/health`.
+   `deploy.yml` wires the same script behind the `production` Environment
+   (approval required); without `DEPLOY_HOST` it is a documented no-op.
+4. Rollback: `bash scripts/rollback-release.sh <previous-tag>` (code only), or
+   add `--with-db-restore --backup <dump>` with `CONFIRM_ROLLBACK=yes` to
+   restore into a scratch database and switch over manually. Migrations are
+   forward-only — prefer the DB-restore path if a migration was applied.
+5. **DEFERRED — needs infra access:** container image + registry, image
+   signing, SSH transport for `DEPLOY_HOST`, provider-specific restart
+   automation, and the Environment/branch-protection configuration (admin
+   checklist in §8). Do not fake these; the runbook is the source of truth.
+
+## 10. Known limitations (see docs/Release-Notes.md)
 
 - No live payment gateway — cash/COD only; card/JazzCash/Easypaisa are recorded
   payments.

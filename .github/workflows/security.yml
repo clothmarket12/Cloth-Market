@@ -1,0 +1,65 @@
+name: Security
+# 6.21 (DEV-008): software composition analysis + full-history secret scan.
+# CodeQL lives in codeql.yml (separate SARIF upload permissions); Dependabot
+# config lives in .github/dependabot.yml. Release SBOMs are produced by the
+# release workflow (SBOM is per-release by definition).
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    # Weekly Monday 02:30 UTC — catches newly disclosed advisories even when
+    # nothing in the repo changed.
+    - cron: '30 2 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sca:
+    name: Dependency audit (SCA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Action refs are SHA-pinned (see .github/workflows/ci.yml header).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Fail on high/critical advisories in the workspace lockfile
+        # Baseline verified 2026-11-29 (4 low / 9 moderate, zero high).
+        # Keep this a hard gate: add an `audit` allowlist only for a reviewed,
+        # documented exception.
+        run: pnpm audit --audit-level=high
+      - name: License inventory (informational)
+        run: pnpm licenses list --json > licenses.json || true
+      - name: Show license inventory summary
+        run: node -e "const l=require('./licenses.json'); const c={}; for (const [name,v] of Object.entries(l)) { const lic=(v[0]&&(v[0].license||'UNKNOWN'))||'UNKNOWN'; c[lic]=(c[lic]||0)+1; } console.log(c);" || true
+
+  secret-scan:
+    name: Secret scan (full history)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # gitleaks-action inspects PRs; read-only is sufficient when comments
+      # are disabled below.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Full history: a secret removed in a later commit is still leaked.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false
+          GITLEAKS_ENABLE_SUMMARY: true

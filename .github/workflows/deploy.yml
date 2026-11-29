@@ -1,0 +1,52 @@
+name: Deploy
+# 6.26 (DEV-015): a deliberately thin, approval-gated deploy seam. No host
+# exists in this repository yet, so without the DEPLOY_HOST repository
+# variable this workflow is a documented no-op. Its value today is that
+# GitHub Environment protection rules (required reviewers, wait timer) are
+# wired from day one: a real deploy cannot bypass review later.
+#
+# DEFERRED — needs infra access: a live host, DEPLOY_SSH_KEY (or equivalent),
+# and the `production` Environment with required reviewers. See
+# docs/Deployment-Runbook.md "Release, deploy & rollback".
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to deploy (e.g. v1.2.3)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Required reviewers / wait timer are configured on this Environment in
+    # repo settings (admin, one-time checklist in the runbook).
+    environment:
+      name: production
+    steps:
+      # Action refs are SHA-pinned (see .github/workflows/ci.yml header).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Show deployment intent
+        env:
+          DEPLOY_TAG: ${{ inputs.tag }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "Requested release: $DEPLOY_TAG"
+          echo "Requested by: $ACTOR"
+      - name: Deploy release (only when a host is configured)
+        if: ${{ vars.DEPLOY_HOST != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_TAG: ${{ inputs.tag }}
+        run: bash scripts/deploy-release.sh "$DEPLOY_TAG"
+      - name: No host configured (expected today)
+        if: ${{ vars.DEPLOY_HOST == '' }}
+        run: |
+          echo "DEPLOY_HOST repository variable is not set."
+          echo "This is the documented state: no deployment target exists in-repo."
+          echo "See docs/Deployment-Runbook.md for the release/rollback procedure."

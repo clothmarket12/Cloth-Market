@@ -19,11 +19,12 @@ and one PostgreSQL database with row-level security (fail-closed).
 
 ## Quick start (development)
 
-Prerequisites: Node 20, pnpm 11.7.0, PostgreSQL 16+, Flutter (for mobile).
+Prerequisites: Node 24, pnpm 11.7.0, PostgreSQL 16+, Flutter (for mobile).
 
 ```bash
-# 1. Configure environment
-cp .env.example .env            # then edit DATABASE_URL / PG_SUPER_URL
+# 1. Configure environment (generates your own local DB password into .env)
+bash scripts/init-local-db.sh   # or: cp .env.example .env, then edit
+bash scripts/install-git-hooks.sh   # pre-commit secret scan
 
 # 2. Install dependencies
 pnpm install
@@ -54,22 +55,28 @@ cd apps/web-dashboard && pnpm dev         # :3003
 | Challenger | `pnpm --filter @clothmarket/api test:challenger` | 59/59 |
 | Financial | `pnpm --filter @clothmarket/api test:financial` | 14/14 |
 | Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | 10/10 |
-| Harness | `pnpm --dir tests/e2e test:harness` | 18/18 |
-| Browser E2E | `pnpm --dir tests/e2e test` | tier1 API smoke + tier4 checkout & no-JS SSR |
+| Harness | `pnpm --filter @clothmarket/e2e test:harness` | 18/18 |
+| Browser E2E | `pnpm --filter @clothmarket/e2e test` | tier1 API smoke + tier4 checkout & no-JS SSR |
 | Dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 3/3 |
 | Admin unit | `pnpm --filter @clothmarket/web-admin test` | 2/2 |
 | Flutter | `cd apps/mobile && flutter test` | 31/31 |
 | Flutter analyze | `cd apps/mobile && flutter analyze` | clean |
 
 CI (`.github/workflows/ci.yml`) runs build + e2e + browser-e2e + mobile jobs on
-push/PR.
+push/PR; `security.yml` adds dependency audit + full-history secret scanning,
+`codeql.yml` static analysis, and `workflow-lint.yml` actionlint/zizmor on
+every workflow. A weekly `restore-drill.yml` proves the backup/restore path.
+`tests/e2e` is a pnpm workspace package (run it with
+`pnpm --filter @clothmarket/e2e ...`).
 
 ## Documentation
 
 - `docs/SRS-ClothMarket.md`, `docs/MVP-Scope.md`, `docs/API-Spec.md`,
   `docs/Database-Schema.md`, `docs/Product-Backlog.md`, `docs/Wireframes.md`
 - `docs/Architecture.md` — target architecture (implementation status marked)
-- `docs/Deployment-Runbook.md` — how to deploy what exists today
+- `docs/Deployment-Runbook.md` — how to deploy what exists today; release,
+  backup/restore and rollback procedures
+- `docs/Credential-Rotation.md` — local DB/app secret rotation + leak response
 - `docs/Release-Notes.md` — release status, payment gateway stance, deferred work
 
 ## Payment gateway status

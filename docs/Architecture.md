@@ -123,7 +123,7 @@ Maintenance loops run in-process: the audit flusher and the outbox poller always
 - **AuthZ:** RBAC middleware evaluating role + tenant scope + staff permission set per request; PIN-verified elevation tokens for sensitive POS operations (BR-10, FR-AUTH-005).
 - **Isolation enforcement chain** (see §5) is covered by an automated cross-tenant test suite in CI — a failed isolation test blocks release (NFR-014).
 - **Audit:** append-only table (the app role has no UPDATE/DELETE grants on it), 2-year retention, admin export (BR-03, NFR-019).
-- **Application security:** OWASP ASVS Level 2 checklist; CSP + HSTS; Redis-backed rate limits and brute-force lockout; WAF; dependency scanning in CI; quarterly penetration test (NFR-014–021).
+- **Application security:** OWASP ASVS Level 2 checklist; CSP + HSTS; Redis-backed rate limits and brute-force lockout; WAF; dependency scanning in CI (`pnpm audit` in `.github/workflows/security.yml`, plus Dependabot and CodeQL — see `.github/workflows/codeql.yml`); quarterly penetration test (NFR-014–021). WAF/Redis remain target-state.
 - **Secrets:** KMS/vault-managed; production access via SSO with audit.
 
 ## 10. Offline POS (P2)
@@ -137,11 +137,13 @@ Maintenance loops run in-process: the audit flusher and the outbox poller always
 > production topology. As shipped in this repository, the platform runs on:
 > Docker Compose Postgres (dev), one Node API process, three web dev servers,
 > the Flutter app, and GitHub Actions CI (lint/type/test/build + e2e + browser
-> + Flutter gates). Kubernetes/Terraform, Redis, KMS, managed HA Postgres,
-> blue-green deploys, WAL archiving, and quarterly restore drills are PLANNED
-> but NOT provisioned — no Dockerfiles, IaC, or k8s manifests exist in the
-> repo yet. See docs/Deployment-Runbook.md for what can actually be deployed
-> today.
+> + Flutter gates, plus dependency audit, secret scanning, CodeQL, workflow
+> lint and a weekly backup/restore drill). Release artifacts + SBOM are built
+> on tags (`.github/workflows/release.yml`). Kubernetes/Terraform, Redis, KMS,
+> managed HA Postgres, blue-green deploys, provider PITR/WAL archiving, and
+> container images remain PLANNED but NOT provisioned — no Dockerfiles, IaC, or
+> k8s manifests exist in the repo yet. See docs/Deployment-Runbook.md for what
+> can actually be deployed today.
 
 - **Environments:** dev, staging (production-like), production (blue-green). GitHub Actions pipeline: lint/type/test → build → deploy; database migrations use expand/contract.
 - **Feature flags:** all admin-gated capabilities (plans, gateway, couriers, marketplace) ship behind flags (NFR-030).

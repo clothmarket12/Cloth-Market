@@ -1,0 +1,96 @@
+name: Restore drill
+# 6.27 (DEV-016): weekly, honest dump/restore roundtrip. Boots a fresh
+# Postgres, applies every migration, takes a real pg_dump, restores it into a
+# scratch database, asserts table + row-count parity, then boots the API
+# against the RESTORED database and checks /api/v1/health. This exercises the
+# same scripts operators use (scripts/pg-backup.sh / pg-restore.sh).
+on:
+  schedule:
+    # Sundays 03:00 UTC.
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  drill:
+    name: Dump -> restore -> verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: clothmarket
+          POSTGRES_PASSWORD: clothmarket_dev
+          POSTGRES_DB: clothmarket_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clothmarket"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
+      # This service container's POSTGRES_USER is the cluster superuser, so it
+      # can CREATE/DROP the scratch restore database.
+      PG_SUPER_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
+      ADMIN_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/postgres
+      TARGET_DB: clothmarket_restore
+    steps:
+      # Action refs are SHA-pinned (see .github/workflows/ci.yml header).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - name: Ensure PostgreSQL client tools are present
+        run: |
+          command -v psql pg_dump pg_restore >/dev/null 2>&1 || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client
+          }
+      - name: Apply all migrations (seeds the demo tenant)
+        working-directory: apps/api
+        env:
+          NODE_ENV: development
+        run: npx ts-node scripts/migrate.ts --super
+      - name: Take a backup with the operator script
+        run: bash scripts/pg-backup.sh
+      - name: Restore into a scratch database and verify parity
+        run: |
+          DUMP=$(ls -t backups/clothmarket_*.dump | head -n 1)
+          bash scripts/pg-restore.sh --dump "$DUMP" --target-db "$TARGET_DB"
+      - name: Boot the API against the restored database
+        working-directory: apps/api
+        env:
+          NODE_ENV: development
+          DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_restore
+          JWT_SECRET: ci-secret
+          DEV_AUTH_ENABLED: 'true'
+        run: |
+          node dist/main.js &
+          api_pid=$!
+          healthy=0
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3000/api/v1/health; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          kill $api_pid 2>/dev/null || true
+          if [ "$healthy" != "1" ]; then
+            echo "Restored database failed the API health gate"
+            exit 1
+          fi
+      - name: Drop the scratch database
+        if: always()
+        run: psql --no-psqlrc --dbname "$ADMIN_URL" -c "DROP DATABASE IF EXISTS \"$TARGET_DB\" WITH (FORCE);"

@@ -3,10 +3,16 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: clothmarket
-      POSTGRES_PASSWORD: clothmarket_dev
+      # 6.29 (SEC-009): no committed password. `docker compose` reads .env
+      # from this directory; generate your own with scripts/init-local-db.sh
+      # (or: openssl rand -hex 24). The old public `clothmarket_dev` value is
+      # considered leaked — see docs/Credential-Rotation.md.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example / scripts/init-local-db.sh)}
       POSTGRES_DB: clothmarket
     ports:
-      - "5432:5432"
+      # 6.29 (SEC-009): loopback only. Never publish the dev database to the
+      # LAN — a connected client can set the RLS GUC itself.
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

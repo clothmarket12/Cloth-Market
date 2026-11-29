@@ -7,19 +7,26 @@ on:
   pull_request:
 # DEV-009 (6.22): least-privilege GITHUB_TOKEN — jobs that need write access
 # (none currently) override this per-job.
+#
+# Action refs are pinned to commit SHAs (DEV-009 remainder / 6.22). The
+# trailing `# vX.Y.Z` comment is the human-readable version AND the marker
+# Dependabot uses to propose SHA bumps — keep it on every `uses:` line.
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes; keep the token out of the checkout credentials.
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # DEV-003: build before lint/test. @clothmarket/shared publishes only
@@ -31,13 +38,17 @@ jobs:
       - run: pnpm -r build
       - name: Assert storefront shop pages are static/ISR (cms-004)
         run: pnpm --filter @clothmarket/web-storefront test:prerender
+      # 6.28 (DEV-021): tests/e2e is a workspace package now, so this also
+      # typechecks the Playwright suite with the aligned TypeScript version.
       - run: pnpm -r lint
       # qa-02: NODE_ENV=test keeps the API's runtime env guards (and the
       # DatabaseModule boot gate) from treating the CI machine as production
       # when unit specs import the app module. Step-scoped so that
       # `pnpm -r build` above still runs with production semantics
       # (next build auto-assigns NODE_ENV=production when unset).
-      - run: pnpm -r test
+      # 6.28 guard: tests/e2e's `test` script launches Playwright (needs
+      # browsers + servers), so it MUST stay excluded from this recursive run.
+      - run: pnpm -r --filter "!@clothmarket/e2e" test
         env:
           NODE_ENV: test
           JWT_SECRET: ci-test-jwt-secret-0123456789abcdef0123456789abcdef
@@ -51,13 +62,16 @@ jobs:
     # which would mask build-order regressions.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes; keep the token out of the checkout credentials.
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Assert checkout carries no build artifacts
@@ -103,13 +117,16 @@ jobs:
       PG_SUPER_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
       E2E_CLEAN_OTP: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes; keep the token out of the checkout credentials.
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
@@ -156,6 +173,8 @@ jobs:
 
   browser-e2e:
     # Cycle-4/5: Playwright browser suite (tests/e2e) as a release gate.
+    # 6.28: tests/e2e is part of the pnpm workspace, so the root install
+    # covers it — no separate package install step is needed.
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -174,37 +193,41 @@ jobs:
     env:
       DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes; keep the token out of the checkout credentials.
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.7.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
-      - name: Install tests/e2e workspace (standalone package)
-        run: pnpm --dir tests/e2e install --frozen-lockfile
       - name: Install Playwright browsers
-        run: pnpm --dir tests/e2e exec playwright install --with-deps chromium
+        run: pnpm --filter @clothmarket/e2e exec playwright install --with-deps chromium
       - name: Harness unit checks
-        run: pnpm --dir tests/e2e test:harness
+        run: pnpm --filter @clothmarket/e2e test:harness
       - name: "Guard: no configured tier resolves to zero tests (qa-06)"
-        run: pnpm --dir tests/e2e test:list:check
+        run: pnpm --filter @clothmarket/e2e test:list:check
       - name: Browser tiers (tier1-tier4)
         env:
           JWT_SECRET: ci-secret
           DEV_AUTH_ENABLED: 'true'
           NODE_ENV: development
-        run: pnpm --dir tests/e2e test
+        run: pnpm --filter @clothmarket/e2e test
 
   mobile:
     # Cycle-4: Flutter analyze + tests as a release gate.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes; keep the token out of the checkout credentials.
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           # pubspec.lock sdks require flutter >=3.44.0 and dart >=3.13.4.
           # 3.47.5 is the stable SDK used locally and bundles Dart 3.13.4.
@@ -217,4 +240,3 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze
           flutter test
-

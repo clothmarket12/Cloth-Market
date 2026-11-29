@@ -1,0 +1,118 @@
+#!/bin/sh
+# 6.29 (DEV-023/SEC-009): zero-dependency staged-secret scan.
+#
+# Install once per clone:  bash scripts/install-git-hooks.sh
+# (sets core.hooksPath=.githooks; no husky/npm dependency).
+#
+# Scans only ADDED lines in the staged diff. CI runs gitleaks over the full
+# history as a backstop (.github/workflows/security.yml).
+#
+# Emergency bypass (use only if you are certain): git commit --no-verify
+set -eu
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "pre-commit: git not found; skipping secret scan" >&2
+  exit 0
+fi
+
+TMP_ADDED=$(mktemp 2>/dev/null || mktemp -t clothmarket-precommit)
+trap 'rm -f "$TMP_ADDED"' EXIT HUP INT TERM
+
+# file<TAB>added-line, tracking the +++ b/path header. The awk prefilter is a
+# superset of the rules below (case-insensitive) so only suspicious lines reach
+# the per-line checks — one process for the whole diff keeps the hook fast on
+# Windows Git Bash. Keep it in sync when adding a rule.
+git diff --cached --no-color --unified=0 --diff-filter=ACMR |
+  awk '
+    /^\+\+\+ b\// { file = substr($0, 7); next }
+    /^\+/ && !/^\+\+\+/ {
+      line = substr($0, 2)
+      if (tolower(line) ~ /akia|private key|postgres(ql)?:\/\/|hooks\.slack\.com|discord(app)?\.com\/api\/webhooks|jwt_secret|gateway_api_key|gateway_webhook_secret|s3_secret_key|sms_api_key|whatsapp_token|dev_admin_token|password[[:space:]]*=/) {
+        print file "\t" line
+      }
+    }
+  ' > "$TMP_ADDED" 2>/dev/null || true
+
+[ -s "$TMP_ADDED" ] || exit 0
+
+FOUND=0
+report() {
+  # $1 = file, $2 = reason. Never echo the matching secret value.
+  printf 'pre-commit: possible secret in %s (%s)\n' "$1" "$2" >&2
+  FOUND=1
+}
+
+# Values that are documented placeholders, not secrets.
+is_placeholder() {
+  case "$1" in
+    ''|REPLACE_WITH*|'<'*|change-me*|dev-secret*|example*|dummy*|your-*|test-*|ci-*|'${'*|'%'*|'$'*) return 0 ;;
+    clothmarket_dev) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+while IFS='	' read -r file line; do
+  [ -n "$file" ] || continue
+
+  # 1) A Postgres URL carrying a non-placeholder password.
+  if printf '%s' "$line" | grep -Eq "postgres(ql)?://[^/[:space:]'\"]+:[^@/[:space:]'\"]{6,}@"; then
+    pw=$(printf '%s' "$line" | sed -nE 's#.*postgres(ql)?://[^:/@]+:([^@/]*).*#\2#p')
+    if ! is_placeholder "$pw"; then report "$file" "postgres URL password"; fi
+  fi
+
+  # 2) AWS access key id.
+  if printf '%s' "$line" | grep -Eq '(^|[^A-Z0-9])AKIA[0-9A-Z]{16}([^A-Z0-9]|$)'; then
+    report "$file" "AWS access key id"
+  fi
+
+  # 3) Private key block.
+  if printf '%s' "$line" | grep -Eq -- '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----'; then
+    report "$file" "private key block"
+  fi
+
+  # 4) Non-empty, non-placeholder application secrets.
+  case "$line" in
+    *JWT_SECRET=*|*GATEWAY_API_KEY=*|*GATEWAY_WEBHOOK_SECRET=*|*S3_SECRET_KEY=*|*SMS_API_KEY=*|*WHATSAPP_TOKEN=*|*DEV_ADMIN_TOKEN=*|*POSTGRES_PASSWORD=*|*DB_PASSWORD=*)
+      value=$(printf '%s' "$line" |
+        sed -nE 's/^[[:space:]]*(export[[:space:]]+)?(JWT_SECRET|GATEWAY_API_KEY|GATEWAY_WEBHOOK_SECRET|S3_SECRET_KEY|SMS_API_KEY|WHATSAPP_TOKEN|DEV_ADMIN_TOKEN|POSTGRES_PASSWORD|DB_PASSWORD)[[:space:]]*=[[:space:]]*["'\'']?([^"'\''[:space:]]*).*/\3/p')
+      if [ -n "$value" ] && [ ${#value} -ge 8 ] && ! is_placeholder "$value"; then
+        report "$file" "application secret assignment"
+      fi
+      ;;
+  esac
+
+  # 4b) Generic password assignment (`password=...`, `DB_PASSWORD=...`).
+  # Only literal-looking values: expressions such as process.env.X,
+  # hashPassword(...) or ${VAR} are not secrets and are skipped.
+  if printf '%s' "$line" | grep -Eqi '^[[:space:]]*(export[[:space:]]+)?[a-z0-9_.-]*password[[:space:]]*='; then
+    value=$(printf '%s' "$line" |
+      sed -nE 's/^[[:space:]]*(export[[:space:]]+)?[A-Za-z0-9_.-]*[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd][[:space:]]*=[[:space:]]*["'\'']?([^"'\''[:space:]]*).*/\2/p')
+    if [ -n "$value" ] && [ ${#value} -ge 8 ] && ! is_placeholder "$value"; then
+      case "$value" in
+        *'('*|*')'*|*.*|*'/'*|*'$'*) : ;;
+        *) report "$file" "password assignment" ;;
+      esac
+    fi
+  fi
+
+  # 5) Slack / Discord webhook URLs.
+  if printf '%s' "$line" | grep -Eq 'https://hooks\.slack\.com/services/[A-Za-z0-9/]+'; then
+    report "$file" "Slack webhook URL"
+  fi
+  if printf '%s' "$line" | grep -Eq 'https://(discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+'; then
+    report "$file" "Discord webhook URL"
+  fi
+done < "$TMP_ADDED"
+
+if [ "$FOUND" -ne 0 ]; then
+  cat >&2 <<'EOF'
+
+Commit blocked: staged changes look like they contain secrets.
+Remove the value (use a placeholder / environment variable), stage the fix,
+and commit again. See docs/Credential-Rotation.md for leak response.
+If this is a false positive you are certain about: git commit --no-verify
+EOF
+  exit 1
+fi
+
+exit 0

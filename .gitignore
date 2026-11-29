@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+# 6.27: local database dumps (never commit customer data)
+backups/
 apps/api/uploads/
 .env
 .env.local
