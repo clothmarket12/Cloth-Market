@@ -511,7 +511,7 @@ async function main(): Promise<void> {
   sections.push({ name: '3', deps: ["2"], run: async () => {
   console.log('\n=== 3. POS checkout (atomic + idempotent) ===');
   {
-    const cart = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    const cart = await api('/pos/carts', 'POST', { device_id: 'e2e-device' + TENANT_NS });
     const cartId = cart.json?.id ?? '';
     check('open cart 201', cart.status === 201 && !!cartId);
 
@@ -580,7 +580,7 @@ async function main(): Promise<void> {
 
     // mob-03 / 0.19: a retry that rebuilds the cart (new cartId) with the same
     // key must replay the stored receipt instead of 409 IDEMPOTENCY_KEY_REUSED.
-    const cart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    const cart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' + TENANT_NS });
     check('replay cart open 201', cart2.status === 201 && !!cart2.json?.id, cart2.status);
     await api('/pos/carts/' + cart2.json.id + '/items', 'POST', { variantId, qty: 2 });
     const replayNewCart = await assertDelta(
@@ -626,7 +626,7 @@ async function main(): Promise<void> {
 
     // BR-10: discounts above the threshold require a PIN-verified elevation
     // token issued by /auth/pin/verify (OTP purpose pos_sensitive).
-    const pinCart = await api('/pos/carts', 'POST', { device_id: 'e2e-pin' });
+    const pinCart = await api('/pos/carts', 'POST', { device_id: 'e2e-pin' + TENANT_NS });
     await api('/pos/carts/' + pinCart.json.id + '/items', 'POST', { variantId, qty: 1 });
     const pinPhone = '0300999' + String(1000 + Math.floor(Math.random() * 8999));
     const pinReq = await api('/auth/otp/request', 'POST', { phone: pinPhone, purpose: 'pos_sensitive' });
@@ -1060,7 +1060,7 @@ async function main(): Promise<void> {
     const expectEarn = Math.floor(expectTotal / 10000);
     const expectBalance = balPoints - redeem + expectEarn;
 
-    const lcart = await api('/pos/carts', 'POST', { device_id: 'e2e-loyalty' });
+    const lcart = await api('/pos/carts', 'POST', { device_id: 'e2e-loyalty' + TENANT_NS });
     const lcartId = lcart.json?.id ?? '';
     await api('/pos/carts/' + lcartId + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + lcartId + '/customer', 'POST', { phone: '03009990000' });
@@ -1085,7 +1085,7 @@ async function main(): Promise<void> {
     check('balance after redeem + earn matches expected', bal2.json?.balance === expectBalance, bal2.json?.balance);
     check('ledger history has 3 entries', Array.isArray(bal2.json?.history) && bal2.json.history.length >= 3, bal2.json?.history?.length);
 
-    const lcart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-loyalty-2' });
+    const lcart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-loyalty-2' + TENANT_NS });
     const lcart2Id = lcart2.json?.id ?? '';
     await api('/pos/carts/' + lcart2Id + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + lcart2Id + '/customer', 'POST', { phone: '03009990000' });
@@ -1121,7 +1121,7 @@ async function main(): Promise<void> {
     check('PATCH loyalty_config 200 and echoed', setCfg.status === 200 && setCfg.json?.loyalty_config?.earnDivisorPaisa === 20000 && setCfg.json?.loyalty_config?.paisaPerPoint === 50, setCfg.json?.loyalty_config);
 
     // earn at the new rate: 300000 paisa / 20000 = 15 points
-    const lcart3 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02' });
+    const lcart3 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02' + TENANT_NS });
     const lcart3Id = lcart3.json?.id ?? '';
     await api('/pos/carts/' + lcart3Id + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + lcart3Id + '/customer', 'POST', { phone: loyPhone });
@@ -1130,7 +1130,7 @@ async function main(): Promise<void> {
     check('earn at configured divisor (300000/20000 = 15)', co3.status === 201 && bal3.json?.balance === 15, bal3.json?.balance);
 
     // redeem value at the new rate: 1 point = 50 paisa
-    const lcart4 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02b' });
+    const lcart4 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02b' + TENANT_NS });
     const lcart4Id = lcart4.json?.id ?? '';
     await api('/pos/carts/' + lcart4Id + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + lcart4Id + '/customer', 'POST', { phone: loyPhone });
@@ -1146,7 +1146,7 @@ async function main(): Promise<void> {
     // disabled program: redeem rejected, earn no-op
     const offCfg = await api('/shop/settings', 'PATCH', { loyalty_config: { enabled: false, earnDivisorPaisa: 10000, paisaPerPoint: 100, expiryDays: null } });
     check('loyalty disabled via config', offCfg.status === 200 && offCfg.json?.loyalty_config?.enabled === false, offCfg.json?.loyalty_config);
-    const lcart5 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02c' });
+    const lcart5 = await api('/pos/carts', 'POST', { device_id: 'e2e-loy-02c' + TENANT_NS });
     const lcart5Id = lcart5.json?.id ?? '';
     await api('/pos/carts/' + lcart5Id + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + lcart5Id + '/customer', 'POST', { phone: loyPhone });
@@ -1186,7 +1186,7 @@ async function main(): Promise<void> {
     );
     const loyVariant = loyProd.json?.variants?.[0]?.id ?? '';
     // Earn: a POS sale of the Rs 1000 variant awards 10 points.
-    const earnCart = await api('/pos/carts', 'POST', { device_id: 'e2e-sf-loy-earn' }, demH);
+    const earnCart = await api('/pos/carts', 'POST', { device_id: 'e2e-sf-loy-earn' + TENANT_NS }, demH);
     await api('/pos/carts/' + earnCart.json?.id + '/items', 'POST', { variantId: loyVariant, qty: 1 }, demH);
     await api('/pos/carts/' + earnCart.json?.id + '/customer', 'POST', { phone: loyPhone }, demH);
     const earnCo = await api('/pos/carts/' + earnCart.json?.id + '/checkout', 'POST', {
@@ -1333,7 +1333,7 @@ async function main(): Promise<void> {
     );
     check('dev loopback webhook stores no pinned_ips', pinRows.length === 1 && pinRows[0].pinned_ips === null, pinRows.length);
 
-    const wcart = await api('/pos/carts', 'POST', { device_id: 'e2e-webhook' });
+    const wcart = await api('/pos/carts', 'POST', { device_id: 'e2e-webhook' + TENANT_NS });
     const wcartId = wcart.json?.id ?? '';
     await api('/pos/carts/' + wcartId + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + wcartId + '/checkout', 'POST',
@@ -1385,7 +1385,7 @@ async function main(): Promise<void> {
     const whFail = await api('/webhooks', 'POST', { url: failingUrl });
     check('failing webhook registered', whFail.status === 201, whFail.status);
     await pgReadWebhook('UPDATE webhook_endpoints SET consecutive_failures = 19 WHERE url = $1', [failingUrl]);
-    const wcart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-webhook-disable' });
+    const wcart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-webhook-disable' + TENANT_NS });
     await api('/pos/carts/' + wcart2.json?.id + '/items', 'POST', { variantId, qty: 1 });
     await api('/pos/carts/' + wcart2.json?.id + '/checkout', 'POST',
       { payments: [{ method: 'cash', amountPaisa: 300000 }] },
@@ -1615,7 +1615,7 @@ async function main(): Promise<void> {
       variants: [{ sku: retSku, pricePaisa: 200000, stock: 10 }]
     });
     const retVariant = retProd.json?.variants?.[0]?.id ?? '';
-    const retCart = await api('/pos/carts', 'POST', { device_id: 'e2e-return-bound' });
+    const retCart = await api('/pos/carts', 'POST', { device_id: 'e2e-return-bound' + TENANT_NS });
     await api('/pos/carts/' + retCart.json.id + '/items', 'POST', { variantId: retVariant, qty: 2 });
     const retCo = await api(
       '/pos/carts/' + retCart.json.id + '/checkout',
@@ -1681,7 +1681,7 @@ async function main(): Promise<void> {
       variants: [{ sku: amtSku, pricePaisa: 300000, stock: 10 }]
     });
     const amtVariant = amtProd.json?.variants?.[0]?.id ?? '';
-    const amtCart = await api('/pos/carts', 'POST', { device_id: 'e2e-amount-disc' });
+    const amtCart = await api('/pos/carts', 'POST', { device_id: 'e2e-amount-disc' + TENANT_NS });
     await api('/pos/carts/' + amtCart.json.id + '/items', 'POST', { variantId: amtVariant, qty: 1 });
     // 100000 paisa on a 300000 subtotal exceeds the 20% threshold → PIN required.
     const noPinAmt = await api('/pos/carts/' + amtCart.json.id + '/discount', 'POST', { type: 'amount', value: 100000 });
@@ -1882,7 +1882,7 @@ async function main(): Promise<void> {
       variants: [{ sku: voidSku, pricePaisa: 100000, stock: 10 }]
     });
     const voidVariant = voidProd.json?.variants?.[0]?.id ?? '';
-    const voidCart = await api('/pos/carts', 'POST', { device_id: 'e2e-void' });
+    const voidCart = await api('/pos/carts', 'POST', { device_id: 'e2e-void' + TENANT_NS });
     await api('/pos/carts/' + voidCart.json.id + '/items', 'POST', { variantId: voidVariant, qty: 1 });
     const voidCo = await api(
       '/pos/carts/' + voidCart.json.id + '/checkout',
@@ -2619,7 +2619,7 @@ async function main(): Promise<void> {
 
     // cs-11: non-cash methods were removed from the POS contract (no client or
     // live gateway implements them) — 'card' now fails DTO validation (400).
-    const cart = await api('/pos/carts', 'POST', { device_id: 'e2e-sec-device' }, demHeaders);
+    const cart = await api('/pos/carts', 'POST', { device_id: 'e2e-sec-device' + TENANT_NS }, demHeaders);
     await api('/pos/carts/' + cart.json.id + '/items', 'POST', { variantId: secVariant, qty: 1 }, demHeaders);
     const cardCheckout = await api(
       '/pos/carts/' + cart.json.id + '/checkout',
@@ -2654,7 +2654,7 @@ async function main(): Promise<void> {
       demHeaders
     );
     const obVariant = obProd.json?.variants?.[0]?.id ?? '';
-    const obCart = await api('/pos/carts', 'POST', { device_id: 'e2e-outbox-device' }, demHeaders);
+    const obCart = await api('/pos/carts', 'POST', { device_id: 'e2e-outbox-device' + TENANT_NS }, demHeaders);
     await api('/pos/carts/' + obCart.json.id + '/items', 'POST', { variantId: obVariant, qty: 1 }, demHeaders);
     const obCheckout = await api(
       '/pos/carts/' + obCart.json.id + '/checkout',
@@ -2915,7 +2915,7 @@ async function main(): Promise<void> {
     const supPosMutate = await fetch(BASE + '/pos/carts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + supTok },
-      body: JSON.stringify({ device_id: 'sup-hack' })
+      body: JSON.stringify({ device_id: 'sup-hack' + TENANT_NS })
     });
     const supPosJson = await supPosMutate.json();
     check(
@@ -2981,7 +2981,7 @@ async function main(): Promise<void> {
     );
     const taxVarId = taxProd.json?.variants?.[0]?.id ?? '';
     const taxVarSku = taxProd.json?.variants?.[0]?.sku ?? '';
-    const taxCart = await api('/pos/carts', 'POST', { device_id: 'e2e-tax-ret' }, demHeaders);
+    const taxCart = await api('/pos/carts', 'POST', { device_id: 'e2e-tax-ret' + TENANT_NS }, demHeaders);
     await api('/pos/carts/' + taxCart.json.id + '/items', 'POST', { variantId: taxVarId, qty: 1 }, demHeaders);
     const taxCo = await api(
       '/pos/carts/' + taxCart.json.id + '/checkout',
@@ -3015,7 +3015,7 @@ async function main(): Promise<void> {
     await api('/products/' + taxProd.json.id, 'DELETE', undefined, demHeaders);
     const archLookup = await api('/barcodes/' + encodeURIComponent(taxVarSku), 'GET', undefined, demHeaders);
     check('archived product hidden from barcode lookup (404 H-07)', archLookup.status === 404, archLookup.status);
-    const archCart = await api('/pos/carts', 'POST', { device_id: 'e2e-arch-cart' }, demHeaders);
+    const archCart = await api('/pos/carts', 'POST', { device_id: 'e2e-arch-cart' + TENANT_NS }, demHeaders);
     const archCartAdd = await api('/pos/carts/' + archCart.json.id + '/items', 'POST', { variantId: taxVarId, qty: 1 }, demHeaders);
     check(
       'archived product blocked from POS cart add (409 PRODUCT_UNAVAILABLE H-07)',
@@ -3031,7 +3031,7 @@ async function main(): Promise<void> {
       variants: [{ sku: 'DRAFT-' + nowSuffix(), pricePaisa: 50000, stock: 5 }]
     }, demHeaders);
     const draftVarId = draftProd.json?.variants?.[0]?.id ?? '';
-    const draftCart = await api('/pos/carts', 'POST', { device_id: 'e2e-draft-cart' }, demHeaders);
+    const draftCart = await api('/pos/carts', 'POST', { device_id: 'e2e-draft-cart' + TENANT_NS }, demHeaders);
     const draftAdd = await api('/pos/carts/' + draftCart.json.id + '/items', 'POST', { variantId: draftVarId, qty: 1 }, demHeaders);
     check(
       'draft product blocked from POS cart add (409 PRODUCT_UNAVAILABLE cs-13)',
@@ -3081,7 +3081,7 @@ async function main(): Promise<void> {
       { phone: '03007778888', pin: '1234', purpose: 'pos_sensitive', tenant_id: OTHER },
       { 'X-Dev-Tenant-Id': OTHER, 'X-Dev-Role': 'owner' }
     );
-    const p3Cart = await api('/pos/carts', 'POST', { device_id: 'p3-dev' });
+    const p3Cart = await api('/pos/carts', 'POST', { device_id: 'p3-dev' + TENANT_NS });
     const p3DiscCrossTenant = await api(
       '/pos/carts/' + p3Cart.json.id + '/discount',
       'POST',
@@ -3106,7 +3106,7 @@ async function main(): Promise<void> {
     p3ProdId = p3Prod.json?.id ?? '';
 
     // Create first POS sale and return all items via human-readable invoice number
-    const p3Cart1 = await api('/pos/carts', 'POST', { device_id: 'p3-pos-1' });
+    const p3Cart1 = await api('/pos/carts', 'POST', { device_id: 'p3-pos-1' + TENANT_NS });
     await api('/pos/carts/' + p3Cart1.json.id + '/items', 'POST', { variantId: p3VarId, qty: 1 });
     const p3Co1 = await api(
       '/pos/carts/' + p3Cart1.json.id + '/checkout',
@@ -3145,7 +3145,7 @@ async function main(): Promise<void> {
     );
 
     // Create second POS sale and void by human-readable invoice number
-    const p3Cart2 = await api('/pos/carts', 'POST', { device_id: 'p3-pos-2' });
+    const p3Cart2 = await api('/pos/carts', 'POST', { device_id: 'p3-pos-2' + TENANT_NS });
     await api('/pos/carts/' + p3Cart2.json.id + '/items', 'POST', { variantId: p3VarId, qty: 1 });
     const p3Co2 = await api(
       '/pos/carts/' + p3Cart2.json.id + '/checkout',
@@ -3280,7 +3280,7 @@ async function main(): Promise<void> {
 
     // P4-H03 & P4-M01: Full Return / Void reverses Customer LTV & Loyalty Points and nets payment_mix
     const p4LtvPhone = '0300' + String(7000000 + Math.floor(Math.random() * 1999999));
-    const p4Cart = await api('/pos/carts', 'POST', { device_id: 'e2e-p4-pos' });
+    const p4Cart = await api('/pos/carts', 'POST', { device_id: 'e2e-p4-pos' + TENANT_NS });
     await api('/pos/carts/' + p4Cart.json.id + '/items', 'POST', {
       variantId: p3VarId,
       qty: 1
@@ -3461,8 +3461,8 @@ async function main(): Promise<void> {
       variants: [{ sku: 'DB020-' + nowSuffix(), pricePaisa: 100000, stock: 10 }]
     });
     const p4ConcVarId = p4ConcProd.json?.variants?.[0]?.id ?? '';
-    const p4CartA = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
-    const p4CartB = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    const p4CartA = await api('/pos/carts', 'POST', { device_id: 'e2e-device' + TENANT_NS });
+    const p4CartB = await api('/pos/carts', 'POST', { device_id: 'e2e-device' + TENANT_NS });
     await api('/pos/carts/' + p4CartA.json?.id + '/items', 'POST', { variantId: p4ConcVarId, qty: 1 });
     await api('/pos/carts/' + p4CartB.json?.id + '/items', 'POST', { variantId: p4ConcVarId, qty: 1 });
     const p4ConcResults = await Promise.all([
@@ -4287,7 +4287,7 @@ async function main(): Promise<void> {
       variants: [{ sku: invSku, pricePaisa: 200000, stock: 5 }]
     });
     const invVarId = invProd.json?.variants?.[0]?.id ?? '';
-    const invCart = await api('/pos/carts', 'POST', { device_id: 'e7-inv-dev-' + nowSuffix() });
+    const invCart = await api('/pos/carts', 'POST', { device_id: 'e7-inv-dev-' + TENANT_NS + nowSuffix() });
     await api('/pos/carts/' + invCart.json.id + '/items', 'POST', { variantId: invVarId, qty: 2 });
     await api('/pos/carts/' + invCart.json.id + '/customer', 'POST', { phone: '03009990000' });
     // 2 x 200000 + 17% GST = 468000
@@ -5639,8 +5639,8 @@ async function main(): Promise<void> {
     // upsertByPhone create race: two concurrent POS customer attaches for the
     // same brand-new phone used to find-then-save and 23505 -> 409 on one.
     const racePhone = '0300' + String(10000000 + Math.floor(Math.random() * 89999999));
-    const c1 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
-    const c2 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    const c1 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' + TENANT_NS });
+    const c2 = await api('/pos/carts', 'POST', { device_id: 'e2e-device' + TENANT_NS });
     const [a1, a2] = await Promise.all([
       api('/pos/carts/' + c1.json?.id + '/customer', 'POST', { phone: racePhone }),
       api('/pos/carts/' + c2.json?.id + '/customer', 'POST', { phone: racePhone })
@@ -5751,7 +5751,7 @@ async function main(): Promise<void> {
     // order + invoice for the customer (zero-tax variant, exact cash payment)
     const cusProd = await api('/products', 'POST', { name: 'E2E Cus-01 Prod', taxClass: 'zero', status: 'active', variants: [{ sku: 'E2E-CUS-' + nowSuffix(), pricePaisa: 50000, stock: 5 }] }, demHeaders);
     const cusVariant = cusProd.json?.variants?.[0]?.id ?? '';
-    const cusCart = await api('/pos/carts', 'POST', { device_id: 'e2e-cus-cart' }, demHeaders);
+    const cusCart = await api('/pos/carts', 'POST', { device_id: 'e2e-cus-cart' + TENANT_NS }, demHeaders);
     await api('/pos/carts/' + cusCart.json.id + '/items', 'POST', { variantId: cusVariant, qty: 1 }, demHeaders);
     await api('/pos/carts/' + cusCart.json.id + '/customer', 'POST', { phone: cusPhone }, demHeaders);
     const cusCheckout = await api('/pos/carts/' + cusCart.json.id + '/checkout', 'POST', { payments: [{ method: 'cash', amountPaisa: 50000 }] }, { ...demHeaders, 'Idempotency-Key': uuid() });
@@ -5767,7 +5767,7 @@ async function main(): Promise<void> {
     const detailArchived = await api('/customers/' + created.json.id, 'GET', undefined, demHeaders);
     check('cus-01: DELETE archives (idempotent) and hides from default list', arch.status === 200 && arch.json?.archived === true && archAgain.status === 200 && listDefault.json?.meta?.total === 0 && listArchived.json?.meta?.total === 1 && detailArchived.status === 200 && !!detailArchived.json?.archivedAt, [arch.status, archAgain.status, listDefault.json, listArchived.json, detailArchived.status]);
     // new activity reactivates
-    const cusCart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-cus-cart2' }, demHeaders);
+    const cusCart2 = await api('/pos/carts', 'POST', { device_id: 'e2e-cus-cart2' + TENANT_NS }, demHeaders);
     await api('/pos/carts/' + cusCart2.json.id + '/customer', 'POST', { phone: cusPhone }, demHeaders);
     const listReact = await api('/customers?q=' + encodeURIComponent(cusPhone), 'GET', undefined, demHeaders);
     check('cus-01: POS attach reactivates archived customer', listReact.json?.meta?.total === 1, [listReact.status, listReact.json]);
