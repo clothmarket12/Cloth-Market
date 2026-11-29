@@ -220,8 +220,11 @@ export class NotificationService {
           transient: true,
           error: isTimeout ? 'Gateway request timed out after 5000ms' : (err?.message || String(err))
         });
-        // Resilient fallback: log to console in dev/test so message is preserved
-        console.warn(`[NOTIFY GATEWAY FALLBACK] ${input.channel.toUpperCase()} to ${input.recipient}: ${body}`);
+        // Resilient fallback: keep the message observable in dev/test without
+        // leaking the notification body (OTP code / order PII) into prod logs.
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(`[NOTIFY GATEWAY FALLBACK] ${input.channel.toUpperCase()} to ${input.recipient}: ${body}`);
+        }
         return { status: 'failed', error: isTimeout ? 'GATEWAY_TIMEOUT' : (err?.message || 'GATEWAY_ERROR') };
       }
     }

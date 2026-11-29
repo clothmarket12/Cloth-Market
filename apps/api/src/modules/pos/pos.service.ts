@@ -63,6 +63,15 @@ const TAX_RATES_BPS: Record<string, number> = { zero: 0, textile: 0, std: 1700 }
 // issuing the query (keeps the 404 the pre-fix memory fallback produced).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// SEC-006: a malformed PIN_DISCOUNT_THRESHOLD_PERCENT must fail closed to the
+// default (20), never NaN — `Math.max(0, NaN)` is NaN and would silently
+// disable the discount guard (any NaN comparison is false, so `value > NaN`
+// is always false and an oversized discount would skip the elevation check).
+function parseDiscountThresholdPercent(raw: string | undefined): number {
+  const n = Number(raw ?? 20);
+  return Number.isFinite(n) ? Math.max(0, n) : 20;
+}
+
 @Injectable()
 export class PosService {
   private readonly logger = new Logger(PosService.name);
@@ -293,7 +302,7 @@ export class PosService {
     const cart = await this.loadCart(tenantId, cartId);
     if (cart.status !== 'open') throw new HttpException('CART_COMPLETED', 409);
     if (type === 'percent' && value > 100) throw new HttpException('DISCOUNT_TOO_LARGE', 400);
-    const threshold = Math.max(0, Number(process.env.PIN_DISCOUNT_THRESHOLD_PERCENT ?? 20));
+    const threshold = parseDiscountThresholdPercent(process.env.PIN_DISCOUNT_THRESHOLD_PERCENT);
     let exceeds = false;
     if (type === 'percent') {
       exceeds = value > threshold;
@@ -837,7 +846,7 @@ export class PosService {
     if (lines.length === 0) throw new HttpException('CART_EMPTY', 400);
 
     // Check discount PIN threshold (peek first, consume inside uow.run after preconditions)
-    const threshold = Math.max(0, Number(process.env.PIN_DISCOUNT_THRESHOLD_PERCENT ?? 20));
+    const threshold = parseDiscountThresholdPercent(process.env.PIN_DISCOUNT_THRESHOLD_PERCENT);
     let requiresElevation = false;
     if (dto.discount && dto.discount.value > 0) {
       if (dto.discount.type === 'percent') {

@@ -4,7 +4,7 @@ import {
   Injectable,
   PayloadTooLargeException
 } from '@nestjs/common';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import {
@@ -101,16 +101,20 @@ export class CatalogService {
       signedHeaders,
       'UNSIGNED-PAYLOAD'
     ].join('\n');
-    const canonicalRequestHash = createHmac('sha256', 'sigv4').update(canonicalRequest).digest('hex');
+    // SEC-007: the canonical-request hash is a plain SHA-256 of the canonical
+    // request — NOT an HMAC. Using createHmac('sha256', 'sigv4') here produced
+    // a signature S3 can never reproduce, so every presigned upload 403'd.
+    const canonicalRequestHash = createHash('sha256').update(canonicalRequest).digest('hex');
     const stringToSign = ['AWS4-HMAC-SHA256', amzDate, credentialScope, canonicalRequestHash].join('\n');
     const kDate = createHmac('sha256', 'AWS4' + secretKey).update(dateStamp).digest();
     const kRegion = createHmac('sha256', kDate).update(region).digest();
     const kService = createHmac('sha256', kRegion).update('s3').digest();
     const kSigning = createHmac('sha256', kService).update('aws4_request').digest();
     const signature = createHmac('sha256', kSigning).update(stringToSign).digest('hex');
+    // Only X-Amz-Signature is appended after the canonical request; any extra
+    // unsigned query params would be folded into S3's reconstruction and
+    // invalidate the signature.
     queryParams.set('X-Amz-Signature', signature);
-    queryParams.set('signature', signature);
-    queryParams.set('expires', String(Math.floor(now.getTime() / 1000) + expiresIn));
 
     const uploadUrl = `${protocol}${cleanEndpoint}/${bucket}/${storageKey}?${queryParams.toString()}`;
     const publicUrl = `${protocol}${cleanEndpoint}/${bucket}/${storageKey}`;
