@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { toPktDateKey } from '@clothmarket/shared';
 import {
   CreditNoteRecord,
   InvoiceRecord,
@@ -268,6 +269,176 @@ export class InMemoryOrdersRepository extends OrdersRepository {
       orders: this.orders.filter((o) => o.tenantId === tenantId && inRange(o.createdAt)),
       creditNotes: this.creditNotes.filter((c) => c.tenantId === tenantId && inRange(c.createdAt))
     };
+  }
+
+  // PERF-003 parity: the in-memory implementations reproduce the OLD JS
+  // algorithm run over report() output, pinning the parity contract for the
+  // SQL implementations (unit.spec.ts asserts both agree).
+  async salesAggregates(tenantId: string, from: Date, to: Date) {
+    const { orders, creditNotes } = await this.report(tenantId, from, to);
+    const sales = orders.filter((o) => o.status !== 'cancelled');
+    const mix: Record<string, number> = {};
+    for (const o of sales) {
+      for (const p of o.payments) mix[p.method] = (mix[p.method] ?? 0) + p.amountPaisa;
+    }
+    const refunds: Record<string, number> = {};
+    for (const cn of creditNotes) {
+      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
+      const method =
+        cn.refundMethod === 'cash' ? 'cash' : (targetOrder?.payments?.[0]?.method ?? 'cash');
+      refunds[method] = (refunds[method] ?? 0) + cn.amountPaisa;
+    }
+    return {
+      salesPaisa: sales.reduce((sum, o) => sum + o.totalPaisa, 0),
+      orders: sales.length,
+      paymentMix: Object.keys(mix).sort().map((method) => ({ method, amountPaisa: mix[method] })),
+      refundsPaisa: Object.values(refunds).reduce((s, v) => s + v, 0),
+      refundsByMethod: Object.keys(refunds).sort().map((method) => ({ method, amountPaisa: refunds[method] }))
+    };
+  }
+
+  async salesTrend(tenantId: string, from: Date, to: Date) {
+    const { orders, creditNotes } = await this.report(tenantId, from, to);
+    const byDay = new Map<string, { salesPaisa: number; orders: number; refundsPaisa: number }>();
+    for (const o of orders) {
+      if (o.status === 'cancelled') continue;
+      const key = toPktDateKey(new Date(o.createdAt));
+      const b = byDay.get(key) ?? { salesPaisa: 0, orders: 0, refundsPaisa: 0 };
+      b.salesPaisa += o.totalPaisa;
+      b.orders += 1;
+      byDay.set(key, b);
+    }
+    for (const cn of creditNotes) {
+      const key = toPktDateKey(new Date(cn.createdAt));
+      const b = byDay.get(key) ?? { salesPaisa: 0, orders: 0, refundsPaisa: 0 };
+      b.refundsPaisa += cn.amountPaisa;
+      byDay.set(key, b);
+    }
+    return Array.from(byDay.entries())
+      .map(([date, v]) => ({ date, salesPaisa: v.salesPaisa, orders: v.orders, refundsPaisa: v.refundsPaisa }))
+      .sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+
+  async countSalesOrders(tenantId: string, from: Date, to: Date): Promise<number> {
+    const { orders } = await this.report(tenantId, from, to);
+    return orders.filter((o) => o.status !== 'cancelled').length;
+  }
+
+  async posAggregates(tenantId: string, from: Date, to: Date, staffId?: string) {
+    const { orders, creditNotes } = await this.report(tenantId, from, to);
+    const sales = orders.filter(
+      (o) => o.source === 'pos' && o.status !== 'cancelled' && (!staffId || o.createdBy === staffId)
+    );
+    const salesOrderIds = new Set(sales.map((o) => o.id));
+    const scopedCreditNotes = creditNotes.filter(
+      (c) => (!c.orderId && !staffId) || (c.orderId && salesOrderIds.has(c.orderId))
+    );
+    const mix: Record<string, number> = {};
+    for (const o of sales) {
+      for (const p of o.payments) mix[p.method] = (mix[p.method] ?? 0) + p.amountPaisa;
+    }
+    const refunds: Record<string, number> = {};
+    for (const cn of scopedCreditNotes) {
+      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
+      const method =
+        cn.refundMethod === 'cash' ? 'cash' : (targetOrder?.payments?.[0]?.method ?? 'cash');
+      refunds[method] = (refunds[method] ?? 0) + cn.amountPaisa;
+    }
+    return {
+      salesPaisa: sales.reduce((sum, o) => sum + o.totalPaisa, 0),
+      orders: sales.length,
+      paymentMix: Object.keys(mix).sort().map((method) => ({ method, amountPaisa: mix[method] })),
+      refundsCount: scopedCreditNotes.length,
+      refundsPaisa: scopedCreditNotes.reduce((sum, c) => sum + c.amountPaisa, 0),
+      refundsByMethod: Object.keys(refunds).sort().map((method) => ({ method, amountPaisa: refunds[method] }))
+    };
+  }
+
+  async codRows(tenantId: string, from: Date, to: Date) {
+    const { orders } = await this.report(tenantId, from, to);
+    const codOrders = orders.filter((o) => o.codFlag && o.status === 'delivered');
+    // The in-memory store has no shipments model, so the collected amount
+    // falls back to min(max(paid, 0), total) — the same fallback the old
+    // in-memory codReport used when no DataSource was injected.
+    const rows = codOrders
+      .map((o) => {
+        const collected = Math.max(0, Math.min(o.paidPaisa, o.totalPaisa));
+        return {
+          number: o.number,
+          source: o.source,
+          createdAt: o.createdAt,
+          totalPaisa: o.totalPaisa,
+          paidPaisa: o.paidPaisa,
+          collectedPaisa: collected
+        };
+      })
+      .sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
+    const refunds = rows.map((r) => Math.max(0, r.collectedPaisa - Math.max(0, r.paidPaisa)));
+    const outstanding = rows.map((r) => Math.max(0, r.totalPaisa - r.collectedPaisa));
+    return {
+      rows,
+      totals: {
+        orders: rows.length,
+        totalPaisa: rows.reduce((s, r) => s + r.totalPaisa, 0),
+        collectedPaisa: rows.reduce((s, r) => s + r.collectedPaisa, 0),
+        refundsPaisa: refunds.reduce((s, v) => s + v, 0),
+        outstandingPaisa: outstanding.reduce((s, v) => s + v, 0)
+      }
+    };
+  }
+
+  async *streamSalesRows(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): AsyncIterable<{ number: string; source: string; status: string; totalPaisa: number; paidPaisa: number; createdAt: string }> {
+    const { orders } = await this.report(tenantId, from, to);
+    for (const o of orders) {
+      if (o.status === 'cancelled') continue;
+      yield {
+        number: o.number,
+        source: o.source,
+        status: o.status,
+        totalPaisa: o.totalPaisa,
+        paidPaisa: o.paidPaisa,
+        createdAt: o.createdAt
+      };
+    }
+  }
+
+  async *streamStatementSourceRows(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): AsyncIterable<{
+    number: string;
+    source: string;
+    createdAt: string;
+    method: string;
+    codFlag: boolean;
+    grossPaisa: number;
+    refundsPaisa: number;
+    commissionPaisa: number;
+  }> {
+    const { orders, creditNotes } = await this.report(tenantId, from, to);
+    const refundsByOrder = new Map<string, number>();
+    for (const cn of creditNotes) {
+      if (!cn.orderId) continue;
+      refundsByOrder.set(cn.orderId, (refundsByOrder.get(cn.orderId) ?? 0) + cn.amountPaisa);
+    }
+    for (const o of orders) {
+      if (o.status === 'cancelled') continue;
+      yield {
+        number: o.number,
+        source: o.source,
+        createdAt: o.createdAt,
+        method: o.payments[0]?.method ?? (o.codFlag ? 'cod' : ''),
+        codFlag: o.codFlag,
+        grossPaisa: o.totalPaisa,
+        refundsPaisa: refundsByOrder.get(o.id) ?? 0,
+        commissionPaisa: o.commissionPaisa ?? 0
+      };
+    }
   }
 
   async setCommission(tenantId: string, orderId: string, commissionPaisa: number): Promise<OrderRecord | undefined> {

@@ -1,8 +1,9 @@
 import { Controller, Get, HttpException, Query, Res, StreamableFile } from '@nestjs/common';
+import { Readable } from 'node:stream';
 import { toPktDateKey } from '@clothmarket/shared';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { ReportsService } from './reports.service';
-import { buildCsv, buildSalesCsv, buildSalesPdf, buildStatementsCsv, buildStatementsPdf } from './sales-export';
+import { buildSalesPdfOffloaded, buildStatementsPdfOffloaded } from './pdf-offload';
 
 /** Header-safe filename segment (no quotes/CR/LF/backslash). */
 function sanitizeSegment(segment: string): string {
@@ -26,6 +27,9 @@ export class SalesReportController {
   constructor(private readonly reports: ReportsService) {}
 
   // FR-RPT-002 / E13: sales report — JSON by default, CSV/PDF via ?format=.
+  // PERF-003/PERF-020: the CSV branch streams (keyset pages -> Readable) and
+  // the PDF branch builds in a worker thread; a page failure mid-stream dies
+  // with a truncated CSV (headers already sent) — acceptable for an export.
   @Get('sales')
   async sales(
     @Query('from') from?: string,
@@ -45,16 +49,20 @@ export class SalesReportController {
     if (normalized === 'json') {
       return this.reports.sales(ctx.tenantId, from, to);
     }
+    if (normalized === 'csv') {
+      const { lines, fromDate, toDate } = await this.reports.salesCsvStream(ctx.tenantId, from, to);
+      const fromKey = toPktDateKey(fromDate);
+      const toKey = toPktDateKey(toDate);
+      const stem = `sales-${sanitizeSegment(fromKey)}-${sanitizeSegment(toKey)}`;
+      res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res?.setHeader('Content-Disposition', `attachment; filename="${stem}.csv"`);
+      return new StreamableFile(Readable.from(lines));
+    }
     const { rows, fromDate, toDate } = await this.reports.salesExport(ctx.tenantId, from, to);
     const fromKey = toPktDateKey(fromDate);
     const toKey = toPktDateKey(toDate);
     const stem = `sales-${sanitizeSegment(fromKey)}-${sanitizeSegment(toKey)}`;
-    if (normalized === 'csv') {
-      res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res?.setHeader('Content-Disposition', `attachment; filename="${stem}.csv"`);
-      return buildSalesCsv(rows);
-    }
-    const pdf = buildSalesPdf(rows, fromKey, toKey);
+    const pdf = await buildSalesPdfOffloaded(rows, fromKey, toKey);
     res?.setHeader('Content-Type', 'application/pdf');
     res?.setHeader('Content-Length', String(pdf.length));
     res?.setHeader('Content-Disposition', `attachment; filename="${stem}.pdf"`);
@@ -88,16 +96,20 @@ export class SalesReportController {
     if (normalized === 'json') {
       return this.reports.statements(ctx.tenantId, from, to);
     }
+    if (normalized === 'csv') {
+      const { lines, fromDate, toDate } = await this.reports.statementsCsvStream(ctx.tenantId, from, to);
+      const fromKey = toPktDateKey(fromDate);
+      const toKey = toPktDateKey(toDate);
+      const stem = `statements-${sanitizeSegment(fromKey)}-${sanitizeSegment(toKey)}`;
+      res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res?.setHeader('Content-Disposition', `attachment; filename="${stem}.csv"`);
+      return new StreamableFile(Readable.from(lines));
+    }
     const { rows, fromDate, toDate } = await this.reports.statementsExport(ctx.tenantId, from, to);
     const fromKey = toPktDateKey(fromDate);
     const toKey = toPktDateKey(toDate);
     const stem = `statements-${sanitizeSegment(fromKey)}-${sanitizeSegment(toKey)}`;
-    if (normalized === 'csv') {
-      res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res?.setHeader('Content-Disposition', `attachment; filename="${stem}.csv"`);
-      return buildStatementsCsv(rows);
-    }
-    const pdf = buildStatementsPdf(rows, fromKey, toKey);
+    const pdf = await buildStatementsPdfOffloaded(rows, fromKey, toKey);
     res?.setHeader('Content-Type', 'application/pdf');
     res?.setHeader('Content-Length', String(pdf.length));
     res?.setHeader('Content-Disposition', `attachment; filename="${stem}.pdf"`);
@@ -117,24 +129,12 @@ export class SalesReportController {
     if (!['json', 'csv'].includes(format)) {
       throw new HttpException({ code: 'VALIDATION_ERROR', message: 'format must be "json" or "csv"' }, 400);
     }
-    const { data, totals } = await this.reports.codReport(ctx.tenantId, from, to);
     if (format === 'json') {
-      return { data, totals };
+      return this.reports.codReport(ctx.tenantId, from, to);
     }
-    const columns = [
-      { key: 'order_number', label: 'order_number' },
-      { key: 'source', label: 'source' },
-      { key: 'date', label: 'date' },
-      { key: 'total_paisa', label: 'total_paisa' },
-      { key: 'collected_paisa', label: 'collected_paisa' },
-      { key: 'outstanding_paisa', label: 'outstanding_paisa' },
-      { key: 'status', label: 'status' }
-    ];
-    const body =
-      buildCsv(columns, data as unknown as Record<string, string | number>[]) +
-      `TOTALS,,,${totals.total_paisa},${totals.collected_paisa},${totals.outstanding_paisa},\r\n`;
+    const { lines } = await this.reports.codCsvStream(ctx.tenantId, from, to);
     res?.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res?.setHeader('Content-Disposition', 'attachment; filename="cod-reconciliation.csv"');
-    return body;
+    return new StreamableFile(Readable.from(lines));
   }
 }

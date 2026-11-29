@@ -594,7 +594,6 @@ export class PosService {
           })
           .filter((p) => p.amountPaisa > 0);
 
-        const orderNumber = await this.orders.nextNumber(tenantId, 'ORD');
         for (const line of cart.lines) {
           const lookup = await this.catalog.findVariant(tenantId, line.variantId);
           if (!lookup || lookup.variant.stock < line.qty) {
@@ -621,7 +620,14 @@ export class PosService {
         const order = await this.orders.addOrder({
           id: randomUUID(),
           tenantId,
-          number: orderNumber,
+          // DB-020: allocate at document insert. next_tenant_seq's (tenant_id,
+          // kind) row lock is held to commit, so allocating before the stock
+          // checks serialized same-shop checkouts and locked the sequence row
+          // before the variant rows (storefront locks stock first — deadlock
+          // hazard). Stock locks now always precede the sequence lock; a
+          // same-phone concurrent POS+storefront checkout can still cycle on
+          // the customer row, bounded by the withTx serialization retry.
+          number: await this.orders.nextNumber(tenantId, 'ORD'),
           source: 'pos',
           status: 'confirmed',
           customerSnapshot: { phone },
@@ -1101,6 +1107,11 @@ export class PosService {
 
   // FR-POS-007 / P4-M01 / F-050: end-of-day POS Z-report with PKT day boundaries,
   // POS-only sales filtering, staff-scoped credit notes, and cash-only drawer deduction.
+  // PERF-003: aggregates come from SQL (posAggregates); only per-method rows
+  // cross the wire. The staff-scoped credit-note set and the
+  // 'original'-only-when-order-is-a-scoped-sale gate are encoded in the repo
+  // CTEs. Gross cash is captured BEFORE the netting loop so the cash drawer
+  // deduction never double-subtracts refunds (mix is already netted).
   async zReport(tenantId: string, from?: string, to?: string, staffId?: string): Promise<unknown> {
     const pktToday = getPktDayRange();
     const fromDate = from ? new Date(from) : pktToday.fromDate;
@@ -1108,46 +1119,24 @@ export class PosService {
     if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime()) || fromDate > toDate) {
       throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
     }
-    const { orders, creditNotes } = await this.orders.report(tenantId, fromDate, toDate);
-    const sales = orders.filter(
-      (o) => o.source === 'pos' && o.status !== 'cancelled' && (!staffId || o.createdBy === staffId)
-    );
-    const salesOrderIds = new Set(sales.map((o) => o.id));
-    const scopedCreditNotes = creditNotes.filter(
-      (c) => (!c.orderId && !staffId) || (c.orderId && salesOrderIds.has(c.orderId))
-    );
-    let cashPaisa = 0;
-    let cashRefundsPaisa = 0;
+    const agg = await this.orders.posAggregates(tenantId, fromDate, toDate, staffId);
     const mix: Record<string, number> = {};
-    for (const order of sales) {
-      for (const p of order.payments) {
-        mix[p.method] = (mix[p.method] ?? 0) + p.amountPaisa;
-        if (p.method === 'cash') cashPaisa += p.amountPaisa;
-      }
+    for (const m of agg.paymentMix) mix[m.method] = m.amountPaisa;
+    const grossCash = mix['cash'] ?? 0;
+    let cashRefundsPaisa = 0;
+    for (const r of agg.refundsByMethod) {
+      if (r.method === 'cash') cashRefundsPaisa += r.amountPaisa;
+      if (mix[r.method] !== undefined) mix[r.method] = Math.max(0, mix[r.method] - r.amountPaisa);
     }
-    for (const cn of scopedCreditNotes) {
-      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
-      const method =
-        cn.refundMethod === 'cash'
-          ? 'cash'
-          : (targetOrder?.payments?.[0]?.method ?? 'cash');
-      if (method === 'cash') {
-        cashRefundsPaisa += cn.amountPaisa;
-      }
-      if (mix[method] !== undefined) {
-        mix[method] = Math.max(0, mix[method] - cn.amountPaisa);
-      }
-    }
-    const refundsPaisa = scopedCreditNotes.reduce((sum, c) => sum + c.amountPaisa, 0);
     return {
       from: fromDate.toISOString(),
       to: toDate.toISOString(),
       staff_id: staffId ?? null,
-      sales_count: sales.length,
-      sales_paisa: sales.reduce((sum, o) => sum + o.totalPaisa, 0),
-      refunds_count: scopedCreditNotes.length,
-      refunds_paisa: refundsPaisa,
-      cash_collected_paisa: Math.max(0, cashPaisa - cashRefundsPaisa),
+      sales_count: agg.orders,
+      sales_paisa: agg.salesPaisa,
+      refunds_count: agg.refundsCount,
+      refunds_paisa: agg.refundsPaisa,
+      cash_collected_paisa: Math.max(0, grossCash - cashRefundsPaisa),
       payment_mix: mix
     };
   }

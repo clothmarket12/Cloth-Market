@@ -220,6 +220,77 @@ test.describe('t2-dashboard', () => {
     }
   });
 
+  test('reports: export row cap 400 REPORT_TOO_LARGE + SQL-aggregate KPI/trend contract', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      adminClient: admin.client,
+      superUrl: state.superUrl
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      name: `T2 Reports Kurta ${Date.now().toString(36).toUpperCase()}`,
+      pricePaisa: 150000,
+      stock: 20
+    });
+
+    try {
+      // Six fresh non-cancelled orders inside the window; the harness API
+      // runs with REPORT_MAX_EXPORT_ROWS=5 (global-setup), so the CSV export
+      // must 400 REPORT_TOO_LARGE (countSalesOrders only excludes cancelled
+      // orders — no delivery transition needed).
+      for (let i = 0; i < 6; i++) {
+        await checkoutPosCart(shop.ownerClient, {
+          items: [{ variantId: product.variants[0].id, qty: 1 }]
+        });
+      }
+      const from = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const to = new Date().toISOString();
+      const capped = await shop.ownerClient.request<{ code?: string }>(
+        'GET',
+        `/reports/sales?format=csv&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+      );
+      expect(capped.status).toBe(400);
+      expect(capped.data?.code).toBe('REPORT_TOO_LARGE');
+
+      // Contract parity across the SQL-aggregate rewrite: camelCase KPI keys
+      // (cs-09) and zero-filled trend buckets.
+      const kpis = await shop.ownerClient.request<{
+        salesPaisa: number;
+        netSalesPaisa: number;
+        orders: number;
+        avgOrderPaisa: number;
+        refundsPaisa: number;
+        paymentMix: Record<string, number>;
+      }>('GET', '/dashboard/kpis');
+      expect(kpis.status).toBe(200);
+      expect(typeof kpis.data?.salesPaisa).toBe('number');
+      expect(typeof kpis.data?.netSalesPaisa).toBe('number');
+      expect(typeof kpis.data?.orders).toBe('number');
+      expect(typeof kpis.data?.avgOrderPaisa).toBe('number');
+      expect(typeof kpis.data?.refundsPaisa).toBe('number');
+      expect(kpis.data?.paymentMix).toBeTruthy();
+      expect(kpis.data?.orders ?? 0).toBeGreaterThanOrEqual(6);
+
+      const trend = await shop.ownerClient.request<
+        Array<{ date: string; salesPaisa: number; orders: number }>
+      >('GET', '/reports/sales/trend?days=7');
+      expect(trend.status).toBe(200);
+      expect(Array.isArray(trend.data)).toBe(true);
+      expect(trend.data?.length).toBe(7);
+      for (const point of trend.data ?? []) {
+        expect(/^\d{4}-\d{2}-\d{2}$/.test(point.date)).toBe(true);
+        expect(typeof point.salesPaisa).toBe('number');
+        expect(typeof point.orders).toBe('number');
+      }
+      const todayPoint = (trend.data ?? [])[(trend.data ?? []).length - 1];
+      expect(todayPoint.orders).toBeGreaterThanOrEqual(6);
+    } finally {
+      clearAdminLoginCache(state.apiUrl);
+    }
+  });
+
   test('orders and catalog screens render provisioned data', async ({ page }) => {
     const state = loadRuntimeState();
     const client = new ApiClient(state.apiUrl);

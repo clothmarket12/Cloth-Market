@@ -162,6 +162,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | GET /reports/statements?from&to | financial statements (CSV/PDF) |
 | GET /reports/cod?from&to&format=json|csv | COD reconciliation report |
 
+> Exports (format=csv|pdf) and the COD CSV export are capped at `REPORT_MAX_EXPORT_ROWS` (default 20,000 rows); exceeding returns 400 `{ code: REPORT_TOO_LARGE }`. The COD JSON path is uncapped. KPI, trend, Z-report and COD totals are computed in SQL aggregates (PERF-003); CSV exports stream (PERF-003/PERF-020) and PDFs are built off the event loop in a worker thread (PERF-020).
+
 > GET /reports/inventory, GET /reports/tax, GET /reports/customers and GET /reports/refunds are **planned (not implemented)**.
 
 ## 9. Admin (FR-ADM-001…009)

@@ -84,6 +84,64 @@ export function buildCsv<T extends object>(columns: ExportColumn[], rows: T[]): 
   return lines.join('\r\n') + '\r\n';
 }
 
+// ---- PERF-003/PERF-020: export row cap (pure, Nest-free so the PDF worker
+// stays dependency-light). The service maps ExportCapError to a 400
+// REPORT_TOO_LARGE HttpException; the controller does the same for COD CSV. ----
+
+export class ExportCapError extends Error {
+  constructor(
+    readonly count: number,
+    readonly limit: number
+  ) {
+    super(`Report has ${count} rows; the export limit is ${limit}. Narrow the date range.`);
+    this.name = 'ExportCapError';
+  }
+}
+
+/** Row cap for CSV/PDF exports (REPORT_MAX_EXPORT_ROWS, default 20000). */
+export function exportRowCap(): number {
+  const cap = Number(process.env.REPORT_MAX_EXPORT_ROWS ?? 20000);
+  return Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 20000;
+}
+
+export function assertExportUnderCap(count: number, cap?: number): void {
+  const limit = cap ?? exportRowCap();
+  if (count > limit) throw new ExportCapError(count, limit);
+}
+
+// ---- PERF-003: streaming CSV. Same rules as buildCsv (csvField = formula
+// guard + RFC 4180), one row at a time, backpressured by Readable.from. ----
+
+/** Lazily maps an async iterable (3-line helper for the csv line streams). */
+export async function* mapAsync<T, U>(rows: AsyncIterable<T>, fn: (row: T) => U): AsyncIterable<U> {
+  for await (const r of rows) yield fn(r);
+}
+
+/** Streaming RFC-4180 CSV: header line, then one CRLF-terminated row per read. */
+export async function* csvLines<T extends object>(
+  columns: ExportColumn[],
+  rows: AsyncIterable<T> | Iterable<T>
+): AsyncIterable<string> {
+  yield columns.map((c) => c.label).join(',') + '\r\n';
+  for await (const r of rows) {
+    const record = r as ExportRow;
+    yield columns.map((c) => csvField(String(record[c.key] ?? ''))).join(',') + '\r\n';
+  }
+}
+
+/** Streaming E13 sales CSV (six-column layout, PKT formatted created_at). */
+export function salesCsvLines(rows: AsyncIterable<SalesReportRow>): AsyncIterable<string> {
+  return csvLines(
+    SALES_COLUMNS,
+    mapAsync(rows, (r) => ({ ...r, created_at: formatPktYmdHm(r.created_at) }))
+  );
+}
+
+/** Streaming E9 statement CSV (eight-column layout). */
+export function statementsCsvLines(rows: AsyncIterable<StatementRow>): AsyncIterable<string> {
+  return csvLines(STATEMENT_COLUMNS, rows);
+}
+
 // ---- Minimal hand-rolled PDF scaffolding (see orders/invoice-pdf.ts) ----
 
 const pdfNum = (n: number): string => String(Math.round(n * 100) / 100);

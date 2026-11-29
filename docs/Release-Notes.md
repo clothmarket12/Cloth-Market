@@ -27,6 +27,10 @@
   "Cancel subscription (reason)" action backed by the existing admin cancel
   endpoint.
 
+## Phase 3/4 remediations
+
+- **PERF-016 — inbox sort index + notification retention.** `notifications_tenant_sort_idx` on `(tenant_id, (COALESCE(sent_at, created_at)) DESC)` (migration 055, built CONCURRENTLY) removes the per-page full sort of the tenant's notification set; a retention pass (`NOTIFICATIONS_RETENTION_ENABLED=true`, default 24h interval, on-boot catch-up) prunes read notifications after 90 days and everything after 365 days via the `prune_notifications()` SECURITY DEFINER function, with per-run audit rows (actor `system`, action `notifications.retention_run`).
+
 ## Verification performed in this cycle
 
 | Check | Result |

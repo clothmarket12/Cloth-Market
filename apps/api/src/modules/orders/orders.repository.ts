@@ -136,6 +136,58 @@ export abstract class OrdersRepository {
     requestHash?: string
   ): Promise<void>;
   abstract report(tenantId: string, from: Date, to: Date): Promise<{ orders: OrderRecord[]; creditNotes: CreditNoteRecord[] }>;
+  // PERF-003: SQL-side aggregation seams — KPI/trend/Z/COD paths must not
+  // materialize the full order window. Row-level paths keep using report().
+  abstract salesAggregates(tenantId: string, from: Date, to: Date): Promise<{
+    salesPaisa: number;
+    orders: number;
+    paymentMix: { method: string; amountPaisa: number }[];
+    refundsPaisa: number;
+    refundsByMethod: { method: string; amountPaisa: number }[];
+  }>;
+  abstract salesTrend(tenantId: string, from: Date, to: Date): Promise<
+    { date: string; salesPaisa: number; orders: number; refundsPaisa: number }[]
+  >;
+  abstract countSalesOrders(tenantId: string, from: Date, to: Date): Promise<number>;
+  abstract posAggregates(
+    tenantId: string,
+    from: Date,
+    to: Date,
+    staffId?: string
+  ): Promise<{
+    salesPaisa: number;
+    orders: number;
+    paymentMix: { method: string; amountPaisa: number }[];
+    refundsCount: number;
+    refundsPaisa: number;
+    refundsByMethod: { method: string; amountPaisa: number }[];
+  }>;
+  abstract codRows(tenantId: string, from: Date, to: Date): Promise<{
+    rows: { number: string; source: string; createdAt: string; totalPaisa: number; paidPaisa: number; collectedPaisa: number }[];
+    totals: { orders: number; totalPaisa: number; collectedPaisa: number; refundsPaisa: number; outstandingPaisa: number };
+  }>;
+  // PERF-003/PERF-020: keyset-paged row streams for the CSV exporters
+  // (bounded memory + backpressure via Readable.from). CamelCase row shapes;
+  // the service maps them onto the snake_case CSV row types.
+  abstract streamSalesRows(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): AsyncIterable<{ number: string; source: string; status: string; totalPaisa: number; paidPaisa: number; createdAt: string }>;
+  abstract streamStatementSourceRows(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): AsyncIterable<{
+    number: string;
+    source: string;
+    createdAt: string;
+    method: string;
+    codFlag: boolean;
+    grossPaisa: number;
+    refundsPaisa: number;
+    commissionPaisa: number;
+  }>;
   abstract setCommission(tenantId: string, orderId: string, commissionPaisa: number): Promise<OrderRecord | undefined>;
   // M-20: record the COD amount actually collected on delivery.
   abstract setPaidPaisa(tenantId: string, orderId: string, paidPaisa: number): Promise<OrderRecord | undefined>;

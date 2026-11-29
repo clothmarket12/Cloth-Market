@@ -855,8 +855,9 @@ export class StorefrontService {
     if (!this.dataSource) {
       return { profile: { phone, name: '', addresses: [], email: null, city: null, loyaltyBalance: 0 }, orders: [], returns: [] };
     }
-    // F-012: Enforce shop status on customer account reads/writes.
-    await this.assertTenantActive(tenantId);
+    // F-012: tenant status is enforced once per request by each caller
+    // (customerMe / customerPatchAddresses / customerPatchProfile) before any
+    // mutation; re-checking here doubled the guard per request (PERF-015).
     return withRead(this.dataSource, tenantId, async (em) => {
       const rawOrders: {
         number: string;
@@ -870,11 +871,17 @@ export class StorefrontService {
         tracking_token: string | null;
         timeline: { status: string; at: string; by?: string }[] | null;
       }[] = await em.query(
+        // PERF-015: $2 is always normalizePhone() output (resolveCustomerToken
+        // normalizes payload.sub); normalize_pk_phone is idempotent on
+        // normalized values (053 parity with the TS canonicalizer), so
+        // `col = $2 OR normalize_pk_phone(col) = normalize_pk_phone($2)` is
+        // exactly equivalent to the single index-servable expression below
+        // (054_phone_expression_indexes).
         `SELECT number, status, total_paisa, cod_flag, created_at::text AS created_at,
                 customer_snapshot->>'name' AS customer_name, tracking_token, timeline
            FROM orders
           WHERE tenant_id = $1
-            AND (customer_snapshot->>'phone' = $2 OR normalize_pk_phone(customer_snapshot->>'phone') = normalize_pk_phone($2))
+            AND normalize_pk_phone(customer_snapshot->>'phone') = $2
           ORDER BY created_at DESC
           LIMIT 50`,
         [tenantId, phone]
@@ -900,7 +907,7 @@ export class StorefrontService {
            JOIN orders o ON o.id = rr.order_id
            JOIN order_items i ON i.id = rr.order_item_id
           WHERE rr.tenant_id = $1
-            AND (rr.customer_phone = $2 OR normalize_pk_phone(rr.customer_phone) = normalize_pk_phone($2))
+            AND normalize_pk_phone(rr.customer_phone) = $2
           ORDER BY rr.created_at DESC
           LIMIT 50`,
         [tenantId, phone]
@@ -937,7 +944,7 @@ export class StorefrontService {
       }[] = await em.query(
         `SELECT addresses, name, email, city FROM customers
           WHERE tenant_id = $1
-            AND (phone = $2 OR normalize_pk_phone(phone) = normalize_pk_phone($2))
+            AND normalize_pk_phone(phone) = $2
           LIMIT 1`,
         [tenantId, phone]
       );

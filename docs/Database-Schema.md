@@ -52,6 +52,7 @@ Numbering uses tenant_sequences + next_tenant_seq():
 - The application formats the human number (e.g., prefix + year + zero-padded sequence: INV-2025-000457) and stores both number (unique per tenant) and sequence.
 - Voiding keeps the number and the sequence is never reused (BR-09).
 - The function is called inside the checkout transaction, so an invoice number is only consumed when the sale commits.
+- Decision (DB-020): numbering stays gapless per BR-09. Allocation happens at document insert, after all stock row locks, so the (tenant_id, kind) row lock is held only for the insert-to-commit tail and every flow takes variant row locks before the sequence row lock (removes the POS/storefront variant/sequence lock-ordering hazard; a same-phone concurrent POS+storefront checkout can still cycle on the customer row, bounded by the withTx serialization retry). Gap-tolerant per-tenant PostgreSQL sequences were considered and rejected: they would make aborted checkouts consume numbers, changing the documented gapless guarantee ("a consumed number is never reused" would still hold, but aborted checkouts would leave gaps).
 
 ## 5. Stock Consistency (BR-05, FR-ORD-003)
 
@@ -77,6 +78,8 @@ Two partial unique indexes:
 - A scheduled worker purges tenants whose grace period expired: tenant-scoped rows are deleted (or anonymized), audit_log rows are retained for 2 years.
 - users and audit_log keep no FK to tenants so history survives deletion.
 - dash-08: subscriptions.status additionally takes `pending_payment` (migration 048): a self-serve paid plan request captures the merchant's payment reference WITHOUT entitlements; `POST /admin/shops/:shopId/subscription/verify` promotes it to `active` (and cancels the superseded effective row). `getSubscription` stays effective-only for limit enforcement; `GET /subscriptions/me` uses the latest effective-or-pending row.
+- DB-019 (migrations 058/059): a scheduled retention pass prunes terminal outbox rows (done 7 days, failed 90 days, on `updated_at`), read notifications older than 12 months (SRS §7.3) and `audit_log` rows older than 2 years (BR-03) — pruners `prune_outbox_events` / `prune_read_notifications` / `prune_audit_log` are SECURITY DEFINER (the app role has no DELETE grants on outbox_events and audit_log) and batched (1000 rows/loop). Notifications additionally have a dedicated pass (`prune_notifications()`, migration 055): read ≥ 90 days, any ≥ 365 days.
+- The BR-03 export (`GET /admin/audit-log?format=csv`) runs against live data before the 2-year purge; env flags and cadence are documented in Deployment-Runbook.md.
 
 ## 9. Migration Tooling (as implemented)
 

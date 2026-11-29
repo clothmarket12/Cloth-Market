@@ -10,6 +10,7 @@ import { OrdersModule } from '../orders/orders.module';
 import { AdminController, ShopPublicController, ShopSettingsController } from './admin.controller';
 import { AdminService } from './admin.service';
 import { DunningSchedulerService } from './dunning-scheduler.service';
+import { RetentionSchedulerService } from './retention-scheduler.service';
 
 // Platform administration (FR-ADM-001..008). adm-16: orders/customers/loyalty/
 // notifications power dispute remedies; none of them import AdminModule, so
@@ -17,6 +18,6 @@ import { DunningSchedulerService } from './dunning-scheduler.service';
 @Module({
   imports: [BillingModule, CatalogModule, ShippingModule, AuthModule, OrdersModule, CustomersModule, LoyaltyModule, NotificationsModule],
   controllers: [AdminController, ShopPublicController, ShopSettingsController],
-  providers: [AdminService, DunningSchedulerService]
+  providers: [AdminService, DunningSchedulerService, RetentionSchedulerService]
 })
 export class AdminModule {}

@@ -75,7 +75,18 @@ export default function CodSummary({ refreshKey }: CodSummaryProps) {
     setExportError('');
     try {
       const res = await fetch(`${API}/reports/cod?format=csv`, { headers: getAuthHeaders() });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) {
+        // Surface the API's message (e.g. REPORT_TOO_LARGE) like TodayScreen;
+        // fall back to the bare status when the body is not JSON.
+        let message = res.statusText;
+        try {
+          const json = (await res.json()) as { message?: string };
+          message = json.message ?? message;
+        } catch {
+          // non-JSON error body — keep statusText
+        }
+        throw new Error(message || 'HTTP ' + res.status);
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');

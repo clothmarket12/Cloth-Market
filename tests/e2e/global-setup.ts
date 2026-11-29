@@ -165,7 +165,10 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
       pgSuperUrl: db.superUrl,
       corsOrigins,
       nodeEnv: 'development',
-      devAuthEnabled: true
+      devAuthEnabled: true,
+      // PERF-003 (4.3): tier2's report-cap test asserts 400 REPORT_TOO_LARGE
+      // with six seeded orders; no other browser-tier spec exports reports.
+      extraEnv: { REPORT_MAX_EXPORT_ROWS: '5' }
     });
     handles.api = api;
 

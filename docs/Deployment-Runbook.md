@@ -43,6 +43,11 @@ All runtime variables are documented in `.env.example`. Critical ones:
 | `ALLOW_TUNNEL_HOSTS` | Explicit quick-tunnel hostnames for demos; never a wildcard |
 | `DUNNING_SCHEDULER_ENABLED` | `true` runs the overdue-subscription pass on boot and on the interval below; each pass is audit-logged (actor `system`); failures log to stderr. Safe under multi-instance — transitions are idempotent |
 | `DUNNING_SCHEDULER_INTERVAL_HOURS` | Hours between scheduled dunning passes (default `24`, max `168`; invalid values warn and fall back to `24`) |
+| `NOTIFICATIONS_RETENTION_ENABLED` | `true` runs the notification retention pass on boot and on the interval below (`prune_notifications()`: read notifications ≥ 90 days and any notification ≥ 365 days are deleted); each pass is audit-logged (actor `system`, action `notifications.retention_run`); failures log to stderr. Safe under multi-instance — deletes are idempotent |
+| `NOTIFICATIONS_RETENTION_INTERVAL_HOURS` | Hours between notification retention passes (default `24`, max `168`; invalid values warn and fall back to `24`) |
+| `RETENTION_SCHEDULER_ENABLED` | `true` runs the retention pass on boot and on the interval below (outbox done 7d / failed 90d, read notifications 12m, audit_log 2y); each pass is audit-logged (actor `system`); failures log to stderr. Safe under multi-instance — deletes are idempotent |
+| `RETENTION_SCHEDULER_INTERVAL_HOURS` | Hours between retention passes (default `24`, max `168`; invalid values warn and fall back to `24`) |
+| `REPORT_MAX_EXPORT_ROWS` | Row cap for CSV/PDF report exports and the COD CSV export (default `20000`); exceeding returns 400 `REPORT_TOO_LARGE` |
 
 ## 3. Build
 

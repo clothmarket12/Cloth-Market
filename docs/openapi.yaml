@@ -1392,6 +1392,7 @@ paths:
           content:
             text/csv:
               schema: { type: string }
+        "400": { description: VALIDATION_ERROR, INVALID_DATE_RANGE or REPORT_TOO_LARGE (export rows exceed REPORT_MAX_EXPORT_ROWS, default 20000) }
   /admin/shops:
     get:
       tags: [Admin]
@@ -2132,6 +2133,7 @@ paths:
         - { name: to, in: query, schema: { type: string, format: date-time } }
       responses:
         "200": { description: Statements }
+        "400": { description: VALIDATION_ERROR, INVALID_DATE_RANGE or REPORT_TOO_LARGE (export rows exceed REPORT_MAX_EXPORT_ROWS, default 20000) }
   /reports/cod:
     get:
       tags: [Reports]
@@ -2142,6 +2144,7 @@ paths:
         - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
       responses:
         "200": { description: COD report }
+        "400": { description: VALIDATION_ERROR, INVALID_DATE_RANGE or REPORT_TOO_LARGE (CSV export rows exceed REPORT_MAX_EXPORT_ROWS, default 20000; the JSON path is uncapped) }
 
   # ============ Admin ============
   /admin/kpis:

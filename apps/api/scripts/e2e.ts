@@ -308,6 +308,15 @@ async function main(): Promise<void> {
     check('health 200', r.status === 200, r.status);
   }
 
+  console.log('\n=== 1b. DB-006: loyalty ledger phone indexes (056) ===');
+  {
+    const idx = await pgRows<{ indexname: string }>(
+      "SELECT indexname FROM pg_indexes WHERE tablename = 'loyalty_ledger' " +
+        "AND indexname IN ('loyalty_ledger_tenant_phone_created_idx', 'loyalty_ledger_tenant_norm_phone_idx')"
+    );
+    check('loyalty_ledger has both phone indexes', idx.length === 2, idx);
+  }
+
   console.log('\n=== 2. Tenant isolation (catalog) ===');
   let productId = '';
   let variantId = '';
@@ -2917,6 +2926,65 @@ async function main(): Promise<void> {
       [p4TargetMe.status, p4TargetMe.json?.orders?.length]
     );
 
+    // P4-4.12 / PERF-015: legacy raw-format phone rows still resolve through
+    // the expression-indexed predicate normalize_pk_phone(<col>) = $2.
+    const p4LegacyNorm = '0306' + String(1000000 + Math.floor(Math.random() * 3999999));
+    const p4LegacyRaw = '0306-' + p4LegacyNorm.slice(4, 7) + '-' + p4LegacyNorm.slice(7);
+    // checkout with the raw phone, then force the legacy stored format:
+    const p4LegacyChk = await fetch(BASE + '/s/e2e-shop/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customer: { name: 'Legacy Row', phone: p4LegacyNorm, address: 'Sialkot' },
+        payment: 'cod',
+        items: [{ variantId: p3VarId, qty: 1 }]
+      })
+    });
+    const p4LegacyOrd = await p4LegacyChk.json();
+    const clientP4 = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await clientP4.connect();
+    let p4IdxRows: { indexname: string; indisvalid: boolean }[] = [];
+    try {
+      if (p4LegacyOrd?.order?.number) {
+        await clientP4.query(
+          `UPDATE orders SET customer_snapshot = jsonb_set(customer_snapshot, '{phone}', to_jsonb($1::text), true) WHERE number = $2`,
+          [p4LegacyRaw, p4LegacyOrd.order.number]
+        );
+      }
+      const idxRes = await clientP4.query(
+        `SELECT i.indexname, x.indisvalid
+           FROM pg_indexes i
+           JOIN pg_class c ON c.relname = i.indexname
+           JOIN pg_index x ON x.indexrelid = c.oid
+          WHERE i.indexname IN ('orders_tenant_normphone_idx', 'customers_tenant_normphone_idx', 'return_requests_tenant_normphone_idx')`
+      );
+      p4IdxRows = idxRes.rows;
+    } finally {
+      await clientP4.end();
+    }
+    check(
+      'P4-4.12: expression indexes exist and are valid for normalized-phone lookups',
+      p4IdxRows.length === 3 && p4IdxRows.every((r: { indisvalid: boolean }) => r.indisvalid),
+      p4IdxRows.map((r: { indexname: string }) => r.indexname)
+    );
+    // OTP with the normalized phone; /storefront/me must return the order
+    // whose stored phone is the raw legacy format.
+    const p4LegacyOtp = await api('/storefront/otp/request', 'POST', { slug: 'e2e-shop', phone: p4LegacyNorm });
+    const p4LegacyVer = await api('/storefront/otp/verify', 'POST', {
+      slug: 'e2e-shop',
+      phone: p4LegacyNorm,
+      code: p4LegacyOtp.json?.dev_code
+    });
+    const p4LegacyMe = await api('/storefront/me', 'GET', undefined, {
+      Authorization: 'Bearer ' + p4LegacyVer.json?.access_token
+    });
+    check(
+      'P4-4.12: legacy raw-format phone row resolves in GET /storefront/me',
+      p4LegacyMe.status === 200 &&
+        (p4LegacyMe.json?.orders ?? []).some((o: { number: string }) => o.number === p4LegacyOrd?.order?.number),
+      [p4LegacyMe.status, p4LegacyMe.json?.orders?.length]
+    );
+
     // P4-M03: Category update duplicate name returns 409 DUPLICATE_RESOURCE
     const p4CatA = await api('/categories', 'POST', { name: 'P4-Cat-A-' + Date.now() });
     const p4CatB = await api('/categories', 'POST', { name: 'P4-Cat-B-' + Date.now() });
@@ -2935,6 +3003,55 @@ async function main(): Promise<void> {
       'P4-M04: GET /s/:slug/products/:productId resolves deep-linked product',
       p4SingleProd.status === 200 && p4SingleProd.json?.id === p3Prod.json.id,
       [p4SingleProd.status, p4SingleProd.json?.id]
+    );
+
+    // P4-4.22 / DB-020: POS+storefront concurrent checkout on one tenant is a
+    // concurrency smoke test (the deterministic regression gate is the unit
+    // call-order check). All three legs target the SAME tenant (e2e-shop) and
+    // a FRESH product so downstream stock-count assertions on earlier
+    // variants stay intact; phone-less POS carts never construct the
+    // residual customer-row/sequence lock cycle.
+    const p4ConcProd = await api('/products', 'POST', {
+      name: 'DB-020 Concurrency Kameez',
+      taxClass: 'zero',
+      status: 'active',
+      variants: [{ sku: 'DB020-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+    });
+    const p4ConcVarId = p4ConcProd.json?.variants?.[0]?.id ?? '';
+    const p4CartA = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    const p4CartB = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
+    await api('/pos/carts/' + p4CartA.json?.id + '/items', 'POST', { variantId: p4ConcVarId, qty: 1 });
+    await api('/pos/carts/' + p4CartB.json?.id + '/items', 'POST', { variantId: p4ConcVarId, qty: 1 });
+    const p4ConcResults = await Promise.all([
+      api(
+        '/pos/carts/' + p4CartA.json?.id + '/checkout',
+        'POST',
+        { payments: [{ method: 'cash', amountPaisa: 100000 }] },
+        { 'Idempotency-Key': uuid() }
+      ),
+      api(
+        '/pos/carts/' + p4CartB.json?.id + '/checkout',
+        'POST',
+        { payments: [{ method: 'cash', amountPaisa: 100000 }] },
+        { 'Idempotency-Key': uuid() }
+      ),
+      fetch(BASE + '/s/e2e-shop/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': uuid() },
+        body: JSON.stringify({
+          customer: { name: 'Concurrent Buyer', phone: '03017778888', address: 'Lahore' },
+          payment: 'cod',
+          items: [{ variantId: p4ConcVarId, qty: 1 }]
+        })
+      }).then(async (r) => ({ status: r.status, json: await r.json() }))
+    ]);
+    const p4ConcNumbers = p4ConcResults.map((r) => r.json?.order?.number).filter(Boolean);
+    check(
+      'P4-4.22: concurrent POS+storefront checkouts on one tenant all succeed with distinct order numbers',
+      p4ConcResults.every((r) => r.status === 201) &&
+        p4ConcNumbers.length === 3 &&
+        new Set(p4ConcNumbers).size === 3,
+      [p4ConcResults.map((r) => r.status), p4ConcNumbers]
     );
 
     console.log('\n=== 29. Pass-5 Platform Hardening, Gateway Resilience, Presigned Media & Parity Verification ===');
@@ -4575,6 +4692,61 @@ async function main(): Promise<void> {
     check('adm-17 dispute dismiss sends both channels', dismRows.some((r) => r.channel === 'in_app') && dismRows.some((r) => r.channel === 'sms'), dismRows);
   }
 
+  console.log('\n=== 38c. Notification sort index + retention (PERF-016) ===');
+  {
+    // pgRows uses SUPER_URL ?? DATABASE_URL: as superuser RLS is bypassed, but
+    // with only the app role the fail-closed notifications policy requires
+    // the session GUC — set it transaction-locally on the shared connection
+    // regardless so both modes behave identically.
+    const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('SELECT set_config($1, $2, true)', ['app.tenant_id', TENANT]);
+      const idx = await client.query(
+        `SELECT i.indexname, x.indisvalid
+           FROM pg_indexes i
+           JOIN pg_class c ON c.relname = i.indexname
+           JOIN pg_index x ON x.indexrelid = c.oid
+          WHERE i.indexname = 'notifications_tenant_sort_idx'`
+      );
+      check(
+        'PERF-016: notifications_tenant_sort_idx exists and is valid',
+        idx.rows.length === 1 && idx.rows[0].indisvalid === true,
+        idx.rows
+      );
+      const recipient = 'seed-' + Date.now();
+      await client.query(
+        `INSERT INTO notifications (tenant_id, channel, template, recipient, payload, status, sent_at, read_at, created_at)
+         VALUES ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now() - interval '100 days', now() - interval '100 days', now() - interval '100 days'),
+                ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now() - interval '400 days', NULL, now() - interval '400 days'),
+                ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now(), NULL, now())`,
+        [TENANT, recipient]
+      );
+      const pruned = await client.query('SELECT prune_notifications() AS n');
+      check(
+        'PERF-016: prune_notifications deletes read>=90d and any>=365d rows (>= 2)',
+        Number(pruned.rows[0].n) >= 2,
+        pruned.rows
+      );
+      const remaining = await client.query(
+        'SELECT count(*)::int AS n FROM notifications WHERE recipient = $1',
+        [recipient]
+      );
+      check('PERF-016: recent row survives the retention pass', Number(remaining.rows[0].n) === 1, remaining.rows);
+    } finally {
+      await client.end();
+    }
+    const notifs = await api('/notifications?limit=50');
+    const ats = Array.isArray(notifs.json)
+      ? notifs.json.map((n: { at?: string }) => new Date(n.at ?? 0).getTime())
+      : [];
+    check(
+      'PERF-016: GET /notifications?limit=50 returns at values non-increasing (new index preserves ordering)',
+      notifs.status === 200 && ats.every((t: number, i: number) => i === 0 || t <= ats[i - 1]),
+      [notifs.status, ats.length]
+    );
+  }
+
   console.log('\n=== 39. Dunning lifecycle (E1) ===');
   {
     const adminH = adminHeaders();
@@ -4874,6 +5046,72 @@ async function main(): Promise<void> {
       bAfterRec?.status === 'failed' && Number(bAfterRec.attempts) === 8 && typeof bAfterRec.last_error === 'string',
       captured.bAfter
     );
+  }
+
+  console.log('\n=== 43b. DB-019: retention pruners + indexes ===');
+  {
+    // Runs AFTER the DB-003 section so it cannot prune terminal rows later
+    // tests rely on. Earlier live sections leave their own terminal outbox
+    // rows, so counts assert by sentinel IDs and n >= expected — never an
+    // exact total (review fix).
+    const client = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
+    await client.connect();
+    try {
+      // outbox_events and notifications are RLS fail-closed: as superuser RLS
+      // is bypassed, but with only the app role the session GUC is required —
+      // set it transaction-locally on the shared connection regardless.
+      await client.query('SELECT set_config($1, $2, true)', ['app.tenant_id', TENANT]);
+      const sentinels = [uuid(), uuid(), uuid(), uuid(), uuid()]; // done-8d, done-1d, failed-91d, failed-1d, pending-30d
+      const ins = (id: string, status: string, updatedDaysAgo: number) =>
+        client.query(
+          `INSERT INTO outbox_events (id, tenant_id, kind, payload, status, attempts, next_attempt_at, created_at, updated_at)
+           VALUES ($1, $2, 'notification', '{"test":true}'::jsonb, $3, 0, now(), now() - interval '10 days', now() - ($4 || ' days')::interval)`,
+          [id, TENANT, status, String(updatedDaysAgo)]
+        );
+      await ins(sentinels[0], 'done', 8);
+      await ins(sentinels[1], 'done', 1);
+      await ins(sentinels[2], 'failed', 91);
+      await ins(sentinels[3], 'failed', 1);
+      await ins(sentinels[4], 'pending', 30);
+      const first = await client.query('SELECT prune_outbox_events() AS n');
+      check('P4-RET01: prune removes the two old terminal sentinels (n >= 2)', Number(first.rows[0].n) >= 2, first.rows);
+      const second = await client.query("SELECT prune_outbox_events('0 seconds','0 seconds') AS n");
+      check('P4-RET02: zero-window prune removes the remaining terminal sentinels (n >= 2)', Number(second.rows[0].n) >= 2, second.rows);
+      const remaining = await client.query(
+        'SELECT count(*)::int AS n FROM outbox_events WHERE id = ANY($1::uuid[])',
+        [[sentinels[0], sentinels[1], sentinels[2], sentinels[3]]]
+      );
+      check('P4-RET03: all terminal sentinels pruned', Number(remaining.rows[0].n) === 0, remaining.rows);
+      const pendingLeft = await client.query('SELECT count(*)::int AS n FROM outbox_events WHERE id = $1', [sentinels[4]]);
+      check('P4-RET04: pending sentinel survives pruning', Number(pendingLeft.rows[0].n) === 1, pendingLeft.rows);
+      const indexes = await pgRows<{ indexname: string }>(
+        "SELECT indexname FROM pg_indexes WHERE indexname IN ('outbox_events_created_at_idx','outbox_events_terminal_prune_idx','audit_log_created_at_idx','notifications_read_prune_idx')"
+      );
+      check('P4-RET05: DB-019 retention indexes exist', indexes.length === 4, indexes);
+
+      const nRecipient = 'ret-' + Date.now();
+      await client.query(
+        `INSERT INTO notifications (tenant_id, channel, template, recipient, payload, status, sent_at, read_at, created_at)
+         VALUES ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now() - interval '13 months', now() - interval '13 months', now() - interval '13 months'),
+                ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now() - interval '13 months', NULL, now() - interval '13 months'),
+                ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now() - interval '1 month', now() - interval '1 month', now() - interval '1 month')`,
+        [TENANT, nRecipient]
+      );
+      const nPruned = await client.query("SELECT prune_read_notifications('12 months') AS n");
+      check('P4-RET06: only the 13-month-old READ notification is pruned', Number(nPruned.rows[0].n) === 1, nPruned.rows);
+
+      await client.query(
+        `INSERT INTO audit_log (actor, tenant_id, action, resource, created_at)
+         VALUES (NULL, $1, 'e2e.retention', 'maintenance/retention', now() - interval '3 years'),
+                (NULL, $1, 'e2e.retention', 'maintenance/retention', now())`,
+        [TENANT]
+      );
+      const aPruned = await client.query("SELECT prune_audit_log('2 years') AS n");
+      check('P4-RET07: only the 3-year-old audit row is pruned', Number(aPruned.rows[0].n) === 1, aPruned.rows);
+      await client.query("DELETE FROM audit_log WHERE action = 'e2e.retention'");
+    } finally {
+      await client.end();
+    }
   }
 
   console.log('\n=== 44. DB-004: concurrent customer upsert is atomic ===');

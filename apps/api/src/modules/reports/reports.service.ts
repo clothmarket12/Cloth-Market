@@ -1,18 +1,45 @@
-import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { HttpException, Injectable } from '@nestjs/common';
 import { getPktDayRange, toPktDateKey } from '@clothmarket/shared';
-import { withTx } from '../../database/tx-context';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { OrdersRepository } from '../orders/orders.repository';
-import { formatPktYmdHm } from './sales-export';
-import type { SalesReportRow, StatementRow } from './sales-export';
+import {
+  csvLines,
+  exportRowCap,
+  formatPktYmdHm,
+  mapAsync,
+  salesCsvLines,
+  statementsCsvLines
+} from './sales-export';
+import type { ExportColumn, SalesReportRow, StatementRow } from './sales-export';
+
+// E8 COD CSV columns (deliberately excluding refunds_paisa — the wire layout
+// the dashboard exports; scripts/e2e.ts asserts this byte shape).
+const COD_COLUMNS: ExportColumn[] = [
+  { key: 'order_number', label: 'order_number' },
+  { key: 'source', label: 'source' },
+  { key: 'date', label: 'date' },
+  { key: 'total_paisa', label: 'total_paisa' },
+  { key: 'collected_paisa', label: 'collected_paisa' },
+  { key: 'outstanding_paisa', label: 'outstanding_paisa' },
+  { key: 'status', label: 'status' }
+];
+
+interface CodDataRow {
+  order_number: string;
+  source: string;
+  date: string;
+  total_paisa: number;
+  collected_paisa: number;
+  refunds_paisa: number;
+  outstanding_paisa: number;
+  status: 'collected' | 'outstanding';
+}
 
 @Injectable()
 export class ReportsService {
   constructor(
     private readonly orders: OrdersRepository,
-    private readonly catalog: CatalogRepository,
-    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
+    private readonly catalog: CatalogRepository
   ) {}
 
   private window(from?: string, to?: string): { fromDate: Date; toDate: Date } {
@@ -36,30 +63,37 @@ export class ReportsService {
     return { fromDate, toDate };
   }
 
+  // PERF-003: exports are hard-bounded BEFORE any row materialization — the
+  // count query is index-bounded, and rows are only fetched under the cap.
+  // The COD CSV path checks rows.length after the (366-day-bounded) row
+  // query; the JSON row lists stay uncapped (pagination parity is a
+  // separate finding).
+  private async assertWithinExportCap(tenantId: string, fromDate: Date, toDate: Date): Promise<void> {
+    const count = await this.orders.countSalesOrders(tenantId, fromDate, toDate);
+    const cap = exportRowCap();
+    if (count > cap) {
+      throw new HttpException(
+        { code: 'REPORT_TOO_LARGE', message: `Report has ${count} rows; the export limit is ${cap}. Narrow the date range.` },
+        400
+      );
+    }
+  }
+
   // FR-RPT-001: dashboard KPIs.
   async kpis(tenantId: string, from?: string, to?: string): Promise<unknown> {
     const { fromDate, toDate } = this.window(from, to);
-    const { orders, creditNotes } = await this.orders.report(tenantId, fromDate, toDate);
-    const sales = orders.filter((o) => o.status !== 'cancelled');
-    const salesPaisa = sales.reduce((sum, o) => sum + o.totalPaisa, 0);
+    // PERF-003: aggregates come from SQL; only the per-method rows cross the
+    // wire. Netting keeps the P4-M01 JS rules over at most ~4 method rows.
+    const agg = await this.orders.salesAggregates(tenantId, fromDate, toDate);
     const mix: Record<string, number> = {};
-    for (const o of sales) {
-      for (const p of o.payments) mix[p.method] = (mix[p.method] ?? 0) + p.amountPaisa;
-    }
-    // P4-M01: Net out refunded credit notes from payment_mix so method breakdown matches net collections.
-    for (const cn of creditNotes) {
-      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
-      const method =
-        cn.refundMethod === 'cash'
-          ? 'cash'
-          : (targetOrder?.payments?.[0]?.method ?? 'cash');
-      if (mix[method] !== undefined) {
-        mix[method] = Math.max(0, mix[method] - cn.amountPaisa);
-      }
+    for (const m of agg.paymentMix) mix[m.method] = m.amountPaisa;
+    for (const r of agg.refundsByMethod) {
+      if (mix[r.method] !== undefined) mix[r.method] = Math.max(0, mix[r.method] - r.amountPaisa);
     }
     const lowStockCount = await this.catalog.countLowStock(tenantId);
     const lowStockItems = await this.catalog.listLowStock(tenantId, 20);
-    const refundsPaisa = creditNotes.reduce((sum, c) => sum + c.amountPaisa, 0);
+    const salesPaisa = agg.salesPaisa;
+    const refundsPaisa = agg.refundsPaisa;
     // cs-09: KPI JSON uses camelCase (Database-Schema.md: 'snake_case in DB,
     // camelCase in API/TS'). CSV/PDF export headers stay snake_case.
     return {
@@ -67,8 +101,8 @@ export class ReportsService {
       to: toDate.toISOString(),
       salesPaisa,
       netSalesPaisa: Math.max(0, salesPaisa - refundsPaisa),
-      orders: sales.length,
-      avgOrderPaisa: sales.length ? Math.round(salesPaisa / sales.length) : 0,
+      orders: agg.orders,
+      avgOrderPaisa: agg.orders ? Math.round(salesPaisa / agg.orders) : 0,
       refundsPaisa,
       lowStockCount,
       lowStockItems: lowStockItems.map((i) => ({
@@ -94,7 +128,34 @@ export class ReportsService {
     from?: string,
     to?: string
   ): Promise<{ rows: SalesReportRow[]; fromDate: Date; toDate: Date }> {
+    const { fromDate, toDate } = this.window(from, to);
+    await this.assertWithinExportCap(tenantId, fromDate, toDate);
     return this.salesData(tenantId, from, to);
+  }
+
+  // PERF-003/PERF-020: streaming CSV entry point. Cap first (count query),
+  // then stream rows one page at a time — no full materialization.
+  async salesCsvStream(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{ lines: AsyncIterable<string>; fromDate: Date; toDate: Date }> {
+    const { fromDate, toDate } = this.window(from, to);
+    await this.assertWithinExportCap(tenantId, fromDate, toDate);
+    return {
+      lines: salesCsvLines(
+        mapAsync(this.orders.streamSalesRows(tenantId, fromDate, toDate), (r) => ({
+          number: r.number,
+          source: r.source,
+          status: r.status,
+          total_paisa: r.totalPaisa,
+          paid_paisa: r.paidPaisa,
+          created_at: r.createdAt
+        }))
+      ),
+      fromDate,
+      toDate
+    };
   }
 
   // FR-RPT-003 / E9: per-order payment statements for shop reconciliation.
@@ -109,7 +170,36 @@ export class ReportsService {
     from?: string,
     to?: string
   ): Promise<{ rows: StatementRow[]; fromDate: Date; toDate: Date }> {
+    const { fromDate, toDate } = this.window(from, to);
+    await this.assertWithinExportCap(tenantId, fromDate, toDate);
     return this.statementsData(tenantId, from, to);
+  }
+
+  // PERF-003/PERF-020: streaming statements CSV (same mapping + computed net
+  // as statementsData, streamed page by page).
+  async statementsCsvStream(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{ lines: AsyncIterable<string>; fromDate: Date; toDate: Date }> {
+    const { fromDate, toDate } = this.window(from, to);
+    await this.assertWithinExportCap(tenantId, fromDate, toDate);
+    return {
+      lines: statementsCsvLines(
+        mapAsync(this.orders.streamStatementSourceRows(tenantId, fromDate, toDate), (r) => ({
+          order_number: r.number,
+          date: formatPktYmdHm(r.createdAt),
+          source: r.source,
+          payment_method: r.method,
+          gross_paisa: r.grossPaisa,
+          refunds_paisa: r.refundsPaisa,
+          commission_paisa: r.commissionPaisa,
+          net_paisa: Math.max(0, r.grossPaisa - r.refundsPaisa - r.commissionPaisa)
+        }))
+      ),
+      fromDate,
+      toDate
+    };
   }
 
   private async statementsData(
@@ -176,77 +266,74 @@ export class ReportsService {
     const safeDays = Math.min(Math.max(Number(days) || 14, 1), 90);
     const to = new Date();
     const from = new Date(to.getTime() - (safeDays - 1) * 24 * 3600 * 1000);
-    const { orders, creditNotes } = await this.orders.report(tenantId, new Date(from.getTime() - 24 * 3600 * 1000), to);
-    const buckets = new Map<string, { salesPaisa: number; orders: number }>();
+    // PERF-003: SQL-side day buckets. The extra UTC day covers the PKT shift
+    // (unchanged from the old report() window).
+    const points = await this.orders.salesTrend(
+      tenantId,
+      new Date(from.getTime() - 24 * 3600 * 1000),
+      to
+    );
+    const buckets = new Map<string, { salesPaisa: number; orders: number; refundsPaisa: number }>();
     for (let i = safeDays - 1; i >= 0; i--) {
       const d = new Date(to.getTime() - i * 24 * 3600 * 1000);
-      buckets.set(toPktDateKey(d), { salesPaisa: 0, orders: 0 });
+      buckets.set(toPktDateKey(d), { salesPaisa: 0, orders: 0, refundsPaisa: 0 });
     }
-    for (const o of orders) {
-      if (o.status === 'cancelled') continue;
-      const key = toPktDateKey(new Date(o.createdAt));
-      const bucket = buckets.get(key);
+    for (const p of points) {
+      const bucket = buckets.get(p.date);
       if (bucket) {
-        bucket.salesPaisa += o.totalPaisa;
-        bucket.orders += 1;
+        bucket.salesPaisa += p.salesPaisa;
+        bucket.orders += p.orders;
+        bucket.refundsPaisa += p.refundsPaisa;
       }
     }
-    for (const cn of creditNotes) {
-      const key = toPktDateKey(new Date(cn.createdAt));
-      const bucket = buckets.get(key);
-      if (bucket) {
-        bucket.salesPaisa = Math.max(0, bucket.salesPaisa - cn.amountPaisa);
-      }
-    }
-    return Array.from(buckets.entries()).map(([date, v]) => ({ date, ...v }));
+    // One end-of-day floor is equivalent to the old sequential per-note
+    // flooring (each subtraction is non-negative, so the running value never
+    // rises between floors).
+    return Array.from(buckets.entries()).map(([date, v]) => ({
+      date,
+      salesPaisa: Math.max(0, v.salesPaisa - v.refundsPaisa),
+      orders: v.orders
+    }));
   }
 
   // E8 / FR-SHP-004: COD reconciliation — delivered COD orders vs collected cash.
+  // PERF-003: rows + totals come from SQL aggregates (shipments collected
+  // subquery, per-row GREATEST for refunds/outstanding) — no order/payment
+  // materialization. The JSON path is uncapped; only the CSV export checks
+  // the row cap (see codCsvStream).
   async codReport(
     tenantId: string,
     from?: string,
     to?: string
   ): Promise<{
-    data: {
-      order_number: string;
-      source: string;
-      date: string;
-      total_paisa: number;
-      collected_paisa: number;
-      outstanding_paisa: number;
-      status: 'collected' | 'outstanding';
-    }[];
+    data: CodDataRow[];
     totals: { orders: number; total_paisa: number; collected_paisa: number; outstanding_paisa: number };
   }> {
-    const { fromDate, toDate } = this.window(from, to);
-    const { orders } = await this.orders.report(tenantId, fromDate, toDate);
-    const codOrders = orders.filter((o) => o.codFlag && o.status === 'delivered');
-    // rpt-01: the amount actually collected at delivery lives on the
-    // shipment row — post-collection refunds decrement orders.paid_paisa,
-    // so deriving collected from paidPaisa inflated 'outstanding'.
-    const shipmentCollected = new Map<string, number>();
-    if (codOrders.length > 0 && this.dataSource) {
-      const shipmentRows: { order_id: string; cod: string | number }[] = await withTx(
-        this.dataSource,
-        async (em: import('typeorm').EntityManager) => {
-          await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
-          return em.query(
-            `SELECT order_id::text AS order_id, COALESCE(cod_amount_paisa, 0) AS cod
-               FROM shipments
-              WHERE tenant_id = $1 AND order_id = ANY($2::uuid[])`,
-            [tenantId, codOrders.map((o) => o.id)]
-          );
-        }
-      );
-      for (const r of shipmentRows) {
-        shipmentCollected.set(r.order_id, Number(r.cod));
+    const { data, totals } = await this.codData(tenantId, from, to);
+    return {
+      data,
+      totals: {
+        orders: totals.orders,
+        total_paisa: totals.totalPaisa,
+        collected_paisa: totals.collectedPaisa,
+        outstanding_paisa: totals.outstandingPaisa
       }
-    }
-    const rows = codOrders
+    };
+  }
+
+  private async codData(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{
+    data: CodDataRow[];
+    totals: { orders: number; totalPaisa: number; collectedPaisa: number; refundsPaisa: number; outstandingPaisa: number };
+  }> {
+    const { fromDate, toDate } = this.window(from, to);
+    const { rows: cod, totals } = await this.orders.codRows(tenantId, fromDate, toDate);
+    const data = cod
       .map((o) => {
-        const collected = shipmentCollected.has(o.id)
-          ? shipmentCollected.get(o.id)!
-          : Math.max(0, Math.min(o.paidPaisa, o.totalPaisa));
+        const collected = o.collectedPaisa;
         // refunds issued after collection: the collected cash was returned.
         const refunds = Math.max(0, collected - Math.max(0, o.paidPaisa));
         return {
@@ -260,14 +347,32 @@ export class ReportsService {
           status: (collected >= o.totalPaisa ? 'collected' : 'outstanding') as 'collected' | 'outstanding'
         };
       })
+      // keep the existing sort for byte-identical JSON
       .sort((a, b) => (a.date === b.date ? 0 : a.date < b.date ? -1 : 1));
-    const totals = {
-      orders: rows.length,
-      total_paisa: rows.reduce((s, r) => s + r.total_paisa, 0),
-      collected_paisa: rows.reduce((s, r) => s + r.collected_paisa, 0),
-      refunds_paisa: rows.reduce((s, r) => s + r.refunds_paisa, 0),
-      outstanding_paisa: rows.reduce((s, r) => s + r.outstanding_paisa, 0)
+    return { data, totals };
+  }
+
+  // PERF-003/PERF-020: COD CSV stream — the JSON row list stays uncapped; the
+  // CSV export checks the row cap (rows are 366-day-bounded, so the check is
+  // post-query here, unlike the pre-count gate on sales/statements).
+  async codCsvStream(
+    tenantId: string,
+    from?: string,
+    to?: string
+  ): Promise<{ lines: AsyncIterable<string> }> {
+    const { data, totals } = await this.codData(tenantId, from, to);
+    const cap = exportRowCap();
+    if (data.length > cap) {
+      throw new HttpException(
+        { code: 'REPORT_TOO_LARGE', message: `Report has ${data.length} rows; the export limit is ${cap}. Narrow the date range.` },
+        400
+      );
+    }
+    return {
+      lines: (async function* () {
+        yield* csvLines(COD_COLUMNS, data);
+        yield `TOTALS,,,${totals.totalPaisa},${totals.collectedPaisa},${totals.outstandingPaisa},\r\n`;
+      })()
     };
-    return { data: rows, totals };
   }
 }

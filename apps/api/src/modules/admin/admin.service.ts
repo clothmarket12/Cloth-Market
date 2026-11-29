@@ -803,6 +803,24 @@ export class AdminService {
     return Number(rows?.[0]?.n ?? 0);
   }
 
+  /**
+   * DB-019 nightly retention pass: terminal outbox rows (done 7d, failed
+   * 90d), read notifications 12m (SRS §7.3) and audit_log rows past the
+   * BR-03 2-year window. SECURITY DEFINER pruners — the app role has no
+   * DELETE grants on outbox_events (013, 019) or audit_log (013).
+   */
+  async runRetentionPass(): Promise<{ outbox: number; notifications: number; audit: number }> {
+    if (!this.dataSource) return { outbox: 0, notifications: 0, audit: 0 };
+    const outbox = await this.dataSource.query('SELECT prune_outbox_events() AS n');
+    const notifications = await this.dataSource.query('SELECT prune_read_notifications() AS n');
+    const audit = await this.dataSource.query('SELECT prune_audit_log() AS n');
+    return {
+      outbox: Number(outbox?.[0]?.n ?? 0),
+      notifications: Number(notifications?.[0]?.n ?? 0),
+      audit: Number(audit?.[0]?.n ?? 0)
+    };
+  }
+
   // ---- E14: platform settings (masked secrets) ----
 
   private resolveActorId(actor: string): string | null {

@@ -813,6 +813,363 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     });
   }
 
+  // -------------------------------------------------------------------------
+  // PERF-003: SQL-side aggregates (KPI/trend/Z-report/COD). All statements
+  // run inside withTx + scope() with explicit tenant_id predicates, exactly
+  // like the codReport shipments query. PKT bucketing: toPktDateKey is UTC+5
+  // fixed (shared/format.ts), so the TZ-independent
+  // ((created_at AT TIME ZONE 'UTC') + interval '5 hours')::date::text is
+  // byte-identical regardless of the session TimeZone.
+  // -------------------------------------------------------------------------
+
+  async salesAggregates(tenantId: string, from: Date, to: Date) {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const [o] = await em.query(
+        `SELECT COALESCE(SUM(total_paisa) FILTER (WHERE status <> 'cancelled'), 0)::bigint AS sales_paisa,
+                COUNT(*) FILTER (WHERE status <> 'cancelled')::bigint AS orders
+           FROM orders WHERE tenant_id = $1 AND created_at BETWEEN $2 AND $3`,
+        [tenantId, from, to]
+      );
+      const mix: { method: string; amount_paisa: string | number }[] = await em.query(
+        `SELECT p.method::text AS method, COALESCE(SUM(p.amount_paisa), 0)::bigint AS amount_paisa
+           FROM payments p JOIN orders o ON o.id = p.order_id
+          WHERE p.tenant_id = $1 AND o.tenant_id = $1 AND o.status <> 'cancelled'
+            AND o.created_at BETWEEN $2 AND $3
+          GROUP BY 1 ORDER BY 1`,
+        [tenantId, from, to]
+      );
+      // P4-M01 parity: 'refund:original' nets against the order's first
+      // payment ONLY when that order is a non-cancelled sale inside the
+      // window (the JS targetOrder = sales.find(...) gate); otherwise it
+      // falls back to 'cash'. First-payment resolution via ORDER BY
+      // created_at, id assumes the at-most-one-payment-row-per-order
+      // invariant (recordPayment enforces it in both repos), so it coincides
+      // with the entity relation's array order for current data.
+      const refunds: { method: string; amount_paisa: string | number }[] = await em.query(
+        `SELECT CASE WHEN c.tax_breakdown->0->>'taxClass' = 'refund:original'
+                      THEN COALESCE((SELECT p2.method::text FROM payments p2
+                                      JOIN orders o2 ON o2.id = p2.order_id
+                                     WHERE p2.order_id = c.order_id AND p2.tenant_id = c.tenant_id
+                                       AND o2.tenant_id = c.tenant_id AND o2.status <> 'cancelled'
+                                       AND o2.created_at BETWEEN $2 AND $3
+                                     ORDER BY p2.created_at, p2.id LIMIT 1), 'cash')
+                      ELSE 'cash' END AS method,
+                COALESCE(SUM(c.total_paisa), 0)::bigint AS amount_paisa
+           FROM invoices c
+          WHERE c.tenant_id = $1 AND c.type = 'credit' AND c.voided = false
+            AND c.created_at BETWEEN $2 AND $3
+          GROUP BY 1 ORDER BY 1`,
+        [tenantId, from, to]
+      );
+      return {
+        salesPaisa: Number(o.sales_paisa),
+        orders: Number(o.orders),
+        paymentMix: mix.map((r) => ({ method: r.method, amountPaisa: Number(r.amount_paisa) })),
+        refundsPaisa: refunds.reduce((s, r) => s + Number(r.amount_paisa), 0),
+        refundsByMethod: refunds.map((r) => ({ method: r.method, amountPaisa: Number(r.amount_paisa) }))
+      };
+    });
+  }
+
+  async salesTrend(tenantId: string, from: Date, to: Date) {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      // UNION ALL keeps refund-only days in the result so the service's
+      // zero-filled buckets net them exactly like the old JS loop (a refund
+      // on a day with no orders still nets that day's bucket).
+      const rows: { day: string; sales_paisa: string | number; orders: string | number; refunds_paisa: string | number }[] =
+        await em.query(
+          `SELECT day, SUM(sales_paisa)::bigint AS sales_paisa, SUM(orders)::bigint AS orders,
+                  SUM(refunds_paisa)::bigint AS refunds_paisa
+             FROM (
+               SELECT ((o.created_at AT TIME ZONE 'UTC') + interval '5 hours')::date::text AS day,
+                      COALESCE(SUM(o.total_paisa) FILTER (WHERE o.status <> 'cancelled'), 0)::bigint AS sales_paisa,
+                      COUNT(*) FILTER (WHERE o.status <> 'cancelled')::bigint AS orders,
+                      0::bigint AS refunds_paisa
+                 FROM orders o
+                WHERE o.tenant_id = $1 AND o.created_at BETWEEN $2 AND $3
+                GROUP BY 1
+               UNION ALL
+               SELECT ((c.created_at AT TIME ZONE 'UTC') + interval '5 hours')::date::text AS day,
+                      0::bigint, 0::bigint,
+                      COALESCE(SUM(c.total_paisa), 0)::bigint AS refunds_paisa
+                 FROM invoices c
+                WHERE c.tenant_id = $1 AND c.type = 'credit' AND c.voided = false
+                  AND c.created_at BETWEEN $2 AND $3
+                GROUP BY 1
+             ) t
+            GROUP BY 1 ORDER BY 1`,
+          [tenantId, from, to]
+        );
+      return rows.map((r) => ({
+        date: r.day,
+        salesPaisa: Number(r.sales_paisa),
+        orders: Number(r.orders),
+        refundsPaisa: Number(r.refunds_paisa)
+      }));
+    });
+  }
+
+  async countSalesOrders(tenantId: string, from: Date, to: Date): Promise<number> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { count: string | number }[] = await em.query(
+        `SELECT COUNT(*)::bigint AS count FROM orders
+          WHERE tenant_id = $1 AND created_at BETWEEN $2 AND $3 AND status <> 'cancelled'`,
+        [tenantId, from, to]
+      );
+      return Number(rows[0]?.count ?? 0);
+    });
+  }
+
+  async posAggregates(tenantId: string, from: Date, to: Date, staffId?: string) {
+    // Parity with the old JS staff filter: a falsy staffId means no filter;
+    // a non-uuid staffId can never equal a uuid created_by, so it matches
+    // nothing (the ::text comparisons preserve that without a cast error).
+    const staffFilter = staffId ? staffId : null;
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows = await em.query(
+        `WITH sales AS (SELECT o.id FROM orders o
+                         WHERE o.tenant_id = $1 AND o.source = 'pos' AND o.status <> 'cancelled'
+                           AND o.created_at BETWEEN $2 AND $3
+                           AND ($4::text IS NULL OR o.created_by::text = $4::text)),
+             scoped_credits AS (SELECT c.id, c.total_paisa, c.order_id, c.tax_breakdown FROM invoices c
+                         WHERE c.tenant_id = $1 AND c.type = 'credit' AND c.voided = false
+                           AND c.created_at BETWEEN $2 AND $3
+                           AND (($4::text IS NULL AND c.order_id IS NULL) OR c.order_id IN (SELECT id FROM sales)))
+        SELECT (SELECT COALESCE(SUM(total_paisa), 0)::bigint FROM orders
+                 WHERE tenant_id = $1 AND source = 'pos' AND status <> 'cancelled'
+                   AND created_at BETWEEN $2 AND $3
+                   AND ($4::text IS NULL OR created_by::text = $4::text)) AS sales_paisa,
+               (SELECT COUNT(*)::bigint FROM sales) AS orders,
+               (SELECT COUNT(*)::bigint FROM scoped_credits) AS refunds_count,
+               (SELECT COALESCE(SUM(total_paisa), 0)::bigint FROM scoped_credits) AS refunds_paisa,
+               COALESCE((SELECT jsonb_agg(jsonb_build_object('method', method, 'amount_paisa', amount_paisa) ORDER BY method) FROM (
+                  SELECT p.method::text AS method, COALESCE(SUM(p.amount_paisa), 0)::bigint AS amount_paisa
+                    FROM payments p JOIN orders o ON o.id = p.order_id
+                   WHERE p.tenant_id = $1 AND o.tenant_id = $1 AND o.source = 'pos' AND o.status <> 'cancelled'
+                     AND o.created_at BETWEEN $2 AND $3 AND ($4::text IS NULL OR o.created_by::text = $4::text)
+                   GROUP BY 1) m), '[]'::jsonb) AS mix,
+               COALESCE((SELECT jsonb_agg(jsonb_build_object('method', method, 'amount_paisa', amount_paisa) ORDER BY method) FROM (
+                  SELECT CASE WHEN c.tax_breakdown->0->>'taxClass' = 'refund:original' AND c.order_id IN (SELECT id FROM sales)
+                              THEN COALESCE((SELECT p2.method::text FROM payments p2
+                                              WHERE p2.order_id = c.order_id AND p2.tenant_id = c.tenant_id
+                                              ORDER BY p2.created_at, p2.id LIMIT 1), 'cash')
+                              ELSE 'cash' END AS method,
+                         COALESCE(SUM(c.total_paisa), 0)::bigint AS amount_paisa
+                    FROM invoices c WHERE c.id IN (SELECT id FROM scoped_credits) GROUP BY 1) r), '[]'::jsonb) AS refunds_by_method`,
+        [tenantId, from, to, staffFilter]
+      );
+      const o = rows[0] as {
+        sales_paisa: string | number;
+        orders: string | number;
+        refunds_count: string | number;
+        refunds_paisa: string | number;
+        mix: { method: string; amount_paisa: string | number }[] | null;
+        refunds_by_method: { method: string; amount_paisa: string | number }[] | null;
+      };
+      return {
+        salesPaisa: Number(o.sales_paisa),
+        orders: Number(o.orders),
+        paymentMix: (o.mix ?? []).map((r) => ({ method: r.method, amountPaisa: Number(r.amount_paisa) })),
+        refundsCount: Number(o.refunds_count),
+        refundsPaisa: Number(o.refunds_paisa),
+        refundsByMethod: (o.refunds_by_method ?? []).map((r) => ({
+          method: r.method,
+          amountPaisa: Number(r.amount_paisa)
+        }))
+      };
+    });
+  }
+
+  async codRows(tenantId: string, from: Date, to: Date) {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      // collected = the shipment's cod_amount_paisa when a shipment row
+      // exists (the fulfillment flow keeps at most one per order, so SUM over
+      // the order's rows is exact), else the JS fallback min(max(paid,0),total).
+      // HAVING COUNT(*) > 0 makes the scalar subquery NULL when no shipment
+      // exists, preserving the fallback for legacy rows exactly.
+      const collectedExpr = `COALESCE((SELECT COALESCE(SUM(s.cod_amount_paisa), 0)
+             FROM shipments s
+            WHERE s.order_id = o.id AND s.tenant_id = o.tenant_id
+           HAVING COUNT(*) > 0),
+          LEAST(GREATEST(o.paid_paisa, 0), o.total_paisa))`;
+      const rowResults: {
+        number: string;
+        source: string;
+        created_at: Date | string;
+        total_paisa: number;
+        paid_paisa: number;
+        collected_paisa: string | number;
+      }[] = await em.query(
+        `SELECT o.number, o.source, o.created_at, o.total_paisa, o.paid_paisa,
+                ${collectedExpr} AS collected_paisa
+           FROM orders o
+          WHERE o.tenant_id = $1 AND o.cod_flag AND o.status = 'delivered'
+            AND o.created_at BETWEEN $2 AND $3
+          ORDER BY o.created_at ASC`,
+        [tenantId, from, to]
+      );
+      const totals = await em.query(
+        `SELECT COUNT(*)::bigint AS orders,
+                COALESCE(SUM(o.total_paisa), 0)::bigint AS total_paisa,
+                COALESCE(SUM(${collectedExpr}), 0)::bigint AS collected_paisa,
+                COALESCE(SUM(GREATEST(0, ${collectedExpr} - GREATEST(o.paid_paisa, 0))), 0)::bigint AS refunds_paisa,
+                COALESCE(SUM(GREATEST(0, o.total_paisa - ${collectedExpr})), 0)::bigint AS outstanding_paisa
+           FROM orders o
+          WHERE o.tenant_id = $1 AND o.cod_flag AND o.status = 'delivered'
+            AND o.created_at BETWEEN $2 AND $3`,
+        [tenantId, from, to]
+      );
+      const t = totals[0] as {
+        orders: string | number;
+        total_paisa: string | number;
+        collected_paisa: string | number;
+        refunds_paisa: string | number;
+        outstanding_paisa: string | number;
+      };
+      return {
+        rows: rowResults.map((r) => ({
+          number: r.number,
+          source: r.source,
+          createdAt: new Date(r.created_at).toISOString(),
+          totalPaisa: Number(r.total_paisa),
+          paidPaisa: Number(r.paid_paisa),
+          collectedPaisa: Number(r.collected_paisa)
+        })),
+        totals: {
+          orders: Number(t.orders),
+          totalPaisa: Number(t.total_paisa),
+          collectedPaisa: Number(t.collected_paisa),
+          refundsPaisa: Number(t.refunds_paisa),
+          outstandingPaisa: Number(t.outstanding_paisa)
+        }
+      };
+    });
+  }
+
+  // PERF-003/PERF-020: keyset-paged streams for the CSV exporters. One page
+  // of 1000 rows per transaction (withTx + scope); memory stays bounded and
+  // Readable.from applies backpressure. Ordering (createdAt, id) may reorder
+  // equal-createdAt rows vs the old full-list sort — harmless for CSV.
+  async *streamSalesRows(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): AsyncIterable<{ number: string; source: string; status: string; totalPaisa: number; paidPaisa: number; createdAt: string }> {
+    let afterCreated: Date | undefined;
+    let afterId: string | undefined;
+    for (;;) {
+      const rows = await withTx(this.dataSource, async (em) => {
+        await this.scope(em, tenantId);
+        let qb = em
+          .getRepository(OrderEntity)
+          .createQueryBuilder('o')
+          .select(['o.id', 'o.number', 'o.source', 'o.status', 'o.totalPaisa', 'o.paidPaisa', 'o.createdAt'])
+          .where('o.tenantId = :tenantId', { tenantId })
+          .andWhere('o.createdAt BETWEEN :from AND :to', { from, to })
+          .andWhere("o.status <> 'cancelled'")
+          .orderBy('o.createdAt', 'ASC')
+          .addOrderBy('o.id', 'ASC')
+          .take(1000);
+        if (afterCreated && afterId) {
+          qb = qb.andWhere(
+            '(o.createdAt > :afterCreated OR (o.createdAt = :afterCreated AND o.id > :afterId))',
+            { afterCreated, afterId }
+          );
+        }
+        return qb.getMany();
+      });
+      if (rows.length === 0) return;
+      for (const o of rows) {
+        yield {
+          number: o.number,
+          source: o.source,
+          status: o.status,
+          totalPaisa: o.totalPaisa,
+          paidPaisa: o.paidPaisa,
+          createdAt: o.createdAt.toISOString()
+        };
+      }
+      const last = rows[rows.length - 1];
+      afterCreated = last.createdAt;
+      afterId = last.id;
+    }
+  }
+
+  async *streamStatementSourceRows(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): AsyncIterable<{
+    number: string;
+    source: string;
+    createdAt: string;
+    method: string;
+    codFlag: boolean;
+    grossPaisa: number;
+    refundsPaisa: number;
+    commissionPaisa: number;
+  }> {
+    // One grouped refund map up front (credit notes in the window).
+    const refundsByOrder = await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { order_id: string; refunds_paisa: string | number }[] = await em.query(
+        `SELECT order_id::text AS order_id, COALESCE(SUM(total_paisa), 0)::bigint AS refunds_paisa
+           FROM invoices
+          WHERE tenant_id = $1 AND type = 'credit' AND voided = false
+            AND created_at BETWEEN $2 AND $3 AND order_id IS NOT NULL
+          GROUP BY 1`,
+        [tenantId, from, to]
+      );
+      return new Map(rows.map((r) => [r.order_id, Number(r.refunds_paisa)]));
+    });
+    let afterCreated: Date | undefined;
+    let afterId: string | undefined;
+    for (;;) {
+      const rows = await withTx(this.dataSource, async (em) => {
+        await this.scope(em, tenantId);
+        let qb = em
+          .getRepository(OrderEntity)
+          .createQueryBuilder('o')
+          .select(['o.id', 'o.number', 'o.createdAt', 'o.codFlag', 'o.totalPaisa', 'o.commissionPaisa'])
+          .leftJoinAndSelect('o.payments', 'p')
+          .where('o.tenantId = :tenantId', { tenantId })
+          .andWhere('o.createdAt BETWEEN :from AND :to', { from, to })
+          .andWhere("o.status <> 'cancelled'")
+          .orderBy('o.createdAt', 'ASC')
+          .addOrderBy('o.id', 'ASC')
+          .take(1000);
+        if (afterCreated && afterId) {
+          qb = qb.andWhere(
+            '(o.createdAt > :afterCreated OR (o.createdAt = :afterCreated AND o.id > :afterId))',
+            { afterCreated, afterId }
+          );
+        }
+        return qb.getMany();
+      });
+      if (rows.length === 0) return;
+      for (const o of rows) {
+        yield {
+          number: o.number,
+          source: o.source,
+          createdAt: o.createdAt.toISOString(),
+          method: o.payments?.[0]?.method ?? (o.codFlag ? 'cod' : ''),
+          codFlag: o.codFlag,
+          grossPaisa: o.totalPaisa,
+          refundsPaisa: refundsByOrder.get(o.id) ?? 0,
+          commissionPaisa: o.commissionPaisa ?? 0
+        };
+      }
+      const last = rows[rows.length - 1];
+      afterCreated = last.createdAt;
+      afterId = last.id;
+    }
+  }
+
   async setCommission(tenantId: string, orderId: string, commissionPaisa: number): Promise<OrderRecord | undefined> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);

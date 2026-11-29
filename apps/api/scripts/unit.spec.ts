@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto';
 import { ArgumentsHost, HttpException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
-import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
+import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS, toPktDateKey } from '@clothmarket/shared';
 import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
 import { validateRuntimeEnv } from '../src/runtime-env';
 import { DatabaseModule, parseDbPoolConfig } from '../src/database/database.module';
@@ -40,11 +40,17 @@ import { parseTtlSeconds } from '../src/runtime-env';
 import { parseProvisionedAdminPhones, assertProvisionedPlatformAdmins } from '../src/common/security/platform-admin-assert';
 import { ProblemFilter } from '../src/common/http/problem.filter';
 import { PinService } from '../src/modules/auth/pin.service';
-import { renderTemplate } from '../src/modules/notifications/notifications.service';
+import { renderTemplate, NotificationService } from '../src/modules/notifications/notifications.service';
 import { MAX_CONCURRENT_DELIVERIES, OutboxService, type OutboxEvent } from '../src/modules/notifications/outbox.service';
+import { NotificationsRetentionSchedulerService } from '../src/modules/notifications/notifications-retention-scheduler.service';
 import { DunningSchedulerService } from '../src/modules/admin/dunning-scheduler.service';
+import { RetentionSchedulerService } from '../src/modules/admin/retention-scheduler.service';
 import { AdminService } from '../src/modules/admin/admin.service';
 import { AuditService } from '../src/common/audit/audit.service';
+import { PosService } from '../src/modules/pos/pos.service';
+import { NoopUnitOfWork, UnitOfWork } from '../src/database/unit-of-work';
+import { CustomerRepository } from '../src/modules/customers/customer.repository';
+import { LoyaltyRepository } from '../src/modules/loyalty/loyalty.repository';
 import {
   checksum,
   CODE128_START_C,
@@ -61,8 +67,16 @@ import {
   SalesReportRow,
   buildStatementsCsv,
   buildStatementsPdf,
-  StatementRow
+  StatementRow,
+  buildCsv,
+  csvLines,
+  salesCsvLines,
+  statementsCsvLines,
+  exportRowCap,
+  assertExportUnderCap,
+  ExportCapError
 } from '../src/modules/reports/sales-export';
+import { buildSalesPdfOffloaded, buildStatementsPdfOffloaded } from '../src/modules/reports/pdf-offload';
 import { ReportsService } from '../src/modules/reports/reports.service';
 import { ShippingService } from '../src/modules/shipping/shipping.service';
 import { InMemoryShippingRepository } from '../src/modules/shipping/in-memory-shipping.repository';
@@ -1253,6 +1267,381 @@ async function runUnitTests(): Promise<void> {
     assert.ok(csv.endsWith('\r\n'));
   });
 
+  // 11b. PERF-003/PERF-020: streaming CSV + export row cap + worker PDF.
+  const collectStream = async (s: AsyncIterable<string>): Promise<string> => {
+    let out = '';
+    for await (const c of s) out += String(c);
+    return out;
+  };
+
+  await check('csvLines: header line + per-row CRLF, RFC 4180 quoting, formula-guard prefix, byte-identical to buildCsv', async () => {
+    const columns = [
+      { key: 'a', label: 'a' },
+      { key: 'b', label: 'b' }
+    ];
+    const rows = [
+      { a: '=SUM(A1)', b: 'marketplace, "prime"' },
+      { a: 'plain', b: 42 }
+    ];
+    const streamed = await collectStream(csvLines(columns, rows));
+    assert.equal(streamed, buildCsv(columns, rows), 'streamed CSV is byte-identical to the batch writer');
+    assert.ok(streamed.startsWith('a,b\r\n'));
+    assert.ok(streamed.includes(`'=SUM(A1),"marketplace, ""prime"""`), 'formula guard + RFC 4180 quoting');
+    assert.ok(streamed.endsWith('\r\n'));
+  });
+
+  await check('salesCsvLines: byte-identical to buildSalesCsv for the same rows (distinct timestamps)', async () => {
+    const streamed = await collectStream(salesCsvLines((async function* () {
+      yield* salesRows;
+    })()));
+    assert.equal(streamed, buildSalesCsv(salesRows));
+  });
+
+  await check('statementsCsvLines: byte-identical to buildStatementsCsv for the same rows', async () => {
+    const streamed = await collectStream(statementsCsvLines((async function* () {
+      yield* stmtRows;
+    })()));
+    assert.equal(streamed, buildStatementsCsv(stmtRows));
+  });
+
+  await check('exportRowCap: default 20000, env override, garbage falls back', () => {
+    const prev = process.env.REPORT_MAX_EXPORT_ROWS;
+    delete process.env.REPORT_MAX_EXPORT_ROWS;
+    try {
+      assert.equal(exportRowCap(), 20000);
+      process.env.REPORT_MAX_EXPORT_ROWS = '5';
+      assert.equal(exportRowCap(), 5);
+      process.env.REPORT_MAX_EXPORT_ROWS = 'garbage';
+      assert.equal(exportRowCap(), 20000);
+      process.env.REPORT_MAX_EXPORT_ROWS = '0';
+      assert.equal(exportRowCap(), 20000);
+    } finally {
+      if (prev === undefined) delete process.env.REPORT_MAX_EXPORT_ROWS;
+      else process.env.REPORT_MAX_EXPORT_ROWS = prev;
+    }
+  });
+
+  await check('assertExportUnderCap: passes at cap, throws ExportCapError over cap', () => {
+    assert.doesNotThrow(() => assertExportUnderCap(5, 5));
+    assert.doesNotThrow(() => assertExportUnderCap(4, 5));
+    assert.throws(
+      () => assertExportUnderCap(6, 5),
+      (err: unknown) => err instanceof ExportCapError && err.count === 6 && err.limit === 5
+    );
+  });
+
+  await check('kpis: SQL aggregates pass through with P4-M01 method netting, absent method skipped, floor at 0', async () => {
+    const aggRepo = {
+      salesAggregates: async () => ({
+        salesPaisa: 200000,
+        orders: 4,
+        paymentMix: [
+          { method: 'cash', amountPaisa: 100000 },
+          { method: 'card', amountPaisa: 100000 }
+        ],
+        refundsPaisa: 60000,
+        refundsByMethod: [
+          { method: 'cash', amountPaisa: 10000 },
+          { method: 'jazzcash', amountPaisa: 50000 }
+        ]
+      }),
+      report: async () => ({ orders: [], creditNotes: [] })
+    } as unknown as OrdersRepository;
+    const catalog = {
+      countLowStock: async () => 2,
+      listLowStock: async () => [
+        { sku: 'S1', stock: 1, threshold: 3, productName: 'P1' },
+        { sku: 'S2', stock: 2, threshold: 3, productName: 'P2' }
+      ]
+    } as unknown as CatalogRepository;
+    const service = new ReportsService(aggRepo, catalog);
+    const k = (await service.kpis('t')) as {
+      salesPaisa: number; netSalesPaisa: number; orders: number; avgOrderPaisa: number;
+      refundsPaisa: number; lowStockCount: number; paymentMix: Record<string, number>;
+    };
+    assert.equal(k.salesPaisa, 200000);
+    assert.equal(k.netSalesPaisa, 140000);
+    assert.equal(k.orders, 4);
+    assert.equal(k.avgOrderPaisa, 50000);
+    assert.equal(k.refundsPaisa, 60000);
+    assert.equal(k.lowStockCount, 2);
+    assert.deepEqual(k.paymentMix, { cash: 90000, card: 100000 }, 'cash netted, absent jazzcash skipped');
+  });
+
+  await check('trend: zero-fills all safeDays buckets, drops out-of-window points, nets refunds once per PKT day with floor', async () => {
+    const days = 3;
+    const to = new Date();
+    const safeKeys = [];
+    for (let i = days - 1; i >= 0; i--) {
+      safeKeys.push(toPktDateKey(new Date(to.getTime() - i * 24 * 3600 * 1000)));
+    }
+    const inDay = new Date(to.getTime() - 24 * 3600 * 1000);
+    const inKey = toPktDateKey(inDay);
+    const outKey = toPktDateKey(new Date(to.getTime() - 10 * 24 * 3600 * 1000));
+    const aggRepo = {
+      salesTrend: async () => [
+        { date: inKey, salesPaisa: 5000, orders: 2, refundsPaisa: 2000 },
+        { date: outKey, salesPaisa: 999999, orders: 1, refundsPaisa: 0 },
+        { date: inKey, salesPaisa: 1000, orders: 1, refundsPaisa: 5000 } // nets to floor
+      ],
+      report: async () => ({ orders: [], creditNotes: [] })
+    } as unknown as OrdersRepository;
+    const service = new ReportsService(aggRepo, {} as CatalogRepository);
+    const rows = (await service.trend('t', days)) as { date: string; salesPaisa: number; orders: number }[];
+    assert.equal(rows.length, days, 'exactly safeDays buckets');
+    assert.deepEqual(rows.map((r) => r.date), safeKeys);
+    const today = rows[rows.length - 1];
+    const target = rows.find((r) => r.date === inKey)!;
+    assert.equal(target.salesPaisa, 0, '6000 - 7000 floors at 0');
+    assert.equal(target.orders, 3);
+    assert.equal(today.salesPaisa, 0);
+    assert.equal(today.orders, 0);
+  });
+
+  await check('PERF-003 parity: in-memory salesAggregates/salesTrend equal the old JS algorithm over report()', async () => {
+    const repo = new InMemoryOrdersRepository();
+    const T = '00000000-0000-4000-8000-00000000c2e0';
+    const base = Date.parse('2026-11-24T05:00:00Z');
+    const iso = (t: number) => new Date(t).toISOString();
+    await repo.addOrder({
+      id: 'o1', tenantId: T, number: 'ORD-1', source: 'pos', status: 'delivered',
+      customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+      totalPaisa: 100000, paidPaisa: 100000, codFlag: false,
+      payments: [{ method: 'cash', amountPaisa: 100000 }], items: [], timeline: [], createdAt: iso(base)
+    });
+    await repo.addOrder({
+      id: 'o2', tenantId: T, number: 'ORD-2', source: 'storefront', status: 'delivered',
+      customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+      totalPaisa: 50000, paidPaisa: 50000, codFlag: true,
+      payments: [{ method: 'card', amountPaisa: 50000 }], items: [], timeline: [], createdAt: iso(base + 3600_000)
+    });
+    await repo.addOrder({
+      id: 'o3', tenantId: T, number: 'ORD-3', source: 'pos', status: 'cancelled',
+      customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+      totalPaisa: 999, paidPaisa: 0, codFlag: false, payments: [], items: [], timeline: [], createdAt: iso(base + 7200_000)
+    });
+    await repo.addCreditNote({
+      id: 'cn1', tenantId: T, orderId: 'o1', number: 'CN-1', invoiceNumber: 'INV-1',
+      amountPaisa: 40000, refundMethod: 'original', createdAt: iso(base + 7200_000)
+    });
+    await repo.addCreditNote({
+      id: 'cn2', tenantId: T, orderId: undefined, number: 'CN-2', invoiceNumber: 'INV-2',
+      amountPaisa: 5000, refundMethod: 'cash', createdAt: iso(base + 7200_000)
+    });
+    const from = new Date(base - 1000);
+    const to = new Date(base + 86_400_000);
+    const agg = await repo.salesAggregates(T, from, to);
+    // Old JS algorithm over report() for cross-check.
+    const { orders, creditNotes } = await repo.report(T, from, to);
+    const sales = orders.filter((o) => o.status !== 'cancelled');
+    const oldSalesPaisa = sales.reduce((s, o) => s + o.totalPaisa, 0);
+    const oldMix: Record<string, number> = {};
+    for (const o of sales) for (const p of o.payments) oldMix[p.method] = (oldMix[p.method] ?? 0) + p.amountPaisa;
+    for (const cn of creditNotes) {
+      const targetOrder = cn.orderId ? sales.find((o) => o.id === cn.orderId) : undefined;
+      const method = cn.refundMethod === 'cash' ? 'cash' : (targetOrder?.payments?.[0]?.method ?? 'cash');
+      if (oldMix[method] !== undefined) oldMix[method] = Math.max(0, oldMix[method] - cn.amountPaisa);
+    }
+    const oldRefundsPaisa = creditNotes.reduce((s, c) => s + c.amountPaisa, 0);
+    assert.equal(agg.salesPaisa, oldSalesPaisa);
+    assert.equal(agg.orders, sales.length);
+    assert.equal(agg.refundsPaisa, oldRefundsPaisa);
+    // The repo returns gross mix + refundsByMethod; the service nets them.
+    // Apply the service's netting here and compare against the old JS mix.
+    const nettedMix: Record<string, number> = {};
+    for (const m of agg.paymentMix) nettedMix[m.method] = m.amountPaisa;
+    for (const r of agg.refundsByMethod) {
+      if (nettedMix[r.method] !== undefined) nettedMix[r.method] = Math.max(0, nettedMix[r.method] - r.amountPaisa);
+    }
+    // refund:original on o1 (non-cancelled in-window sale) resolves to o1's first payment 'cash'.
+    assert.equal(nettedMix['cash'] ?? 0, oldMix['cash'] ?? 0);
+    assert.equal(nettedMix['card'] ?? 0, oldMix['card'] ?? 0);
+    // salesTrend parity (the old JS bucketing over report()).
+    const trend = await repo.salesTrend(T, from, to);
+    const oldByDay = new Map<string, { salesPaisa: number; orders: number; refundsPaisa: number }>();
+    for (const o of sales) {
+      const key = new Date(new Date(o.createdAt).getTime() + 5 * 3600_000).toISOString().slice(0, 10);
+      const b = oldByDay.get(key) ?? { salesPaisa: 0, orders: 0, refundsPaisa: 0 };
+      b.salesPaisa += o.totalPaisa;
+      b.orders += 1;
+      oldByDay.set(key, b);
+    }
+    for (const cn of creditNotes) {
+      const key = new Date(new Date(cn.createdAt).getTime() + 5 * 3600_000).toISOString().slice(0, 10);
+      const b = oldByDay.get(key) ?? { salesPaisa: 0, orders: 0, refundsPaisa: 0 };
+      b.refundsPaisa += cn.amountPaisa;
+      oldByDay.set(key, b);
+    }
+    const oldTrend = Array.from(oldByDay.entries())
+      .map(([date, v]) => ({ date, ...v }))
+      .sort((a, b) => (a.date < b.date ? -1 : 1));
+    assert.deepEqual(trend, oldTrend);
+  });
+
+  await check('zReport: SQL aggregates pass through; gross cash captured BEFORE netting (no double refund subtraction)', async () => {
+    let capturedStaff: string | undefined;
+    const fakeOrders = {
+      posAggregates: async (_t: string, _f: Date, _to: Date, staffId?: string) => {
+        capturedStaff = staffId;
+        return {
+          salesPaisa: 100000,
+          orders: 2,
+          paymentMix: [{ method: 'cash', amountPaisa: 100000 }],
+          refundsCount: 1,
+          refundsPaisa: 40000,
+          refundsByMethod: [{ method: 'cash', amountPaisa: 40000 }]
+        };
+      }
+    } as unknown as OrdersRepository;
+    const svc = new PosService(
+      {} as CatalogRepository,
+      fakeOrders,
+      new NoopUnitOfWork() as unknown as UnitOfWork,
+      {} as unknown as NotificationService,
+      {} as CustomerRepository,
+      {} as LoyaltyRepository,
+      {} as unknown as WebhooksService,
+      {} as PinService,
+      {} as RefundAccountingService
+    );
+    const r = (await svc.zReport('t', undefined, undefined, 'staff-9')) as {
+      staff_id: string | null;
+      sales_count: number;
+      sales_paisa: number;
+      refunds_count: number;
+      refunds_paisa: number;
+      cash_collected_paisa: number;
+      payment_mix: Record<string, number>;
+    };
+    assert.equal(capturedStaff, 'staff-9', 'staff filter passes through to the repo');
+    assert.equal(r.staff_id, 'staff-9');
+    assert.equal(r.sales_count, 2);
+    assert.equal(r.sales_paisa, 100000);
+    assert.equal(r.refunds_count, 1);
+    assert.equal(r.refunds_paisa, 40000);
+    // Old formula: max(0, grossCash 100000 - cashRefunds 40000) = 60000.
+    assert.equal(r.cash_collected_paisa, 60000);
+    assert.equal(r.payment_mix['cash'], 60000, 'mix is netted once');
+  });
+
+  await check('codReport: refunds derived from collected - paid, statuses, sorting, SQL totals passthrough', async () => {
+    const codRepo = {
+      codRows: async () => ({
+        rows: [
+          { number: 'ORD-B', source: 'pos', createdAt: '2026-11-24T08:00:00.000Z', totalPaisa: 200000, paidPaisa: 180000, collectedPaisa: 180000 },
+          { number: 'ORD-A', source: 'storefront', createdAt: '2026-11-24T07:00:00.000Z', totalPaisa: 100000, paidPaisa: 50000, collectedPaisa: 100000 }
+        ],
+        totals: { orders: 2, totalPaisa: 300000, collectedPaisa: 280000, refundsPaisa: 50000, outstandingPaisa: 20000 }
+      })
+    } as unknown as OrdersRepository;
+    const service = new ReportsService(codRepo, {} as CatalogRepository);
+    const r = await service.codReport('t');
+    assert.equal(r.data.length, 2);
+    assert.deepEqual(r.data.map((d) => d.order_number), ['ORD-A', 'ORD-B'], 'sorted by date ascending');
+    const a = r.data[0];
+    assert.equal(a.collected_paisa, 100000);
+    assert.equal(a.refunds_paisa, 50000, 'collected 100000 - paid 50000');
+    assert.equal(a.outstanding_paisa, 0);
+    assert.equal(a.status, 'collected');
+    const b = r.data[1];
+    assert.equal(b.refunds_paisa, 0);
+    assert.equal(b.outstanding_paisa, 20000);
+    assert.equal(b.status, 'outstanding');
+    assert.deepEqual(r.totals, {
+      orders: 2,
+      total_paisa: 300000,
+      collected_paisa: 280000,
+      outstanding_paisa: 20000
+    });
+  });
+
+  await check('salesExport throws 400 REPORT_TOO_LARGE when countSalesOrders exceeds the cap', async () => {
+    const prev = process.env.REPORT_MAX_EXPORT_ROWS;
+    process.env.REPORT_MAX_EXPORT_ROWS = '5';
+    try {
+      const repo = {
+        countSalesOrders: async () => 6,
+        report: async () => ({ orders: [], creditNotes: [] })
+      } as unknown as OrdersRepository;
+      const service = new ReportsService(repo, {} as CatalogRepository);
+      await assert.rejects(
+        () => service.salesExport('t', '2026-11-01', '2026-11-02'),
+        (err: unknown) =>
+          err instanceof HttpException &&
+          err.getStatus() === 400 &&
+          (err.getResponse() as { code?: string }).code === 'REPORT_TOO_LARGE'
+      );
+    } finally {
+      if (prev === undefined) delete process.env.REPORT_MAX_EXPORT_ROWS;
+      else process.env.REPORT_MAX_EXPORT_ROWS = prev;
+    }
+  });
+
+  await check('codCsvStream throws 400 REPORT_TOO_LARGE over the cap; JSON codReport stays uncapped', async () => {
+    const prev = process.env.REPORT_MAX_EXPORT_ROWS;
+    process.env.REPORT_MAX_EXPORT_ROWS = '2';
+    try {
+      const rows = Array.from({ length: 3 }, (_, i) => ({
+        number: 'ORD-' + i,
+        source: 'pos',
+        createdAt: '2026-11-24T0' + i + ':00:00.000Z',
+        totalPaisa: 1000,
+        paidPaisa: 1000,
+        collectedPaisa: 1000
+      }));
+      const repo = {
+        codRows: async () => ({
+          rows,
+          totals: { orders: 3, totalPaisa: 3000, collectedPaisa: 3000, refundsPaisa: 0, outstandingPaisa: 0 }
+        })
+      } as unknown as OrdersRepository;
+      const service = new ReportsService(repo, {} as CatalogRepository);
+      const json = await service.codReport('t');
+      assert.equal(json.data.length, 3, 'JSON path uncapped');
+      await assert.rejects(
+        () => service.codCsvStream('t'),
+        (err: unknown) =>
+          err instanceof HttpException &&
+          err.getStatus() === 400 &&
+          (err.getResponse() as { code?: string }).code === 'REPORT_TOO_LARGE'
+      );
+    } finally {
+      if (prev === undefined) delete process.env.REPORT_MAX_EXPORT_ROWS;
+      else process.env.REPORT_MAX_EXPORT_ROWS = prev;
+    }
+  });
+
+  await check('codCsvStream: 7-column rows + verbatim TOTALS footer line', async () => {
+    const repo = {
+      codRows: async () => ({
+        rows: [
+          { number: 'ORD-C', source: 'pos', createdAt: '2026-11-24T08:00:00.000Z', totalPaisa: 123, paidPaisa: 123, collectedPaisa: 123 }
+        ],
+        totals: { orders: 1, totalPaisa: 123, collectedPaisa: 45, refundsPaisa: 0, outstandingPaisa: 6 }
+      })
+    } as unknown as OrdersRepository;
+    const service = new ReportsService(repo, {} as CatalogRepository);
+    const body = await collectStream((await service.codCsvStream('t')).lines);
+    const lines = body.trimEnd().split('\r\n');
+    assert.equal(lines[0], 'order_number,source,date,total_paisa,collected_paisa,outstanding_paisa,status');
+    assert.equal(lines[1], 'ORD-C,pos,2026-11-24 13:00,123,123,0,collected');
+    assert.equal(lines[2], 'TOTALS,,,123,45,6,');
+  });
+
+  await check('buildSalesPdfOffloaded returns byte-identical PDF to buildSalesPdf (worker thread)', async () => {
+    const direct = buildSalesPdf(salesRows, '2026-11-22', '2026-11-24');
+    const offloaded = await buildSalesPdfOffloaded(salesRows, '2026-11-22', '2026-11-24');
+    assert.ok(Buffer.isBuffer(offloaded), 'worker result is a Buffer');
+    assert.equal(offloaded.toString('latin1'), direct.toString('latin1'));
+  });
+
+  await check('buildStatementsPdfOffloaded returns byte-identical PDF to buildStatementsPdf (worker thread)', async () => {
+    const direct = buildStatementsPdf(stmtRows, '2026-11-24', '2026-11-24');
+    const offloaded = await buildStatementsPdfOffloaded(stmtRows, '2026-11-24', '2026-11-24');
+    assert.ok(Buffer.isBuffer(offloaded), 'worker result is a Buffer');
+    assert.equal(offloaded.toString('latin1'), direct.toString('latin1'));
+  });
+
   await check('catalog day-2 (APIDB-018): in-memory add-variant auto-barcode + append-only ledger', async () => {
     const repo = new InMemoryCatalogRepository();
     const tenant = '00000000-0000-4000-8000-00000000c2d2';
@@ -1906,6 +2295,68 @@ async function runUnitTests(): Promise<void> {
     assert.equal(sql.includes("s.status::text IN ('active', 'trial', 'dunning', 'pending_payment')"), true);
   });
 
+  await check('migrate: 054 phone expression indexes are non-transactional and compliant (PERF-015)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '054_phone_expression_indexes.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('orders_tenant_normphone_idx'));
+    assert.ok(sql.includes('customers_tenant_normphone_idx'));
+    assert.ok(sql.includes('return_requests_tenant_normphone_idx'));
+  });
+
+  await check('migrate: 055 notifications sort index + retention is non-transactional and compliant (PERF-016)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '055_notifications_sort_and_retention.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('notifications_tenant_sort_idx'));
+    assert.ok(sql.includes('prune_notifications'));
+    assert.ok(sql.includes('INVALID; DROP INDEX CONCURRENTLY'));
+  });
+
+  await check('migrate: 056 loyalty ledger phone indexes are non-transactional and compliant (DB-006)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '056_loyalty_ledger_phone_idx.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('loyalty_ledger_tenant_phone_created_idx'));
+    assert.ok(sql.includes('loyalty_ledger_tenant_norm_phone_idx'));
+    assert.ok(sql.includes("ON loyalty_ledger (tenant_id, (normalize_pk_phone(customer_phone)))"));
+  });
+
+  await check('migrate: 057 invoices tenant/order index is non-transactional and compliant (DB-015)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '057_invoices_tenant_order_idx.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('invoices_tenant_order_idx'));
+    assert.ok(sql.includes('ON invoices (tenant_id, order_id)'));
+  });
+
+  await check('migrate: 058 retention pruners are transactional with one DECLARE section per function (DB-019)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '058_retention_prune.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), false);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('prune_outbox_events'));
+    assert.ok(sql.includes('prune_read_notifications'));
+    assert.ok(sql.includes('prune_audit_log'));
+    // CRITICAL review fix: PL/pgSQL allows exactly one DECLARE section per block.
+    assert.equal((sql.match(/\bDECLARE\b/g) ?? []).length, 3, 'one DECLARE per function');
+    assert.ok(!/DECLARE\s+total\s+int\s*:=\s*0;\s*DECLARE/.test(sql.replace(/\n/g, ' ')), 'no double-DECLARE');
+  });
+
+  await check('migrate: 059 outbox/audit/notifications retention indexes are non-transactional and compliant (DB-019)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '059_outbox_retention_indexes.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true);
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(sql.includes('outbox_events_created_at_idx'));
+    assert.ok(sql.includes('outbox_events_terminal_prune_idx'));
+    assert.ok(sql.includes('audit_log_created_at_idx'));
+    assert.ok(sql.includes('notifications_read_prune_idx'));
+  });
+
   // dash-08: repository state machine (no DB — in-memory implementation).
   await check('dash-08: InMemoryBillingRepository pending capture, verify, cancel, supersede', async () => {
     const repo = new InMemoryBillingRepository();
@@ -2549,6 +3000,265 @@ async function runUnitTests(): Promise<void> {
       if (prevHours === undefined) delete process.env.DUNNING_SCHEDULER_INTERVAL_HOURS;
       else process.env.DUNNING_SCHEDULER_INTERVAL_HOURS = prevHours;
     }
+  });
+
+  // PERF-016 (4.13): notifications retention scheduler — env-gated timer,
+  // on-boot pass, audit actor, alerting (mirrors the dunning tests above).
+  await check('notifications retention scheduler disabled by default: no timer, no query, no audit', async () => {
+    const prev = process.env.NOTIFICATIONS_RETENTION_ENABLED;
+    delete process.env.NOTIFICATIONS_RETENTION_ENABLED;
+    try {
+      const auditEvents: unknown[] = [];
+      let queryCalls = 0;
+      const svc = new NotificationsRetentionSchedulerService(
+        { record: (e: unknown) => auditEvents.push(e) } as unknown as AuditService,
+        { query: async () => { queryCalls += 1; return []; } } as unknown as DataSource
+      );
+      svc.onApplicationBootstrap();
+      svc.onApplicationShutdown();
+      assert.equal(auditEvents.length, 0);
+      assert.equal(queryCalls, 0);
+    } finally {
+      if (prev !== undefined) process.env.NOTIFICATIONS_RETENTION_ENABLED = prev;
+    }
+  });
+
+  await check('notifications retention scheduler enabled: boot pass + interval cadence + audit actor system', async () => {
+    const prevEnabled = process.env.NOTIFICATIONS_RETENTION_ENABLED;
+    const prevHours = process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS;
+    const origSetInterval = global.setInterval;
+    const origClearInterval = global.clearInterval;
+    process.env.NOTIFICATIONS_RETENTION_ENABLED = 'true';
+    process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS = '6';
+    let capturedCb: (() => void) | null = null;
+    let capturedMs = 0;
+    let cleared = false;
+    try {
+      (global as { setInterval: unknown }).setInterval = ((cb: () => void, ms: number) => {
+        capturedCb = cb;
+        capturedMs = ms;
+        return { fake: true } as unknown as NodeJS.Timeout;
+      }) as typeof setInterval;
+      (global as { clearInterval: unknown }).clearInterval = (() => {
+        cleared = true;
+      }) as typeof clearInterval;
+      const auditEvents: { action?: string; actor?: string; after?: Record<string, unknown> }[] = [];
+      const svc = new NotificationsRetentionSchedulerService(
+        { record: (e: { action?: string; actor?: string; after?: Record<string, unknown> }) => auditEvents.push(e) } as unknown as AuditService,
+        {
+          query: async (sql: string) => {
+            assert.equal(sql, 'SELECT prune_notifications()');
+            return [{ prune_notifications: '3' }];
+          }
+        } as unknown as DataSource
+      );
+      svc.onApplicationBootstrap();
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(capturedMs, 6 * 3600 * 1000);
+      assert.ok(capturedCb);
+      (capturedCb as () => void)(); // interval tick
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(auditEvents.length, 2);
+      assert.equal(auditEvents[0].action, 'notifications.retention_run');
+      assert.equal(auditEvents[0].actor, 'system');
+      assert.equal(auditEvents[0].after?.scheduled, true);
+      assert.equal(auditEvents[0].after?.deleted, 3);
+      svc.onApplicationShutdown();
+      assert.equal(cleared, true);
+    } finally {
+      global.setInterval = origSetInterval;
+      global.clearInterval = origClearInterval;
+      if (prevEnabled === undefined) delete process.env.NOTIFICATIONS_RETENTION_ENABLED;
+      else process.env.NOTIFICATIONS_RETENTION_ENABLED = prevEnabled;
+      if (prevHours === undefined) delete process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS;
+      else process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS = prevHours;
+    }
+  });
+
+  await check('notifications retention scheduler: failing pass is logged, never throws; bad interval falls back to 24h', async () => {
+    const prevEnabled = process.env.NOTIFICATIONS_RETENTION_ENABLED;
+    const prevHours = process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS;
+    const origSetInterval = global.setInterval;
+    const origError = console.error;
+    const origWarn = console.warn;
+    process.env.NOTIFICATIONS_RETENTION_ENABLED = 'true';
+    process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS = 'garbage';
+    let capturedMs = 0;
+    const errorLogs: string[] = [];
+    const warnLogs: string[] = [];
+    try {
+      (global as { setInterval: unknown }).setInterval = ((_cb: () => void, ms: number) => {
+        capturedMs = ms;
+        return { fake: true } as unknown as NodeJS.Timeout;
+      }) as typeof setInterval;
+      console.error = (...args: unknown[]) => {
+        errorLogs.push(args.map((a) => String(a)).join(' '));
+      };
+      console.warn = (msg: unknown) => {
+        warnLogs.push(String(msg));
+      };
+      const svc = new NotificationsRetentionSchedulerService(
+        { record: () => undefined } as unknown as AuditService,
+        {
+          query: async () => {
+            throw new Error('db down');
+          }
+        } as unknown as DataSource
+      );
+      svc.onApplicationBootstrap();
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(capturedMs, 24 * 3600 * 1000); // fallback interval
+      assert.ok(warnLogs.some((w) => w.includes('invalid NOTIFICATIONS_RETENTION_INTERVAL_HOURS')));
+      assert.ok(errorLogs.some((e) => e.includes('db down')));
+      const result = await svc.runOnce(); // direct call must not throw
+      assert.equal(result, null);
+    } finally {
+      global.setInterval = origSetInterval;
+      console.error = origError;
+      console.warn = origWarn;
+      if (prevEnabled === undefined) delete process.env.NOTIFICATIONS_RETENTION_ENABLED;
+      else process.env.NOTIFICATIONS_RETENTION_ENABLED = prevEnabled;
+      if (prevHours === undefined) delete process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS;
+      else process.env.NOTIFICATIONS_RETENTION_INTERVAL_HOURS = prevHours;
+    }
+  });
+
+  // DB-019 (4.21): retention scheduler — env-gated timer, on-boot pass, audit actor.
+  await check('retention scheduler disabled by default: no timer, no pass', async () => {
+    const prev = process.env.RETENTION_SCHEDULER_ENABLED;
+    delete process.env.RETENTION_SCHEDULER_ENABLED;
+    try {
+      const auditEvents: unknown[] = [];
+      let passCalls = 0;
+      const svc = new RetentionSchedulerService(
+        {
+          runRetentionPass: async () => {
+            passCalls += 1;
+            return { outbox: 0, notifications: 0, audit: 0 };
+          }
+        } as unknown as AdminService,
+        { record: (e: unknown) => auditEvents.push(e) } as unknown as AuditService
+      );
+      svc.onApplicationBootstrap();
+      svc.onApplicationShutdown();
+      assert.equal(auditEvents.length, 0);
+      assert.equal(passCalls, 0);
+    } finally {
+      if (prev !== undefined) process.env.RETENTION_SCHEDULER_ENABLED = prev;
+    }
+  });
+
+  await check('retention scheduler enabled: boot pass + interval cadence + audit actor system', async () => {
+    const prevEnabled = process.env.RETENTION_SCHEDULER_ENABLED;
+    const prevHours = process.env.RETENTION_SCHEDULER_INTERVAL_HOURS;
+    const origSetInterval = global.setInterval;
+    const origClearInterval = global.clearInterval;
+    process.env.RETENTION_SCHEDULER_ENABLED = 'true';
+    process.env.RETENTION_SCHEDULER_INTERVAL_HOURS = '6';
+    let capturedCb: (() => void) | null = null;
+    let capturedMs = 0;
+    let cleared = false;
+    try {
+      (global as { setInterval: unknown }).setInterval = ((cb: () => void, ms: number) => {
+        capturedCb = cb;
+        capturedMs = ms;
+        return { fake: true } as unknown as NodeJS.Timeout;
+      }) as typeof setInterval;
+      (global as { clearInterval: unknown }).clearInterval = (() => {
+        cleared = true;
+      }) as typeof clearInterval;
+      const auditEvents: { action?: string; actor?: string; after?: Record<string, unknown> }[] = [];
+      let passCalls = 0;
+      const svc = new RetentionSchedulerService(
+        {
+          runRetentionPass: async () => {
+            passCalls += 1;
+            return { outbox: 2, notifications: 3, audit: 4 };
+          }
+        } as unknown as AdminService,
+        { record: (e: { action?: string; actor?: string; after?: Record<string, unknown> }) => auditEvents.push(e) } as unknown as AuditService
+      );
+      svc.onApplicationBootstrap();
+      await new Promise((r) => setTimeout(r, 0));
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(passCalls, 1); // on-boot catch-up pass ran
+      assert.equal(capturedMs, 6 * 3600 * 1000);
+      assert.ok(capturedCb);
+      (capturedCb as () => void)(); // interval tick
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(passCalls, 2);
+      assert.equal(auditEvents.length, 2);
+      assert.equal(auditEvents[0].action, 'admin.maintenance.retention_pass');
+      assert.equal(auditEvents[0].actor, 'system');
+      assert.equal(auditEvents[0].after?.scheduled, true);
+      svc.onApplicationShutdown();
+      assert.equal(cleared, true);
+    } finally {
+      global.setInterval = origSetInterval;
+      global.clearInterval = origClearInterval;
+      if (prevEnabled === undefined) delete process.env.RETENTION_SCHEDULER_ENABLED;
+      else process.env.RETENTION_SCHEDULER_ENABLED = prevEnabled;
+      if (prevHours === undefined) delete process.env.RETENTION_SCHEDULER_INTERVAL_HOURS;
+      else process.env.RETENTION_SCHEDULER_INTERVAL_HOURS = prevHours;
+    }
+  });
+
+  // DB-020 (4.22): sequence allocation happens at document insert, after stock locks.
+  await check('DB-020: POS checkout allocates the order number at document insert, after stock locks', async () => {
+    const events: string[] = [];
+    class RecordingOrders extends InMemoryOrdersRepository {
+      async nextNumber(tenantId: string, prefix: string): Promise<string> {
+        events.push('nextNumber:' + prefix);
+        return super.nextNumber(tenantId, prefix);
+      }
+    }
+    class RecordingCatalog extends InMemoryCatalogRepository {
+      async adjustStock(
+        tenantId: string,
+        variantId: string,
+        delta: number,
+        reason: string,
+        note: string | undefined,
+        staffId: string,
+        allowNegative?: boolean
+      ): Promise<Awaited<ReturnType<InMemoryCatalogRepository['adjustStock']>>> {
+        events.push('adjustStock');
+        return super.adjustStock(tenantId, variantId, delta, reason, note, staffId, allowNegative);
+      }
+    }
+    const T = '00000000-0000-4000-8000-00000000c2e1';
+    const catalog = new RecordingCatalog();
+    const orders = new RecordingOrders();
+    const svc = new PosService(
+      catalog,
+      orders,
+      new NoopUnitOfWork() as unknown as UnitOfWork,
+      { send: async () => undefined } as unknown as NotificationService,
+      new InMemoryCustomerRepository(),
+      new InMemoryLoyaltyRepository(),
+      { dispatch: async () => undefined } as unknown as WebhooksService,
+      {} as PinService,
+      {} as RefundAccountingService
+    );
+    const seeded = await catalog.listProducts(T, {});
+    const variant = seeded.data[0].variants.find((v) => v.stock > 0);
+    assert.ok(variant, 'seeded variant with stock');
+    const cart = await svc.openCart(T, 'db020-device', 'staff-1');
+    await svc.addItem(T, cart.id, { variantId: variant!.id }, 1);
+    const result = (await svc.checkout(
+      T,
+      cart.id,
+      [{ method: 'cash', amountPaisa: variant!.pricePaisa }],
+      undefined,
+      undefined,
+      'staff-1'
+    )) as { order?: { number: string } };
+    assert.ok(result.order?.number, 'order number allocated');
+    const firstOrd = events.indexOf('nextNumber:ORD');
+    const lastStock = events.lastIndexOf('adjustStock');
+    assert.ok(firstOrd !== -1 && lastStock !== -1, 'allocation/adjustStock ran: ' + events.join(','));
+    assert.ok(firstOrd > lastStock, `number allocated before stock locks: ${events.join(',')}`);
   });
 
   // loy-02: per-tenant loyalty config (rates, enabled, expiry).
