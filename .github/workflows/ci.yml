@@ -1,8 +1,14 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # qa-21 (6.19): the default branch is `master`, so trigger CI there too —
+    # direct pushes to the default branch previously bypassed every gate.
+    branches: [main, master]
   pull_request:
+# DEV-009 (6.22): least-privilege GITHUB_TOKEN — jobs that need write access
+# (none currently) override this per-job.
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
