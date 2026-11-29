@@ -83,6 +83,17 @@ function nsSuffix(ns: string): string {
   return createHash('sha256').update(ns).digest('hex').slice(0, 12);
 }
 const NS_SUFFIX = nsSuffix(TENANT_NS);
+// qa-10 (6.11) CI fix: generated SKUs/slugs/keys must be unique within a
+// tenant AND across the parallel shard processes sharing one database. A bare
+// Date.now() collides when two shards (or two loop iterations) land in the
+// same millisecond (observed on CI: duplicate variants_sku_uniq). The
+// per-process monotonic counter disambiguates within a process; TENANT_NS
+// makes each shard's generated values disjoint across processes.
+let genSeq = 0;
+function nowSuffix(): string {
+  genSeq += 1;
+  return String(Date.now()) + '-' + genSeq + TENANT_NS;
+}
 // Isolated test tenant (separate from the demo tenant in migrations).
 const TENANT = '22222222-2222-4222-8222-' + (NS_SUFFIX || '222222222222');
 const OTHER = '33333333-3333-4333-8333-' + (NS_SUFFIX || '333333333333');
@@ -385,7 +396,7 @@ async function main(): Promise<void> {
   let invoiceId = '';
   let orderNumber = '';
   // Per-run SKU keeps the suite idempotent (SKUs are unique per tenant).
-  const sku = 'E2E-KAM-' + Date.now();
+  const sku = 'E2E-KAM-' + nowSuffix();
   // Section 25 -> 26 hand-off: shop-registration response + support token.
   let regJson: any = null;
   let supTok = '';
@@ -806,7 +817,7 @@ async function main(): Promise<void> {
         name: 'Over Limit Product',
         taxClass: 'zero',
         status: 'active',
-        variants: [{ sku: 'LIM-OVER-' + Date.now(), pricePaisa: 100000, stock: 1 }]
+        variants: [{ sku: 'LIM-OVER-' + nowSuffix(), pricePaisa: 100000, stock: 1 }]
       },
       { 'X-Dev-Tenant-Id': LIMIT_TENANT }
     );
@@ -917,10 +928,10 @@ async function main(): Promise<void> {
     // cms-012 (4.24): quote returns the exact totals checkout will charge.
     const demH = { 'X-Dev-Tenant-Id': DEMO };
     const quoteProd = await api('/products', 'POST', {
-      name: 'E2E Quote Kameez ' + Date.now(),
+      name: 'E2E Quote Kameez ' + nowSuffix(),
       taxClass: 'zero',
       status: 'active',
-      variants: [{ sku: 'E2E-QUOTE-' + Date.now(), pricePaisa: 50000, stock: 5 }]
+      variants: [{ sku: 'E2E-QUOTE-' + nowSuffix(), pricePaisa: 50000, stock: 5 }]
     }, demH);
     const quoteVariantId = quoteProd.json?.variants?.[0]?.id ?? '';
     const quote = await fetch(BASE + '/s/demo-shop/cart/quote', {
@@ -1157,7 +1168,7 @@ async function main(): Promise<void> {
     const demH = { 'X-Dev-Tenant-Id': DEMO };
     // Per-run phone: the fixed-phone balance accumulated across reruns.
     const loyPhone = '0300999' + String(1000 + Math.floor(Math.random() * 8999));
-    const loySku = 'E2E-SFLOY-' + Date.now();
+    const loySku = 'E2E-SFLOY-' + nowSuffix();
     // A zero-charge zone keeps the grand total exactly Rs 1,000 (no shipping
     // surprise — the demo shop's default zone charged 4500).
     const loyZone = await api(
@@ -1467,7 +1478,7 @@ async function main(): Promise<void> {
 
     // SEC-02: storefront checkout idempotency (same key → same order, single
     // stock deduction).
-    const idemSku = 'E2E-IDEM-' + Date.now();
+    const idemSku = 'E2E-IDEM-' + nowSuffix();
     const idemProd = await api(
       '/products',
       'POST',
@@ -1525,7 +1536,7 @@ async function main(): Promise<void> {
     );
     const badTok = await fetch(BASE + '/track/by-token/00000000000000000000000000000000');
     check('unknown tracking token rejected 404', badTok.status === 404, badTok.status);
-    const idemStock = (await api('/products?search=' + idemSku, 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
+    const idemStock = (await api('/products?search=' + idemSku + '&page_size=100', 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
       ?.data?.[0]?.variants?.[0]?.stock;
     check('idempotent replay deducts stock once (4)', idemStock === 4, idemStock);
 
@@ -1584,10 +1595,10 @@ async function main(): Promise<void> {
     });
     const cancelJson = await cancelR.json();
     const cancelOrderId = cancelJson?.order?.id ?? '';
-    const stockBefore = (await api('/products?search=' + idemSku, 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
+    const stockBefore = (await api('/products?search=' + idemSku + '&page_size=100', 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
       ?.data?.[0]?.variants?.[0]?.stock;
     const cancelled = await api('/orders/' + cancelOrderId + '/status', 'POST', { to: 'cancelled' }, { 'X-Dev-Tenant-Id': DEMO });
-    const stockAfter = (await api('/products?search=' + idemSku, 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
+    const stockAfter = (await api('/products?search=' + idemSku + '&page_size=100', 'GET', undefined, { 'X-Dev-Tenant-Id': DEMO })).json
       ?.data?.[0]?.variants?.[0]?.stock;
     check('cancellation restores stock', cancelled.status === 200 && stockAfter === stockBefore + 1, {
       status: cancelled.status,
@@ -1596,7 +1607,7 @@ async function main(): Promise<void> {
     });
 
     // T9: returns can never exceed the sold quantity.
-    const retSku = 'E2E-RET-' + Date.now();
+    const retSku = 'E2E-RET-' + nowSuffix();
     const retProd = await api('/products', 'POST', {
       name: 'E2E Return Product',
       taxClass: 'zero',
@@ -1662,7 +1673,7 @@ async function main(): Promise<void> {
   console.log('\n=== 14. Second-pass regressions (H-01..H-04, M-02..M-08) ===');
   {
     // H-01: amount discounts use paisa end-to-end (mobile-equivalent payload).
-    const amtSku = 'E2E-AMT-' + Date.now();
+    const amtSku = 'E2E-AMT-' + nowSuffix();
     const amtProd = await api('/products', 'POST', {
       name: 'E2E Amount Discount',
       taxClass: 'zero',
@@ -1812,7 +1823,7 @@ async function main(): Promise<void> {
     );
 
     // M-20: COD delivery records the collected amount and caps it at the total.
-    const codSku = 'E2E-COD-' + Date.now();
+    const codSku = 'E2E-COD-' + nowSuffix();
     const codProd = await api(
       '/products',
       'POST',
@@ -1863,7 +1874,7 @@ async function main(): Promise<void> {
     const hdr = { 'X-Elevation-Token': elev };
 
     // FR-INV-004: invoice void is PIN-gated and audited.
-    const voidSku = 'E2E-VOID-' + Date.now();
+    const voidSku = 'E2E-VOID-' + nowSuffix();
     const voidProd = await api('/products', 'POST', {
       name: 'E2E Void',
       taxClass: 'zero',
@@ -1892,7 +1903,7 @@ async function main(): Promise<void> {
     check('double void rejected 409', voidAgain.status === 409, voidAgain.status);
 
     // BR-05: negative stock requires the explicit flag + PIN.
-    const negSku = 'E2E-NEG-' + Date.now();
+    const negSku = 'E2E-NEG-' + nowSuffix();
     const negProd = await api('/products', 'POST', {
       name: 'E2E Neg',
       taxClass: 'zero',
@@ -2110,7 +2121,7 @@ async function main(): Promise<void> {
     check('login without totp works after disable', again.status === 201 && !!again.json?.access_token, again.status);
 
     // FR-MKT-003: products with images surface the image in marketplace search.
-    const imgSku = 'E2E-IMG-' + Date.now();
+    const imgSku = 'E2E-IMG-' + nowSuffix();
     await api('/products', 'POST', {
       name: 'E2E Imaged Kameez',
       taxClass: 'zero',
@@ -2132,7 +2143,7 @@ async function main(): Promise<void> {
   console.log('\n=== 19. Returns portal (FR-ORD-008) ===');
   {
     const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
-    const retSku = 'E2E-RET-' + Date.now();
+    const retSku = 'E2E-RET-' + nowSuffix();
     const retProd = await api(
       '/products',
       'POST',
@@ -2318,7 +2329,7 @@ async function main(): Promise<void> {
     const acctPhone = '0301' + String(10000000 + Math.floor(Math.random() * 89999999));
 
     // Order + return first, so the account view has data to show.
-    const acctSku = 'E2E-ACC-' + Date.now();
+    const acctSku = 'E2E-ACC-' + nowSuffix();
     const acctProd = await api(
       '/products',
       'POST',
@@ -2411,7 +2422,7 @@ async function main(): Promise<void> {
   console.log('\n=== 21. Low-stock alerts + KPIs (FR-CAT-005 / FR-RPT-001) ===');
   {
     const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
-    const lowSku = 'E2E-LOW-' + Date.now();
+    const lowSku = 'E2E-LOW-' + nowSuffix();
     const lowProd = await api(
       '/products',
       'POST',
@@ -2479,7 +2490,7 @@ async function main(): Promise<void> {
     const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
     const acct2Phone = '0302' + String(10000000 + Math.floor(Math.random() * 89999999));
 
-    const addrSku = 'E2E-ADDR-' + Date.now();
+    const addrSku = 'E2E-ADDR-' + nowSuffix();
     const addrProd = await api(
       '/products',
       'POST',
@@ -2588,7 +2599,7 @@ async function main(): Promise<void> {
         name: 'E2E Sec Item',
         taxClass: 'zero',
         status: 'active',
-        variants: [{ sku: 'E2E-SEC-' + Date.now(), pricePaisa: 50000, stock: 2 }]
+        variants: [{ sku: 'E2E-SEC-' + nowSuffix(), pricePaisa: 50000, stock: 2 }]
       },
       demHeaders
     );
@@ -2638,7 +2649,7 @@ async function main(): Promise<void> {
         name: 'E2E Outbox Item',
         taxClass: 'zero',
         status: 'active',
-        variants: [{ sku: 'E2E-OBX-' + Date.now(), pricePaisa: 100000, stock: 5 }]
+        variants: [{ sku: 'E2E-OBX-' + nowSuffix(), pricePaisa: 100000, stock: 5 }]
       },
       demHeaders
     );
@@ -2684,14 +2695,14 @@ async function main(): Promise<void> {
     check('4-digit manager PIN issues elevation token', pinElev.status === 201 && !!pinElev.json?.elevation_token, pinElev.status);
 
     // F-11: Category CRUD + Product PATCH/DELETE + Barcode lookup (F-49)
-    const catSlug = 'e2e-cat-' + Date.now();
+    const catSlug = 'e2e-cat-' + nowSuffix();
     const catCreate = await api('/categories', 'POST', { name: 'E2E Category', slug: catSlug }, demHeaders);
     check('category created (201)', catCreate.status === 201 && !!catCreate.json?.id, catCreate.status);
     const catId = catCreate.json?.id ?? '';
     // Per-run name: categories.name is unique per tenant and section 25 runs
     // in TWO shards (assigned + as a dependency of 26) against the shared
     // DEMO tenant — a fixed name 409s when both rename concurrently.
-    const catUpdatedName = 'E2E Category Updated ' + Date.now();
+    const catUpdatedName = 'E2E Category Updated ' + nowSuffix();
     const catPatch = await api('/categories/' + catId, 'PATCH', { name: catUpdatedName }, demHeaders);
     check('category updated (200)', catPatch.status === 200 && catPatch.json?.name === catUpdatedName, catPatch.status);
 
@@ -2704,7 +2715,7 @@ async function main(): Promise<void> {
         categoryId: catId,
         taxClass: 'std',
         status: 'active',
-        variants: [{ sku: 'E2E-STD-' + Date.now(), barcode: bcode, pricePaisa: 100000, stock: 5 }]
+        variants: [{ sku: 'E2E-STD-' + nowSuffix(), barcode: bcode, pricePaisa: 100000, stock: 5 }]
       },
       demHeaders
     );
@@ -2746,7 +2757,7 @@ async function main(): Promise<void> {
     const varPatch = await api(
       '/products/' + prodId + '/variants/' + stdVarId,
       'PATCH',
-      { sku: 'E2E-STD-UPD-' + Date.now(), size: 'M', color: 'Blue', pricePaisa: 120000, barcode: updBarcode },
+      { sku: 'E2E-STD-UPD-' + nowSuffix(), size: 'M', color: 'Blue', pricePaisa: 120000, barcode: updBarcode },
       demHeaders
     );
     check(
@@ -2786,7 +2797,7 @@ async function main(): Promise<void> {
 
     // F-57: Shipping zone PATCH & DELETE
     const zoneCreate = await api('/shipping/zones', 'POST', {
-      city: 'Multan-' + Date.now(),
+      city: 'Multan-' + nowSuffix(),
       areas: ['Cantt'],
       charge_paisa: 25000,
       delivery_days: 3
@@ -2799,7 +2810,7 @@ async function main(): Promise<void> {
 
     // F-16 & F-56: Shop registration + Shop settings GET/PATCH
     // APIDB-019: owner phone must be proven by a shop_register OTP first.
-    const newSlug = 'e2e-reg-' + Date.now();
+    const newSlug = 'e2e-reg-' + nowSuffix();
     const regPhone = '0300555' + String(1000 + Math.floor(Math.random() * 8999));
     const regOtpReq = await fetch(BASE + '/auth/otp/request', {
       method: 'POST',
@@ -2813,7 +2824,7 @@ async function main(): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        slug: 'e2e-no-otp-' + Date.now(),
+        slug: 'e2e-no-otp-' + nowSuffix(),
         name: 'No OTP',
         owner_phone: regPhone,
         code: '000000'
@@ -2928,7 +2939,7 @@ async function main(): Promise<void> {
 
     // H-10: deactivated shipping zone stays visible in /shipping/zones but hidden from /s/:slug/zones
     const zInact = await api('/shipping/zones', 'POST', {
-      city: 'Quetta-' + Date.now(),
+      city: 'Quetta-' + nowSuffix(),
       areas: ['Jinnah Road'],
       charge_paisa: 35000,
       delivery_days: 4
@@ -2964,7 +2975,7 @@ async function main(): Promise<void> {
         name: 'Taxed Return Test',
         taxClass: 'std',
         status: 'active',
-        variants: [{ sku: 'TAX-RET-' + Date.now(), pricePaisa: 100000, stock: 5 }]
+        variants: [{ sku: 'TAX-RET-' + nowSuffix(), pricePaisa: 100000, stock: 5 }]
       },
       demHeaders
     );
@@ -2976,7 +2987,7 @@ async function main(): Promise<void> {
       '/pos/carts/' + taxCart.json.id + '/checkout',
       'POST',
       { payments: [{ method: 'cash', amountPaisa: 117000 }] },
-      { ...demHeaders, 'Idempotency-Key': 'idem-tax-ret-' + Date.now() }
+      { ...demHeaders, 'Idempotency-Key': 'idem-tax-ret-' + nowSuffix() }
     );
     const taxElev = await api(
       '/auth/pin/verify',
@@ -3017,7 +3028,7 @@ async function main(): Promise<void> {
       name: 'Draft Block Test',
       taxClass: 'std',
       status: 'draft',
-      variants: [{ sku: 'DRAFT-' + Date.now(), pricePaisa: 50000, stock: 5 }]
+      variants: [{ sku: 'DRAFT-' + nowSuffix(), pricePaisa: 50000, stock: 5 }]
     }, demHeaders);
     const draftVarId = draftProd.json?.variants?.[0]?.id ?? '';
     const draftCart = await api('/pos/carts', 'POST', { device_id: 'e2e-draft-cart' }, demHeaders);
@@ -3029,7 +3040,7 @@ async function main(): Promise<void> {
     );
 
     // M-04: duplicate category name/slug returns 409 DUPLICATE_RESOURCE (not 500)
-    const dupSlug = 'dup-cat-' + Date.now();
+    const dupSlug = 'dup-cat-' + nowSuffix();
     await api('/categories', 'POST', { name: dupSlug, slug: dupSlug }, demHeaders);
     const dupCat2 = await api('/categories', 'POST', { name: dupSlug, slug: dupSlug }, demHeaders);
     check(
@@ -3084,7 +3095,7 @@ async function main(): Promise<void> {
     );
 
     // P3-H01 & P3-M02: Invoice lookup/void by human-readable number & POS return updates paidPaisa + status='returned'
-    const p3Sku = 'P3-SKU-' + Date.now();
+    const p3Sku = 'P3-SKU-' + nowSuffix();
     const p3Prod = await api('/products', 'POST', {
       name: 'Pass-3 Kurta',
       taxClass: 'zero',
@@ -3101,7 +3112,7 @@ async function main(): Promise<void> {
       '/pos/carts/' + p3Cart1.json.id + '/checkout',
       'POST',
       { payments: [{ method: 'cash', amountPaisa: 150000 }] },
-      { 'Idempotency-Key': 'p3-co-1-' + Date.now() }
+      { 'Idempotency-Key': 'p3-co-1-' + nowSuffix() }
     );
     const p3InvNum1 = p3Co1.json?.invoice?.number as string;
     const p3OrdId1 = p3Co1.json?.order?.id as string;
@@ -3140,7 +3151,7 @@ async function main(): Promise<void> {
       '/pos/carts/' + p3Cart2.json.id + '/checkout',
       'POST',
       { payments: [{ method: 'cash', amountPaisa: 150000 }] },
-      { 'Idempotency-Key': 'p3-co-2-' + Date.now() }
+      { 'Idempotency-Key': 'p3-co-2-' + nowSuffix() }
     );
     const p3InvNum2 = p3Co2.json?.invoice?.number as string;
     const p3VoidElev = await elevationToken();
@@ -3165,7 +3176,7 @@ async function main(): Promise<void> {
         payment: 'cod',
         items: [{ variantId: p3VarId, qty: 1 }]
       },
-      { 'Idempotency-Key': 'p3-pickup-' + Date.now() }
+      { 'Idempotency-Key': 'p3-pickup-' + nowSuffix() }
     );
     const p3PickupOrdId = p3PickupCo.json?.order?.id as string;
     await api('/orders/' + p3PickupOrdId + '/status', 'POST', { to: 'confirmed' });
@@ -3418,8 +3429,8 @@ async function main(): Promise<void> {
     );
 
     // P4-M03: Category update duplicate name returns 409 DUPLICATE_RESOURCE
-    const p4CatA = await api('/categories', 'POST', { name: 'P4-Cat-A-' + Date.now() });
-    const p4CatB = await api('/categories', 'POST', { name: 'P4-Cat-B-' + Date.now() });
+    const p4CatA = await api('/categories', 'POST', { name: 'P4-Cat-A-' + nowSuffix() });
+    const p4CatB = await api('/categories', 'POST', { name: 'P4-Cat-B-' + nowSuffix() });
     const p4CatCollision = await api('/categories/' + p4CatB.json.id, 'PATCH', {
       name: p4CatA.json.name
     });
@@ -3447,7 +3458,7 @@ async function main(): Promise<void> {
       name: 'DB-020 Concurrency Kameez',
       taxClass: 'zero',
       status: 'active',
-      variants: [{ sku: 'DB020-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+      variants: [{ sku: 'DB020-' + nowSuffix(), pricePaisa: 100000, stock: 10 }]
     });
     const p4ConcVarId = p4ConcProd.json?.variants?.[0]?.id ?? '';
     const p4CartA = await api('/pos/carts', 'POST', { device_id: 'e2e-device' });
@@ -3584,7 +3595,7 @@ async function main(): Promise<void> {
       name: 'Bad Media Product 1',
       taxClass: 'std',
       images: ['ftp://malicious.com/exploit.jpg'],
-      variants: [{ sku: 'P5-BAD-1-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+      variants: [{ sku: 'P5-BAD-1-' + nowSuffix(), pricePaisa: 100000, stock: 10 }]
     });
     check(
       'P5-B05: Product rejection on non-http(s) image URL (400)',
@@ -3596,7 +3607,7 @@ async function main(): Promise<void> {
       name: 'Bad Media Product 2',
       taxClass: 'std',
       images: ['https://example.com/malware.exe'],
-      variants: [{ sku: 'P5-BAD-2-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+      variants: [{ sku: 'P5-BAD-2-' + nowSuffix(), pricePaisa: 100000, stock: 10 }]
     });
     check(
       'P5-B05: Product rejection on invalid image extension .exe (400)',
@@ -3609,7 +3620,7 @@ async function main(): Promise<void> {
       name: 'Bad Media Product 3',
       taxClass: 'std',
       images: elevenImages,
-      variants: [{ sku: 'P5-BAD-3-' + Date.now(), pricePaisa: 100000, stock: 10 }]
+      variants: [{ sku: 'P5-BAD-3-' + nowSuffix(), pricePaisa: 100000, stock: 10 }]
     });
     check(
       'P5-B05: Product rejection on >10 images (400 ArrayMaxSize)',
@@ -3681,13 +3692,13 @@ async function main(): Promise<void> {
       taxClass: 'std',
       status: 'active',
       images: ['https://example.com/p5-item.webp'],
-      variants: [{ sku: 'P5-GATEWAY-' + Date.now(), pricePaisa: 250000, stock: 20 }]
+      variants: [{ sku: 'P5-GATEWAY-' + nowSuffix(), pricePaisa: 250000, stock: 20 }]
     });
     const p5VarId = p5Prod.json?.variants?.[0]?.id;
     const p5CustPhone = '03009991234';
     const p5CheckoutRes = await fetch(BASE + '/s/' + TENANT_SLUG + '/checkout', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'p5-chk-' + Date.now() },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'p5-chk-' + nowSuffix() },
       body: JSON.stringify({
         customer: { name: 'P5 Resilience Buyer', phone: p5CustPhone, address: 'Islamabad' },
         payment: 'cod',
@@ -3768,7 +3779,7 @@ async function main(): Promise<void> {
 
     const p5CheckoutRes2 = await fetch(BASE + '/s/' + TENANT_SLUG + '/checkout', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'p5-chk2-' + Date.now() },
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'p5-chk2-' + nowSuffix() },
       body: JSON.stringify({
         customer: { name: 'P5 Resilience Buyer 2', phone: p5CustPhone, address: 'Islamabad' },
         payment: 'cod',
@@ -3816,7 +3827,7 @@ async function main(): Promise<void> {
       name: 'Pass-5 Negative Stock Kurta',
       taxClass: 'std',
       status: 'active',
-      variants: [{ sku: 'P5-STOCK-' + Date.now(), pricePaisa: 200000, stock: 20 }]
+      variants: [{ sku: 'P5-STOCK-' + nowSuffix(), pricePaisa: 200000, stock: 20 }]
     });
     const p5StockVarId = p5StockProd.json?.variants?.[0]?.id;
 
@@ -3895,10 +3906,10 @@ async function main(): Promise<void> {
       '/products',
       'POST',
       {
-        name: 'shp03 Ship ' + Date.now(),
+        name: 'shp03 Ship ' + nowSuffix(),
         taxClass: 'zero',
         status: 'active',
-        variants: [{ sku: 'SHP03-' + Date.now(), pricePaisa: 120000, stock: 5 }]
+        variants: [{ sku: 'SHP03-' + nowSuffix(), pricePaisa: 120000, stock: 5 }]
       },
       demHeaders
     );
@@ -3991,7 +4002,7 @@ async function main(): Promise<void> {
   // 30. Local media upload (S3-free path) + static serving via /uploads/
   console.log('\n=== 30. Local Media Upload & Static File Serving ===');
   {
-    const mediaBoundary = '----clothmarketE2E' + Date.now();
+    const mediaBoundary = '----clothmarketE2E' + nowSuffix();
     const png1x1 = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
       0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
@@ -4109,7 +4120,7 @@ async function main(): Promise<void> {
   {
     // Fresh minimal storefront checkout so the in_app order_placed record is
     // deterministic for the TENANT tenant (shop slug e2e-shop).
-    const nfSku = 'E12-NF-' + Date.now();
+    const nfSku = 'E12-NF-' + nowSuffix();
     const nfProd = await api('/products', 'POST', {
       name: 'E12 Notifications Item',
       taxClass: 'zero',
@@ -4184,8 +4195,8 @@ async function main(): Promise<void> {
   // 32. Label printing (E5: FR-BAR-005/006)
   console.log('\n=== 32. Label printing (E5: FR-BAR-005/006) ===');
   {
-    const lblSku = 'E5-LBL-' + Date.now();
-    const lblSku2 = 'E5-LBL2-' + Date.now();
+    const lblSku = 'E5-LBL-' + nowSuffix();
+    const lblSku2 = 'E5-LBL2-' + nowSuffix();
     await api('/products', 'POST', {
       name: 'E5 Label Kameez — Embroidered Summer Collection',
       taxClass: 'zero',
@@ -4225,7 +4236,7 @@ async function main(): Promise<void> {
       [pdfRes.status, pdfRes.headers.get('content-disposition')]
     );
 
-    const unknownCode = 'E5-NOPE-' + Date.now();
+    const unknownCode = 'E5-NOPE-' + nowSuffix();
     const unknown = await api('/labels/' + encodeURIComponent(unknownCode));
     check(
       'E5 GET /labels/<unknown> → 404 LABEL_UNKNOWN_CODE with detail=code',
@@ -4268,7 +4279,7 @@ async function main(): Promise<void> {
   // 33. Invoice PDF (E7: FR-INV-003)
   console.log('\n=== 33. Invoice PDF (E7: FR-INV-003) ===');
   {
-    const invSku = 'E7-INV-' + Date.now();
+    const invSku = 'E7-INV-' + nowSuffix();
     const invProd = await api('/products', 'POST', {
       name: 'E7 Invoice Kameez',
       taxClass: 'std',
@@ -4276,7 +4287,7 @@ async function main(): Promise<void> {
       variants: [{ sku: invSku, pricePaisa: 200000, stock: 5 }]
     });
     const invVarId = invProd.json?.variants?.[0]?.id ?? '';
-    const invCart = await api('/pos/carts', 'POST', { device_id: 'e7-inv-dev-' + Date.now() });
+    const invCart = await api('/pos/carts', 'POST', { device_id: 'e7-inv-dev-' + nowSuffix() });
     await api('/pos/carts/' + invCart.json.id + '/items', 'POST', { variantId: invVarId, qty: 2 });
     await api('/pos/carts/' + invCart.json.id + '/customer', 'POST', { phone: '03009990000' });
     // 2 x 200000 + 17% GST = 468000
@@ -4284,7 +4295,7 @@ async function main(): Promise<void> {
       '/pos/carts/' + invCart.json.id + '/checkout',
       'POST',
       { payments: [{ method: 'cash', amountPaisa: 468000 }] },
-      { 'Idempotency-Key': 'e7-inv-' + Date.now() }
+      { 'Idempotency-Key': 'e7-inv-' + nowSuffix() }
     );
     const invNum = invCo.json?.invoice?.number ?? '';
     check('E7 checkout produced an invoice number', invCo.status === 201 && !!invNum, [invCo.status, invNum]);
@@ -4310,7 +4321,7 @@ async function main(): Promise<void> {
       pdfBuf.length
     );
 
-    const unknownPdf = await api('/invoices/E7-NOPE-' + Date.now() + '/pdf');
+    const unknownPdf = await api('/invoices/E7-NOPE-' + nowSuffix() + '/pdf');
     check(
       'E7 GET /invoices/<unknown>/pdf → 404 INVOICE_NOT_FOUND',
       unknownPdf.status === 404 && unknownPdf.json?.code === 'INVOICE_NOT_FOUND',
@@ -4331,7 +4342,7 @@ async function main(): Promise<void> {
   console.log('\n=== 34. Sales report CSV/PDF export (E13: FR-RPT-002) ===');
   {
     const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
-    const expSku = 'E13-EXP-' + Date.now();
+    const expSku = 'E13-EXP-' + nowSuffix();
     const expProd = await api(
       '/products',
       'POST',
@@ -4405,7 +4416,7 @@ async function main(): Promise<void> {
     const demHeaders = { 'X-Dev-Tenant-Id': DEMO };
     // Deliver a fresh COD order inside the current PKT window so the
     // statements row set contains a known delivered order.
-    const stSku = 'E9-STMT-' + Date.now();
+    const stSku = 'E9-STMT-' + nowSuffix();
     const stProd = await api(
       '/products',
       'POST',
@@ -4436,7 +4447,7 @@ async function main(): Promise<void> {
     await api(
       '/orders/' + stOrderId + '/fulfill',
       'POST',
-      { courier: 'tcs', tracking_no: 'E9-TRK-' + Date.now() },
+      { courier: 'tcs', tracking_no: 'E9-TRK-' + nowSuffix() },
       demHeaders
     );
     await api('/orders/' + stOrderId + '/cod-delivered', 'POST', { cod_amount_paisa: 100000 }, demHeaders);
@@ -4619,7 +4630,7 @@ async function main(): Promise<void> {
     const patch = await api(
       '/shop/settings',
       'PATCH',
-      { city: 'E2E-City-' + Date.now(), phone: '03011112222' },
+      { city: 'E2E-City-' + nowSuffix(), phone: '03011112222' },
       demHeaders
     );
     check('E3 PATCH /shop/settings city+phone → 200', patch.status === 200, patch.status);
@@ -4701,7 +4712,7 @@ async function main(): Promise<void> {
 
     // A delivered order in the e2e tenant, then a dispute raised with the
     // order's customer phone (same identity pattern as tracking/returns).
-    const dispSku = 'E14-DSP-' + Date.now();
+    const dispSku = 'E14-DSP-' + nowSuffix();
     const dispProd = await api('/products', 'POST', {
       name: 'E14 Dispute Item',
       taxClass: 'zero',
@@ -4720,7 +4731,7 @@ async function main(): Promise<void> {
     await api('/orders/' + dispOrder.id + '/status', 'POST', { to: 'processing' });
     await api('/orders/' + dispOrder.id + '/fulfill', 'POST', {
       courier: 'tcs',
-      tracking_no: 'E14-TRK-' + Date.now()
+      tracking_no: 'E14-TRK-' + nowSuffix()
     });
     await api('/orders/' + dispOrder.id + '/cod-delivered', 'POST', {
       cod_amount_paisa: dispOrder.totalPaisa
@@ -4916,7 +4927,7 @@ async function main(): Promise<void> {
     );
 
     // adm-16 moderation: remove archives the reported product.
-    const modSku = 'E14-MOD-' + Date.now();
+    const modSku = 'E14-MOD-' + nowSuffix();
     const modProd = await api('/products', 'POST', {
       name: 'E14 Moderation Item', taxClass: 'zero', status: 'active',
       variants: [{ sku: modSku, pricePaisa: 10000, stock: 1 }]
@@ -4948,7 +4959,7 @@ async function main(): Promise<void> {
       [approve.status, approve.json]);
 
     // adm-16 moderation: ban suspends a throwaway shop and blocks its owner.
-    const banSlug = 'e2e-ban-' + Date.now();
+    const banSlug = 'e2e-ban-' + nowSuffix();
     const banPhone = '0300555' + String(2000 + Math.floor(Math.random() * 7999));
     // APIDB-019: shop_register OTP for the ban-target owner phone.
     const banOtpReq = await fetch(BASE + '/auth/otp/request', {
@@ -5006,7 +5017,7 @@ async function main(): Promise<void> {
 
     // Existing unknown-slug content report guard (unchanged).
     const repUnknown = await api('/storefront/reports', 'POST', {
-      target_type: 'shop', target_id: 'no-such-shop-' + Date.now(), reason: 'Not real'
+      target_type: 'shop', target_id: 'no-such-shop-' + nowSuffix(), reason: 'Not real'
     });
     check('E14 POST /storefront/reports → 201 real slug, 404 TARGET_NOT_FOUND unknown slug',
       repShop.status === 201 && repShop.json?.status === 'open' && typeof repShop.json?.id === 'string' &&
@@ -5188,7 +5199,7 @@ async function main(): Promise<void> {
         idx.rows.length === 1 && idx.rows[0].indisvalid === true,
         idx.rows
       );
-      const recipient = 'seed-' + Date.now();
+      const recipient = 'seed-' + nowSuffix();
       await client.query(
         `INSERT INTO notifications (tenant_id, channel, template, recipient, payload, status, sent_at, read_at, created_at)
          VALUES ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now() - interval '100 days', now() - interval '100 days', now() - interval '100 days'),
@@ -5596,7 +5607,7 @@ async function main(): Promise<void> {
       );
       check('P4-RET05: DB-019 retention indexes exist', indexes.length === 4, indexes);
 
-      const nRecipient = 'ret-' + Date.now();
+      const nRecipient = 'ret-' + nowSuffix();
       await client.query(
         `INSERT INTO notifications (tenant_id, channel, template, recipient, payload, status, sent_at, read_at, created_at)
          VALUES ($1, 'sms', 'order_placed', $2, '{}'::jsonb, 'sent', now() - interval '13 months', now() - interval '13 months', now() - interval '13 months'),
@@ -5738,7 +5749,7 @@ async function main(): Promise<void> {
     const cleared = await api('/customers/' + created.json.id, 'PATCH', { email: null }, demHeaders);
     check('cus-01: PATCH updates city and null clears email', patched.status === 200 && patched.json?.city === 'Karachi' && cleared.status === 200 && (cleared.json?.email === null || cleared.json?.email === undefined), [patched.status, cleared.status, cleared.json]);
     // order + invoice for the customer (zero-tax variant, exact cash payment)
-    const cusProd = await api('/products', 'POST', { name: 'E2E Cus-01 Prod', taxClass: 'zero', status: 'active', variants: [{ sku: 'E2E-CUS-' + Date.now(), pricePaisa: 50000, stock: 5 }] }, demHeaders);
+    const cusProd = await api('/products', 'POST', { name: 'E2E Cus-01 Prod', taxClass: 'zero', status: 'active', variants: [{ sku: 'E2E-CUS-' + nowSuffix(), pricePaisa: 50000, stock: 5 }] }, demHeaders);
     const cusVariant = cusProd.json?.variants?.[0]?.id ?? '';
     const cusCart = await api('/pos/carts', 'POST', { device_id: 'e2e-cus-cart' }, demHeaders);
     await api('/pos/carts/' + cusCart.json.id + '/items', 'POST', { variantId: cusVariant, qty: 1 }, demHeaders);
