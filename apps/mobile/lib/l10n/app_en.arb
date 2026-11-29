@@ -694,5 +694,40 @@
       "shop": {"type": "String"},
       "code": {"type": "String"}
     }
-  }
+  },
+
+  "minutesAgo": "{n} min ago",
+  "@minutesAgo": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "hoursAgo": "{n} hr ago",
+  "@hoursAgo": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "daysAgo": "{n} d ago",
+  "@daysAgo": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "offlineCacheBanner": "Offline — showing saved catalog from {when}",
+  "@offlineCacheBanner": {
+    "placeholders": {
+      "when": {"type": "String"}
+    }
+  },
+  "sourcePos": "POS",
+  "sourceStorefront": "Online store",
+  "sourceMarketplace": "Marketplace",
+  "resolutionRefund": "Refund",
+  "resolutionReplace": "Replacement",
+  "conflictStockInsufficient": "Stock insufficient",
+  "conflictPinRequired": "Manager PIN required",
+  "conflictProductUnavailable": "Product unavailable",
+  "conflictServerError": "Server error",
+  "conflictUnknown": "Unknown conflict"
 }

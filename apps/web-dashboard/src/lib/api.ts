@@ -30,7 +30,9 @@ export interface SessionUser {
 
 export function getActiveTenantId(): string {
   if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('cm-dashboard-token');
+    // adm-06: an in-memory support token wins over the stored owner session —
+    // support mode must never read the owner's tenant context.
+    const token = getSupportToken() ?? localStorage.getItem('cm-dashboard-token');
     if (token) {
       try {
         const parts = token.split('.');
@@ -46,6 +48,23 @@ export function getActiveTenantId(): string {
     }
   }
   return DEFAULT_TENANT_ID;
+}
+
+// adm-06: the support token lives in MODULE MEMORY only — it is never written
+// to localStorage, so the owner's stored session stays untouched while a
+// support session is active (and never leaks into the next app load).
+let supportToken: string | null = null;
+
+export function setSupportToken(token: string): void {
+  supportToken = token;
+}
+
+export function clearSupportToken(): void {
+  supportToken = null;
+}
+
+export function getSupportToken(): string | null {
+  return supportToken;
 }
 
 export function setAuthToken(token: string | null): void {
@@ -108,7 +127,9 @@ export function clearSession(): void {
 
 /** A session is valid while its access JWT decodes and has not expired (30s skew margin). */
 export function isSessionValid(): boolean {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('cm-dashboard-token') : null;
+  // adm-06: the in-memory support token is the active session when present.
+  const token =
+    typeof window !== 'undefined' ? getSupportToken() ?? localStorage.getItem('cm-dashboard-token') : null;
   if (!token) return false;
   const payload = decodeJwtPayload(token);
   if (!payload) return false; // malformed/undecodable tokens are not a session
@@ -120,6 +141,10 @@ let refreshInFlight: Promise<boolean> | null = null;
 
 /** Exchange the stored refresh token for a new access+refresh pair (deduped across callers). */
 export function refreshAccessToken(): Promise<boolean> {
+  // adm-06: a support session NEVER rotates the stored owner session — the
+  // scoped token has no refresh pair, and reusing the owner's would leak the
+  // owner's identity into the support view.
+  if (getSupportToken()) return Promise.resolve(false);
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
@@ -212,7 +237,9 @@ export async function logoutSession(): Promise<void> {
 
 export function getAuthHeaders(): Record<string, string> {
   if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('cm-dashboard-token');
+    // adm-06: the in-memory support token takes precedence over the stored
+    // owner session for every request made during a support session.
+    const token = getSupportToken() ?? localStorage.getItem('cm-dashboard-token');
     if (token) {
       return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
     }
@@ -337,11 +364,64 @@ function isSessionFatal(path: string, status: number, code: string | undefined):
 }
 
 function apiError(res: Response, json: unknown): Error & { code?: string; status: number } {
-  const message = typeof json === 'object' && json !== null && 'message' in json ? String((json as { message: unknown }).message) : JSON.stringify(json);
+  const message =
+    typeof json === 'object' && json !== null && 'message' in json
+      ? String((json as { message: unknown }).message)
+      : json !== undefined
+        ? JSON.stringify(json)
+        : res.statusText || 'HTTP ' + res.status;
   const err = new Error(message) as Error & { code?: string; status: number };
   err.status = res.status;
   if (typeof json === 'object' && json !== null && 'code' in json) err.code = String((json as { code: unknown }).code);
   return err;
+}
+
+// dash-22: bounded requests — a hung socket must not leave busy states stuck;
+// idempotent GETs get exactly one retry on network/timeout failure.
+const REQUEST_TIMEOUT_MS = 20_000;
+
+function networkError(e: unknown): Error & { code: string } {
+  const err = new Error('Network request failed') as Error & { code: string };
+  err.code = e instanceof DOMException && e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK';
+  return err;
+}
+
+async function fetchJson(
+  path: string,
+  method: string,
+  body: unknown,
+  extraHeaders: Record<string, string>
+): Promise<{ res: Response; json: unknown }> {
+  const doFetch = (signal: AbortSignal) =>
+    fetch(API + path, {
+      method,
+      headers: { ...getAuthHeaders(), ...extraHeaders },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal
+    });
+  let res: Response;
+  try {
+    res = await doFetch(AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+  } catch (e) {
+    if (method !== 'GET') throw networkError(e);
+    try {
+      res = await doFetch(AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+    } catch (e2) {
+      throw networkError(e2);
+    }
+  }
+  // dash-22: check res.ok BEFORE parsing; 204/empty/HTML bodies must never
+  // throw SyntaxError.
+  const text = await res.text();
+  let json: unknown;
+  if (text !== '') {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+  }
+  return { res, json };
 }
 
 // dash-03: session-expiry signal. api() fires it once per expiry; App.tsx
@@ -372,29 +452,25 @@ export function notifySessionExpired(): void {
 }
 
 export async function api<T = unknown>(path: string, method = 'GET', body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
-  const attempt = () =>
-    fetch(API + path, {
-      method,
-      headers: { ...getAuthHeaders(), ...extraHeaders },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    });
+  const first = await fetchJson(path, method, body, extraHeaders);
+  if (first.res.ok) return first.json as T;
 
-  const res = await attempt();
-  const json = await res.json();
-  if (!res.ok) {
-    const code = typeof json === 'object' && json !== null && 'code' in json ? String((json as { code: unknown }).code) : undefined;
-    // dash-03: recover once — exchange the refresh token, replay the request
-    // with the fresh access token, and only then treat 401/revocation as fatal.
-    if (isSessionFatal(path, res.status, code) && (await refreshAccessToken())) {
-      const retry = await attempt();
-      const retryJson = await retry.json();
-      if (retry.ok) return retryJson as T;
-      const retryCode = typeof retryJson === 'object' && retryJson !== null && 'code' in retryJson ? String((retryJson as { code: unknown }).code) : undefined;
-      if (isSessionFatal(path, retry.status, retryCode)) notifySessionExpired();
-      throw apiError(retry, retryJson);
-    }
-    if (isSessionFatal(path, res.status, code)) notifySessionExpired();
-    throw apiError(res, json);
+  const code =
+    typeof first.json === 'object' && first.json !== null && 'code' in first.json
+      ? String((first.json as { code: unknown }).code)
+      : undefined;
+  // dash-03: recover once — exchange the refresh token, replay the request
+  // with the fresh access token, and only then treat 401/revocation as fatal.
+  if (isSessionFatal(path, first.res.status, code) && (await refreshAccessToken())) {
+    const retry = await fetchJson(path, method, body, extraHeaders);
+    if (retry.res.ok) return retry.json as T;
+    const retryCode =
+      typeof retry.json === 'object' && retry.json !== null && 'code' in retry.json
+        ? String((retry.json as { code: unknown }).code)
+        : undefined;
+    if (isSessionFatal(path, retry.res.status, retryCode)) notifySessionExpired();
+    throw apiError(retry.res, retry.json);
   }
-  return json as T;
+  if (isSessionFatal(path, first.res.status, code)) notifySessionExpired();
+  throw apiError(first.res, first.json);
 }

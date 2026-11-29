@@ -989,4 +989,54 @@ class AppLocalizationsEn extends AppLocalizations {
   String notifPickupCodeIssued(String order, String shop, String code) {
     return 'Pickup code for order $order at $shop: $code';
   }
+
+  @override
+  String minutesAgo(int n) {
+    return '$n min ago';
+  }
+
+  @override
+  String hoursAgo(int n) {
+    return '$n hr ago';
+  }
+
+  @override
+  String daysAgo(int n) {
+    return '$n d ago';
+  }
+
+  @override
+  String offlineCacheBanner(String when) {
+    return 'Offline — showing saved catalog from $when';
+  }
+
+  @override
+  String get sourcePos => 'POS';
+
+  @override
+  String get sourceStorefront => 'Online store';
+
+  @override
+  String get sourceMarketplace => 'Marketplace';
+
+  @override
+  String get resolutionRefund => 'Refund';
+
+  @override
+  String get resolutionReplace => 'Replacement';
+
+  @override
+  String get conflictStockInsufficient => 'Stock insufficient';
+
+  @override
+  String get conflictPinRequired => 'Manager PIN required';
+
+  @override
+  String get conflictProductUnavailable => 'Product unavailable';
+
+  @override
+  String get conflictServerError => 'Server error';
+
+  @override
+  String get conflictUnknown => 'Unknown conflict';
 }

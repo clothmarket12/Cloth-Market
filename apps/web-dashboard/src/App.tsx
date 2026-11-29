@@ -1,46 +1,68 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import NotificationBell from './components/NotificationBell';
 import PlanPill from './components/PlanPill';
-import { getStoredUser, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken, switchTenant, type SessionUser } from './lib/api';
+import { API, clearSupportToken, getStoredUser, getSupportToken, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken, setSupportToken, switchTenant, type SessionUser } from './lib/api';
 import { useI18n } from './lib/i18n';
 import { getSessionRole } from './lib/role';
-import CatalogScreen from './screens/CatalogScreen';
-import LoginScreen from './screens/LoginScreen';
-import CustomersScreen from './screens/CustomersScreen';
-import OrdersScreen from './screens/OrdersScreen';
-import PosScreen from './screens/PosScreen';
-import ReturnsScreen from './screens/ReturnsScreen';
-import SecurityScreen from './screens/SecurityScreen';
-import SettingsScreen from './screens/SettingsScreen';
-import ShippingScreen from './screens/ShippingScreen';
-import TodayScreen from './screens/TodayScreen';
+import { useTabRoute, type DashboardTab } from './lib/useTabRoute';
+import LoginScreen from './screens/LoginScreen'; // eager: first screen for anon users
+
+// dash-20: screens are lazy so the shell loads without the POS/catalog
+// payload; each chunk resolves on first navigation and stays cached.
+const CatalogScreen = lazy(() => import('./screens/CatalogScreen'));
+const CustomersScreen = lazy(() => import('./screens/CustomersScreen'));
+const OrdersScreen = lazy(() => import('./screens/OrdersScreen'));
+const PosScreen = lazy(() => import('./screens/PosScreen'));
+const ReturnsScreen = lazy(() => import('./screens/ReturnsScreen'));
+const SecurityScreen = lazy(() => import('./screens/SecurityScreen'));
+const SettingsScreen = lazy(() => import('./screens/SettingsScreen'));
+const ShippingScreen = lazy(() => import('./screens/ShippingScreen'));
+const TodayScreen = lazy(() => import('./screens/TodayScreen'));
 
 export default function App() {
   const { t, lang, setLang } = useI18n();
-  // adm-25: the admin console deep-links support sessions with ?tab= (and
-  // ?shop= slug for banner context). Unknown values fall back to 'today'.
-  const DASHBOARD_TABS = ['pos', 'catalog', 'customers', 'today', 'orders', 'shipping', 'returns', 'security', 'settings'] as const;
-  const [tab, setTab] = useState<(typeof DASHBOARD_TABS)[number]>(() => {
-    const requested = new URLSearchParams(window.location.search).get('tab');
-    return DASHBOARD_TABS.includes(requested as (typeof DASHBOARD_TABS)[number])
-      ? (requested as (typeof DASHBOARD_TABS)[number])
-      : 'today';
-  });
+  // dash-20: tab state is synced to ?tab= (see lib/useTabRoute.ts). The
+  // adm-25 support flow deep-links with ?tab= and ?shop=.
+  const [tab, navigate] = useTabRoute();
   const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
   const [supportActive, setSupportActive] = useState(false);
   const [supportShopSlug, setSupportShopSlug] = useState('');
   const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
   const [reauthNotice, setReauthNotice] = useState(false);
   // dash-21: the active session user (name + memberships) drives the sidebar
-  // shop name and the shop switcher. Review fix: a support-session URL never
-  // picks up a previously stored owner identity.
-  const [user, setUser] = useState<SessionUser | null>(() =>
-    new URLSearchParams(window.location.search).get('support_token') ? null : getStoredUser()
-  );
+  // shop name and the shop switcher. Review fix: a support-session URL
+  // (legacy support_token OR the adm-06 support_code) never picks up a
+  // previously stored owner identity — not even on the first render.
+  const [user, setUser] = useState<SessionUser | null>(() => {
+    const bootParams = new URLSearchParams(window.location.search);
+    return bootParams.get('support_token') || bootParams.get('support_code') ? null : getStoredUser();
+  });
   const [switchErr, setSwitchErr] = useState('');
   // dash-21 review fix: single-flight switch — two rapid <select> changes
   // must not fire concurrent rotations on the same refresh token.
   const switchInFlightRef = { current: null as Promise<SessionUser | null> | null };
+
+  // dash-15/dash-20: a staff deep link to ?tab=settings must not render an
+  // empty content pane — treat it as Today (the sidebar link is hidden anyway).
+  // NOTE (rules-of-hooks): everything from here down lives BEFORE the early
+  // returns so loading/anon renders run the same hook count as the authed one.
+  const { isOwner, canMutate } = getSessionRole();
+  const effectiveTab = tab === 'settings' && !isOwner ? 'today' : tab;
+
+  // dash-20 a11y: after a tab change, move focus into the content region so
+  // keyboard/back-forward navigation lands on the new screen. Review fixes:
+  // (a) never yank focus from a screen that manages its own initial focus
+  // (CatalogScreen's autoFocus SKU input); (b) a previous-tab ref makes the
+  // effect idempotent under StrictMode's double-invoke.
+  const contentRef = useRef<HTMLElement | null>(null);
+  const prevTabRef = useRef<DashboardTab | null>(null);
+  useEffect(() => {
+    if (prevTabRef.current === effectiveTab) return;
+    prevTabRef.current = effectiveTab;
+    if (!contentRef.current?.contains(document.activeElement)) {
+      contentRef.current?.focus({ preventScroll: true });
+    }
+  }, [effectiveTab]);
 
   useEffect(() => {
     // dash-01: the shell is gated on a valid session. A valid (unexpired) JWT
@@ -49,20 +71,29 @@ export default function App() {
     // support sessions (support_token param) are admitted on token validity.
     let cancelled = false;
     const params = new URLSearchParams(window.location.search);
-    const supportToken = params.get('support_token');
-    if (supportToken) {
-      setAuthToken(supportToken);
+    const legacySupportToken = params.get('support_token');
+    const supportCode = params.get('support_code');
+    // adm-25: ?shop= slug (validated against the tenants CHECK pattern)
+    // names the shop in the support banner.
+    const supportSlug = params.get('shop');
+    if (legacySupportToken) {
+      setAuthToken(legacySupportToken);
       setSupportActive(true);
       // dash-21 review fix: a support session must never render a stored
       // owner identity or switcher from a previous login on this browser.
       setUser(null);
-      // adm-25: ?shop= slug (validated against the tenants CHECK pattern)
-      // names the shop in the support banner.
-      const slug = params.get('shop');
-      if (slug && /^[a-z0-9-]{3,30}$/.test(slug)) setSupportShopSlug(slug);
-      window.history.replaceState({}, '', window.location.pathname);
+      if (supportSlug && /^[a-z0-9-]{3,30}$/.test(supportSlug)) setSupportShopSlug(supportSlug);
+      // dash-20: scrub only the support params; keep ?tab= so the deep-linked
+      // screen stays in the address bar after the token is removed.
+      params.delete('support_token');
+      params.delete('shop');
+      const query = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (query ? '?' + query : ''));
     }
-    void (async () => {
+    // The normal session gate (stored JWT → refresh → login). Reused by the
+    // support-code path on exchange failure so an invalid code falls through
+    // to the owner's stored session instead of racing it.
+    const runGate = async () => {
       if (isSessionValid()) {
         if (!cancelled) setSession('authed');
         return;
@@ -72,16 +103,81 @@ export default function App() {
         return;
       }
       if (!cancelled) setSession('anon');
-    })();
+    };
+    if (supportCode) {
+      // adm-06: exchange the one-time support code for a scoped read-only
+      // JWT held in MODULE MEMORY only — the owner's stored session is never
+      // read, written or rotated while support mode is active.
+      setSupportActive(true);
+      setUser(null);
+      if (supportSlug && /^[a-z0-9-]{3,30}$/.test(supportSlug)) setSupportShopSlug(supportSlug);
+      params.delete('support_code');
+      params.delete('shop');
+      const query = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (query ? '?' + query : ''));
+      void (async () => {
+        try {
+          const res = await fetch(API + '/admin/support-session/exchange', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: supportCode })
+          });
+          if (!res.ok) {
+            // Invalid/expired code — fall through to the normal session gate.
+            if (!cancelled) setSupportActive(false);
+            await runGate();
+            return;
+          }
+          const s = (await res.json()) as { scoped_token?: string; expires_in?: number };
+          if (typeof s.scoped_token !== 'string') {
+            if (!cancelled) setSupportActive(false);
+            await runGate();
+            return;
+          }
+          setSupportToken(s.scoped_token);
+          if (!cancelled) {
+            setSupportExpiresAt(Date.now() + (s.expires_in ?? 900) * 1000);
+            setSession('authed');
+          }
+        } catch {
+          if (!cancelled) setSupportActive(false);
+          await runGate();
+        }
+      })();
+    } else {
+      void runGate();
+    }
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // adm-06: the scoped support token expires in 15 minutes — a 30s tick
+  // clears it and reloads (the stored owner session, if any, resumes).
+  const [supportExpiresAt, setSupportExpiresAt] = useState<number | null>(null);
+  useEffect(() => {
+    if (supportExpiresAt === null) return;
+    const timer = window.setInterval(() => {
+      if (Date.now() > supportExpiresAt) {
+        clearSupportToken();
+        window.location.reload();
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [supportExpiresAt]);
+
   // dash-03: any in-flight request whose session cannot be recovered (a 401
   // after a failed refresh, or a revocation/block 403) lands back on the login
   // screen with a one-time notice instead of a dead shell.
   useEffect(() => onSessionExpired(() => {
+    // adm-06: an expired support token must not land the owner on the login
+    // screen — clear the in-memory token and reload so the stored owner
+    // session (if any) resumes on the next boot.
+    if (getSupportToken()) {
+      clearSupportToken();
+      window.location.reload();
+      return;
+    }
     setSupportActive(false);
     setSupportShopSlug('');
     setReauthNotice(true);
@@ -95,7 +191,9 @@ export default function App() {
   }, [dark]);
 
   const exitSupportSession = () => {
-    void logoutSession();
+    // adm-06: exiting a support session NEVER touches the owner's stored
+    // session — the support token lives in module memory only.
+    clearSupportToken();
     setSupportActive(false);
     window.location.reload();
   };
@@ -125,11 +223,6 @@ export default function App() {
     );
   }
 
-  // dash-15: owner-only Settings area. The access JWT carries the role and
-  // scoped claims signed at login; the server re-validates them per request,
-  // so this is a UI-hiding aid only (see lib/role.ts).
-  const { isOwner, canMutate } = getSessionRole();
-
   // dash-21: the active membership drives the sidebar shop name.
   const activeMembership =
     user && user.memberships.length > 0
@@ -152,17 +245,19 @@ export default function App() {
     <div className="shell">
       <aside className="sidebar">
         <div className="sbrand"><span className="mark">C</span> {t('app.brand')}</div>
-        <button className={'side-link' + (tab === 'today' ? ' active' : '')} onClick={() => setTab('today')}>⌂ {t('nav.today')}</button>
-        <button className={'side-link' + (tab === 'pos' ? ' active' : '')} onClick={() => setTab('pos')}>＋ {t('nav.pos')}</button>
-        <button className={'side-link' + (tab === 'catalog' ? ' active' : '')} onClick={() => setTab('catalog')}>▦ {t('nav.catalog')}</button>
-        <button className={'side-link' + (tab === 'orders' ? ' active' : '')} onClick={() => setTab('orders')}>▤ {t('nav.orders')}</button>
-        <button className={'side-link' + (tab === 'returns' ? ' active' : '')} onClick={() => setTab('returns')}>↩ {t('nav.returns')}</button>
-        <button className={'side-link' + (tab === 'customers' ? ' active' : '')} onClick={() => setTab('customers')}>👥 {t('nav.customers')}</button>
-        <button className={'side-link' + (tab === 'shipping' ? ' active' : '')} onClick={() => setTab('shipping')}>🚚 {t('nav.shipping')}</button>
-        <button className={'side-link' + (tab === 'security' ? ' active' : '')} onClick={() => setTab('security')}>⚙ {t('nav.security')}</button>
-        {isOwner && (
-          <button className={'side-link' + (tab === 'settings' ? ' active' : '')} onClick={() => setTab('settings')}>🛠 {t('nav.settings')}</button>
-        )}
+        <nav className="side-links" aria-label={t('nav.primary')}>
+          <button className={'side-link' + (effectiveTab === 'today' ? ' active' : '')} aria-current={effectiveTab === 'today' ? 'page' : undefined} onClick={() => navigate('today')}>⌂ {t('nav.today')}</button>
+          <button className={'side-link' + (effectiveTab === 'pos' ? ' active' : '')} aria-current={effectiveTab === 'pos' ? 'page' : undefined} onClick={() => navigate('pos')}>＋ {t('nav.pos')}</button>
+          <button className={'side-link' + (effectiveTab === 'catalog' ? ' active' : '')} aria-current={effectiveTab === 'catalog' ? 'page' : undefined} onClick={() => navigate('catalog')}>▦ {t('nav.catalog')}</button>
+          <button className={'side-link' + (effectiveTab === 'orders' ? ' active' : '')} aria-current={effectiveTab === 'orders' ? 'page' : undefined} onClick={() => navigate('orders')}>▤ {t('nav.orders')}</button>
+          <button className={'side-link' + (effectiveTab === 'returns' ? ' active' : '')} aria-current={effectiveTab === 'returns' ? 'page' : undefined} onClick={() => navigate('returns')}>↩ {t('nav.returns')}</button>
+          <button className={'side-link' + (effectiveTab === 'customers' ? ' active' : '')} aria-current={effectiveTab === 'customers' ? 'page' : undefined} onClick={() => navigate('customers')}>👥 {t('nav.customers')}</button>
+          <button className={'side-link' + (effectiveTab === 'shipping' ? ' active' : '')} aria-current={effectiveTab === 'shipping' ? 'page' : undefined} onClick={() => navigate('shipping')}>🚚 {t('nav.shipping')}</button>
+          <button className={'side-link' + (effectiveTab === 'security' ? ' active' : '')} aria-current={effectiveTab === 'security' ? 'page' : undefined} onClick={() => navigate('security')}>⚙ {t('nav.security')}</button>
+          {isOwner && (
+            <button className={'side-link' + (effectiveTab === 'settings' ? ' active' : '')} aria-current={effectiveTab === 'settings' ? 'page' : undefined} onClick={() => navigate('settings')}>🛠 {t('nav.settings')}</button>
+          )}
+        </nav>
         <div className="side-foot" key={'foot-' + (user?.tenant_id ?? 'none')}>
           <PlanPill />
           <div className="lang-toggle" role="group" aria-label={t('nav.language')}>
@@ -222,22 +317,31 @@ export default function App() {
           </div>
         </div>
       </aside>
-      <main className="content" key={user?.tenant_id ?? 'no-tenant'}>
+      <main className="content" key={user?.tenant_id ?? 'no-tenant'} ref={contentRef} tabIndex={-1}>
         {supportActive && (
           <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="small">{supportShopSlug ? t('app.supportBannerForShop', { shop: supportShopSlug }) : t('app.supportBanner')}</span>
+            <span className="small">
+              {supportShopSlug ? t('app.supportBannerForShop', { shop: supportShopSlug }) : t('app.supportBanner')}
+              {supportExpiresAt !== null &&
+                ' · ' +
+                  t('app.supportExpires', {
+                    minutes: String(Math.max(1, Math.ceil((supportExpiresAt - Date.now()) / 60000)))
+                  })}
+            </span>
             <button className="btn small" onClick={exitSupportSession}>{t('app.exitSupportSession')}</button>
           </div>
         )}
-        {tab === 'pos' && <PosScreen />}
-        {tab === 'catalog' && <CatalogScreen />}
-        {tab === 'customers' && <CustomersScreen />}
-        {tab === 'today' && <TodayScreen onNavigate={(next) => setTab(next)} />}
-        {tab === 'orders' && <OrdersScreen />}
-        {tab === 'shipping' && <ShippingScreen />}
-        {tab === 'returns' && <ReturnsScreen />}
-        {tab === 'security' && <SecurityScreen />}
-        {tab === 'settings' && isOwner && <SettingsScreen canMutate={canMutate} />}
+        <Suspense fallback={<div className="content-loading" role="status">{t('common.loading')}</div>}>
+          {effectiveTab === 'pos' && <PosScreen />}
+          {effectiveTab === 'catalog' && <CatalogScreen />}
+          {effectiveTab === 'customers' && <CustomersScreen />}
+          {effectiveTab === 'today' && <TodayScreen onNavigate={navigate} />}
+          {effectiveTab === 'orders' && <OrdersScreen />}
+          {effectiveTab === 'shipping' && <ShippingScreen />}
+          {effectiveTab === 'returns' && <ReturnsScreen />}
+          {effectiveTab === 'security' && <SecurityScreen />}
+          {effectiveTab === 'settings' && isOwner && <SettingsScreen canMutate={canMutate} />}
+        </Suspense>
       </main>
     </div>
   );

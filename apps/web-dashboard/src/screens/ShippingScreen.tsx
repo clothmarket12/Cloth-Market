@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import CodSummary from '../components/CodSummary';
+import ConfirmDialog from '../components/ConfirmDialog';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 import { getSessionRole } from '../lib/role';
+import { useRequest } from '../lib/useRequest';
 
 interface Zone {
   id: string;
@@ -22,19 +24,24 @@ export default function ShippingScreen() {
   const { isOwner, canMutate } = getSessionRole();
   const [zones, setZones] = useState<Zone[]>([]);
   const [zonesVersion, setZonesVersion] = useState(0);
-  const [error, setError] = useState('');
+  // dash-11: shared loading/error state (the banner clears on the next run).
+  const { loading, error, run, reportError } = useRequest<Zone[]>();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [city, setCity] = useState('');
   const [areas, setAreas] = useState('');
   const [charge, setCharge] = useState('');
   const [freeAbove, setFreeAbove] = useState('');
   const [days, setDays] = useState('3');
+  // dash-14: destructive deletes are gated behind a confirmation dialog; the
+  // busy flag blocks double-click double-DELETEs while the request is in flight.
+  const [deleteTarget, setDeleteTarget] = useState<Zone | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const refresh = useCallback(() => {
-    api<Zone[]>('/shipping/zones')
-      .then(setZones)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, []);
+    run(() => api<Zone[]>('/shipping/zones')).then((r) => {
+      if (r) setZones(r);
+    });
+  }, [run]);
 
   useEffect(() => refresh(), [refresh]);
 
@@ -57,7 +64,6 @@ export default function ShippingScreen() {
   };
 
   const addZone = async () => {
-    setError('');
     try {
       const payload = {
         city,
@@ -78,30 +84,36 @@ export default function ShippingScreen() {
       refresh();
       setZonesVersion((v) => v + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e);
     }
   };
 
   const toggleActive = async (z: Zone) => {
-    setError('');
     try {
       await api('/shipping/zones/' + z.id, 'PATCH', { active: !(z.active ?? true) });
       refresh();
       setZonesVersion((v) => v + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e);
     }
   };
 
   const deleteZone = async (id: string) => {
-    setError('');
+    setDeleteBusy(true);
     try {
       await api('/shipping/zones/' + id, 'DELETE');
       if (editingId === id) resetForm();
+      // dash-14 review fix: close the dialog on success AND failure — on
+      // failure the page-level role=alert banner (behind the backdrop) is
+      // what the user reads next.
+      setDeleteTarget(null);
       refresh();
       setZonesVersion((v) => v + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setDeleteTarget(null);
+      reportError(e);
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -110,40 +122,62 @@ export default function ShippingScreen() {
       <h2>{t('shipping.title')}</h2>
       {isOwner && !canMutate && <ReadOnlyBanner />}
       <CodSummary refreshKey={zonesVersion} />
-      {error && <p className="error">{error}</p>}
-      <table>
-        <thead>
-          <tr>
-            <th>{t('shipping.colCity')}</th><th>{t('shipping.colAreas')}</th><th>{t('shipping.colCharge')}</th><th>{t('shipping.colFreeAbove')}</th><th>{t('shipping.colDays')}</th><th>{t('shipping.colStatus')}</th>
-            {canMutate && <th>{t('shipping.colActions')}</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {zones.map((z) => (
-            <tr key={z.id}>
-              <td>{z.city}</td>
-              <td>{z.areas.join(', ')}</td>
-              <td><Ltr>{formatPaisa(z.chargePaisa)}</Ltr></td>
-              <td>{z.freeAbovePaisa ? <Ltr>{formatPaisa(z.freeAbovePaisa)}</Ltr> : '—'}</td>
-              <td><Ltr>{z.deliveryDays}</Ltr></td>
-              <td>
-                <span className={'badge ' + ((z.active ?? true) ? 'ok' : 'warn')}>
-                  {(z.active ?? true) ? t('status.active') : t('status.inactive')}
-                </span>
-              </td>
-              {canMutate && (
-                <td>
-                  <button className="btn small" onClick={() => startEdit(z)}>{t('common.edit')}</button>{' '}
-                  <button className="btn small" onClick={() => void toggleActive(z)}>
-                    {(z.active ?? true) ? t('shipping.deactivate') : t('shipping.activate')}
-                  </button>{' '}
-                  <button className="btn small warn" onClick={() => void deleteZone(z.id)}>{t('common.delete')}</button>
-                </td>
-              )}
+      {error && (
+        <p className="error" role="alert">
+          {error.code === 'TIMEOUT'
+            ? t('common.requestTimeout')
+            : error.code === 'NETWORK'
+              ? t('common.networkError')
+              : error.message}
+        </p>
+      )}
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>{t('shipping.colCity')}</th><th>{t('shipping.colAreas')}</th><th>{t('shipping.colCharge')}</th><th>{t('shipping.colFreeAbove')}</th><th>{t('shipping.colDays')}</th><th>{t('shipping.colStatus')}</th>
+              {canMutate && <th>{t('shipping.colActions')}</th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {loading && zones.length === 0 && [0, 1, 2, 3, 4].map((i) => (
+              <tr key={i}>
+                <td colSpan={canMutate ? 7 : 6}>
+                  <div className="sk" style={{ height: 18 }} />
+                </td>
+              </tr>
+            ))}
+            {!loading && zones.length === 0 && (
+              <tr>
+                <td colSpan={canMutate ? 7 : 6} className="muted">{t('shipping.noZones')}</td>
+              </tr>
+            )}
+            {zones.map((z) => (
+              <tr key={z.id}>
+                <td>{z.city}</td>
+                <td>{z.areas.join(', ')}</td>
+                <td><Ltr>{formatPaisa(z.chargePaisa)}</Ltr></td>
+                <td>{z.freeAbovePaisa ? <Ltr>{formatPaisa(z.freeAbovePaisa)}</Ltr> : '—'}</td>
+                <td><Ltr>{z.deliveryDays}</Ltr></td>
+                <td>
+                  <span className={'badge ' + ((z.active ?? true) ? 'ok' : 'warn')}>
+                    {(z.active ?? true) ? t('status.active') : t('status.inactive')}
+                  </span>
+                </td>
+                {canMutate && (
+                  <td>
+                    <button className="btn small" onClick={() => startEdit(z)}>{t('common.edit')}</button>{' '}
+                    <button className="btn small" onClick={() => void toggleActive(z)}>
+                      {(z.active ?? true) ? t('shipping.deactivate') : t('shipping.activate')}
+                    </button>{' '}
+                    <button className="btn small warn" onClick={() => setDeleteTarget(z)}>{t('common.delete')}</button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {canMutate && (
         <>
           <h3>{editingId ? t('shipping.editZone') : t('shipping.addZone')}</h3>
@@ -178,6 +212,16 @@ export default function ShippingScreen() {
             </div>
           </div>
         </>
+      )}
+      {deleteTarget && (
+        <ConfirmDialog
+          title={t('shipping.deleteZoneTitle')}
+          message={t('shipping.deleteZoneBody', { city: deleteTarget.city })}
+          confirmLabel={t('shipping.deleteZoneConfirm')}
+          busy={deleteBusy}
+          onConfirm={() => void deleteZone(deleteTarget.id)}
+          onCancel={() => setDeleteTarget(null)}
+        />
       )}
     </div>
   );

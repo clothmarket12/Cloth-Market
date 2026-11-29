@@ -6,7 +6,7 @@
 // semantics: owner/admin pass; scoped support sessions are read-only.
 // NOTE: real support tokens are signed with role 'owner' + scoped: true
 // (admin.service openSupportSession) — not role 'admin'.
-import { decodeJwtPayload } from './api';
+import { decodeJwtPayload, getSupportToken } from './api';
 
 export interface SessionRoleInfo {
   /** Raw role claim ('owner' | 'manager' | 'staff' | 'admin' | null). */
@@ -19,11 +19,19 @@ export interface SessionRoleInfo {
   canMutate: boolean;
 }
 
+/** adm-06: the support token lives in module memory (never localStorage) —
+ *  role reads must prefer it, or a support session would render the stored
+ *  OWNER token's mutation controls and never show the read-only banner. */
+function activeToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return getSupportToken() ?? window.localStorage.getItem('cm-dashboard-token');
+}
+
 export function getSessionRole(): SessionRoleInfo {
   if (typeof window === 'undefined') {
     return { role: null, scoped: false, isOwner: false, canMutate: false };
   }
-  const token = window.localStorage.getItem('cm-dashboard-token');
+  const token = activeToken();
   const payload = token ? decodeJwtPayload(token) : null;
   const role = payload && typeof payload.role === 'string' ? payload.role : null;
   const scoped = payload?.scoped === true;
@@ -33,7 +41,7 @@ export function getSessionRole(): SessionRoleInfo {
 
 export function getSessionUserId(): string | null {
   if (typeof window === 'undefined') return null;
-  const token = window.localStorage.getItem('cm-dashboard-token');
+  const token = activeToken();
   const payload = token ? decodeJwtPayload(token) : null;
   return payload && typeof payload.sub === 'string' ? payload.sub : null;
 }

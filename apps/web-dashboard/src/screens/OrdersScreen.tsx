@@ -4,6 +4,7 @@ import { api, formatPaisa } from '../lib/api';
 import type { Order } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import { useRequest } from '../lib/useRequest';
 // F-12: Use DIRECT_ORDER_TRANSITIONS so generic 'delivered' button is not rendered;
 // 'delivered' is reached via COD Delivered reconciliation.
 import { DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
@@ -20,38 +21,31 @@ export default function OrdersScreen() {
   const [qInput, setQInput] = useState('');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const [error, setError] = useState('');
+  // dash-11: shared loading/error/data state (sequence-guarded; the error
+  // banner clears at the start of every run and on success).
+  const { loading, error, run, reportError } = useRequest<{ data: Order[]; meta?: { total: number } }>();
   const [detailId, setDetailId] = useState<string | null>(null);
   // shp-03 review fix: courier booking warnings render inline through a live
   // region (never a blocking window.alert).
   const [bookingWarning, setBookingWarning] = useState('');
   const pageSize = 20;
-  // dash-10 review fix: sequence guard — the last request ISSUED wins, so an
-  // older slow response can never overwrite a newer filter result (or a late
-  // rejection set the error banner after a newer success).
-  const reqId = useRef(0);
   // dash-10 review fix: focus return for the drawer (the View button that
   // opened it gets focus back on close).
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const refresh = useCallback(() => {
-    const id = ++reqId.current;
     const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     if (statusFilter) qs.set('status', statusFilter);
     if (filters.q) qs.set('q', filters.q);
     if (filters.from) qs.set('from', filters.from);
     if (filters.to) qs.set('to', filters.to);
-    api<{ data: Order[]; meta?: { total: number } }>('/orders?' + qs.toString())
-      .then((r) => {
-        if (id !== reqId.current) return;
+    run(() => api<{ data: Order[]; meta?: { total: number } }>('/orders?' + qs.toString())).then((r) => {
+      if (r) {
         setOrders(r.data);
         setTotal(r.meta?.total ?? r.data.length);
-      })
-      .catch((e: unknown) => {
-        if (id !== reqId.current) return;
-        setError(e instanceof Error ? e.message : String(e));
-      });
-  }, [page, statusFilter, filters]);
+      }
+    });
+  }, [page, statusFilter, filters, run]);
 
   const applySearch = () => {
     setPage(1);
@@ -86,7 +80,7 @@ export default function OrdersScreen() {
       await api('/orders/' + id + '/status', 'POST', { to });
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e);
     }
   };
 
@@ -109,7 +103,7 @@ export default function OrdersScreen() {
       }
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e);
     }
   };
 
@@ -124,7 +118,7 @@ export default function OrdersScreen() {
       await api('/orders/' + id + '/cod-delivered', 'POST', { cod_amount_paisa: codAmountPaisa });
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e);
     }
   };
 
@@ -133,7 +127,7 @@ export default function OrdersScreen() {
       const res = await api<{ code: string }>('/orders/' + id + '/pickup-code', 'POST', {});
       window.alert(t('orders.pickupIssued', { code: res.code }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e);
     }
   };
 
@@ -144,7 +138,7 @@ export default function OrdersScreen() {
       await api('/orders/' + id + '/pickup-code', 'POST', { code });
       refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportError(e);
     }
   };
 
@@ -191,13 +185,34 @@ export default function OrdersScreen() {
         </select>
         <button className="btn small" onClick={refresh}>{t('common.refresh')}</button>
       </div>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error.code === 'TIMEOUT'
+            ? t('common.requestTimeout')
+            : error.code === 'NETWORK'
+              ? t('common.networkError')
+              : error.message}
+        </p>
+      )}
       {bookingWarning && <p className="ok" role="status">{bookingWarning}</p>}
+      <div className="table-wrap">
       <table>
         <thead>
           <tr><th>{t('orders.colNumber')}</th><th>{t('orders.colSource')}</th><th>{t('orders.colStatus')}</th><th>{t('orders.colTotal')}</th><th>{t('orders.colPaid')}</th><th>{t('orders.colActions')}</th></tr>
         </thead>
         <tbody>
+          {loading && orders.length === 0 && [0, 1, 2, 3, 4].map((i) => (
+            <tr key={i}>
+              <td colSpan={6}>
+                <div className="sk" style={{ height: 18 }} />
+              </td>
+            </tr>
+          ))}
+          {!loading && orders.length === 0 && (
+            <tr>
+              <td colSpan={6} className="muted">{t('orders.noOrders')}</td>
+            </tr>
+          )}
           {orders.map((o) => (
             <tr key={o.id}>
               <td><Ltr>{o.number}</Ltr></td>
@@ -240,6 +255,7 @@ export default function OrdersScreen() {
           ))}
         </tbody>
       </table>
+      </div>
       <div className="row" style={{ marginTop: 12 }}>
         <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('common.previous')}</button>
         <span className="muted">{t('orders.pageInfo', { page: String(page), pages: String(totalPages), total: String(total) })}</span>

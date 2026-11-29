@@ -223,4 +223,54 @@ describe('OrdersScreen (dash-10)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByText('Order not found')).toBeNull());
   });
+
+  it('dash-11: shows an empty-state row after an empty response', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/orders?')) return jsonResponse(200, { data: [], meta: { total: 0 } });
+      return jsonResponse(200, {});
+    });
+    renderScreen();
+    expect(await screen.findByText('No orders match this filter.')).toBeTruthy();
+  });
+
+  it('dash-11: shows skeleton rows while the first load is in flight', () => {
+    fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+    renderScreen();
+    expect(document.querySelectorAll('.sk').length).toBeGreaterThan(0);
+  });
+
+  it('dash-11: clears a stale error banner after a successful refresh', async () => {
+    let fail = true;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/orders?')) {
+        if (fail) {
+          fail = false;
+          return jsonResponse(500, { code: 'DB_DOWN', message: 'db down' });
+        }
+        return jsonResponse(200, { data: [ORDER], meta: { total: 1 } });
+      }
+      return jsonResponse(200, {});
+    });
+    renderScreen();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('db down');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(await screen.findByText('ORD-2026-000123')).toBeTruthy();
+  });
+
+  it('dash-22: translates TIMEOUT/NETWORK list errors through the i18n keys', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/orders?')) {
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
+      return jsonResponse(200, {});
+    });
+    renderScreen();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Request timed out');
+  });
 });

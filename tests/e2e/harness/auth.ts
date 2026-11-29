@@ -358,7 +358,9 @@ export async function createSupportSession(
   shopId: string,
   reason = 'E2E support session verification'
 ): Promise<{ scopedToken: string; expiresIn: number; client: ApiClient }> {
-  const res = await adminClient.post<{ scoped_token: string; expires_in: number }>(
+  // adm-06: support-session returns a one-time code (no token); the dashboard
+  // exchanges it for the scoped JWT via POST /admin/support-session/exchange.
+  const res = await adminClient.post<{ code: string; expires_in: number }>(
     `/admin/shops/${shopId}/support-session`,
     { reason }
   );
@@ -367,11 +369,23 @@ export async function createSupportSession(
     201,
     `Support session creation failed: HTTP ${res.status} ${res.rawText}`
   );
-  assert.ok(res.data.scoped_token, 'Missing scoped_token');
+  assert.ok(res.data.code, 'Missing support code');
+  assert.ok(!('scoped_token' in res.data), 'support-session must not return scoped_token (adm-06)');
+
+  const exchange = await adminClient.post<{ scoped_token: string; expires_in: number }>(
+    '/admin/support-session/exchange',
+    { code: res.data.code }
+  );
+  assert.equal(
+    exchange.status,
+    201,
+    `Support code exchange failed: HTTP ${exchange.status} ${exchange.rawText}`
+  );
+  assert.ok(exchange.data.scoped_token, 'Missing scoped_token from exchange');
 
   return {
-    scopedToken: res.data.scoped_token,
-    expiresIn: res.data.expires_in,
-    client: adminClient.withToken(res.data.scoped_token)
+    scopedToken: exchange.data.scoped_token,
+    expiresIn: exchange.data.expires_in,
+    client: adminClient.withToken(exchange.data.scoped_token)
   };
 }

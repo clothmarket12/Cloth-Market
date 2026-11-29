@@ -1704,6 +1704,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pickup code for order {order} at {shop}: {code}'**
   String notifPickupCodeIssued(String order, String shop, String code);
+
+  /// No description provided for @minutesAgo.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} min ago'**
+  String minutesAgo(int n);
+
+  /// No description provided for @hoursAgo.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} hr ago'**
+  String hoursAgo(int n);
+
+  /// No description provided for @daysAgo.
+  ///
+  /// In en, this message translates to:
+  /// **'{n} d ago'**
+  String daysAgo(int n);
+
+  /// No description provided for @offlineCacheBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline — showing saved catalog from {when}'**
+  String offlineCacheBanner(String when);
+
+  /// No description provided for @sourcePos.
+  ///
+  /// In en, this message translates to:
+  /// **'POS'**
+  String get sourcePos;
+
+  /// No description provided for @sourceStorefront.
+  ///
+  /// In en, this message translates to:
+  /// **'Online store'**
+  String get sourceStorefront;
+
+  /// No description provided for @sourceMarketplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Marketplace'**
+  String get sourceMarketplace;
+
+  /// No description provided for @resolutionRefund.
+  ///
+  /// In en, this message translates to:
+  /// **'Refund'**
+  String get resolutionRefund;
+
+  /// No description provided for @resolutionReplace.
+  ///
+  /// In en, this message translates to:
+  /// **'Replacement'**
+  String get resolutionReplace;
+
+  /// No description provided for @conflictStockInsufficient.
+  ///
+  /// In en, this message translates to:
+  /// **'Stock insufficient'**
+  String get conflictStockInsufficient;
+
+  /// No description provided for @conflictPinRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Manager PIN required'**
+  String get conflictPinRequired;
+
+  /// No description provided for @conflictProductUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Product unavailable'**
+  String get conflictProductUnavailable;
+
+  /// No description provided for @conflictServerError.
+  ///
+  /// In en, this message translates to:
+  /// **'Server error'**
+  String get conflictServerError;
+
+  /// No description provided for @conflictUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown conflict'**
+  String get conflictUnknown;
 }
 
 class _AppLocalizationsDelegate

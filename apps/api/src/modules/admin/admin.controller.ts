@@ -13,6 +13,14 @@ export class SupportSessionDto {
   reason!: string;
 }
 
+// adm-06: the one-time support code exchange — no admin auth required, the
+// code itself is the bearer (32 hex chars, 128 bits of entropy).
+export class SupportCodeDto {
+  @IsString()
+  @Matches(/^[0-9a-f]{32}$/)
+  code!: string;
+}
+
 export class SuspendShopDto {
   @IsOptional()
   @IsString()
@@ -26,6 +34,13 @@ export class SubscribeShopDto {
 
   @IsIn(['monthly', 'yearly'])
   cycle!: 'monthly' | 'yearly';
+
+  // adm-12: recorded as the retired subscription's cancelReason when an
+  // effective row is replaced (admin-reassign).
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  reason?: string;
 }
 
 export class AdminPlanDto {
@@ -423,16 +438,25 @@ export class AdminController {
     return session;
   }
 
+  // adm-06: one-time code → scoped JWT. Deliberately NOT requireAdmin: the
+  // code is the bearer credential; tenant.middleware treats tokenless
+  // requests as role 'customer' (no block) and the standard rate limit
+  // (120/min per IP) is ample for per-tab-click exchanges.
+  @Post('support-session/exchange')
+  async exchangeSupport(@Body() dto: SupportCodeDto) {
+    return this.admin.exchangeSupportCode(dto.code);
+  }
+
   @Post('shops/:shopId/subscribe')
   async subscribe(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SubscribeShopDto) {
     const ctx = this.requireAdmin();
-    const sub = await this.admin.subscribeShop(shopId, dto.plan_id, dto.cycle);
+    const sub = await this.admin.subscribeShop(shopId, dto.plan_id, dto.cycle, dto.reason);
     this.audit.record({
       actor: ctx.userId,
       tenantId: shopId,
       action: 'admin.subscribe_shop',
       resource: 'shop/' + shopId,
-      after: { plan: dto.plan_id, cycle: dto.cycle }
+      after: { plan: dto.plan_id, cycle: dto.cycle, reason: dto.reason ?? null }
     });
     // adm-17: admin-driven plan changes notify the shop inbox.
     await this.notifications.send({

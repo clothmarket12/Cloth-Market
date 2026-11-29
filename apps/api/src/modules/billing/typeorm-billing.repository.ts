@@ -66,7 +66,7 @@ export class TypeOrmBillingRepository extends BillingRepository {
     planId: string,
     cycle: 'monthly' | 'yearly',
     paymentRef?: string | null,
-    options?: { status?: 'active' | 'pending_payment' }
+    options?: { status?: 'active' | 'pending_payment'; reason?: string }
   ): Promise<SubscriptionRecord> {
     return withTx(this.dataSource, async (em) => {
       await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
@@ -75,6 +75,9 @@ export class TypeOrmBillingRepository extends BillingRepository {
 
       const now = new Date();
       const status = options?.status === 'pending_payment' ? 'pending_payment' : 'active';
+      // adm-12: an admin reassignment names itself (and its reason) on the
+      // retired row so the audit trail explains why it ended.
+      const reassignReason = options?.reason ? 'admin-reassign: ' + options.reason : 'admin-reassign';
 
       if (status === 'pending_payment') {
         // A new request supersedes an older unverified one; zero its period
@@ -93,7 +96,7 @@ export class TypeOrmBillingRepository extends BillingRepository {
           .getRepository(SubscriptionEntity)
           .update(
             { tenantId, status: In(['active', 'trial', 'dunning']) },
-            { status: 'cancelled', updatedAt: now }
+            { status: 'cancelled', cancelReason: reassignReason, updatedAt: now }
           );
         const past = new Date(now.getTime() - 1000);
         await em.getRepository(SubscriptionEntity).update(

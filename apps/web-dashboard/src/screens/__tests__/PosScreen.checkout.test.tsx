@@ -187,4 +187,29 @@ describe('PosScreen atomic checkout (dash-09)', () => {
       purpose: 'pos_sensitive'
     });
   });
+
+  it('dash-22: a TIMEOUT-coded checkout failure still triggers the idempotency probe', async () => {
+    let probed = false;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/pos/checkout/idempotency/')) {
+        probed = true;
+        return jsonResponse(200, { status: 'not_completed', receipt: null });
+      }
+      if (url.includes('/pos/checkout')) {
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
+      if (url.includes('/products?search=')) return jsonResponse(200, { data: [PRODUCT] });
+      return jsonResponse(200, {});
+    });
+    renderPos();
+    await addProductToCart();
+    fireEvent.change(screen.getByPlaceholderText('Cash received (Rs)'), { target: { value: '1000' } });
+    fireEvent.click(screen.getByRole('button', { name: /Charge/ }));
+    // The probe fired (a possibly-committed sale is checked) and the localized
+    // timeout message surfaces instead of the raw English one.
+    await waitFor(() => expect(probed).toBe(true));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Request timed out');
+  });
 });

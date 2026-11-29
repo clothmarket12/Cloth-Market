@@ -70,6 +70,7 @@ import {
 } from '../src/modules/shipping/shipping.controller';
 import { CreateCustomerDto, MergeDto, UpdateCustomerDto } from '../src/modules/customers/customers.controller';
 import {
+  SupportCodeDto,
   SupportSessionDto,
   SuspendShopDto,
   SubscribeShopDto,
@@ -309,6 +310,7 @@ const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }
   'POST /storefront/disputes': { dto: StorefrontDisputeDto },
   'POST /storefront/reports': { dto: StorefrontReportDto },
   'POST /admin/shops/{shopId}/support-session': { dto: SupportSessionDto },
+  'POST /admin/support-session/exchange': { dto: SupportCodeDto },
   'POST /admin/shops/{shopId}/suspend': { dto: SuspendShopDto },
   'POST /admin/shops/{shopId}/reject': { dto: SuspendShopDto },
   'POST /admin/shops/{shopId}/delete': { dto: SuspendShopDto },

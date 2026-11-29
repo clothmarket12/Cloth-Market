@@ -26,12 +26,15 @@ export class InMemoryBillingRepository extends BillingRepository {
     planId: string,
     cycle: 'monthly' | 'yearly',
     paymentRef?: string | null,
-    options?: { status?: 'active' | 'pending_payment' }
+    options?: { status?: 'active' | 'pending_payment'; reason?: string }
   ): Promise<SubscriptionRecord> {
     const plan = PLANS.find((p) => p.id === planId && p.active);
     if (!plan) throw new HttpException('PLAN_NOT_FOUND', 404);
     const nowIso = new Date().toISOString();
     const status = options?.status === 'pending_payment' ? 'pending_payment' : 'active';
+    // adm-12: an admin reassignment names itself (and its reason) on the
+    // retired row so the audit trail explains why it ended.
+    const reassignReason = options?.reason ? 'admin-reassign: ' + options.reason : 'admin-reassign';
     // dash-08: clock-skew-safe zeroing (1s in the past) so a cancelled
     // pending row never matches the cancelled-within-period branch.
     const pastIso = new Date(Date.now() - 1000).toISOString();
@@ -51,7 +54,7 @@ export class InMemoryBillingRepository extends BillingRepository {
         if (EFFECTIVE.includes(existing.status as (typeof EFFECTIVE)[number]) || existing.status === 'pending_payment') {
           const wasPending = existing.status === 'pending_payment';
           existing.status = 'cancelled';
-          existing.cancelReason = wasPending ? 'superseded' : existing.cancelReason;
+          existing.cancelReason = wasPending ? 'superseded' : reassignReason;
           existing.cancelledAt = pastIso;
           if (wasPending) existing.currentPeriodEnd = pastIso;
         }

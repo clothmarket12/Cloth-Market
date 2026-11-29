@@ -2,6 +2,7 @@ import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'reac
 import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import ConfirmDialog from '../components/ConfirmDialog';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { getSessionRole } from '../lib/role';
 
@@ -120,6 +121,9 @@ export default function CatalogScreen() {
   const [variantBusy, setVariantBusy] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<Product | null>(null);
   const [archiveBusy, setArchiveBusy] = useState(false);
+  // dash-14: category delete is confirmed before the DELETE fires.
+  const [deleteCatTarget, setDeleteCatTarget] = useState<Category | null>(null);
+  const [deleteCatBusy, setDeleteCatBusy] = useState(false);
   const [renamingCat, setRenamingCat] = useState<{ id: string; name: string } | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const variantDialogRef = useRef<HTMLDivElement>(null);
@@ -375,13 +379,20 @@ export default function CatalogScreen() {
   };
 
   const deleteCategory = async (id: string) => {
+    setDeleteCatBusy(true);
     setError('');
     try {
       await api('/categories/' + id, 'DELETE');
+      setDeleteCatTarget(null);
       setNotice(t('catalog.categoryRemoved'));
       void load();
     } catch (e) {
+      // dash-14 review fix: close on failure too so the page-level role=alert
+      // banner is visible instead of dimmed behind the dialog backdrop.
+      setDeleteCatTarget(null);
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDeleteCatBusy(false);
     }
   };
 
@@ -881,7 +892,7 @@ export default function CatalogScreen() {
                     >
                       ✎
                     </button>
-                    <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('catalog.removeCategory')} onClick={() => void deleteCategory(c.id)}>✕</button>
+                    <button className="btn small" style={{ padding: '0 4px' }} aria-label={t('catalog.removeCategory')} onClick={() => setDeleteCatTarget(c)}>✕</button>
                   </>
                 )}
               </span>
@@ -1024,6 +1035,7 @@ export default function CatalogScreen() {
           {selectedCodes.length >= BATCH_LABEL_LIMIT && <span className="muted">{t('labels.batchLimitNotice')}</span>}
         </div>
       )}
+      <div className="table-wrap">
       <table>
         <thead>
           <tr>
@@ -1114,6 +1126,7 @@ export default function CatalogScreen() {
           ))}
         </tbody>
       </table>
+      </div>
       <div className="row">
         <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('common.previous')}</button>
         <span className="muted">{t('catalog.pageInfo', { page: String(meta.page), pages: String(totalPages), total: String(meta.total) })}</span>
@@ -1285,6 +1298,17 @@ export default function CatalogScreen() {
             </div>
           </div>
         </div>
+      )}
+
+      {deleteCatTarget && (
+        <ConfirmDialog
+          title={t('catalog.deleteCategoryTitle')}
+          message={t('catalog.deleteCategoryBody', { name: deleteCatTarget.name })}
+          confirmLabel={t('catalog.removeCategoryConfirm')}
+          busy={deleteCatBusy}
+          onConfirm={() => void deleteCategory(deleteCatTarget.id)}
+          onCancel={() => setDeleteCatTarget(null)}
+        />
       )}
     </div>
   );

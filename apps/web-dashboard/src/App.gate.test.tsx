@@ -1,8 +1,9 @@
 // dash-01: App-level session gate — the owner shell renders only for a valid
 // session; expired tokens refresh silently; otherwise the LoginScreen shows.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from './lib/i18n';
+import { clearSupportToken, getSupportToken } from './lib/api';
 import App from './App';
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -29,6 +30,12 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  // adm-06: the in-memory support token is module state — clear it so no
+  // test inherits another test's support session.
+  clearSupportToken();
+  // dash-20: the tab state lives in the URL — reset it so no test inherits
+  // another test's ?tab=.
+  window.history.replaceState({}, '', '/');
 });
 
 afterEach(() => {
@@ -36,6 +43,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   fetchMock.mockReset();
   localStorage.clear();
+  clearSupportToken();
+  window.history.replaceState({}, '', '/');
 });
 
 // Dashboards endpoints the shell hits on mount; real shapes so screens don't
@@ -72,6 +81,14 @@ function shellFetchMock(): void {
     if (url.includes('/categories')) return jsonResponse(200, []);
     if (url.includes('/customers?')) return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
     if (url.includes('/shipping/zones')) return jsonResponse(200, []);
+    // CodSummary (ShippingScreen) needs the report shape — an empty object
+    // crashes `report.data.slice` on render.
+    if (url.includes('/reports/cod')) {
+      return jsonResponse(200, {
+        data: [],
+        totals: { orders: 0, total_paisa: 0, collected_paisa: 0, outstanding_paisa: 0 }
+      });
+    }
     if (url.includes('/shop/settings')) return jsonResponse(200, { name: 'Demo', tax_classes: [] });
     if (url.includes('/auth/2fa/status')) return jsonResponse(200, { enabled: false });
     return jsonResponse(200, {});
@@ -177,6 +194,14 @@ function shellResponseFor(url: string): Response {
   if (url.includes('/categories')) return jsonResponse(200, []);
   if (url.includes('/customers?')) return jsonResponse(200, { data: [], meta: { page: 1, page_size: 20, total: 0 } });
   if (url.includes('/shipping/zones')) return jsonResponse(200, []);
+    // CodSummary (ShippingScreen) needs the report shape — an empty object
+    // crashes `report.data.slice` on render.
+    if (url.includes('/reports/cod')) {
+      return jsonResponse(200, {
+        data: [],
+        totals: { orders: 0, total_paisa: 0, collected_paisa: 0, outstanding_paisa: 0 }
+      });
+    }
   if (url.includes('/shop/settings')) return jsonResponse(200, { name: 'Demo', tax_classes: [] });
   if (url.includes('/auth/2fa/status')) return jsonResponse(200, { enabled: false });
   return jsonResponse(200, {});
@@ -268,15 +293,19 @@ describe('cs-06 owner control gating (role-aware UI)', () => {
     shellFetchMock();
     setRoleToken('manager');
     renderApp();
-    // Catalog
+    // Catalog — dash-20: screens are lazy; anchor on the heading so the
+    // null assertions run against the MOUNTED screen, not a pending chunk.
     fireEvent.click(await screen.findByRole('button', { name: /Catalog/ }));
+    await screen.findByRole('heading', { name: 'Catalog' });
     expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Save product/ })).toBeNull();
     // Customers
     fireEvent.click(screen.getByRole('button', { name: /Customers/ }));
+    await screen.findByRole('heading', { name: 'Customers' });
     expect(screen.queryByRole('button', { name: /Merge/ })).toBeNull();
     // Shipping
     fireEvent.click(screen.getByRole('button', { name: /Shipping/ }));
+    await screen.findByRole('heading', { name: 'Delivery zones' });
     expect(screen.queryByRole('button', { name: /Save zone/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
     // Security: the manager PIN panel stays (manager may set the PIN,
@@ -295,5 +324,93 @@ describe('cs-06 owner control gating (role-aware UI)', () => {
     await screen.findByText('Read-only support session — changes are disabled.');
     expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Save product/ })).toBeNull();
+  });
+});
+
+describe('support code sessions (adm-06)', () => {
+  const SUPPORT_CODE = 'aabbccddeeff00112233445566778899';
+  const scopedJwt = () =>
+    makeJwt(
+      { tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'admin-support', role: 'owner', scoped: true },
+      60_000
+    );
+
+  function exchangeMock(expiresIn = 900): void {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/support-session/exchange')) {
+        return jsonResponse(200, { scoped_token: scopedJwt(), expires_in: expiresIn });
+      }
+      return shellResponseFor(url);
+    });
+  }
+
+  it('a support_code deep link exchanges the code and never writes localStorage', async () => {
+    shellFetchMock();
+    exchangeMock();
+    window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE + '&shop=demo-shop&tab=today');
+    renderApp();
+    await screen.findByRole('button', { name: 'Sign out' });
+    // The support token lives in module memory only — localStorage stays clean.
+    expect(localStorage.getItem('cm-dashboard-token')).toBeNull();
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBeNull();
+    expect(await screen.findByText(/Viewing shop “demo-shop”/)).toBeTruthy();
+    const exchangeCalls = fetchMock.mock.calls.filter((c) =>
+      String(c[0]).includes('/admin/support-session/exchange')
+    );
+    expect(exchangeCalls.length).toBe(1);
+    expect(JSON.parse(String((exchangeCalls[0][1] as RequestInit).body))).toEqual({ code: SUPPORT_CODE });
+    // The code is scrubbed from the URL; ?tab= survives.
+    expect(window.location.search).toBe('?tab=today');
+  });
+
+  it('an invalid support_code falls back to the normal session gate', async () => {
+    shellFetchMock();
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/support-session/exchange')) {
+        return jsonResponse(400, { code: 'SUPPORT_CODE_INVALID', message: 'Invalid or expired support code' });
+      }
+      return shellResponseFor(url);
+    });
+    window.history.replaceState({}, '', '?support_code=deadbeefdeadbeefdeadbeefdeadbeef&tab=catalog');
+    renderApp();
+    expect(await screen.findByText('Sign in to your shop')).toBeTruthy();
+  });
+
+  it('exitSupportSession never calls /auth/logout and preserves the stored owner session', async () => {
+    const ownerToken = makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'owner-1' }, 60_000);
+    localStorage.setItem('cm-dashboard-token', ownerToken);
+    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    shellFetchMock();
+    exchangeMock();
+    window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE + '&shop=demo-shop');
+    renderApp();
+    await screen.findByRole('button', { name: 'Sign out' });
+    fireEvent.click(screen.getByRole('button', { name: 'Exit support session' }));
+    const logoutCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/logout'));
+    expect(logoutCalls.length).toBe(0);
+    expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+  });
+
+  it('the expiry timer clears the in-memory support token', async () => {
+    vi.useFakeTimers();
+    try {
+      exchangeMock(1); // 1-second session
+      window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE);
+      renderApp();
+      // Fake timers block waitFor — flush the exchange microtasks manually.
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(getSupportToken()).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(getSupportToken()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

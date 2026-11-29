@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import ConfirmDialog from '../components/ConfirmDialog';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { getSessionRole } from '../lib/role';
 
@@ -34,6 +35,9 @@ export default function CustomersScreen() {
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // dash-14: direction-blind merge is confirmed first — the dialog names the
+  // explicit direction (keep X, merge Y into it).
+  const [mergeTargets, setMergeTargets] = useState<{ keep: Customer; merge: Customer } | null>(null);
   // dash-15: customer detail drawer over GET /customers/:customerId.
   const [detail, setDetail] = useState<Customer | null>(null);
   const [detailBusy, setDetailBusy] = useState(false);
@@ -56,14 +60,32 @@ export default function CustomersScreen() {
   const toggle = (id: string) =>
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id].slice(0, 2)));
 
-  const merge = async () => {
+  // dash-14: the dialog's confirm resolves the two selected rows by id and
+  // merges in the stated direction. A refetch between selection and confirm
+  // can drop a row — guard the find() so the dialog never fires on undefined.
+  const openMergeDialog = () => {
     if (selected.length !== 2) return;
+    const keep = customers.find((c) => c.id === selected[0]);
+    const mergeInto = customers.find((c) => c.id === selected[1]);
+    if (!keep || !mergeInto) {
+      setError(t('customers.mergeReselect'));
+      return;
+    }
+    setMergeTargets({ keep, merge: mergeInto });
+  };
+
+  const merge = async () => {
+    if (!mergeTargets) return;
     setBusy(true);
     try {
-      await api('/customers/merge', 'POST', { keep_id: selected[0], merge_id: selected[1] });
+      await api('/customers/merge', 'POST', { keep_id: mergeTargets.keep.id, merge_id: mergeTargets.merge.id });
+      // dash-14 review fix: close on success AND failure so the page-level
+      // error banner is visible instead of dimmed behind the dialog backdrop.
+      setMergeTargets(null);
       setSelected([]);
       refresh(q, page);
     } catch (e) {
+      setMergeTargets(null);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -101,13 +123,14 @@ export default function CustomersScreen() {
           <button
             className="btn"
             disabled={selected.length !== 2 || busy}
-            onClick={() => void merge()}
+            onClick={openMergeDialog}
           >
             {t('customers.merge', { selected: String(selected.length) })}
           </button>
         )}
       </div>
       {busy && <p className="muted">{t('common.loading')}</p>}
+      <div className="table-wrap">
       <table>
         <thead>
           <tr>
@@ -156,6 +179,7 @@ export default function CustomersScreen() {
           )}
         </tbody>
       </table>
+      </div>
       <div className="row">
         <button className="btn small" disabled={page <= 1} onClick={() => setPage(page - 1)}>{t('common.previous')}</button>
         <span className="muted">{t('customers.pageInfo', { page: String(meta.page), pages: String(totalPages), total: String(meta.total) })}</span>
@@ -198,6 +222,19 @@ export default function CustomersScreen() {
             </p>
           </div>
         </div>
+      )}
+      {mergeTargets && (
+        <ConfirmDialog
+          title={t('customers.mergeTitle')}
+          message={t('customers.mergeBody', {
+            keep: mergeTargets.keep.name || mergeTargets.keep.phone,
+            merge: mergeTargets.merge.name || mergeTargets.merge.phone
+          })}
+          confirmLabel={t('customers.mergeConfirm', { selected: '2' })}
+          busy={busy}
+          onConfirm={() => void merge()}
+          onCancel={() => setMergeTargets(null)}
+        />
       )}
     </div>
   );

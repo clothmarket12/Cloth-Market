@@ -10,6 +10,7 @@ import '../offline_queue.dart';
 import '../widgets/dead_letter_dialog.dart';
 import '../widgets/invoice_actions.dart';
 import '../widgets/ltr_text.dart';
+import '../widgets/notif_bell.dart';
 import 'dev_login.dart';
 
 /// W1/W2 from docs/Wireframes.md: scan-first POS with cart, tax, PIN elevation,
@@ -501,6 +502,7 @@ class _PosScreenState extends State<PosScreen> {
               );
             },
           ),
+          const NotifBell(),
         ],
       ),
       floatingActionButton: FloatingActionButton(

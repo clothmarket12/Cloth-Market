@@ -65,6 +65,7 @@ class ApiClient {
   }
 
   String get _catalogCacheKey => 'cachedCatalogProducts_$tenantId';
+  String get _catalogSavedAtKey => 'cachedCatalogSavedAt_$tenantId';
   String get _taxClassesCacheKey => 'cachedTaxClasses_$tenantId';
 
   Map<String, String> headersFor({String? overrideTenantId, String? overrideUserId}) {
@@ -518,8 +519,26 @@ class ApiClient {
         _catalogCacheKey,
         jsonEncode(products.map((p) => p.toJson()).toList()),
       );
+      // mob-18: stamp the cache so the offline banner can say HOW old the
+      // fallback catalog is.
+      await prefs.setInt(
+        _catalogSavedAtKey,
+        DateTime.now().millisecondsSinceEpoch,
+      );
     } catch (_) {
       // Ignore cache persistence errors
+    }
+  }
+
+  /// mob-18: when the cached catalog was last refreshed, or null when the
+  /// timestamp is missing/unreadable.
+  Future<DateTime?> cachedCatalogSavedAt() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ms = prefs.getInt(_catalogSavedAtKey);
+      return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+    } catch (_) {
+      return null;
     }
   }
 

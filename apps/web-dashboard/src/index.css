@@ -59,6 +59,13 @@
   --info: #2f6fb2;
   --info-soft: #e3eef9;
 
+  /* dash-19: AA-contrast status TEXT tokens (>=4.5:1 on the matching soft
+     tint at 12-14px); soft backgrounds keep their decorative values. */
+  --success-text: #16683a;  /* on --success-soft 5.92:1 */
+  --warn-text: #7a4d06;     /* on --warn-soft 6.44:1 (== .notice.warn) */
+  --danger-text: #b3261e;   /* on --danger-soft 5.43:1; on --bg 5.95:1 */
+  --info-text: #1c4f80;     /* on --info-soft 7.20:1 (== .notice.info) */
+
   --font-display: 'Outfit', sans-serif;
   --font-ui: 'Manrope', sans-serif;
 
@@ -105,6 +112,10 @@ h2 { font-size: 20px; }
 .side-link:hover { background: rgba(255, 255, 255, 0.07); color: #fff; }
 .side-link.active { background: var(--primary); color: #fff; }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding: 0 4px; }
+/* dash-20: the nav landmark wraps the links — display:contents keeps the
+   buttons as direct .sidebar flex items at BOTH breakpoints (the 860px row
+   layout and the desktop column gap are preserved). */
+.side-links { display: contents; }
 /* EN/اردو language toggle (sidebar footer) */
 .lang-toggle { display: flex; gap: 6px; }
 .lang-toggle button {
@@ -123,8 +134,18 @@ h2 { font-size: 20px; }
 .content { padding: 28px 30px 60px; max-width: 1240px; width: 100%; }
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
-  .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; }
-  .side-foot { display: none; }
+  .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .sbrand { flex-basis: 100%; }
+  /* dash-17: the collapsed sidebar doubles as the mobile header — footer
+     controls wrap into it instead of disappearing. */
+  .side-foot {
+    display: flex; flex-direction: row; flex-wrap: wrap; align-items: center;
+    gap: 8px 10px; width: 100%; margin-top: 0; padding: 10px 4px 4px;
+    border-top: 1px solid rgba(207, 214, 224, 0.15);
+  }
+  .side-foot .plan-pill { flex: 1 1 220px; }
+  .side-foot .form { width: 100%; }
+  .side-foot .notice { flex-basis: 100%; }
 }
 
 /* ---------- Buttons ---------- */
@@ -139,8 +160,15 @@ h2 { font-size: 20px; }
 .btn.big { width: 100%; padding: 14px; font-size: 16px; margin-top: 12px; }
 .btn.ghost { background: transparent; color: var(--ink-2); border-color: var(--line); }
 .btn.ghost:hover { background: var(--surface-2); box-shadow: none; }
-.btn.danger { background: var(--danger-soft); color: var(--danger); border-color: #eebcbc; }
-.btn.danger.ghost { background: transparent; }
+/* dash-18: destructive actions share one solid-red face (white on #b4231e is
+   6.56:1); the .warn alias lets the existing POS void/return and zone delete
+   buttons turn red with zero JSX churn. */
+.btn.danger, .btn.warn { background: #b4231e; color: #fff; border-color: #b4231e; }
+.btn.danger:hover, .btn.warn:hover { background: #8f1d19; box-shadow: var(--shadow-md); }
+.btn.danger.ghost { background: transparent; color: var(--danger-text); border-color: var(--danger-text); }
+/* dash-18: focus rings use --primary (5.48:1 on --bg), matching the input
+   focus — accent-2 would fail WCAG 2.2 focus appearance (1.96:1). */
+.btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 input, select {
   width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm);
@@ -165,7 +193,8 @@ input:focus, select:focus { outline: 2px solid var(--primary); outline-offset: 1
 .content h3 { margin: 18px 0 8px; font-size: 15px; }
 .muted { color: var(--muted); font-size: 13px; }
 .kpi { font-family: var(--font-display); font-size: 26px; font-weight: 800; }
-.kpi.warn { color: var(--warn); }
+/* dash-19: KPI numbers are data, not decoration — AA text tokens only. */
+.kpi.warn { color: var(--warn-text); }
 
 /* ---------- Onboarding checklist (Today) ---------- */
 .onboard { margin-bottom: 14px; }
@@ -208,6 +237,11 @@ html[dir='rtl'] .onboard-arrow { transform: scaleX(-1); }
   --danger-soft: #3c1c1c;
   --warn-soft: #3a2c12;
   --info-soft: #16283d;
+  /* dash-19: dark text tokens — 7.71/5.52/8.12/8.29:1 on the dark softs. */
+  --success-text: #4ade80;
+  --warn-text: #fbbf24;
+  --danger-text: #f87171;
+  --info-text: #93c5fd;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 10px 24px -12px rgba(0, 0, 0, 0.6);
 }
@@ -261,6 +295,14 @@ html[dir='rtl'] .onboard-arrow { transform: scaleX(-1); }
 .search-row input { flex: 1; }
 .row2 { display: flex; gap: 8px; align-items: center; }
 
+/* dash-20: Suspense fallback for lazy screens. */
+.content-loading { padding: 24px 0; }
+
+/* dash-23: payment fieldset — min-inline-size: 0 keeps the fieldset from
+   forcing horizontal overflow at 375px (UA default is min-content). */
+.pay-group { border: none; padding: 0; margin: 18px 0 0; min-inline-size: 0; min-width: 0; }
+.pay-group legend { font-family: var(--font-display); font-size: 20px; letter-spacing: -0.01em; padding: 0; margin: 0 0 6px; }
+
 /* ---------- Export button groups (Today screen) ---------- */
 .exports { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; margin-top: 14px; }
 .export-group { display: flex; flex-direction: column; gap: 6px; }
@@ -282,16 +324,20 @@ th { background: var(--surface-2); color: var(--muted); font-size: 12px; text-tr
 
 tr:last-child td { border-bottom: none; }
 
+/* dash-17: wide tables scroll horizontally on narrow screens. */
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 860px) { .table-wrap table { min-width: 720px; } }
+
 /* ---------- Badges (dot-prefixed) ---------- */
 .badge {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 700;
 }
 .badge::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.badge.info { background: var(--info-soft); color: var(--info); }
-.badge.ok { background: var(--success-soft); color: var(--success); }
-.badge.warn { background: var(--warn-soft); color: var(--warn); }
-.badge.err { background: var(--danger-soft); color: var(--danger); }
+.badge.info { background: var(--info-soft); color: var(--info-text); }
+.badge.ok { background: var(--success-soft); color: var(--success-text); }
+.badge.warn { background: var(--warn-soft); color: var(--warn-text); }
+.badge.err { background: var(--danger-soft); color: var(--danger-text); }
 .badge.rose { background: var(--rose-soft); color: var(--rose); }
 
 /* ---------- COD reconciliation summary (E8) ---------- */
@@ -304,7 +350,7 @@ tr:last-child td { border-bottom: none; }
   padding: 10px 14px; display: flex; flex-direction: column; gap: 2px;
 }
 .cod-kpi .kpi { font-size: 20px; }
-.cod-kpi .kpi.ok { color: var(--success); }
+.cod-kpi .kpi.ok { color: var(--success-text); }
 .cod-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
 .cod-scroll table { border: none; border-radius: 0; }
 .cod-capped { margin: 8px 2px 0; }
@@ -313,12 +359,16 @@ tr:last-child td { border-bottom: none; }
 
 /* ---------- Notices & messages ---------- */
 .notice { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--r-md); align-items: flex-start; }
-.notice.warn { background: var(--warn-soft); color: #7a4d06; }
-.notice.info { background: var(--info-soft); color: #1c4f80; }
-.notice.ok { background: var(--success-soft); color: var(--success); }
+.notice.warn { background: var(--warn-soft); color: var(--warn-text); }
+.notice.info { background: var(--info-soft); color: var(--info-text); }
+.notice.ok { background: var(--success-soft); color: var(--success-text); }
 .notice .small { font-size: 12px; }
-.error { color: var(--danger); font-size: 14px; }
-.ok { color: var(--success); }
+.error { color: var(--danger-text); font-size: 14px; }
+.ok { color: var(--success-text); }
+/* dash-19 review fix: the sidebar is dark in BOTH themes — status text there
+   must not inherit the light-theme tokens (2.5:1 would fail AA). */
+.sidebar .error { color: #f87171; }
+.sidebar .ok { color: #4ade80; }
 
 /* ---------- Urdu (RTL) typography ---------- */
 /* Urdu uses Noto Naskh Arabic (loaded in index.html); English keeps Outfit + Manrope. */

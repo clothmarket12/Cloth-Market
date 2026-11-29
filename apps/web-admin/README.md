@@ -18,6 +18,15 @@ support sessions). See docs/SRS-ClothMarket.md FR-ADM-001..009.
 
 Set both for any non-local deployment (build with `pnpm build`, serve dist/ statically).
 
+## Support deep links (adm-06)
+
+Workspace deep links open the shop dashboard as
+`{VITE_DASHBOARD_URL}/?support_code=<one-time code>&shop=<slug>&tab=<tab>`.
+Each click mints (and audits) a fresh single-use code via
+POST /admin/shops/{id}/support-session; the dashboard exchanges it for a
+15-minute read-only scoped token at POST /admin/support-session/exchange.
+The scoped token never appears in the console DOM.
+
 ## Tests
 
     pnpm --filter @clothmarket/web-admin test   # vitest + jsdom

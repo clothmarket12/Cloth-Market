@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:clothmarket_mobile/api.dart';
+import 'package:clothmarket_mobile/l10n/app_localizations.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
 import 'package:clothmarket_mobile/widgets/dead_letter_dialog.dart';
 
@@ -51,17 +52,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Verify diagnostics
+    // Verify diagnostics — mob-21: the conflict type is localized instead of
+    // the raw enum name.
     expect(find.text('Dead-Letter Conflict (1)'), findsOneWidget);
-    expect(find.text('Conflict: STOCKINSUFFICIENT'), findsOneWidget);
+    expect(find.text('Conflict: Stock insufficient'), findsOneWidget);
+    expect(find.text('STOCKINSUFFICIENT'), findsNothing);
     expect(find.text('Cash: Rs 4,000.00'), findsOneWidget);
     expect(find.text('2x Cotton Kurta (KUR-CONFLICT)'), findsOneWidget);
 
-    // Verify 3 resolution actions
+    // Verify 3 resolution actions — mob-22: each is at least 48dp tall.
     expect(find.text('Reconcile Stock & Sync (Recommended)'), findsOneWidget);
     expect(find.text('Modify Items'), findsOneWidget);
     expect(find.text('Discard Sale'), findsOneWidget);
+    final reconcile = find.widgetWithText(FilledButton, 'Reconcile Stock & Sync (Recommended)');
+    final modify = find.widgetWithText(OutlinedButton, 'Modify Items');
+    final discard = find.widgetWithText(OutlinedButton, 'Discard Sale');
+    expect(tester.getSize(reconcile).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(modify).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(discard).height, greaterThanOrEqualTo(48));
   });
+
+
 
   testWidgets('DeadLetterResolutionDialog Reconcile Stock workflow prompts Manager PIN', (WidgetTester tester) async {
     await pendingSales.enqueue(
@@ -321,4 +332,39 @@ void main() {
 
     expect(find.textContaining('Inventory reconciled'), findsOneWidget);
   });
+  testWidgets('mob-21: Urdu localizes the conflict label (no raw enum name)', (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-ur-1',
+      items: [
+        {
+          'variantId': 'var-1',
+          'sku': 'KUR-UR',
+          'name': 'Cotton Kurta',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-UR';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ur'),
+        supportedLocales: const [Locale('en'), Locale('ur')],
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final l10n = AppLocalizations.of(tester.element(find.byType(DeadLetterResolutionDialog)))!;
+    expect(find.text(l10n.conflictLabel(l10n.conflictStockInsufficient)), findsOneWidget);
+    expect(find.text('STOCKINSUFFICIENT'), findsNothing);
+  });
+
 }

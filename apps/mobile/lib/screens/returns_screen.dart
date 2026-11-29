@@ -5,6 +5,7 @@ import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../widgets/manager_pin_dialog.dart';
+import '../widgets/notif_bell.dart';
 
 class ReturnsScreen extends StatefulWidget {
   const ReturnsScreen({
@@ -174,6 +175,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
             tooltip: l10n.refresh,
             onPressed: _refresh,
           ),
+          const NotifBell(),
         ],
       ),
       body: Column(
@@ -301,6 +303,35 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
     );
   }
 
+  /// mob-21: localize the return status token; unknown future tokens keep
+  /// their raw value (same contract as the orders _statusLabel).
+  String _statusLabel(String status) {
+    final l10n = AppLocalizations.of(context)!;
+    switch (status.toLowerCase()) {
+      case 'pending':
+        return l10n.statusPending;
+      case 'approved':
+        return l10n.statusApproved;
+      case 'rejected':
+        return l10n.statusRejected;
+      default:
+        return status;
+    }
+  }
+
+  /// mob-21: localize the resolution token ('refund' / 'replace').
+  String _resolutionLabel(String resolution) {
+    final l10n = AppLocalizations.of(context)!;
+    switch (resolution.toLowerCase()) {
+      case 'refund':
+        return l10n.resolutionRefund;
+      case 'replace':
+        return l10n.resolutionReplace;
+      default:
+        return resolution;
+    }
+  }
+
   Widget _buildReturnCard(ReturnRequest r) {
     final l10n = AppLocalizations.of(context)!;
     final isPending = r.status.toLowerCase() == 'pending';
@@ -346,7 +377,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                     border: Border.all(color: badgeColor),
                   ),
                   child: Text(
-                    r.status.toUpperCase(),
+                    _statusLabel(r.status),
                     style: TextStyle(
                       color: badgeColor,
                       fontWeight: FontWeight.bold,
@@ -381,7 +412,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
             if (r.resolution != null && r.resolution!.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text(
-                l10n.resolutionLine(r.resolution!),
+                l10n.resolutionLine(_resolutionLabel(r.resolution!)),
                 style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.bold, fontSize: 12),
               ),
             ],

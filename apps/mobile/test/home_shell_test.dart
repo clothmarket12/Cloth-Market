@@ -10,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:clothmarket_mobile/api.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
 import 'package:clothmarket_mobile/screens/home_shell.dart';
+import 'package:clothmarket_mobile/screens/notifications_screen.dart';
+import 'package:clothmarket_mobile/widgets/notif_bell.dart';
 
 import 'localized_app.dart';
 
@@ -25,6 +27,10 @@ void main() {
     await pendingSales.clear();
     await pendingSales.load();
     posRequestLog.clear();
+    // mob-16/24: the shared globals are module state — reset them so no test
+    // inherits another test's badge count or pending deep link.
+    unreadBadge.count.value = 0;
+    pendingNavTarget.value = null;
     // PERF-014 review fix (CRITICAL): HomeShell subscribes to the
     // connectivity stream in initState; without this mock the EventChannel's
     // 'listen' call reports a MissingPluginException asynchronously and
@@ -35,10 +41,29 @@ void main() {
       const MethodChannel('dev.fluttercommunity.plus/connectivity'),
       (call) async => call.method == 'check' ? <String>['wifi'] : null,
     );
+    // mob-24: app_links has no test implementation — stub both channels.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.app_links/messages'),
+      (call) async => null,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(
+      const EventChannel('com.llfbandit.app_links/events'),
+      MockStreamHandler.inline(onListen: (args, sink) {}, onCancel: (args) {}),
+    );
 
     api.client = MockClient((request) async {
       if (request.url.path.contains('/pos/')) {
         posRequestLog.add(request.method + ' ' + request.url.path);
+      }
+      if (request.url.path.endsWith('/notifications/unread-count')) {
+        return http.Response(jsonEncode({'count': 0}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/notifications')) {
+        return http.Response(jsonEncode([]), 200,
+            headers: {'content-type': 'application/json'});
       }
       if (request.url.path.endsWith('/products')) {
         return http.Response(jsonEncode({'data': [], 'total': 0}), 200, headers: {'content-type': 'application/json'});
@@ -74,6 +99,18 @@ void main() {
       const MethodChannel('dev.fluttercommunity.plus/connectivity'),
       null,
     );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.app_links/messages'),
+      null,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockStreamHandler(
+      const EventChannel('com.llfbandit.app_links/events'),
+      null,
+    );
+    unreadBadge.count.value = 0;
+    pendingNavTarget.value = null;
   });
 
   testWidgets('HomeShell renders 5 navigation destinations and navigates smoothly', (WidgetTester tester) async {
@@ -136,5 +173,85 @@ void main() {
     bool isSyncPath(String e) =>
         e.contains('/pos/checkout') || e.contains('/pos/carts') || e.contains('/pos/quote');
     expect(posRequestLog.where(isSyncPath), isEmpty);
+  });
+
+  testWidgets('mob-16: each tab renders exactly one AppBar (the active screen only)', (WidgetTester tester) async {
+    await tester.pumpWidget(localizedApp(const HomeShell()));
+    await tester.pumpAndSettle();
+    // IndexedStack keeps every child mounted, but only the ACTIVE tab's
+    // AppBar is onstage (finders skip offstage by default).
+    expect(find.byType(AppBar), findsOneWidget);
+    for (final label in ['Inventory', 'Orders', 'Returns', 'Today']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.byType(AppBar), findsOneWidget, reason: 'after tapping $label');
+    }
+  });
+
+  testWidgets('mob-16: the bell badge renders the unread count', (WidgetTester tester) async {
+    api.client = MockClient((request) async {
+      // Every IndexedStack tab mounts and fetches — keep the shell shapes
+      // renderable while only the unread count changes.
+      if (request.url.path.endsWith('/notifications/unread-count')) {
+        return http.Response(jsonEncode({'count': 3}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/notifications')) {
+        return http.Response(jsonEncode([]), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/products')) {
+        return http.Response(jsonEncode({'data': [], 'total': 0}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/orders')) {
+        return http.Response(jsonEncode({'data': []}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/returns')) {
+        return http.Response(jsonEncode({'data': []}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/dashboard/kpis')) {
+        return http.Response(
+          jsonEncode({
+            'salesPaisa': 1000000,
+            'orders': 5,
+            'avgOrderPaisa': 200000,
+            'lowStockCount': 1,
+            'refundsPaisa': 50000,
+            'paymentMix': {'cash': 1000000},
+            'lowStockItems': [],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+    await tester.pumpWidget(localizedApp(const HomeShell()));
+    await tester.pumpAndSettle();
+    expect(find.byType(Badge), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
+  });
+
+  testWidgets('mob-16: tapping the bell pushes the notifications inbox', (WidgetTester tester) async {
+    await tester.pumpWidget(localizedApp(const HomeShell()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(NotifBell));
+    await tester.pumpAndSettle();
+    expect(find.byType(NotificationsScreen), findsOneWidget);
+    expect(find.text('No notifications yet.'), findsOneWidget);
+  });
+
+  testWidgets('mob-24: a pending nav target switches to the Orders tab with the search prefilled', (WidgetTester tester) async {
+    await tester.pumpWidget(localizedApp(const HomeShell()));
+    await tester.pumpAndSettle();
+    pendingNavTarget.value = const NotificationTarget(tab: 2, search: 'ORD-2026-00077');
+    await tester.pumpAndSettle();
+    final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(navBar.selectedIndex, 2);
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller?.text, 'ORD-2026-00077');
   });
 }

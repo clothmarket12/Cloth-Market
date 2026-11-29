@@ -1531,6 +1531,10 @@ paths:
     post:
       tags: [Admin]
       summary: Open an audited support session into a tenant (BR-03)
+      description: >
+        adm-06: mints a ONE-TIME support code (2 minutes, single use). The
+        scoped token itself is never returned here — the dashboard exchanges
+        the code at /admin/support-session/exchange.
       parameters:
         - { $ref: "#/components/parameters/ShopId" }
       requestBody:
@@ -1544,7 +1548,34 @@ paths:
                 reason: { type: string }
       responses:
         "201":
-          description: Scoped token issued (15 minutes)
+          description: One-time support code issued (exchange it for a 15-minute scoped token)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: string, example: "9f3c2a1b8d7e6f5041322110aabbccdd" }
+                  expires_in: { type: integer, example: 120 }
+  /admin/support-session/exchange:
+    post:
+      tags: [Admin]
+      summary: Exchange a one-time support code for a scoped read-only JWT (adm-06)
+      description: >
+        Unauthenticated by design — the code is the bearer credential. Each
+        code can be redeemed exactly once; the returned scoped token expires
+        in 15 minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: "^[0-9a-f]{32}$", example: "0123456789abcdef0123456789abcdef" }
+      responses:
+        "201":
+          description: Scoped read-only token issued
           content:
             application/json:
               schema:
@@ -1552,6 +1583,8 @@ paths:
                 properties:
                   scoped_token: { type: string }
                   expires_in: { type: integer, example: 900 }
+        "400":
+          description: Invalid, already-used or expired support code (SUPPORT_CODE_INVALID)
   /admin/shops/{shopId}/approve:
     post:
       tags: [Admin]
@@ -2327,6 +2360,10 @@ paths:
               properties:
                 plan_id: { type: string }
                 cycle: { type: string, enum: [monthly, yearly] }
+                reason:
+                  type: string
+                  maxLength: 200
+                  description: Recorded as the retired subscription's cancellation reason (admin-reassign) when an effective row is replaced.
       responses:
         "200": { description: Active subscription }
   /admin/shops/{shopId}/subscription/cancel:

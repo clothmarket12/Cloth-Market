@@ -1,5 +1,5 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
@@ -413,8 +413,14 @@ export class AdminService {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         if (message.includes('SHOP_NOT_FOUND')) throw new HttpException('SHOP_NOT_FOUND', 404);
-        if (message.includes('INVALID_SHOP_TRANSITION')) {
-          throw new HttpException({ code: 'INVALID_SHOP_TRANSITION', message }, 409);
+        // adm-14 review fix: the SQL guard throws INVALID_TRANSITION — the old
+        // INVALID_SHOP_TRANSITION check never matched, so invalid lifecycle
+        // transitions fell through as bare 500s.
+        if (message.includes('INVALID_TRANSITION')) {
+          throw new HttpException(
+            { code: 'INVALID_TRANSITION', message: 'Shop cannot change status in its current state' },
+            409
+          );
         }
         throw err;
       }
@@ -427,15 +433,18 @@ export class AdminService {
   }
 
   // Admin billing: subscribe a shop to a plan on its behalf (FR-SUB-002).
+  // adm-12: an optional reason is recorded as the retired subscription's
+  // cancelReason (admin-reassign) when an effective row is replaced.
   async subscribeShop(
     shopId: string,
     planId: string,
-    cycle: 'monthly' | 'yearly'
+    cycle: 'monthly' | 'yearly',
+    reason?: string
   ): Promise<SubscriptionRecord> {
     const shop = await this.findShopById(shopId);
     if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
     try {
-      return await this.billing.subscribe(shopId, planId, cycle, 'admin-assigned');
+      return await this.billing.subscribe(shopId, planId, cycle, 'admin-assigned', { reason });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message === 'PLAN_NOT_FOUND') throw new HttpException('PLAN_NOT_FOUND', 404);
@@ -513,11 +522,27 @@ export class AdminService {
   // BR-03: an audited, short-lived JWT scoped to one tenant. The tenant
   // middleware accepts it like a shop token, so support access now works
   // end-to-end (previous implementation returned an unusable token).
+  //
+  // adm-06: the minted token is never returned to the console — a one-time
+  // support CODE is returned instead and exchanged (once) for the token by
+  // the dashboard. This keeps the scoped JWT out of the admin DOM and every
+  // dashboard tab click a fresh audited session. The code store is in-memory:
+  // the API is single-instance (in-process outbox worker and rate limiter);
+  // a multi-instance deployment would need a table for these codes.
+  private supportCodes = new Map<string, { token: string; expiresAt: number }>();
+
+  /** Store keys are sha256 digests so lookups compare full-length hashes
+   *  (timing-safe by construction — no short-circuit string compare). */
+  private supportCodeKey(code: string): string {
+    return createHash('sha256').update(code).digest('hex');
+  }
+
   openSupportSession(
     shop: AdminShopRecord,
     reason: string,
-    actorId = 'admin-support'
-  ): { scoped_token: string; expires_in: number } {
+    actorId = 'admin-support',
+    codeTtlMs = 120_000
+  ): { code: string; expires_in: number } {
     const scopedToken = this.jwt.sign(
       {
         sub: actorId,
@@ -528,7 +553,26 @@ export class AdminService {
       },
       { expiresIn: '15m' }
     );
-    return { scoped_token: scopedToken, expires_in: 900 };
+    const code = randomBytes(16).toString('hex');
+    this.supportCodes.set(this.supportCodeKey(code), { token: scopedToken, expiresAt: Date.now() + codeTtlMs });
+    return { code, expires_in: Math.floor(codeTtlMs / 1000) };
+  }
+
+  exchangeSupportCode(code: string): { scoped_token: string; expires_in: number } {
+    // Sweep expired entries lazily on every exchange.
+    const now = Date.now();
+    for (const [k, v] of this.supportCodes) {
+      if (v.expiresAt <= now) this.supportCodes.delete(k);
+    }
+    const entry = this.supportCodes.get(this.supportCodeKey(code));
+    if (!entry) {
+      throw new HttpException(
+        { code: 'SUPPORT_CODE_INVALID', message: 'Invalid or expired support code' },
+        400
+      );
+    }
+    this.supportCodes.delete(this.supportCodeKey(code)); // one-time
+    return { scoped_token: entry.token, expires_in: 900 };
   }
 
   async registerShop(input: {

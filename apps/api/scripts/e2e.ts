@@ -1537,11 +1537,20 @@ async function main(): Promise<void> {
     const unblocked = await api('/products');
     check('admin reactivation restores access', react2.status === 201 && unblocked.status === 200, [react2.status, unblocked.status]);
 
-    // BR-03: support-session token is now a usable scoped JWT.
+    // BR-03: support-session mints a one-time code; the dashboard exchanges
+    // it for the scoped JWT (adm-06 — the token never leaves the console).
     const session = await api('/admin/shops/' + TENANT + '/support-session', 'POST', { reason: 'e2e support' }, adminHeaders());
-    const scoped = session.json?.scoped_token ?? '';
+    const supportCode = session.json?.code ?? '';
+    const exchanged = await api('/admin/support-session/exchange', 'POST', { code: supportCode });
+    const scoped = exchanged.json?.scoped_token ?? '';
     const scopedAccess = await fetch(BASE + '/products', { headers: { Authorization: 'Bearer ' + scoped } });
     check('support-session token accesses target tenant', scopedAccess.status === 200, scopedAccess.status);
+    const secondExchange = await api('/admin/support-session/exchange', 'POST', { code: supportCode });
+    check(
+      'support code is one-time (400 SUPPORT_CODE_INVALID)',
+      secondExchange.status === 400 && secondExchange.json?.code === 'SUPPORT_CODE_INVALID',
+      [secondExchange.status, secondExchange.json?.code]
+    );
 
     // adm-25: GET /admin/shops/{id} full record (owner contact + counts).
     const demoDetail = await api('/admin/shops/' + DEMO, 'GET', undefined, adminHeaders());
@@ -2584,13 +2593,15 @@ async function main(): Promise<void> {
     check('SSRF IPv4-mapped IPv6 webhook rejected 400', ssrfWh.status === 400, ssrfWh.status);
 
     // F-85: Admin support session is read-only on owner-guarded mutations
+    // (adm-06: mint the one-time code, then exchange it for the scoped JWT).
     const supSession = await api(
       '/admin/shops/' + TENANT + '/support-session',
       'POST',
       { reason: 'e2e read-only check' },
       adminHeaders()
     );
-    const supTok = supSession.json?.scoped_token ?? '';
+    const supExchange = await api('/admin/support-session/exchange', 'POST', { code: supSession.json?.code ?? '' });
+    const supTok = supExchange.json?.scoped_token ?? '';
     const supMutate = await fetch(BASE + '/shop/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + supTok },

@@ -4,14 +4,54 @@ import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/ltr_text.dart';
 
+/// mob-24: where a tapped notification should navigate (tab + search seed).
+class NotificationTarget {
+  const NotificationTarget({required this.tab, required this.search});
+
+  final int tab;
+  final String search;
+}
+
+/// HomeShell listens to this and switches to the target tab, pre-filling the
+/// search field. Global on purpose — the inbox may be pushed from any tab's
+/// bell, and the shell is the only widget that owns tab switching.
+final ValueNotifier<NotificationTarget?> pendingNavTarget =
+    ValueNotifier<NotificationTarget?>(null);
+
+/// Maps a notification template + payload to a navigation target, or null
+/// when the payload has nothing to deep-link to (unknown template, missing
+/// order/sku). 'sale_completed' carries {order, total} but intentionally
+/// maps to null: jumping to a completed POS sale's order row adds noise.
+NotificationTarget? notificationTarget(String template, Map<String, dynamic> payload) {
+  final order = payload['order']?.toString();
+  final sku = payload['sku']?.toString();
+  switch (template) {
+    case 'low_stock':
+      return (sku != null && sku.isNotEmpty) ? NotificationTarget(tab: 1, search: sku) : null;
+    case 'order_placed':
+    case 'order_shipped':
+    case 'order_delivered':
+    case 'order_cancelled':
+    case 'pickup_code_issued':
+    case 'return_approved':
+    case 'return_rejected':
+      return (order != null && order.isNotEmpty) ? NotificationTarget(tab: 2, search: order) : null;
+    default:
+      return null;
+  }
+}
+
 /// In-app notification inbox (E12).
 ///
 /// Fetches `GET /notifications?limit=50` and renders each row client-side
 /// from its `template` + `payload` using the localized `notif.*` catalogue.
 /// Unread rows get a colored leading dot and a bolder title; tapping a row
-/// optimistically marks it read via `POST /notifications/:id/read`.
+/// optimistically marks it read via `POST /notifications/:id/read` and fires
+/// [onOpen] for deep-linking consumers (mob-24).
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key});
+  const NotificationsScreen({super.key, this.onOpen});
+
+  final void Function(String template, Map<String, dynamic> payload)? onOpen;
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -280,7 +320,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       ),
       title: _message(n, l10n, style),
       subtitle: _timeWidget(n, l10n),
-      onTap: () => _markRead(n),
+      onTap: () {
+        _markRead(n);
+        widget.onOpen?.call(n.template, n.payload);
+      },
     );
   }
 

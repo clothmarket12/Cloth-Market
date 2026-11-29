@@ -102,6 +102,54 @@ interface OutboxData {
   recent: OutboxEventRow[];
 }
 
+// adm-21: shared modal accessibility — first control focused on open, Escape
+// closes, Tab trapped, focus restored to the pre-modal trigger on close.
+// Review fix: the pre-modal trigger is captured ONCE on mount and onClose is
+// held in a ref, so a mid-modal re-render (e.g. a background refresh setting
+// the error banner) can never re-capture a node INSIDE the modal and break
+// the focus restore.
+function useModalA11y<T extends HTMLElement>(onClose: () => void) {
+  const ref = useRef<T>(null);
+  const prevRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    const node = ref.current;
+    const prev = (document.activeElement as HTMLElement | null) ?? null;
+    prevRef.current = prev;
+    const focusable = () =>
+      Array.from(
+        node?.querySelectorAll<HTMLElement>('button, input, select, [href], [tabindex]:not([tabindex="-1"])') ?? []
+      );
+    focusable()[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const els = focusable();
+      if (els.length === 0) return;
+      const first = els[0];
+      const last = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      prevRef.current?.focus();
+    };
+  }, []);
+  return ref;
+}
+
 // In-app modal replacements for native confirm()/prompt() (cycle-3 deferral).
 // Native dialogs block the tab and break the admin theme; these keep the
 // exact semantics the call sites rely on (resolve with boolean / string|null).
@@ -110,10 +158,11 @@ function ConfirmModal(props: {
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const ref = useModalA11y<HTMLDivElement>(props.onCancel);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
-      <div className="modal-card" role="alertdialog" aria-modal="true">
-        <h3>Confirm action</h3>
+      <div ref={ref} className="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+        <h3 id="confirm-title">Confirm action</h3>
         <p>{props.message}</p>
         <div className="modal-actions">
           <button type="button" className="btn small ghost" onClick={props.onCancel}>
@@ -135,24 +184,27 @@ function PromptModal(props: {
   onCancel: () => void;
 }) {
   const [value, setValue] = useState(props.defaultValue ?? '');
+  const ref = useModalA11y<HTMLFormElement>(props.onCancel);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
       <form
+        ref={ref}
         className="modal-card"
         role="dialog"
         aria-modal="true"
+        aria-labelledby="prompt-title"
         onSubmit={(e) => {
           e.preventDefault();
           props.onSubmit(value);
         }}
       >
-        <h3>Input required</h3>
+        <h3 id="prompt-title">Input required</h3>
         <p>{props.message}</p>
         <input
           autoFocus
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          aria-label={props.message}
+          aria-label="Input value"
         />
         <div className="modal-actions">
           <button type="button" className="btn small ghost" onClick={props.onCancel}>
@@ -339,6 +391,107 @@ function PlanFormModal(props: {
           </button>
           <button type="submit" className="btn small" disabled={saving}>
             {saving ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// adm-12: subscribe form — plan select (ACTIVE plans only, no free-text
+// lookup), cycle select (kills the silent invalid-cycle no-op), and a
+// required reason whenever the shop currently holds an effective
+// subscription (the reason is recorded in the audit log and on the retired
+// row). Server errors keep the modal open (PlanFormModal pattern).
+function SubscribeFormModal(props: {
+  shop: Shop;
+  plans: Plan[];
+  onSave: (body: { plan_id: string; cycle: 'monthly' | 'yearly'; reason?: string }) => Promise<string | null>;
+  onCancel: () => void;
+}) {
+  const activePlans = props.plans.filter((p) => p.active);
+  const needsReason = ['active', 'trial', 'dunning'].includes(props.shop.subscriptionStatus ?? '');
+  const [planId, setPlanId] = useState(activePlans[0]?.id ?? '');
+  const [cycle, setCycle] = useState<'monthly' | 'yearly'>(
+    props.shop.subscriptionCycle === 'yearly' ? 'yearly' : 'monthly'
+  );
+  const [reason, setReason] = useState('');
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') props.onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [props.onCancel]);
+
+  const submit = async () => {
+    if (!planId) {
+      setFormError('Choose an active plan.');
+      return;
+    }
+    if (needsReason && reason.trim() === '') {
+      setFormError('A cancellation reason for the current subscription is required.');
+      return;
+    }
+    setFormError('');
+    setSaving(true);
+    const err = await props.onSave({
+      plan_id: planId,
+      cycle,
+      ...(needsReason ? { reason: reason.trim() } : {})
+    });
+    if (err) {
+      setFormError(err);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
+      <form
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="subscribe-modal-title"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <h3 id="subscribe-modal-title">Subscribe {props.shop.name}</h3>
+        <label>
+          Plan
+          <select value={planId} onChange={(e) => setPlanId(e.target.value)} autoFocus>
+            {activePlans.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Cycle
+          <select value={cycle} onChange={(e) => setCycle(e.target.value as 'monthly' | 'yearly')}>
+            <option value="monthly">Monthly</option>
+            <option value="yearly">Yearly</option>
+          </select>
+        </label>
+        {needsReason && (
+          <label>
+            Cancellation reason for the current subscription (recorded in the audit log)
+            <input value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+        )}
+        {formError && <p className="error" role="alert">{formError}</p>}
+        <div className="modal-actions">
+          <button type="button" className="btn small ghost" onClick={props.onCancel}>
+            Cancel
+          </button>
+          <button type="submit" className="btn small" disabled={saving}>
+            {saving ? 'Saving…' : 'Subscribe'}
           </button>
         </div>
       </form>
@@ -533,13 +686,26 @@ export default function App() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [outbox, setOutbox] = useState<OutboxData | null>(null);
-  // adm-25: in-console shop workspace. The minted scoped token is only used
-  // for the dashboard deep links; workspace data loads via GET /admin/shops/:id.
+  // adm-25: in-console shop workspace. adm-06: every dashboard deep link
+  // re-mints a fresh single-use support code — the scoped token is NEVER
+  // stored or rendered in the console, so the workspace keeps only the
+  // code TTL from the initial (audited) mint.
   const [workspace, setWorkspace] = useState<{
     shop: Shop;
     reason: string;
-    session: { scoped_token: string; expires_in: number };
+    session: { expires_in: number };
   } | null>(null);
+  // adm-13: outbox load failures get their own inline error + Retry instead
+  // of silently pretending the tab is still loading.
+  const [outboxError, setOutboxError] = useState('');
+  // adm-13: the shops/billing/audit list refresh is tracked separately so
+  // empty states only render AFTER the first load settles.
+  const [listLoading, setListLoading] = useState(true);
+  // adm-14: per-shop in-flight guard for lifecycle actions (disables all
+  // action buttons while a POST is pending and shows a Working… label).
+  const [shopBusy, setShopBusy] = useState<string | null>(null);
+  // adm-12: subscribe-form modal state.
+  const [subscribeModal, setSubscribeModal] = useState<{ shop: Shop } | null>(null);
   const [shopDetail, setShopDetail] = useState<AdminShopDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
@@ -624,7 +790,16 @@ export default function App() {
   const loadOutbox = useCallback((): Promise<OutboxData | null> => {
     if (!outboxReq.current) {
       outboxReq.current = (api('/admin/outbox') as Promise<OutboxData>)
-        .catch(() => null)
+        .then((data) => {
+          setOutboxError('');
+          return data;
+        })
+        .catch(() => {
+          // adm-13: the Outbox/Ops tabs get an inline error + Retry instead
+          // of an indefinite "Loading…".
+          setOutboxError('Could not load outbox events.');
+          return null;
+        })
         .finally(() => {
           outboxReq.current = null;
         });
@@ -633,24 +808,30 @@ export default function App() {
   }, []);
 
   const refresh = useCallback(async () => {
-    // PERF-023: independent reads fire together; per-call error isolation is
-    // preserved by allSettled. A failed shops call no longer skips plans/
-    // audit-log, and the first failure still lands in the error banner.
-    const [shopsR, plansR, auditR] = await Promise.allSettled([
-      api('/admin/shops') as Promise<Shop[]>,
-      // adm-10: the ADMIN catalogue — inactive plans are visible and
-      // editable; the public /plans stays active-only for subscribers.
-      api('/admin/plans') as Promise<Plan[]>,
-      api('/admin/audit-log') as Promise<AuditEntry[]>
-    ]);
-    if (shopsR.status === 'fulfilled') setShops(shopsR.value);
-    if (plansR.status === 'fulfilled') setPlans(plansR.value);
-    if (auditR.status === 'fulfilled') setAudit(auditR.value);
-    const failed = [shopsR, plansR, auditR].find((r): r is PromiseRejectedResult => r.status === 'rejected');
-    setError(failed ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : '');
-    // Outbox metrics are best-effort (endpoint ships with migration 021).
-    const nextOutbox = await loadOutbox();
-    if (nextOutbox) setOutbox(nextOutbox);
+    // adm-13: track the list load so empty states only render once settled.
+    setListLoading(true);
+    try {
+      // PERF-023: independent reads fire together; per-call error isolation is
+      // preserved by allSettled. A failed shops call no longer skips plans/
+      // audit-log, and the first failure still lands in the error banner.
+      const [shopsR, plansR, auditR] = await Promise.allSettled([
+        api('/admin/shops') as Promise<Shop[]>,
+        // adm-10: the ADMIN catalogue — inactive plans are visible and
+        // editable; the public /plans stays active-only for subscribers.
+        api('/admin/plans') as Promise<Plan[]>,
+        api('/admin/audit-log') as Promise<AuditEntry[]>
+      ]);
+      if (shopsR.status === 'fulfilled') setShops(shopsR.value);
+      if (plansR.status === 'fulfilled') setPlans(plansR.value);
+      if (auditR.status === 'fulfilled') setAudit(auditR.value);
+      const failed = [shopsR, plansR, auditR].find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      setError(failed ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : '');
+      // Outbox metrics are best-effort (endpoint ships with migration 021).
+      const nextOutbox = await loadOutbox();
+      if (nextOutbox) setOutbox(nextOutbox);
+    } finally {
+      setListLoading(false);
+    }
   }, [loadOutbox]);
 
   // Initial data load — fetch-on-mount pattern.
@@ -959,14 +1140,41 @@ export default function App() {
     }
   };
 
-  const act = async (id: string, action: 'approve' | 'suspend' | 'reactivate') => {
+  // adm-14: lifecycle actions are confirmed (naming the shop and the
+  // consequence), a suspension reason is REQUIRED, and the in-flight action
+  // disables every other action button (single-flight via shopBusy).
+  const act = async (id: string, action: 'approve' | 'suspend' | 'reactivate', name: string) => {
+    const verb = action === 'approve' ? 'Approve' : action === 'suspend' ? 'Suspend' : 'Reactivate';
+    if (
+      !(await askConfirm(
+        verb +
+          ' shop "' +
+          name +
+          '"?' +
+          (action === 'approve'
+            ? ' The shop goes live immediately.'
+            : action === 'reactivate'
+              ? ' The shop becomes live again.'
+              : '')
+      ))
+    ) {
+      return;
+    }
+    setShopBusy(id);
     try {
       let body: unknown;
       if (action === 'suspend') {
         const rawReason = await askPrompt('Suspension reason (recorded in the audit log):');
         // F-41: cancelling the prompt returns null — abort instead of suspending the shop!
         if (rawReason === null) return;
-        body = { reason: rawReason.trim() || undefined };
+        // adm-14 review fix: an empty reason is rejected — the audit log must
+        // record WHY a shop was suspended.
+        const reason = rawReason.trim();
+        if (!reason) {
+          setError('A suspension reason is required.');
+          return;
+        }
+        body = { reason };
       }
       await api('/admin/shops/' + id + '/' + action, 'POST', body);
       await refresh();
@@ -974,6 +1182,8 @@ export default function App() {
       if (workspace && workspace.shop.id === id) void loadShopDetail(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setShopBusy(null);
     }
   };
 
@@ -991,18 +1201,18 @@ export default function App() {
   }, []);
 
   // adm-25: the workspace IS the support view — the reason prompt and the
-  // audited token mint (BR-03, admin.support_session) happen once here, and
-  // the workspace renders the shop's data in-console behind a banner that
-  // carries the logged reason.
+  // audited support-session mint (BR-03, admin.support_session) happen once
+  // here (the audit record is the value; the returned one-time code is
+  // deliberately discarded — adm-06). Deep-link clicks re-mint per tab.
   const openWorkspace = async (shop: Shop) => {
     const reason = await askPrompt('Reason for support access (recorded in the audit log):');
     if (!reason) return;
     try {
       const res = (await api('/admin/shops/' + shop.id + '/support-session', 'POST', { reason })) as {
-        scoped_token: string;
+        code: string;
         expires_in: number;
       };
-      setWorkspace({ shop, reason, session: res });
+      setWorkspace({ shop, reason, session: { expires_in: res.expires_in } });
       setShopDetail(null);
       void loadShopDetail(shop.id);
       await refresh();
@@ -1016,23 +1226,58 @@ export default function App() {
     setShopDetail(null);
   };
 
-  const subscribe = async (id: string) => {
-    // adm-10: the admin catalogue includes inactive plans; default to the
-    // first ACTIVE one and require activeness for the selection.
-    const name = await askPrompt('Plan name:', plans.find((p) => p.active)?.name ?? '');
-    if (!name) return;
-    const plan = plans.find((p) => p.name === name && p.active);
-    if (!plan) {
-      setError('Unknown or inactive plan: ' + name);
-      return;
-    }
-    const cycle = await askPrompt('Cycle (monthly / yearly):', 'monthly');
-    if (cycle !== 'monthly' && cycle !== 'yearly') return;
+  // adm-06: every dashboard deep link re-mints (re-audits) a fresh
+  // single-use support code; the scoped token never enters the console DOM.
+  const openDashboardTab = async (shop: Shop, tab: string) => {
     try {
-      await api('/admin/shops/' + id + '/subscribe', 'POST', { plan_id: plan.id, cycle });
+      const res = (await api('/admin/shops/' + shop.id + '/support-session', 'POST', { reason: workspace?.reason ?? 'support access' })) as {
+        code: string;
+        expires_in: number;
+      };
+      window.open(
+        DASHBOARD_URL +
+          '/?support_code=' +
+          encodeURIComponent(res.code) +
+          '&shop=' +
+          encodeURIComponent(shop.slug) +
+          '&tab=' +
+          tab,
+        '_blank',
+        'noopener,noreferrer'
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // adm-12: the subscribe flow runs through a form modal (plan select of
+  // ACTIVE plans + cycle select + required cancellation reason when an
+  // effective subscription is being replaced). The server error keeps the
+  // modal open.
+  const saveSubscribe = async (
+    shop: Shop,
+    body: { plan_id: string; cycle: 'monthly' | 'yearly'; reason?: string }
+  ): Promise<string | null> => {
+    try {
+      await api('/admin/shops/' + shop.id + '/subscribe', 'POST', body);
+      setSubscribeModal(null);
       await refresh();
       // adm-25: keep the open workspace in sync with subscription changes.
-      if (workspace && workspace.shop.id === id) void loadShopDetail(id);
+      if (workspace && workspace.shop.id === shop.id) void loadShopDetail(shop.id);
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+
+  // adm-12: explicit settings clear — an empty value stays DISTINCT from an
+  // unset key, so a confirmation names the consequence before the PATCH.
+  const clearSetting = async (s: PlatformSetting) => {
+    if (!(await askConfirm('Clear setting "' + s.key + '"? Consumers may read an empty value as unset.'))) return;
+    try {
+      await api('/admin/platform/settings', 'PATCH', { key: s.key, value: '' });
+      setError('');
+      await loadSettings();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -1269,13 +1514,17 @@ export default function App() {
       <div className="shell">
       <aside className="sidebar">
         <div className="sbrand"><span className="mark">C</span> ClothMarket · Admin</div>
-        <button className={'side-link' + (tab === 'shops' ? ' active' : '')} onClick={() => setTab('shops')}>⌂ Shops</button>
-        <button className={'side-link' + (tab === 'billing' ? ' active' : '')} onClick={() => setTab('billing')}>💳 Billing</button>
-        <button className={'side-link' + (tab === 'outbox' ? ' active' : '')} onClick={() => { setTab('outbox'); void refresh(); }}>📤 Outbox</button>
-        <button className={'side-link' + (tab === 'users' ? ' active' : '')} onClick={() => setTab('users')}>👥 Users</button>
-        <button className={'side-link' + (tab === 'reports' ? ' active' : '')} onClick={() => setTab('reports')}>⚖️ Reports</button>
-        <button className={'side-link' + (tab === 'ops' ? ' active' : '')} onClick={() => setTab('ops')}>📈 Ops</button>
-        <button className={'side-link' + (tab === 'settings' ? ' active' : '')} onClick={() => setTab('settings')}>⚙️ Settings</button>
+        {/* adm-21: a nav landmark names the section list; aria-current marks
+            the active tab for assistive tech (the CSS class stays visual). */}
+        <nav aria-label="Admin sections" className="side-links">
+          <button className={'side-link' + (tab === 'shops' ? ' active' : '')} aria-current={tab === 'shops' ? 'page' : undefined} onClick={() => setTab('shops')}>⌂ Shops</button>
+          <button className={'side-link' + (tab === 'billing' ? ' active' : '')} aria-current={tab === 'billing' ? 'page' : undefined} onClick={() => setTab('billing')}>💳 Billing</button>
+          <button className={'side-link' + (tab === 'outbox' ? ' active' : '')} aria-current={tab === 'outbox' ? 'page' : undefined} onClick={() => { setTab('outbox'); void refresh(); }}>📤 Outbox</button>
+          <button className={'side-link' + (tab === 'users' ? ' active' : '')} aria-current={tab === 'users' ? 'page' : undefined} onClick={() => setTab('users')}>👥 Users</button>
+          <button className={'side-link' + (tab === 'reports' ? ' active' : '')} aria-current={tab === 'reports' ? 'page' : undefined} onClick={() => setTab('reports')}>⚖️ Reports</button>
+          <button className={'side-link' + (tab === 'ops' ? ' active' : '')} aria-current={tab === 'ops' ? 'page' : undefined} onClick={() => setTab('ops')}>📈 Ops</button>
+          <button className={'side-link' + (tab === 'settings' ? ' active' : '')} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')}>⚙️ Settings</button>
+        </nav>
         <div className="side-foot">
           <button className="side-link" onClick={() => setDark(!dark)}>
             {dark ? '☀️ Light mode' : '🌙 Dark mode'}
@@ -1298,15 +1547,15 @@ export default function App() {
           <h2>{tab === 'shops' ? (workspace ? 'Shop workspace — ' + workspace.shop.name : 'Shops') : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : tab === 'reports' ? 'Reports' : tab === 'ops' ? 'Ops' : 'Settings'}</h2>
           <button className="btn ghost" onClick={() => { void refresh(); if (workspace) void loadShopDetail(workspace.shop.id); if (tab === 'users') void loadUsers(); if (tab === 'settings') void loadSettings(); if (tab === 'reports') void loadReports(); if (tab === 'ops') void loadOps(); }}>Refresh</button>
         </div>
-        {error && <p className="error">API error: {error} — is the API running on port 3000?</p>}
+        {error && <p className="error" role="alert">API error: {error}</p>}
         {showLogin && (
           <div className="card" style={{ marginBottom: 16 }}>
             <h3>Admin OTP + 2FA Sign In</h3>
             <div className="search-row" style={{ marginTop: 8 }}>
-              <input placeholder="Admin phone" value={loginPhone} onChange={(e) => setLoginPhone(e.target.value)} />
+              <input aria-label="Admin phone" placeholder="Admin phone" value={loginPhone} onChange={(e) => setLoginPhone(e.target.value)} />
               <button className="btn small" onClick={() => void requestAdminOtp()}>Request OTP</button>
-              <input placeholder="6-digit OTP" value={loginOtp} onChange={(e) => setLoginOtp(e.target.value)} />
-              <input placeholder="TOTP 2FA code" value={loginTotp} onChange={(e) => setLoginTotp(e.target.value)} />
+              <input aria-label="6-digit OTP" placeholder="6-digit OTP" value={loginOtp} onChange={(e) => setLoginOtp(e.target.value)} />
+              <input aria-label="TOTP 2FA code" placeholder="TOTP 2FA code" value={loginTotp} onChange={(e) => setLoginTotp(e.target.value)} />
               <button className="btn small" disabled={!loginOtp} onClick={() => void verifyAdminOtp()}>Verify & Sign In</button>
             </div>
             {devOtpHint && <p className="small muted">Dev OTP code: <code>{devOtpHint}</code></p>}
@@ -1320,6 +1569,7 @@ export default function App() {
                     <p className="small muted" style={{ wordBreak: 'break-all' }}><code>{totpEnroll.otpauthUrl}</code></p>
                     <div className="search-row" style={{ marginTop: 8 }}>
                       <input
+                        aria-label="6-digit authenticator code"
                         placeholder="6-digit authenticator code"
                         value={enrollCode}
                         onChange={(e) => setEnrollCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -1339,7 +1589,7 @@ export default function App() {
         <>
           <div className="kpis">
             <div className="kpi-card"><span className="label">Plans active</span><span className="num">{plans.filter((p) => p.active).length}</span></div>
-            <div className="kpi-card"><span className="label">Plans inactive</span><span className={'num' + (plans.some((p) => !p.active) ? ' warn' : '')}>{plans.filter((p) => !p.active).length}</span></div>
+            <div className="kpi-card"><span className="label">Plans inactive</span><span className={'num' + (plans.some((p) => !p.active) ? ' warn' : '')}>{plans.filter((p) => !p.active).length}{plans.some((p) => !p.active) && <span className="sr-only"> (warning)</span>}</span></div>
             <div className="kpi-card"><span className="label">Subscribed shops</span><span className="num">{shops.filter((s) => s.subscriptionStatus === 'active').length}</span></div>
             <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">Rs {Math.round(mrr / 100)}</span></div>
           </div>
@@ -1347,6 +1597,10 @@ export default function App() {
             <h2 style={{ margin: 0 }}>Plans</h2>
             <button className="btn small" onClick={() => setPlanEditor({ plan: null })}>New plan</button>
           </div>
+          {listLoading && <p className="muted" role="status">Loading plans…</p>}
+          {!listLoading && plans.length === 0 && <p className="muted">No plans yet.</p>}
+          {!listLoading && plans.length > 0 && (
+          <div className="tablewrap">
           <table>
             <thead>
               <tr><th>Plan</th><th>Monthly</th><th>Yearly</th><th>Commission</th><th>Limits</th><th>Status</th><th>Action</th></tr>
@@ -1368,6 +1622,8 @@ export default function App() {
               ))}
             </tbody>
           </table>
+          </div>
+          )}
           <h2>Dunning</h2>
           <div className="row2" style={{ marginBottom: 16 }}>
             <button className="btn small" disabled={dunningBusy} onClick={() => void runDunning()}>
@@ -1381,6 +1637,9 @@ export default function App() {
             )}
           </div>
           <h2>Shop subscriptions</h2>
+          {!listLoading && shops.length === 0 && <p className="muted">No shops yet.</p>}
+          {!listLoading && shops.length > 0 && (
+          <div className="tablewrap">
           <table>
             <thead>
               <tr><th>Shop</th><th>Current plan</th><th>Cycle</th><th>Status</th><th>Renewal</th><th>Action</th></tr>
@@ -1411,13 +1670,13 @@ export default function App() {
                   </td>
                   <td>{s.subscriptionPeriodEnd ? new Date(s.subscriptionPeriodEnd).toLocaleDateString() : '—'}</td>
                   <td>
-                    <button className="btn small" onClick={() => void subscribe(s.id)}>Subscribe / change plan</button>{' '}
+                    <button className="btn small" disabled={shopBusy !== null} onClick={() => setSubscribeModal({ shop: s })}>Subscribe / change plan</button>{' '}
                     {s.subscriptionStatus === 'pending_payment' && (
-                      <button className="btn small" style={{ marginLeft: 6 }} onClick={() => void verifySubscription(s.id)}>Verify payment</button>
+                      <button className="btn small" style={{ marginLeft: 6 }} disabled={shopBusy !== null} onClick={() => void verifySubscription(s.id)}>Verify payment</button>
                     )}{' '}
                     <button
                       className="btn small warn"
-                      disabled={!s.subscriptionStatus || !['active', 'trial', 'dunning'].includes(s.subscriptionStatus)}
+                      disabled={shopBusy !== null || !s.subscriptionStatus || !['active', 'trial', 'dunning'].includes(s.subscriptionStatus)}
                       onClick={() => void cancelSubscription(s)}
                     >
                       Cancel subscription
@@ -1427,6 +1686,8 @@ export default function App() {
               ))}
             </tbody>
           </table>
+          </div>
+          )}
         </>
       )}
         {tab === 'outbox' && (
@@ -1445,13 +1706,21 @@ export default function App() {
                 <span className="label">{st}</span>
                 <span className={'num' + (st === 'failed' ? ' warn' : '')}>
                   {outbox?.stats.find((s) => s.status === st)?.n ?? 0}
+                  {st === 'failed' && <span className="sr-only"> (warning)</span>}
                 </span>
               </div>
             ))}
           </div>
           <h2>Recent events</h2>
-          {!outbox && <p className="muted">Loading…</p>}
+          {!outbox && !outboxError && <p className="muted" role="status">Loading…</p>}
+          {!outbox && outboxError && (
+            <p className="error" role="alert">
+              {outboxError}{' '}
+              <button className="btn small ghost" onClick={() => { setOutboxError(''); void refresh(); }}>Retry</button>
+            </p>
+          )}
           {outbox && (
+          <div className="tablewrap">
           <table>
             <thead>
               <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Created</th><th>Action</th></tr>
@@ -1478,6 +1747,7 @@ export default function App() {
               ))}
             </tbody>
           </table>
+          </div>
           )}
         </>
       )}
@@ -1486,10 +1756,11 @@ export default function App() {
       <div className="kpis">
         <div className="kpi-card"><span className="label">Total users</span><span className="num">{usersMeta.total}</span></div>
         <div className="kpi-card"><span className="label">Page</span><span className="num">{usersMeta.page} / {totalPages}</span></div>
-        <div className="kpi-card"><span className="label">Blocked on page</span><span className={'num' + (blockedOnPage > 0 ? ' warn' : '')}>{blockedOnPage}</span></div>
+        <div className="kpi-card"><span className="label">Blocked on page</span><span className={'num' + (blockedOnPage > 0 ? ' warn' : '')}>{blockedOnPage}{blockedOnPage > 0 && <span className="sr-only"> (warning)</span>}</span></div>
       </div>
       <div className="search-row" style={{ marginBottom: 16 }}>
         <input
+          aria-label="Search by name, phone or email"
           placeholder="Search by name, phone or email"
           value={userInput}
           onChange={(e) => setUserInput(e.target.value)}
@@ -1497,11 +1768,12 @@ export default function App() {
         />
         <button className="btn small" onClick={applyUserSearch}>Search</button>
       </div>
-      {usersLoading && <p className="muted">Loading…</p>}
+      {usersLoading && <p className="muted" role="status">Loading…</p>}
       {!usersLoading && users && users.length === 0 && (
         <p className="muted">No users found{userQuery ? ' matching “' + userQuery + '”' : ''}.</p>
       )}
       {!usersLoading && users && users.length > 0 && (
+      <div className="tablewrap">
       <table>
         <thead>
           <tr>
@@ -1542,6 +1814,7 @@ export default function App() {
           ))}
         </tbody>
       </table>
+      </div>
       )}
       <div className="row2" style={{ marginBottom: 28 }}>
         <button className="btn small ghost" disabled={usersMeta.page <= 1} onClick={() => setUserPage(usersMeta.page - 1)}>
@@ -1588,7 +1861,7 @@ export default function App() {
           {reportBusy === 'bulk' && <span className="small muted">Working…</span>}
         </div>
       )}
-      {reportDetailLoading && <p className="muted">Loading case…</p>}
+      {reportDetailLoading && <p className="muted" role="status">Loading case…</p>}
       {!reportDetailLoading && reportDetail && (
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="row2" style={{ alignItems: 'center' }}>
@@ -1629,6 +1902,7 @@ export default function App() {
           {reportDetail.history.length > 0 && (
             <div style={{ marginTop: 10 }}>
               <h4 className="small">Case history</h4>
+              <div className="tablewrap">
               <table>
                 <thead><tr><th>At</th><th>Actor</th><th>Action</th><th>Reason</th></tr></thead>
                 <tbody>
@@ -1642,6 +1916,7 @@ export default function App() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
           {reportDetail.status === 'open' && (
@@ -1668,11 +1943,12 @@ export default function App() {
           )}
         </div>
       )}
-      {reportsLoading && <p className="muted">Loading…</p>}
+      {reportsLoading && <p className="muted" role="status">Loading…</p>}
       {!reportsLoading && reports && reports.length === 0 && (
         <p className="muted">No reports found{reportKind || reportStatus ? ' for the selected filters' : ''}.</p>
       )}
       {!reportsLoading && reports && reports.length > 0 && (
+      <div className="tablewrap">
       <table>
         <thead>
           <tr>
@@ -1748,6 +2024,7 @@ export default function App() {
           ))}
         </tbody>
       </table>
+      </div>
       )}
       <div className="row2" style={{ marginBottom: 28 }}>
         <button className="btn small ghost" disabled={reportsMeta.page <= 1} onClick={() => setReportPage(reportsMeta.page - 1)}>
@@ -1767,8 +2044,8 @@ export default function App() {
       <div className="card" style={{ marginBottom: 16 }}>
         <h3>Set platform setting</h3>
         <div className="search-row" style={{ marginTop: 8 }}>
-          <input placeholder="Setting key" value={settingKey} onChange={(e) => setSettingKey(e.target.value)} />
-          <input placeholder="Value" value={settingValue} onChange={(e) => setSettingValue(e.target.value)} />
+          <input aria-label="Setting key" placeholder="Setting key" value={settingKey} onChange={(e) => setSettingKey(e.target.value)} />
+          <input aria-label="Setting value" placeholder="Value" value={settingValue} onChange={(e) => setSettingValue(e.target.value)} />
           <button
             className="btn small"
             disabled={settingSaving || !settingKey.trim() || !settingValue}
@@ -1781,17 +2058,19 @@ export default function App() {
           Values are stored and shown masked. Never paste production secrets in this demo.
         </p>
       </div>
-      {settingsLoading && <p className="muted">Loading…</p>}
+      {settingsLoading && <p className="muted" role="status">Loading…</p>}
       {!settingsLoading && settings && settings.length === 0 && (
         <p className="muted">No platform settings configured yet.</p>
       )}
       {!settingsLoading && settings && settings.length > 0 && (
+      <div className="tablewrap">
       <table>
         <thead>
           <tr>
             <th>Key</th>
             <th>Value (masked)</th>
             <th>Status</th>
+            <th>Action</th>
           </tr>
         </thead>
         <tbody>
@@ -1800,20 +2079,24 @@ export default function App() {
               <td><code>{s.key}</code></td>
               <td className="small">{s.preview}</td>
               <td><span className={'badge ' + (s.set ? 'ok' : 'warn')}>{s.set ? 'set' : 'unset'}</span></td>
+              <td>
+                <button className="btn small ghost" onClick={() => void clearSetting(s)}>Clear</button>
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+      </div>
       )}
       </>
       )}
       {tab === 'ops' && (
       <>
-      {opsLoading && <p className="muted">Loading…</p>}
+      {opsLoading && <p className="muted" role="status">Loading…</p>}
       <div className="kpis">
         <div className="kpi-card"><span className="label">Total shops</span><span className="num">{kpis ? compact(kpis.total_shops) : '—'}</span></div>
         <div className="kpi-card"><span className="label">Approved</span><span className="num">{kpis ? compact(kpis.approved_shops) : '—'}</span></div>
-        <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (kpis && kpis.pending_shops > 0 ? ' warn' : '')}>{kpis ? compact(kpis.pending_shops) : '—'}</span></div>
+        <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (kpis && kpis.pending_shops > 0 ? ' warn' : '')}>{kpis ? compact(kpis.pending_shops) : '—'}{kpis && kpis.pending_shops > 0 && <span className="sr-only"> (warning)</span>}</span></div>
         <div className="kpi-card"><span className="label">Suspended</span><span className="num">{kpis ? compact(kpis.suspended_shops) : '—'}</span></div>
         <div className="kpi-card"><span className="label">Deleted</span><span className="num">{kpis ? compact(kpis.deleted_shops) : '—'}</span></div>
         <div className="kpi-card"><span className="label">Active subscriptions</span><span className="num">{kpis ? compact(kpis.active_subscriptions) : '—'}</span></div>
@@ -1830,10 +2113,18 @@ export default function App() {
       )}
       <div className="kpis">
         <div className="kpi-card"><span className="label">Pending</span><span className="num">{outbox?.stats.find((s) => s.status === 'pending')?.n ?? 0}</span></div>
-        <div className="kpi-card"><span className="label">Failed</span><span className={'num' + ((outbox?.stats.find((s) => s.status === 'failed')?.n ?? 0) > 0 ? ' warn' : '')}>{outbox?.stats.find((s) => s.status === 'failed')?.n ?? 0}</span></div>
-        <div className="kpi-card"><span className="label">Stuck in processing</span><span className={'num' + ((outbox?.stuck ?? 0) > 0 ? ' warn' : '')}>{outbox?.stuck ?? 0}</span></div>
+        <div className="kpi-card"><span className="label">Failed</span><span className={'num' + ((outbox?.stats.find((s) => s.status === 'failed')?.n ?? 0) > 0 ? ' warn' : '')}>{outbox?.stats.find((s) => s.status === 'failed')?.n ?? 0}{(outbox?.stats.find((s) => s.status === 'failed')?.n ?? 0) > 0 && <span className="sr-only"> (warning)</span>}</span></div>
+        <div className="kpi-card"><span className="label">Stuck in processing</span><span className={'num' + ((outbox?.stuck ?? 0) > 0 ? ' warn' : '')}>{outbox?.stuck ?? 0}{(outbox?.stuck ?? 0) > 0 && <span className="sr-only"> (warning)</span>}</span></div>
       </div>
+      {!outbox && !outboxError && <p className="muted" role="status">Loading…</p>}
+      {!outbox && outboxError && (
+        <p className="error" role="alert">
+          {outboxError}{' '}
+          <button className="btn small ghost" onClick={() => { setOutboxError(''); void refresh(); }}>Retry</button>
+        </p>
+      )}
       {outbox && (
+      <div className="tablewrap">
       <table>
         <thead>
           <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Next attempt</th></tr>
@@ -1855,24 +2146,32 @@ export default function App() {
           ))}
         </tbody>
       </table>
+      </div>
       )}
       <h2>API health</h2>
       {health ? (
-        <div className="row2" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 28 }}>
-          <span className={'badge ' + (health.ok && health.data?.status === 'ok' ? 'ok' : 'warn')}>
-            status: {health.ok ? health.data?.status ?? 'ok' : health.data?.status ?? 'unreachable'}
-          </span>
-          <span className={'badge ' + (health.data?.db === 'ok' ? 'ok' : 'warn')}>
-            db: {health.data?.db ?? 'unknown'}
-          </span>
-          {health.data?.uptime !== undefined && (
-            <span className="small" style={{ color: 'var(--muted)' }}>
-              uptime {Math.floor(health.data.uptime)}s · env {health.data.env ?? '—'}
+        health.ok ? (
+          <div className="row2" style={{ flexWrap: 'wrap', gap: 12, marginBottom: 28 }}>
+            <span className={'badge ' + (health.data?.status === 'ok' ? 'ok' : 'warn')}>
+              status: {health.data?.status ?? 'ok'}
             </span>
-          )}
-        </div>
+            <span className={'badge ' + (health.data?.db === 'ok' ? 'ok' : 'warn')}>
+              db: {health.data?.db ?? 'unknown'}
+            </span>
+            {health.data?.uptime !== undefined && (
+              <span className="small" style={{ color: 'var(--muted)' }}>
+                uptime {Math.floor(health.data.uptime)}s · env {health.data.env ?? '—'}
+              </span>
+            )}
+          </div>
+        ) : (
+          <p className="error" role="alert">
+            API health is unreachable.{' '}
+            <button className="btn small ghost" onClick={() => void loadOps()}>Retry</button>
+          </p>
+        )
       ) : (
-        <p className="muted">Loading…</p>
+        <p className="muted" role="status">Loading…</p>
       )}
       </>
       )}
@@ -1882,18 +2181,13 @@ export default function App() {
       <>
       <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <span className="small">
-          <b>Support session</b> for {workspace.shop.name} — reason: “{workspace.reason}” · read-only scoped token (expires in {Math.round(workspace.session.expires_in / 60)} min) · audited as <code>admin.support_session</code>
+          <b>Support session</b> for {workspace.shop.name} — reason: “{workspace.reason}” · read-only support access · every dashboard tab is a new audited session · sessions expire in 15 minutes
         </span>
-        <a
-          className="btn small"
-          href={DASHBOARD_URL + '/?support_token=' + encodeURIComponent(workspace.session.scoped_token) + '&shop=' + encodeURIComponent(workspace.shop.slug) + '&tab=today'}
-          target="_blank"
-          rel="noreferrer"
-        >
+        <button className="btn small" onClick={() => void openDashboardTab(workspace.shop, 'today')}>
           Open Shop Dashboard (Read-only)
-        </a>
+        </button>
       </div>
-      {detailLoading && <p className="muted">Loading…</p>}
+      {detailLoading && <p className="muted" role="status">Loading…</p>}
       {!detailLoading && shopDetail && (
       <>
       <div className="kpis">
@@ -1923,10 +2217,10 @@ export default function App() {
           {shopDetail.planName}{shopDetail.subscriptionCycle ? ' · ' + shopDetail.subscriptionCycle : ''}{shopDetail.subscriptionStatus ? ' · ' + shopDetail.subscriptionStatus : ''}
         </p>
         <div className="search-row" style={{ marginTop: 8 }}>
-          <button className="btn small" disabled={(shopDetail?.status ?? workspace.shop.status) === 'approved'} onClick={() => void act(workspace.shop.id, 'approve')}>Approve</button>{' '}
-          <button className="btn small warn" disabled={(shopDetail?.status ?? workspace.shop.status) === 'suspended'} onClick={() => void act(workspace.shop.id, 'suspend')}>Suspend</button>{' '}
-          <button className="btn small" disabled={(shopDetail?.status ?? workspace.shop.status) !== 'suspended'} onClick={() => void act(workspace.shop.id, 'reactivate')}>Reactivate</button>{' '}
-          <button className="btn small" onClick={() => void subscribe(workspace.shop.id)}>Subscribe / change plan</button>
+          <button className="btn small" disabled={shopBusy !== null || (shopDetail?.status ?? workspace.shop.status) === 'approved'} onClick={() => void act(workspace.shop.id, 'approve', workspace.shop.name)}>{shopBusy === workspace.shop.id ? 'Working…' : 'Approve'}</button>{' '}
+          <button className="btn small warn" disabled={shopBusy !== null || (shopDetail?.status ?? workspace.shop.status) === 'suspended'} onClick={() => void act(workspace.shop.id, 'suspend', workspace.shop.name)}>{shopBusy === workspace.shop.id ? 'Working…' : 'Suspend'}</button>{' '}
+          <button className="btn small" disabled={shopBusy !== null || (shopDetail?.status ?? workspace.shop.status) !== 'suspended'} onClick={() => void act(workspace.shop.id, 'reactivate', workspace.shop.name)}>{shopBusy === workspace.shop.id ? 'Working…' : 'Reactivate'}</button>{' '}
+          <button className="btn small" disabled={shopBusy !== null} onClick={() => setSubscribeModal({ shop: workspace.shop })}>Subscribe / change plan</button>
         </div>
       </div>
       <h2>Open in shop dashboard (read-only)</h2>
@@ -1938,15 +2232,13 @@ export default function App() {
           ['Today / KPIs', 'today'],
           ['Settings', 'security']
         ]) as const).map(([label, dashTab]) => (
-          <a
+          <button
             key={label}
             className="btn small"
-            href={DASHBOARD_URL + '/?support_token=' + encodeURIComponent(workspace.session.scoped_token) + '&shop=' + encodeURIComponent(workspace.shop.slug) + '&tab=' + dashTab}
-            target="_blank"
-            rel="noreferrer"
+            onClick={() => void openDashboardTab(workspace.shop, dashTab)}
           >
             {label} →
-          </a>
+          </button>
         ))}
       </div>
       </>
@@ -1958,10 +2250,14 @@ export default function App() {
       <>
       <div className="kpis">
         <div className="kpi-card"><span className="label">Total shops</span><span className="num">{shops.length}</span></div>
-        <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (pendingCount > 0 ? ' warn' : '')}>{pendingCount}</span></div>
+        <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (pendingCount > 0 ? ' warn' : '')}>{pendingCount}{pendingCount > 0 && <span className="sr-only"> (warning)</span>}</span></div>
         <div className="kpi-card"><span className="label">Suspended</span><span className="num">{suspendedCount}</span></div>
         <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">Rs {Math.round(mrr / 100)}</span></div>
       </div>
+      {listLoading && <p className="muted" role="status">Loading shops…</p>}
+      {!listLoading && shops.length === 0 && <p className="muted">No shops yet.</p>}
+      {!listLoading && shops.length > 0 && (
+      <div className="tablewrap">
       <table>
         <thead>
           <tr>
@@ -1991,16 +2287,16 @@ export default function App() {
                 )}
               </td>
               <td>
-                <button className="btn small" disabled={s.status === 'approved'} onClick={() => void act(s.id, 'approve')}>
-                  Approve
+                <button className="btn small" disabled={shopBusy !== null || s.status === 'approved'} onClick={() => void act(s.id, 'approve', s.name)}>
+                  {shopBusy === s.id ? 'Working…' : 'Approve'}
                 </button>{' '}
-                <button className="btn small warn" disabled={s.status === 'suspended'} onClick={() => void act(s.id, 'suspend')}>
-                  Suspend
+                <button className="btn small warn" disabled={shopBusy !== null || s.status === 'suspended'} onClick={() => void act(s.id, 'suspend', s.name)}>
+                  {shopBusy === s.id ? 'Working…' : 'Suspend'}
                 </button>{' '}
-                <button className="btn small" disabled={s.status !== 'suspended'} onClick={() => void act(s.id, 'reactivate')}>
-                  Reactivate
+                <button className="btn small" disabled={shopBusy !== null || s.status !== 'suspended'} onClick={() => void act(s.id, 'reactivate', s.name)}>
+                  {shopBusy === s.id ? 'Working…' : 'Reactivate'}
                 </button>{' '}
-                <button className="btn small" onClick={() => void openWorkspace(s)}>
+                <button className="btn small" disabled={shopBusy !== null} onClick={() => void openWorkspace(s)}>
                   Open workspace
                 </button>
               </td>
@@ -2008,6 +2304,8 @@ export default function App() {
           ))}
         </tbody>
       </table>
+      </div>
+      )}
       </>
       )}
       <h2>Audit log (newest first)</h2>
@@ -2016,6 +2314,9 @@ export default function App() {
           {csvBusy ? 'Exporting…' : 'Export CSV'}
         </button>
       </div>
+      {!listLoading && audit.length === 0 && <p className="muted">No audit entries.</p>}
+      {audit.length > 0 && (
+      <div className="tablewrap">
       <table>
         <thead>
           <tr>
@@ -2038,6 +2339,8 @@ export default function App() {
           ))}
         </tbody>
       </table>
+      </div>
+      )}
       </>
       )}
       </main>
@@ -2078,6 +2381,14 @@ export default function App() {
           plan={planEditor.plan}
           onSave={(body) => savePlan(planEditor.plan, body)}
           onCancel={() => setPlanEditor(null)}
+        />
+      )}
+      {subscribeModal && (
+        <SubscribeFormModal
+          shop={subscribeModal.shop}
+          plans={plans}
+          onSave={(body) => saveSubscribe(subscribeModal.shop, body)}
+          onCancel={() => setSubscribeModal(null)}
         />
       )}
     </>

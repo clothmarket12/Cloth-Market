@@ -53,7 +53,9 @@ export abstract class BillingRepository {
     planId: string,
     cycle: 'monthly' | 'yearly',
     paymentRef?: string | null,
-    options?: { status?: 'active' | 'pending_payment' }
+    // adm-12: reason records WHY an effective row was retired by an
+    // admin-assigned plan change (stored on the retired row's cancelReason).
+    options?: { status?: 'active' | 'pending_payment'; reason?: string }
   ): Promise<SubscriptionRecord>;
   // Effective subscription only (verified/free): drives plan-limit enforcement
   // (staff/products). A pending request never grants entitlements.

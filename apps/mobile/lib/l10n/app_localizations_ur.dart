@@ -988,4 +988,54 @@ class AppLocalizationsUr extends AppLocalizations {
   String notifPickupCodeIssued(String order, String shop, String code) {
     return 'آرڈر $order کے لیے $shop پر پک اپ کوڈ $code ہے۔';
   }
+
+  @override
+  String minutesAgo(int n) {
+    return '$n منٹ پہلے';
+  }
+
+  @override
+  String hoursAgo(int n) {
+    return '$n گھنٹے پہلے';
+  }
+
+  @override
+  String daysAgo(int n) {
+    return '$n دن پہلے';
+  }
+
+  @override
+  String offlineCacheBanner(String when) {
+    return 'آف لائن — $when کا محفوظ کیٹلاگ دکھایا جا رہا ہے';
+  }
+
+  @override
+  String get sourcePos => 'POS';
+
+  @override
+  String get sourceStorefront => 'آن لائن اسٹور';
+
+  @override
+  String get sourceMarketplace => 'مارکیٹ پلیس';
+
+  @override
+  String get resolutionRefund => 'رقم کی واپسی';
+
+  @override
+  String get resolutionReplace => 'متبادل';
+
+  @override
+  String get conflictStockInsufficient => 'اسٹاک ناکافی';
+
+  @override
+  String get conflictPinRequired => 'مینیجر پن درکار ہے';
+
+  @override
+  String get conflictProductUnavailable => 'پروڈکٹ دستیاب نہیں';
+
+  @override
+  String get conflictServerError => 'سرور کی خرابی';
+
+  @override
+  String get conflictUnknown => 'نامعلوم تنازع';
 }

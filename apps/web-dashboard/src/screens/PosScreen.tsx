@@ -72,6 +72,16 @@ export default function PosScreen() {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'jazzcash' | 'easypaisa'>('cash');
   const [gatewayRef, setGatewayRef] = useState('');
 
+  // dash-22: the api() network/timeout errors carry codes — surface the
+  // localized message instead of the raw English one (dash-19 parity with
+  // Orders/Shipping).
+  const describeError = (e: unknown): string => {
+    const err = e as { code?: string };
+    if (typeof err.code === 'string' && err.code === 'TIMEOUT') return t('common.requestTimeout');
+    if (typeof err.code === 'string' && err.code === 'NETWORK') return t('common.networkError');
+    return e instanceof Error ? e.message : String(e);
+  };
+
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
     let active = true;
@@ -98,7 +108,7 @@ export default function PosScreen() {
       );
       setResults(res.data);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeError(e));
     }
   };
 
@@ -168,7 +178,7 @@ export default function PosScreen() {
       setVoidInvoiceNo('');
       setVoidReason('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeError(e));
     }
   };
 
@@ -200,7 +210,7 @@ export default function PosScreen() {
       setReturnLookup(null);
       setReturnLineQtys({});
       setReturnNotEligible(false);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeError(e));
     } finally {
       setLookupBusy(false);
     }
@@ -253,7 +263,7 @@ export default function PosScreen() {
     } catch (e) {
       // Lookup is intentionally kept on error so the cashier can correct the
       // quantities and resubmit with the same idempotency key.
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeError(e));
     }
   };
 
@@ -305,7 +315,7 @@ export default function PosScreen() {
       const res = await api<{ balance: number }>('/loyalty?phone=' + encodeURIComponent(customer.trim()));
       setLoyaltyBalance(typeof res.balance === 'number' ? res.balance : 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeError(e));
     } finally {
       setLoyaltyBusy(false);
     }
@@ -395,7 +405,9 @@ export default function PosScreen() {
           // Network-level failure (no HTTP status): the sale may still have
           // committed server-side. Probe the stable key before showing an
           // error so a re-click cannot mint a duplicate sale.
-          if (err.status === undefined && err.code === undefined) {
+          // dash-22: the new TIMEOUT/NETWORK error codes are network-level too —
+          // keep the probe firing on them.
+          if (err.status === undefined && (!err.code || err.code === 'TIMEOUT' || err.code === 'NETWORK')) {
             try {
               const probe = await api<{ status: string; receipt: CheckoutResult | null }>(
                 '/pos/checkout/idempotency/' + encodeURIComponent(saleIdemKey)
@@ -418,7 +430,7 @@ export default function PosScreen() {
         }
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeError(e));
     } finally {
       setBusy(false);
     }
@@ -462,7 +474,7 @@ export default function PosScreen() {
       setOpsNotice(t('pos.invoicePrinted', { invoice: done.invoice.number }));
     } catch (e) {
       if (win && !win.closed) win.close();
-      setError(e instanceof Error ? e.message : String(e));
+      setError(describeError(e));
     } finally {
       setPrintBusy(false);
     }
@@ -482,8 +494,8 @@ export default function PosScreen() {
           </button>
         </p>
         <p>{t('pos.totalChange', { total: formatPaisa(done.order.totalPaisa), change: formatPaisa(done.change_due_paisa) })}</p>
-        {error && <p className="error">{error}</p>}
-        {opsNotice && <p className="ok" style={{ marginTop: 12 }}>{opsNotice}</p>}
+        {error && <p className="error" role="alert">{error}</p>}
+        {opsNotice && <p className="ok" role="status" style={{ marginTop: 12 }}>{opsNotice}</p>}
         <button
           className="btn"
           onClick={() => {
@@ -508,6 +520,7 @@ export default function PosScreen() {
         <h2>{t('pos.title')}</h2>
         <div className="search-row">
           <input
+            aria-label={t('pos.searchLabel')}
             placeholder={t('pos.searchPlaceholder')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -554,6 +567,7 @@ export default function PosScreen() {
         <p>{t('pos.subtotal', { amount: formatPaisa(subtotal) })}</p>
         <div className="row2">
           <select
+            aria-label={t('pos.discountTypeLabel')}
             value={discount.type}
             onChange={(e) => setDiscount({ ...discount, type: e.target.value as 'percent' | 'amount' })}
           >
@@ -582,6 +596,7 @@ export default function PosScreen() {
         {discountPaisa > 0 && <p>{t('pos.discountLine', { amount: formatPaisa(discountPaisa) })}</p>}
         {taxPaisa > 0 && <p>{t('pos.taxLine', { amount: formatPaisa(taxPaisa) })}</p>}
         <input
+          aria-label={t('pos.customerPhoneLabel')}
           placeholder={t('pos.customerPhoneOptional')}
           value={customer}
           onChange={(e) => {
@@ -618,37 +633,41 @@ export default function PosScreen() {
           </p>
         )}
         {loyalty.redeemedPaisa > 0 && <p>{t('pos.loyaltyLine', { amount: formatPaisa(loyalty.redeemedPaisa) })}</p>}
-        <h2>{t('pos.paymentMethod')}</h2>
-        <select
-          aria-label={t('pos.paymentMethod')}
-          value={paymentMethod}
-          onChange={(e) => setPaymentMethod(e.target.value as 'cash' | 'card' | 'jazzcash' | 'easypaisa')}
-        >
-          <option value="cash">{t('pos.paymentMethodCash')}</option>
-          {/* cs-11: the server contract is cash-only (PaymentLineDto @IsIn(['cash'])
-              until a client implements card/e-wallet checkout) — non-cash
-              tenders are visible but disabled so the cashier never sends a
-              method the API rejects. */}
-          <option value="card" disabled>{t('pos.paymentMethodCard')}</option>
-          <option value="jazzcash" disabled>{t('pos.paymentMethodJazzcash')}</option>
-          <option value="easypaisa" disabled>{t('pos.paymentMethodEasypaisa')}</option>
-        </select>
-        <p className="muted" style={{ marginTop: 4 }}>{t('pos.cashOnlyNote')}</p>
-        {paymentMethod === 'cash' ? (
-          <>
-            <div className="chips">
-              {quickCash.map((paisa) => (
-                <button key={paisa} className="btn small" onClick={() => setReceived(String(paisa / 100))}><Ltr>{formatPaisa(paisa)}</Ltr></button>
-              ))}
-              <button className="btn small" onClick={() => setReceived(String(payableTotal / 100))}>{t('pos.exact')}</button>
-            </div>
-            <input placeholder={t('pos.cashReceived')} value={received} onChange={(e) => setReceived(e.target.value)} />
-            {change >= 0 && received !== '' && <p>{t('pos.change', { amount: formatPaisa(change) })}</p>}
-          </>
-        ) : (
-          <input placeholder={t('pos.gatewayRefOptional')} value={gatewayRef} onChange={(e) => setGatewayRef(e.target.value)} />
-        )}
-        {error && <p className="error">{error}</p>}
+        {/* dash-23: the payment controls are grouped in a fieldset so the
+            legend names the group; the select keeps its own aria-label. */}
+        <fieldset className="pay-group">
+          <legend>{t('pos.paymentMethod')}</legend>
+          <select
+            aria-label={t('pos.paymentMethod')}
+            value={paymentMethod}
+            onChange={(e) => setPaymentMethod(e.target.value as 'cash' | 'card' | 'jazzcash' | 'easypaisa')}
+          >
+            <option value="cash">{t('pos.paymentMethodCash')}</option>
+            {/* cs-11: the server contract is cash-only (PaymentLineDto @IsIn(['cash'])
+                until a client implements card/e-wallet checkout) — non-cash
+                tenders are visible but disabled so the cashier never sends a
+                method the API rejects. */}
+            <option value="card" disabled>{t('pos.paymentMethodCard')}</option>
+            <option value="jazzcash" disabled>{t('pos.paymentMethodJazzcash')}</option>
+            <option value="easypaisa" disabled>{t('pos.paymentMethodEasypaisa')}</option>
+          </select>
+          <p className="muted" style={{ marginTop: 4 }}>{t('pos.cashOnlyNote')}</p>
+          {paymentMethod === 'cash' ? (
+            <>
+              <div className="chips">
+                {quickCash.map((paisa) => (
+                  <button key={paisa} className="btn small" onClick={() => setReceived(String(paisa / 100))}><Ltr>{formatPaisa(paisa)}</Ltr></button>
+                ))}
+                <button className="btn small" onClick={() => setReceived(String(payableTotal / 100))}>{t('pos.exact')}</button>
+              </div>
+              <input aria-label={t('pos.cashReceivedLabel')} placeholder={t('pos.cashReceived')} value={received} onChange={(e) => setReceived(e.target.value)} />
+              {change >= 0 && received !== '' && <p>{t('pos.change', { amount: formatPaisa(change) })}</p>}
+            </>
+          ) : (
+            <input aria-label={t('pos.gatewayRefLabel')} placeholder={t('pos.gatewayRefOptional')} value={gatewayRef} onChange={(e) => setGatewayRef(e.target.value)} />
+          )}
+        </fieldset>
+        {error && <p className="error" role="alert">{error}</p>}
         <button
           className="btn big"
           disabled={busy || cart.length === 0 || (paymentMethod === 'cash' && receivedPaisa < payableTotal)}
@@ -656,17 +675,18 @@ export default function PosScreen() {
         >
           {t('pos.charge', { total: formatPaisa(payableTotal) })}
         </button>
-        {opsNotice && <p className="ok" style={{ marginTop: 12 }}>{opsNotice}</p>}
+        {opsNotice && <p className="ok" role="status" style={{ marginTop: 12 }}>{opsNotice}</p>}
         <hr style={{ margin: '20px 0', border: 'none', borderTop: '1px solid var(--line)' }} />
         <h3>{t('pos.counterReturnVoid')}</h3>
         <div className="form" style={{ marginTop: 8 }}>
           <div className="search-row">
-            <input placeholder={t('pos.voidInvoicePlaceholder')} value={voidInvoiceNo} onChange={(e) => setVoidInvoiceNo(e.target.value)} />
-            <input placeholder={t('pos.voidReason')} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} />
+            <input aria-label={t('pos.voidInvoiceLabel')} placeholder={t('pos.voidInvoicePlaceholder')} value={voidInvoiceNo} onChange={(e) => setVoidInvoiceNo(e.target.value)} />
+            <input aria-label={t('pos.voidReasonLabel')} placeholder={t('pos.voidReason')} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} />
             <button className="btn small warn" disabled={!voidInvoiceNo.trim()} onClick={() => void voidInvoice()}>{t('pos.voidInvoice')}</button>
           </div>
           <div className="search-row" style={{ marginTop: 8 }}>
             <input
+              aria-label={t('pos.returnInvoiceLabel')}
               placeholder={t('pos.returnInvoicePlaceholder')}
               value={returnInvoiceNo}
               onChange={(e) => setReturnInvoiceNo(e.target.value)}
@@ -719,7 +739,7 @@ export default function PosScreen() {
                 );
               })}
               <div className="search-row" style={{ marginTop: 8 }}>
-                <input placeholder={t('pos.returnReason')} value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
+                <input aria-label={t('pos.returnReasonLabel')} placeholder={t('pos.returnReason')} value={returnReason} onChange={(e) => setReturnReason(e.target.value)} />
                 <select
                   aria-label={t('pos.returnMethodLabel')}
                   value={refundMethod}

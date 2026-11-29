@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:clothmarket_mobile/api.dart';
+import 'package:clothmarket_mobile/deep_links.dart';
 import 'package:clothmarket_mobile/screens/notifications_screen.dart';
 
 import 'localized_app.dart';
@@ -183,5 +184,97 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('No notifications yet.'), findsOneWidget);
+  });
+
+  testWidgets('mob-24: tapping a tile fires onOpen with the template+payload AND still marks it read',
+      (WidgetTester tester) async {
+    var readPosted = false;
+    String? openedTemplate;
+    Map<String, dynamic>? openedPayload;
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/notifications')) {
+        return http.Response(
+          jsonEncode([
+            notif(
+              id: 'n1',
+              template: 'order_placed',
+              payload: {'order': 'ORD-2026-00042', 'total': 4900},
+            ),
+          ]),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.endsWith('/notifications/n1/read')) {
+        readPosted = true;
+        return http.Response(jsonEncode({'id': 'n1'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        NotificationsScreen(
+          onOpen: (template, payload) {
+            openedTemplate = template;
+            openedPayload = payload;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('msg-n1')));
+    await tester.pumpAndSettle();
+
+    expect(readPosted, isTrue);
+    expect(openedTemplate, 'order_placed');
+    expect(openedPayload, {'order': 'ORD-2026-00042', 'total': 4900});
+  });
+
+  test('mob-24: notificationTarget maps templates to tab+search seeds', () {
+    expect(
+      notificationTarget('low_stock', {'sku': 'KUR-1'})?.tab,
+      1,
+    );
+    expect(
+      notificationTarget('low_stock', {'sku': 'KUR-1'})?.search,
+      'KUR-1',
+    );
+    expect(notificationTarget('low_stock', {}), isNull);
+    for (final template in [
+      'order_placed',
+      'order_shipped',
+      'order_delivered',
+      'order_cancelled',
+      'pickup_code_issued',
+      'return_approved',
+      'return_rejected',
+    ]) {
+      final target = notificationTarget(template, {'order': 'ORD-9'});
+      expect(target, isNotNull, reason: template);
+      expect(target!.tab, 2, reason: template);
+      expect(target.search, 'ORD-9', reason: template);
+    }
+    expect(notificationTarget('order_placed', {}), isNull);
+    expect(notificationTarget('unknown_template', {'order': 'ORD-9'}), isNull);
+    // sale_completed carries {order, total} but deliberately maps to null.
+    expect(
+      notificationTarget('sale_completed', {'order': 'ORD-9', 'total': 100}),
+      isNull,
+    );
+  });
+
+  test('mob-24: parseDeepLink accepts clothmarket://open/orders|stock and rejects everything else', () {
+    final orders = parseDeepLink(Uri.parse('clothmarket://open/orders/ORD-2026-1'));
+    expect(orders?.tab, 2);
+    expect(orders?.search, 'ORD-2026-1');
+    final stock = parseDeepLink(Uri.parse('clothmarket://open/stock/KUR-1'));
+    expect(stock?.tab, 1);
+    expect(stock?.search, 'KUR-1');
+    expect(parseDeepLink(Uri.parse('https://clothmarket.pk/open/orders/x')), isNull);
+    expect(parseDeepLink(Uri.parse('clothmarket://other/orders/x')), isNull);
+    expect(parseDeepLink(Uri.parse('clothmarket://open/orders')), isNull);
   });
 }

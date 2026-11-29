@@ -387,5 +387,40 @@
       "shop": {"type": "String"},
       "code": {"type": "String"}
     }
-  }
+  },
+
+  "minutesAgo": "{n} منٹ پہلے",
+  "@minutesAgo": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "hoursAgo": "{n} گھنٹے پہلے",
+  "@hoursAgo": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "daysAgo": "{n} دن پہلے",
+  "@daysAgo": {
+    "placeholders": {
+      "n": {"type": "int"}
+    }
+  },
+  "offlineCacheBanner": "آف لائن — {when} کا محفوظ کیٹلاگ دکھایا جا رہا ہے",
+  "@offlineCacheBanner": {
+    "placeholders": {
+      "when": {"type": "String"}
+    }
+  },
+  "sourcePos": "POS",
+  "sourceStorefront": "آن لائن اسٹور",
+  "sourceMarketplace": "مارکیٹ پلیس",
+  "resolutionRefund": "رقم کی واپسی",
+  "resolutionReplace": "متبادل",
+  "conflictStockInsufficient": "اسٹاک ناکافی",
+  "conflictPinRequired": "مینیجر پن درکار ہے",
+  "conflictProductUnavailable": "پروڈکٹ دستیاب نہیں",
+  "conflictServerError": "سرور کی خرابی",
+  "conflictUnknown": "نامعلوم تنازع"
 }

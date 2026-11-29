@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:clothmarket_mobile/api.dart';
+import 'package:clothmarket_mobile/models.dart';
 import 'package:clothmarket_mobile/screens/stock_screen.dart';
 
 import 'localized_app.dart';
@@ -324,5 +325,81 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Draft Shirt'), findsOneWidget);
     expect(find.text('Cotton Kurti'), findsNothing);
+  });
+
+  testWidgets('mob-22: the Adjust button is at least 48dp tall', (WidgetTester tester) async {
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode({'data': mockProducts, 'total': 1}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+    await tester.pumpWidget(localizedApp(const StockScreen()));
+    await tester.pumpAndSettle();
+    // Two variants → two Adjust buttons; both must hit the 48dp target.
+    final adjustBtns = find.widgetWithText(OutlinedButton, 'Adjust');
+    expect(adjustBtns, findsNWidgets(2));
+    for (final btn in adjustBtns.evaluate()) {
+      expect(tester.getSize(find.byWidget(btn.widget)).height, greaterThanOrEqualTo(48));
+    }
+  });
+
+  testWidgets('mob-18: network error with a NON-EMPTY cache renders the offline banner and the cached list',
+      (WidgetTester tester) async {
+    // Seed the cache (SharedPreferences mock), then fail every network call.
+    await api.cacheCatalog([
+      Product.fromJson({
+        'id': 'cached-1',
+        'name': 'Cached Kurta',
+        'taxClass': 'std',
+        'status': 'active',
+        'variants': [
+          {
+            'id': 'cv-1',
+            'sku': 'CACHED-1',
+            'pricePaisa': 120000,
+            'stock': 4,
+            'lowStockThreshold': 2,
+          },
+        ],
+      }),
+    ]);
+    api.client = MockClient((request) async {
+      return http.Response('{"error":"down"}', 500);
+    });
+
+    await tester.pumpWidget(localizedApp(const StockScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cached Kurta'), findsOneWidget);
+    expect(find.textContaining('Offline — showing saved catalog'), findsOneWidget);
+  });
+
+  testWidgets('mob-18: network error with an EMPTY cache keeps the error UI + Retry reachable',
+      (WidgetTester tester) async {
+    api.client = MockClient((request) async {
+      return http.Response('{"error":"down"}', 500);
+    });
+
+    await tester.pumpWidget(localizedApp(const StockScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.textContaining('Offline — showing saved catalog'), findsNothing);
+  });
+
+  test('mob-18: cachedCatalogSavedAt round-trips the cache timestamp', () async {
+    SharedPreferences.setMockInitialValues({});
+    expect(await api.cachedCatalogSavedAt(), isNull);
+    await api.cacheCatalog([]);
+    final savedAt = await api.cachedCatalogSavedAt();
+    expect(savedAt, isNotNull);
+    final diff = DateTime.now().difference(savedAt!);
+    expect(diff.inSeconds.abs(), lessThan(5));
   });
 }

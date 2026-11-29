@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/ltr_text.dart';
+import '../widgets/notif_bell.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({
@@ -54,7 +55,10 @@ class _TodayScreenState extends State<TodayScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.tabToday)),
+      appBar: AppBar(
+        title: Text(l10n.tabToday),
+        actions: const [NotifBell()],
+      ),
       body: RefreshIndicator(
         onRefresh: () async {
           setState(() {

@@ -84,4 +84,58 @@ describe('api() session lifecycle (dash-03)', () => {
     await expect(api('/auth/otp/verify')).rejects.toMatchObject({ status: 401 });
     expect(listener).not.toHaveBeenCalled();
   });
+
+  // dash-22: bounded requests — timeouts, one retry for idempotent GETs,
+  // non-JSON bodies must never throw SyntaxError.
+  it('rejects a 502 with an HTML body with the HTTP status, not a SyntaxError', async () => {
+    vi.resetModules();
+    const { api } = await import('./api');
+    const html502 = () =>
+      new Response('<html>Bad gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } });
+    fetchMock.mockResolvedValueOnce(html502()).mockResolvedValueOnce(html502());
+    await expect(api('/orders')).rejects.toMatchObject({ status: 502 });
+    await expect(api('/orders')).rejects.toSatisfy((e: Error) => e.message.includes('502'));
+  });
+
+  it('resolves undefined for an empty 204 body', async () => {
+    vi.resetModules();
+    const { api } = await import('./api');
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    expect(await api('/orders')).toBeUndefined();
+  });
+
+  it('retries a failed GET exactly once on a network error', async () => {
+    vi.resetModules();
+    const { api } = await import('./api');
+    fetchMock
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    expect(await api<{ ok: boolean }>('/orders')).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a failed POST (non-idempotent)', async () => {
+    vi.resetModules();
+    const { api } = await import('./api');
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(api('/orders', 'POST', {})).rejects.toMatchObject({ code: 'NETWORK' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps an abort to code TIMEOUT (POST never retries)', async () => {
+    vi.resetModules();
+    const { api } = await import('./api');
+    fetchMock.mockRejectedValueOnce(new DOMException('The operation was aborted.', 'AbortError'));
+    await expect(api('/orders', 'POST', {})).rejects.toMatchObject({ code: 'TIMEOUT' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('carries an AbortSignal on every request', async () => {
+    vi.resetModules();
+    const { api } = await import('./api');
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    await api('/orders');
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
 });

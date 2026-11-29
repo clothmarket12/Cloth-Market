@@ -51,6 +51,28 @@ void main() {
     expect(Directionality.of(ctx), TextDirection.rtl);
   });
 
+  test('mob-18/21: the new Phase-5 keys resolve in both languages', () async {
+    SharedPreferences.setMockInitialValues({});
+    final en = await AppLocalizations.delegate.load(const Locale('en'));
+    final ur = await AppLocalizations.delegate.load(const Locale('ur'));
+    expect(en.minutesAgo(12), '12 min ago');
+    expect(ur.minutesAgo(12), '12 منٹ پہلے');
+    expect(en.hoursAgo(2), '2 hr ago');
+    expect(ur.daysAgo(3), '3 دن پہلے');
+    expect(en.offlineCacheBanner('2 min ago'), 'Offline — showing saved catalog from 2 min ago');
+    expect(ur.offlineCacheBanner('2 منٹ پہلے'), 'آف لائن — 2 منٹ پہلے کا محفوظ کیٹلاگ دکھایا جا رہا ہے');
+    expect(en.sourcePos, 'POS');
+    expect(en.sourceStorefront, 'Online store');
+    expect(ur.sourceMarketplace, 'مارکیٹ پلیس');
+    expect(en.resolutionRefund, 'Refund');
+    expect(ur.resolutionReplace, 'متبادل');
+    expect(en.conflictStockInsufficient, 'Stock insufficient');
+    expect(ur.conflictPinRequired, 'مینیجر پن درکار ہے');
+    expect(ur.conflictProductUnavailable, 'پروڈکٹ دستیاب نہیں');
+    expect(en.conflictServerError, 'Server error');
+    expect(ur.conflictUnknown, 'نامعلوم تنازع');
+  });
+
   testWidgets('prices stay LTR inside an RTL (Urdu) UI', (WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(

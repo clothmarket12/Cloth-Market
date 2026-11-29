@@ -58,6 +58,7 @@ export const en = {
   'login.changeAccount': 'Use a different account',
   'app.supportBanner': '🔒 Viewing shop via a read-only Support Session token (mutations are blocked).',
   'app.supportBannerForShop': '🔒 Viewing shop “{shop}” via a read-only Support Session token (mutations are blocked).',
+  'app.supportExpires': 'Read-only session expires in {minutes} min',
   'app.exitSupportSession': 'Exit support session',
 
   /* ---------- Sidebar navigation ---------- */
@@ -74,6 +75,7 @@ export const en = {
   'nav.language': 'Language',
   'nav.languageEn': 'EN',
   'nav.languageUr': 'اردو',
+  'nav.primary': 'Primary navigation',
 
   /* ---------- Today ---------- */
   'today.title': 'Today',
@@ -641,6 +643,31 @@ export const en = {
   'billing.cancelSuccess': '{plan} subscription cancelled.',
   'billing.cancelError': 'Could not cancel: {error}',
   'billing.switch': 'Switch',
+
+  /* ---------- Phase 5 UX/a11y (dash-11/14/17/18/19/22/23) ---------- */
+  'common.requestTimeout': 'Request timed out — check your connection and try again.',
+  'common.networkError': 'Network error — check your connection and try again.',
+  'orders.noOrders': 'No orders match this filter.',
+  'shipping.noZones': 'No delivery zones yet.',
+  'pos.searchLabel': 'Search products',
+  'pos.discountTypeLabel': 'Discount type',
+  'pos.customerPhoneLabel': 'Customer phone (optional)',
+  'pos.cashReceivedLabel': 'Cash received (Rs)',
+  'pos.gatewayRefLabel': 'Gateway reference (optional)',
+  'pos.voidInvoiceLabel': 'Invoice number to void',
+  'pos.voidReasonLabel': 'Void reason',
+  'pos.returnInvoiceLabel': 'Invoice number for return',
+  'pos.returnReasonLabel': 'Return reason',
+  'catalog.deleteCategoryTitle': 'Remove category?',
+  'catalog.deleteCategoryBody': 'Remove "{name}"? Products in it will stay, but the category will be removed from them.',
+  'catalog.removeCategoryConfirm': 'Yes, remove category',
+  'shipping.deleteZoneTitle': 'Delete delivery zone?',
+  'shipping.deleteZoneBody': 'Delete the {city} zone? Storefront delivery pricing for {city} will stop using it.',
+  'shipping.deleteZoneConfirm': 'Yes, delete zone',
+  'customers.mergeTitle': 'Merge customers?',
+  'customers.mergeBody': 'Keep {keep}, merge {merge} into it. {merge} will be removed. This cannot be undone.',
+  'customers.mergeConfirm': 'Yes, merge customers',
+  'customers.mergeReselect': 'The selected customers are no longer in the list — select them again.',
 } as const satisfies Messages;
 
 export type MessageKey = keyof typeof en;

@@ -391,4 +391,29 @@ describe('CatalogScreen (dash-12)', () => {
     expect(screen.queryByRole('button', { name: 'Add category' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save product' })).toBeNull();
   });
+
+  it('dash-14: removes a category only after confirmation (DELETE /categories/:id)', async () => {
+    let deleted = false;
+    routeList(async (url, init) => {
+      if (url.includes('/categories/c-1') && init?.method === 'DELETE') {
+        deleted = true;
+        return jsonResponse(200, { removed: true });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove category' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove category?' });
+    expect(dialog.textContent).toContain('Unstitched Lawn');
+    // Cancel sends no DELETE.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(deleted).toBe(false);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // Confirm sends the DELETE and closes the dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove category' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, remove category' }));
+    await waitFor(() => expect(deleted).toBe(true));
+    expect(await screen.findByText('Category removed')).toBeTruthy();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
 });

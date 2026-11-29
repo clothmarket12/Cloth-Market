@@ -25,6 +25,24 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
   String? _activeSaleId;
   bool _busy = false;
 
+  /// mob-21: localize the conflict type; unknown values fall back to the
+  /// generic 'Unknown conflict' label instead of the raw enum name.
+  String _conflictLabel(ConflictType type) {
+    final l10n = AppLocalizations.of(context)!;
+    switch (type) {
+      case ConflictType.stockInsufficient:
+        return l10n.conflictStockInsufficient;
+      case ConflictType.pinRequired:
+        return l10n.conflictPinRequired;
+      case ConflictType.productUnavailable:
+        return l10n.conflictProductUnavailable;
+      case ConflictType.serverError:
+        return l10n.conflictServerError;
+      case ConflictType.unknown:
+        return l10n.conflictUnknown;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -545,7 +563,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  l10n.conflictLabel(sale.conflictType.name.toUpperCase()),
+                                  l10n.conflictLabel(_conflictLabel(sale.conflictType)),
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: Colors.red.shade900,
@@ -635,7 +653,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF2E7D32),
-                        minimumSize: const Size.fromHeight(38),
+                        // mob-22: 48dp minimum touch target.
+                        minimumSize: const Size.fromHeight(48),
                       ),
                       icon: const Icon(Icons.sync_alt, size: 16),
                       label: Text(l10n.reconcileStockSync,
@@ -647,7 +666,10 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
+                            style: OutlinedButton.styleFrom(
+                              // mob-22: 48dp minimum touch target.
+                              minimumSize: const Size(0, 48),
+                            ),
                             icon: const Icon(Icons.edit, size: 14),
                             label: Text(l10n.modifyItems, style: const TextStyle(fontSize: 12)),
                             onPressed: _busy ? null : () => _showModifyItemsDialog(sale),
@@ -657,7 +679,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                         Expanded(
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
+                              // mob-22: 48dp minimum touch target.
+                              minimumSize: const Size(0, 48),
                               foregroundColor: Colors.red.shade700,
                               side: BorderSide(color: Colors.red.shade300),
                             ),

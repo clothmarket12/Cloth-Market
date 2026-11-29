@@ -179,8 +179,9 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /admin/shops/{id}/reactivate | reactivate a suspended shop |
 | POST /admin/shops/{id}/delete | { reason? } soft-delete (BR-13) |
 | POST /admin/shops/{id}/restore | restore a deleted shop |
-| POST /admin/shops/{id}/support-session | { reason } → { scoped_token, expires_in: 900 } — audited (BR-03) |
-| POST /admin/shops/{id}/subscribe | { plan_id, cycle: monthly|yearly } — the only path that activates paid plans (SEC-002) |
+| POST /admin/shops/{id}/support-session | { reason } → { code, expires_in: 120 } — one-time support code, audited (BR-03/adm-06). The scoped token is never returned here |
+| POST /admin/support-session/exchange | { code (^[0-9a-f]{32}$) } → { scoped_token, expires_in: 900 } — one-time, unauthenticated (the code is the bearer). 400 SUPPORT_CODE_INVALID on reuse/expiry |
+| POST /admin/shops/{id}/subscribe | { plan_id, cycle: monthly|yearly, reason? (≤200) } — the only path that activates paid plans (SEC-002); reason is recorded as the retired row's cancelReason (admin-reassign) |
 | POST /admin/shops/{id}/subscription/cancel | { reason? } cancel a shop's subscription |
 | POST /admin/shops/{id}/subscription/verify | verify a captured payment and activate the pending plan (dash-08) |
 | GET /admin/kpis | platform KPIs |

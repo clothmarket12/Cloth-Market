@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
+import '../widgets/notif_bell.dart';
 
 // F-12 / F-50: Direct status transitions exclude 'delivered' because delivery
 // must go through /orders/:id/cod-delivered to record COD reconciliation and
@@ -25,10 +26,18 @@ const Map<String, List<String>> directOrderTransitions = {
 };
 
 class OrdersScreen extends StatefulWidget {
-  const OrdersScreen({super.key, this.refreshSignal, this.tabIndex = 1});
+  const OrdersScreen({
+    super.key,
+    this.refreshSignal,
+    this.tabIndex = 1,
+    this.searchSeed,
+  });
 
   final ValueListenable<int>? refreshSignal;
   final int tabIndex;
+
+  /// mob-24: a deep-linked order number pre-fills the search field.
+  final ValueListenable<String?>? searchSeed;
 
   @override
   State<OrdersScreen> createState() => _OrdersScreenState();
@@ -45,19 +54,36 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void initState() {
     super.initState();
     widget.refreshSignal?.addListener(_onTabChanged);
+    widget.searchSeed?.addListener(_onSearchSeed);
   }
 
   @override
   void dispose() {
     _query.dispose();
     widget.refreshSignal?.removeListener(_onTabChanged);
+    widget.searchSeed?.removeListener(_onSearchSeed);
     super.dispose();
   }
 
   void _onTabChanged() {
     if (widget.refreshSignal?.value == widget.tabIndex) {
-      setState(() => _future = _load());
+      setState(() {
+        _future = _load();
+      });
     }
+  }
+
+  /// mob-24 review fix: the deep link must ALSO clear a stale status filter —
+  /// searching 'order X' under status=delivered would land on zero results.
+  void _onSearchSeed() {
+    final v = widget.searchSeed?.value;
+    if (v == null || v.isEmpty) return;
+    _query.text = v;
+    _statusFilter = '';
+    _page = 1;
+    setState(() {
+        _future = _load();
+      });
   }
 
   Future<List<Order>> _load() async {
@@ -69,7 +95,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
     ];
     final data = await api.get('/orders?${params.join('&')}');
     final meta = data['meta'] as Map<String, dynamic>?;
-    _total = (meta?['total'] as num?)?.toInt() ?? 0;
+    final total = (meta?['total'] as num?)?.toInt() ?? 0;
+    // cs-08 pattern: the pager footer is a Column sibling of the
+    // FutureBuilder, so the total must be published through a parent
+    // rebuild — mob-17 regression fix.
+    if (mounted && total != _total) setState(() => _total = total);
     return (data['data'] as List<dynamic>)
         .map((o) => Order.fromJson(o as Map<String, dynamic>))
         .toList();
@@ -78,7 +108,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Future<void> _act(Order order, String to) async {
     try {
       await api.post('/orders/${order.id}/status', {'to': to});
-      setState(() => _future = _load());
+      setState(() {
+        _future = _load();
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -108,6 +140,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
         return l10n.statusCancelled;
       default:
         return status;
+    }
+  }
+
+  /// mob-21: localize the order source token; unknown future sources keep
+  /// their raw value instead of crashing.
+  String _sourceLabel(String source) {
+    final l10n = AppLocalizations.of(context)!;
+    switch (source) {
+      case 'pos':
+        return l10n.sourcePos;
+      case 'storefront':
+        return l10n.sourceStorefront;
+      case 'marketplace':
+        return l10n.sourceMarketplace;
+      default:
+        return source;
     }
   }
 
@@ -152,7 +200,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
         'courier': courier,
         'tracking_no': trackingNo,
       });
-      setState(() => _future = _load());
+      setState(() {
+        _future = _load();
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -200,7 +250,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
       await api.post('/orders/${order.id}/cod-delivered', {
         'cod_amount_paisa': collectedPaisa,
       });
-      setState(() => _future = _load());
+      setState(() {
+        _future = _load();
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -262,7 +314,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (confirmed != true || code.isEmpty) return;
     try {
       await api.post('/orders/${order.id}/pickup-code', {'code': code});
-      setState(() => _future = _load());
+      setState(() {
+        _future = _load();
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -275,7 +329,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: Text(l10n.tabOrders)),
+      appBar: AppBar(
+        title: Text(l10n.tabOrders),
+        actions: const [NotifBell()],
+      ),
       body: Column(
         children: [
           Padding(
@@ -327,7 +384,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () async => setState(() => _future = _load()),
+              onRefresh: () async => setState(() {
+        _future = _load();
+      }),
               child: FutureBuilder<List<Order>>(
                 future: _future,
                 builder: (context, snapshot) {
@@ -347,9 +406,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     itemBuilder: (context, i) {
                       final o = orders[i];
                       return ListTile(
-                        title: Text(l10n.orderNumberStatus(o.number, o.status)),
-                        subtitle:
-                            Text(l10n.orderSourcePrice(o.source, formatPaisa(o.totalPaisa))),
+                        title: Text(l10n.orderNumberStatus(o.number, _statusLabel(o.status))),
+                        subtitle: Text(
+                            l10n.orderSourcePrice(_sourceLabel(o.source), formatPaisa(o.totalPaisa))),
                         trailing: Wrap(
                           spacing: 4,
                           children: [

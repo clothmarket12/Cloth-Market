@@ -118,4 +118,38 @@ describe('CustomersScreen (dash-15)', () => {
     expect(screen.queryByRole('button', { name: /Merge/ })).toBeNull();
     expect(screen.queryByRole('checkbox', { name: /Select Sana/ })).toBeNull();
   });
+
+  it('dash-14: confirms a merge with the explicit keep/merge direction before POSTing', async () => {
+    const OTHER = { ...CUSTOMER, id: 'c-2', name: 'Ali', phone: '03009998888', email: '' };
+    let mergedBody: Record<string, unknown> | null = null;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/customers/merge')) {
+        mergedBody = JSON.parse(String(init?.body));
+        return jsonResponse(200, { merged: true });
+      }
+      if (url.includes('/customers/c-1')) return jsonResponse(200, CUSTOMER);
+      if (url.includes('/customers/c-2')) return jsonResponse(200, OTHER);
+      if (url.includes('/customers')) {
+        return jsonResponse(200, { data: [CUSTOMER, OTHER], meta: { page: 1, page_size: 20, total: 2 } });
+      }
+      return jsonResponse(404, { code: 'NOT_FOUND', message: 'nope' });
+    });
+    renderScreen();
+    await screen.findByText('Sana');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Sana' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Ali' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Merge (2/2)' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Merge customers?' });
+    expect(dialog.textContent).toContain('Keep Sana, merge Ali into it.');
+    // Cancel sends no POST.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mergedBody).toBeNull();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // Confirm sends POST /customers/merge in the stated direction.
+    fireEvent.click(screen.getByRole('button', { name: 'Merge (2/2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, merge customers' }));
+    await waitFor(() => expect(mergedBody).toEqual({ keep_id: 'c-1', merge_id: 'c-2' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
 });

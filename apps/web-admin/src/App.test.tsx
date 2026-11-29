@@ -64,7 +64,7 @@ describe('web-admin App', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
   });
 
-  it('opens the in-console shop workspace with the reason banner and deep links', async () => {
+  it('opens the in-console shop workspace with the reason banner and per-click support deep links (adm-06)', async () => {
     const shop = {
       id: 'shop-1',
       slug: 'demo-shop',
@@ -83,11 +83,14 @@ describe('web-admin App', () => {
       counts: { products: 2, orders: 3, invoices: 3, customers: 1 },
       settings: { city: 'Lahore', phone: '', address: '', tax_classes: [], invoice_prefix: 'INV' }
     };
+    const supportCode = '9f3c2a1b8d7e6f5041322110aabbccdd';
+    let supportMints = 0;
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? 'GET';
       if (url.includes('/admin/shops/shop-1/support-session') && method === 'POST') {
-        return jsonResponse(201, { scoped_token: 'tok-abc', expires_in: 900 });
+        supportMints += 1;
+        return jsonResponse(201, { code: supportCode, expires_in: 120 });
       }
       // adm-25: the detail branch must precede the generic list branch.
       if (url.includes('/admin/shops/shop-1') && method === 'GET') return jsonResponse(200, detail);
@@ -97,12 +100,17 @@ describe('web-admin App', () => {
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + method);
     });
+    // adm-06: deep links are window.open buttons — jsdom has no window.open.
+    const openMock = vi.fn();
+    vi.stubGlobal('open', openMock);
 
-    render(<App />);
+    const view = render(<App />);
 
     // Opening the workspace runs the audited support flow (reason prompt).
     fireEvent.click(await screen.findByText('Open workspace'));
-    fireEvent.change(await screen.findByLabelText(/Reason for support access/), {
+    // adm-21: the prompt input's accessible name is the stable 'Input value'
+    // label (its message is the dialog description).
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Input value' }), {
       target: { value: 'Dispute investigation' }
     });
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
@@ -111,10 +119,21 @@ describe('web-admin App', () => {
     expect(await screen.findByText(/Dispute investigation/)).toBeTruthy();
     expect(await screen.findByText(/Ayesha Owner · \+923001112222/)).toBeTruthy();
     expect(await screen.findByText('Products')).toBeTruthy();
+    // The scoped token NEVER appears in the console DOM.
+    expect(view.container.innerHTML).not.toContain('scoped_token');
+    expect(view.container.innerHTML).not.toContain('support_token=');
+    expect(supportMints).toBe(1); // the audited mint on workspace open
 
-    // Deep links carry token + shop slug + tab.
-    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '');
-    expect(hrefs.some((h) => h.includes('support_token=tok-abc') && h.includes('shop=demo-shop') && h.includes('tab=orders'))).toBe(true);
+    // Each deep-link click re-mints a fresh single-use code and opens the
+    // dashboard with ?support_code=.
+    fireEvent.click(screen.getByRole('button', { name: 'Orders & invoices →' }));
+    await waitFor(() => expect(supportMints).toBe(2));
+    expect(openMock).toHaveBeenCalledTimes(1);
+    const openUrl = String(openMock.mock.calls[0][0]);
+    expect(openUrl).toContain('support_code=' + supportCode);
+    expect(openUrl).toContain('shop=demo-shop');
+    expect(openUrl).toContain('tab=orders');
+    expect(openUrl).not.toContain('support_token');
 
     // Back returns to the shops table.
     fireEvent.click(await screen.findByText('← Back to shops'));
@@ -258,7 +277,8 @@ describe('web-admin App', () => {
     expect(await screen.findByText('Pro')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel subscription' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
-    const input = await screen.findByRole('textbox', { name: /Cancellation reason/ });
+    // adm-21: the prompt input's accessible name is the stable 'Input value'.
+    const input = await screen.findByRole('textbox', { name: 'Input value' });
     fireEvent.change(input, { target: { value: 'Unpaid for 30 days' } });
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
 
@@ -326,9 +346,10 @@ describe('web-admin App', () => {
     // Inactive plan is now visible with its badge.
     expect(await screen.findByText('Legacy')).toBeTruthy();
     expect(screen.getByText('inactive')).toBeTruthy();
-    // KPI counts are per-status, not the row count.
+    // KPI counts are per-status, not the row count. (adm-20: the warn KPI
+    // carries an sr-only "(warning)" cue for screen readers.)
     expect(screen.getByText('Plans active').parentElement?.textContent).toMatch(/^Plans active1$/);
-    expect(screen.getByText('Plans inactive').parentElement?.textContent).toMatch(/^Plans inactive1$/);
+    expect(screen.getByText('Plans inactive').parentElement?.textContent).toMatch(/^Plans inactive1 \(warning\)$/);
     // The console fetches the admin catalogue; the public one is never hit.
     // Precise discriminator: '/api/v1/plans' is not a substring of
     // '/api/v1/admin/plans' (the API base is http://localhost:3000/api/v1).
@@ -619,7 +640,8 @@ describe('Reports case workflow (adm-16)', () => {
     fireEvent.click(await screen.findByText('⚖️ Reports'));
     fireEvent.click(await screen.findByText('order #INV-1'));
     fireEvent.click(await screen.findByText('Refund'));
-    const input = await screen.findByLabelText(/Refund amount/);
+    // adm-21: the prompt input's accessible name is the stable 'Input value'.
+    const input = await screen.findByRole('textbox', { name: 'Input value' });
     fireEvent.change(input, { target: { value: '500' } });
     fireEvent.click(await screen.findByRole('button', { name: 'OK' })); // amount prompt
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm' })); // confirm
@@ -677,5 +699,214 @@ describe('Reports case workflow (adm-16)', () => {
       resolveShops(jsonResponse(500, { message: 'shops exploded' }));
       expect(await screen.findByText(/shops exploded/)).toBeTruthy(); // allSettled error path
     });
+  });
+});
+
+describe('adm-13/14/21 UX + a11y', () => {
+  const shopFixture = (overrides: Record<string, unknown> = {}) => ({
+    id: 'shop-1',
+    slug: 'shop-one',
+    name: 'Shop One',
+    city: 'Lahore',
+    status: 'pending',
+    planName: 'Pro',
+    subscriptionCycle: null,
+    subscriptionStatus: null,
+    suspendedReason: null,
+    createdAt: '2026-11-01T00:00:00Z',
+    ...overrides
+  });
+
+  const shopsMock = (shops: unknown[], impl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>) =>
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/shops') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, shops);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (impl) return impl(input, init);
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+
+  it('adm-14: suspend with an empty reason is rejected before any POST', async () => {
+    shopsMock([shopFixture({ status: 'approved' })]);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Suspend' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    // The prompt is empty; submitting must reject instead of suspending.
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    expect(await screen.findByText(/A suspension reason is required\./)).toBeTruthy();
+    const posts = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/suspend'));
+    expect(posts.length).toBe(0);
+  });
+
+  it('adm-14: approving requires confirmation; cancelling issues no POST', async () => {
+    shopsMock([shopFixture()]);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Approve shop "Shop One"');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const posts = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/approve'));
+    expect(posts.length).toBe(0);
+  });
+
+  it('adm-14: action buttons show Working… and disable while the POST is in flight', async () => {
+    let resolveApprove!: (r: Response) => void;
+    shopsMock([shopFixture()], async (input, init) => {
+      const url = String(input);
+      if (url.includes('/admin/shops/shop-1/approve') && init?.method === 'POST') {
+        return new Promise<Response>((res) => { resolveApprove = res; });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    // Every action button for the shop flips to a disabled Working… label.
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Working…' }).length).toBeGreaterThan(0));
+    for (const b of screen.getAllByRole('button', { name: 'Working…' })) {
+      expect(b.hasAttribute('disabled')).toBe(true);
+    }
+    expect(screen.getByRole('button', { name: 'Open workspace' }).hasAttribute('disabled')).toBe(true);
+    resolveApprove(jsonResponse(200, {}));
+    await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Working…' }).length).toBe(0));
+  });
+
+  it('adm-12: the subscribe modal requires a reason when replacing an active subscription', async () => {
+    const shop = shopFixture({
+      status: 'approved',
+      subscriptionCycle: 'monthly',
+      subscriptionStatus: 'active'
+    });
+    const plans = [
+      { id: 'p-1', name: 'Starter', monthlyPricePaisa: 99900, yearlyPricePaisa: 999000, commissionBps: 0, commissionCapPaisa: null, limits: { products: 500, staff: 5 }, active: true }
+    ];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/plans')) return jsonResponse(200, plans);
+      if (url.includes('/admin/shops/shop-1/subscribe') && init?.method === 'POST') return jsonResponse(201, { id: 'sub-1', status: 'active' });
+      if (url.includes('/admin/shops') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, [shop]);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Subscribe / change plan' }));
+    // A form modal, not a free-text plan prompt: plan + cycle selects exist.
+    expect(await screen.findByRole('dialog', { name: 'Subscribe Shop One' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Input value' })).toBeNull();
+    // Submitting without the required reason is rejected before any POST.
+    fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
+    expect(await screen.findByText('A cancellation reason for the current subscription is required.')).toBeTruthy();
+    const reasonInput = screen.getByLabelText('Cancellation reason for the current subscription (recorded in the audit log)');
+    fireEvent.change(reasonInput, { target: { value: 'Upgraded by admin' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Subscribe' }));
+    await waitFor(() => {
+      const posts = fetchMock.mock.calls.filter(
+        (c) => String(c[0]).includes('/admin/shops/shop-1/subscribe') && (c[1] as RequestInit).method === 'POST'
+      );
+      expect(posts.length).toBe(1);
+      expect(JSON.parse(String((posts[0][1] as RequestInit).body))).toEqual({
+        plan_id: 'p-1',
+        cycle: 'monthly',
+        reason: 'Upgraded by admin'
+      });
+    });
+  });
+
+  it('adm-13: an outbox load failure renders an inline error and Retry refetches', async () => {
+    let outboxCalls = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/outbox')) {
+        outboxCalls += 1;
+        // Both the mount refresh and the Outbox-tab refresh fail (the
+        // tab click may JOIN the mount request — single-flight PERF-023);
+        // only the Retry click's refetch succeeds.
+        if (outboxCalls <= 2) return jsonResponse(500, { message: 'outbox down' });
+        return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      }
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('📤 Outbox'));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Could not load outbox events.');
+    const outboxGets = () =>
+      fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/outbox') && !String(c[0]).includes('/retry'));
+    const before = outboxGets().length;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(outboxGets().length).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('adm-13: the shops tab shows "No shops yet." only after loading settles', async () => {
+    let resolveShops!: (r: Response) => void;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/shops')) return new Promise<Response>((res) => { resolveShops = res; });
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    expect(await screen.findByText('Loading shops…')).toBeTruthy();
+    expect(screen.queryByText('No shops yet.')).toBeNull();
+    resolveShops(jsonResponse(200, []));
+    expect(await screen.findByText('No shops yet.')).toBeTruthy();
+    expect(screen.queryByText('Loading shops…')).toBeNull();
+  });
+
+  it('adm-13: the error banner no longer hardcodes a port', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/shops')) return jsonResponse(500, { message: 'boom' });
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('boom');
+    expect(screen.getByRole('alert').textContent).not.toContain('port 3000');
+  });
+
+  it('adm-21: modal focus is trapped, Escape cancels, and focus restores to the trigger', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/admin/users') && (!init || init.method === undefined || init.method === 'GET')) {
+        return jsonResponse(200, { data: [adminUser], meta: { page: 1, page_size: 20, total: 1 } });
+      }
+      if (url.includes('/admin/users/u-1/status')) return jsonResponse(200, { ok: true });
+      if (url.includes('/admin/shops')) return jsonResponse(200, []);
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, []);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('👥 Users'));
+    const blockBtn = await screen.findByText('Block');
+    blockBtn.focus();
+    fireEvent.click(blockBtn);
+    const dialog = await screen.findByRole('alertdialog');
+    // Focus lands inside the dialog (first control).
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    // Tab on the last control wraps to the first.
+    const confirm = screen.getByRole('button', { name: 'Confirm' });
+    confirm.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }));
+    // Escape cancels and restores focus to the trigger.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(document.activeElement).toBe(blockBtn);
   });
 });

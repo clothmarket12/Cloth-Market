@@ -6,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../widgets/ltr_text.dart';
 import '../widgets/manager_pin_dialog.dart';
+import '../widgets/notif_bell.dart';
 
 class StockScreen extends StatefulWidget {
   const StockScreen({
@@ -13,11 +14,15 @@ class StockScreen extends StatefulWidget {
     this.refreshSignal,
     this.tabIndex = 1,
     this.initialLowStockFilter = false,
+    this.searchSeed,
   });
 
   final ValueListenable<int>? refreshSignal;
   final int tabIndex;
   final bool initialLowStockFilter;
+
+  /// mob-24: a deep-linked SKU pre-fills the search field.
+  final ValueListenable<String?>? searchSeed;
 
   @override
   State<StockScreen> createState() => _StockScreenState();
@@ -25,6 +30,7 @@ class StockScreen extends StatefulWidget {
 
 class _StockScreenState extends State<StockScreen> {
   late bool _lowStockOnly = widget.initialLowStockFilter;
+  final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
   // cs-13 (3.12): server-side status filter (null = all statuses).
   String? _statusFilter;
@@ -32,16 +38,22 @@ class _StockScreenState extends State<StockScreen> {
   int _page = 1;
   int _total = 0;
   late Future<List<Product>> _future = _load();
+  // mob-18: offline cache fallback banner state (non-empty cache only).
+  bool _usingCache = false;
+  DateTime? _cacheSavedAt;
 
   @override
   void initState() {
     super.initState();
     widget.refreshSignal?.addListener(_onTabChanged);
+    widget.searchSeed?.addListener(_onSearchSeed);
   }
 
   @override
   void dispose() {
     widget.refreshSignal?.removeListener(_onTabChanged);
+    widget.searchSeed?.removeListener(_onSearchSeed);
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -49,6 +61,34 @@ class _StockScreenState extends State<StockScreen> {
     if (widget.refreshSignal?.value == widget.tabIndex) {
       _refresh();
     }
+  }
+
+  /// mob-24 review fix: the deep link must ALSO clear a stale status filter —
+  /// a low-stock SKU under an active draft/archived filter returns nothing.
+  /// The search field is visible too (TextEditingController set from the
+  /// seed), not just the filtered list.
+  void _onSearchSeed() {
+    final v = widget.searchSeed?.value;
+    if (v == null || v.isEmpty) return;
+    _lowStockOnly = false;
+    _statusFilter = null;
+    _searchQuery = v;
+    _searchCtrl.text = v;
+    _page = 1;
+    _refresh();
+  }
+
+  /// mob-18: "x min / hr / d ago" label for the offline banner, clamped at
+  /// zero so clock skew can never produce a negative count.
+  String _agoLabel(DateTime at) {
+    final l10n = AppLocalizations.of(context)!;
+    final diff = DateTime.now().difference(at);
+    final minutes = diff.inMinutes < 0 ? 0 : diff.inMinutes;
+    if (minutes < 60) return l10n.minutesAgo(minutes);
+    final hours = diff.inHours < 0 ? 0 : diff.inHours;
+    if (hours < 24) return l10n.hoursAgo(hours);
+    final days = diff.inDays < 0 ? 0 : diff.inDays;
+    return l10n.daysAgo(days);
   }
 
   Future<List<Product>> _load() async {
@@ -65,15 +105,30 @@ class _StockScreenState extends State<StockScreen> {
       // cs-08 review fix: assign under a mounted guard — the FutureBuilder
       // only rebuilds its own subtree, so the pager row (a Column sibling)
       // needs this parent-level rebuild to appear on first load.
-      if (mounted) setState(() => _total = page.total);
+      if (mounted) {
+        setState(() {
+          _total = page.total;
+          _usingCache = false;
+        });
+      }
       return page.items;
-    } catch (_) {
+    } catch (e) {
       // Fallback to local cached catalog if offline (filter applied client-side)
       final cached = await api.loadCachedCatalog(query: _searchQuery);
       final s = _statusFilter;
+      final items = s == null ? cached : cached.where((p) => p.status == s).toList();
+      // mob-18: an EMPTY cache is not a fallback — rethrow so the error UI
+      // (and its Retry button) stays reachable.
+      if (items.isEmpty) rethrow;
+      final savedAt = await api.cachedCatalogSavedAt();
+      if (!mounted) return items;
       // Hide the pager offline — the cached union has no page boundaries.
-      if (mounted) setState(() => _total = 0);
-      return s == null ? cached : cached.where((p) => p.status == s).toList();
+      setState(() {
+        _total = 0;
+        _usingCache = true;
+        _cacheSavedAt = savedAt;
+      });
+      return items;
     }
   }
 
@@ -107,6 +162,7 @@ class _StockScreenState extends State<StockScreen> {
             tooltip: l10n.refresh,
             onPressed: _refresh,
           ),
+          const NotifBell(),
         ],
       ),
       body: Column(
@@ -117,6 +173,7 @@ class _StockScreenState extends State<StockScreen> {
             child: Column(
               children: [
                 TextField(
+                  controller: _searchCtrl,
                   decoration: InputDecoration(
                     hintText: l10n.stockSearchHint,
                     prefixIcon: const Icon(Icons.search),
@@ -125,6 +182,7 @@ class _StockScreenState extends State<StockScreen> {
                             icon: const Icon(Icons.clear),
                             onPressed: () {
                               setState(() {
+                                _searchCtrl.clear();
                                 _searchQuery = '';
                                 _page = 1;
                                 _future = _load();
@@ -222,6 +280,31 @@ class _StockScreenState extends State<StockScreen> {
               ],
             ),
           ),
+          // mob-18: offline cache fallback banner — only when a NON-EMPTY
+          // cache was actually served, and it names how old the data is.
+          if (_usingCache)
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3E0),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFC47F17)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.cloud_off_outlined, size: 18, color: Color(0xFFC47F17)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.offlineCacheBanner(
+                        _cacheSavedAt == null ? '' : _agoLabel(_cacheSavedAt!),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           const Divider(height: 1),
           // Product & Variant List
           Expanded(
@@ -485,10 +568,11 @@ class _StockScreenState extends State<StockScreen> {
               const SizedBox(height: 6),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  minimumSize: const Size(0, 48),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
-                icon: const Icon(Icons.edit, size: 14),
+                icon: const Icon(Icons.edit, size: 18),
                 label: Text(l10n.adjust, style: const TextStyle(fontSize: 12)),
                 onPressed: () => _showAdjustStockDialog(product, variant),
               ),

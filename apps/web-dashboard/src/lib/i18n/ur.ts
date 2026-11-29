@@ -59,6 +59,7 @@ const urStrings = {
   'login.changeAccount': 'دوسرا اکاؤنٹ استعمال کریں',
   'app.supportBanner': '🔒 دکان صرف پڑھنے والے سپورٹ سیشن ٹوکن کے ذریعے دیکھی جا رہی ہے (تبدیلیاں بلاک ہیں)۔',
   'app.supportBannerForShop': '🔒 دکان “{shop}” صرف پڑھنے والے سپورٹ سیشن ٹوکن کے ذریعے دیکھی جا رہی ہے (تبدیلیاں بلاک ہیں)۔',
+  'app.supportExpires': 'صرف پڑھنے والا سیشن {minutes} منٹ میں ختم ہو گا',
   'app.exitSupportSession': 'سپورٹ سیشن سے نکلیں',
 
   /* ---------- Sidebar navigation ---------- */
@@ -75,6 +76,7 @@ const urStrings = {
   'nav.language': 'زبان',
   'nav.languageEn': 'EN',
   'nav.languageUr': 'اردو',
+  'nav.primary': 'بنیادی نیویگیشن',
 
   /* ---------- Today ---------- */
   'today.title': 'آج',
@@ -642,6 +644,31 @@ const urStrings = {
   'billing.cancelSuccess': '{plan} سبسکرپشن منسوخ ہو گئی۔',
   'billing.cancelError': 'منسوخ نہیں ہو سکی: {error}',
   'billing.switch': 'منتقل کریں',
+
+  /* ---------- Phase 5 UX/a11y (dash-11/14/17/18/19/22/23) ---------- */
+  'common.requestTimeout': 'درخواست کا وقت ختم ہو گیا — اپنا کنکشن چیک کر کے دوبارہ کوشش کریں۔',
+  'common.networkError': 'نیٹ ورک میں مسئلہ — اپنا کنکشن چیک کر کے دوبارہ کوشش کریں۔',
+  'orders.noOrders': 'اس فلٹر سے کوئی آرڈر نہیں ملا۔',
+  'shipping.noZones': 'ابھی کوئی ڈیلیوری زون نہیں۔',
+  'pos.searchLabel': 'پروڈکٹس تلاش کریں',
+  'pos.discountTypeLabel': 'رعایت کی قسم',
+  'pos.customerPhoneLabel': 'کسٹمر فون (اختیاری)',
+  'pos.cashReceivedLabel': 'موصول شدہ نقد (روپے)',
+  'pos.gatewayRefLabel': 'گیٹ وے حوالہ (اختیاری)',
+  'pos.voidInvoiceLabel': 'منسوخ کرنے کے لیے انوائس نمبر',
+  'pos.voidReasonLabel': 'منسوخی کی وجہ',
+  'pos.returnInvoiceLabel': 'واپسی کے لیے انوائس نمبر',
+  'pos.returnReasonLabel': 'واپسی کی وجہ',
+  'catalog.deleteCategoryTitle': 'کیٹیگری ہٹائیں؟',
+  'catalog.deleteCategoryBody': '"{name}" ہٹا دی جائے؟ اس میں موجود پروڈکٹس رہیں گے، لیکن یہ کیٹیگری ان سے ہٹ جائے گی۔',
+  'catalog.removeCategoryConfirm': 'جی ہاں، کیٹیگری ہٹائیں',
+  'shipping.deleteZoneTitle': 'ڈیلیوری زون حذف کریں؟',
+  'shipping.deleteZoneBody': '{city} کا زون حذف کریں؟ {city} کے لیے اسٹور فرنٹ ڈیلیوری قیمت اس پر انحصار نہیں کرے گی۔',
+  'shipping.deleteZoneConfirm': 'جی ہاں، زون حذف کریں',
+  'customers.mergeTitle': 'کسٹمرز ضم کریں؟',
+  'customers.mergeBody': '{keep} کو رکھیں، {merge} کو اس میں ضم کریں۔ {merge} حذف ہو جائے گا۔ یہ واپس نہیں ہو سکتا۔',
+  'customers.mergeConfirm': 'جی ہاں، کسٹمرز ضم کریں',
+  'customers.mergeReselect': 'منتخب کسٹمرز اب فہرست میں نہیں — دوبارہ منتخب کریں۔',
 } satisfies Record<MessageKey, string>;
 
 export const ur: Messages = urStrings;

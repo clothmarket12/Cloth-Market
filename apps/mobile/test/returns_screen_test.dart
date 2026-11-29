@@ -69,17 +69,26 @@ void main() {
     // Initial load
     await tester.pumpAndSettle();
 
-    // Verify AppBar title and Filter Chips
+    // Verify AppBar title and Filter Chips. mob-21: the card badge now shows
+    // the same localized label as the filter chip ('Pending'/'Approved'
+    // instead of the raw 'PENDING'), so those strings appear TWICE.
     expect(find.text('Return Requests'), findsOneWidget);
-    expect(find.text('Pending'), findsOneWidget);
-    expect(find.text('Approved'), findsOneWidget);
+    expect(find.text('Pending'), findsNWidgets(2));
+    expect(find.text('Approved'), findsNWidgets(2));
     expect(find.text('Rejected'), findsOneWidget);
     expect(find.text('All'), findsOneWidget);
+    // The raw uppercase tokens are gone from the badges.
+    expect(find.text('PENDING'), findsNothing);
+    expect(find.text('APPROVED'), findsNothing);
 
     // Verify items in list
     expect(find.text('Formal Kameez'), findsOneWidget);
     expect(find.text('SKU: KAM-01'), findsOneWidget);
     expect(find.text('Reason: Damaged embroidery'), findsOneWidget);
+    // mob-21: the approved card's resolution line is localized
+    // ('Resolution: Refund' — the pending card's action button also says
+    // 'Refund', so scope the assertion to the full line).
+    expect(find.text('Resolution: Refund'), findsOneWidget);
     // cs-05: created-at renders in PKT (fixture created_at 2026-11-15T10:00:00Z).
     expect(find.text('Created: 15 Nov 2026, 03:00 pm PKT'), findsOneWidget);
 

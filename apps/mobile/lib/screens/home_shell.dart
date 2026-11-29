@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:app_links/app_links.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
-import '../api.dart';
+import '../deep_links.dart';
 import '../l10n/app_localizations.dart';
 import '../offline_queue.dart';
+import '../widgets/notif_bell.dart';
 import 'notifications_screen.dart';
 import 'orders_screen.dart';
 import 'pos_screen.dart';
@@ -27,9 +29,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final ValueNotifier<int> _tab = ValueNotifier<int>(0);
   Timer? _syncTimer;
   StreamSubscription<List<ConnectivityResult>>? _connSub;
+  StreamSubscription<Uri>? _linkSub;
   bool _paused = false;
   int _consecutiveOffline = 0;
-  int _unread = 0;
+
+  // mob-24: search seeds for the deep-linked tabs. The Stock screen's field
+  // is uncontrolled, so the seed also drives a TextEditingController.
+  final ValueNotifier<String?> _stockSearchSeed = ValueNotifier<String?>(null);
+  final ValueNotifier<String?> _ordersSearchSeed = ValueNotifier<String?>(null);
 
   @override
   void initState() {
@@ -37,7 +44,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     pendingSales.addListener(_onPendingChanged);
     pendingSales.load();
-    _loadUnread();
+    unreadBadge.load();
+    pendingNavTarget.addListener(_onNavTarget);
     // PERF-014: sync only when a connection exists — the stream below fires
     // the catch-up attempt the moment the device comes back online.
     _connSub = Connectivity().onConnectivityChanged.listen((results) {
@@ -46,6 +54,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _armSync(immediately: true);
     });
     _armSync(immediately: true);
+    // mob-24: external deep links (cold start + while running).
+    final links = AppLinks();
+    links.getInitialLink().then((u) {
+      if (u != null && mounted) pendingNavTarget.value = parseDeepLink(u);
+    });
+    _linkSub = links.uriLinkStream.listen((u) {
+      pendingNavTarget.value = parseDeepLink(u);
+    });
   }
 
   /// A sale was queued (or the last one cleared): re-arm the one-shot timer
@@ -90,7 +106,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _paused = false;
       _consecutiveOffline = 0;
       _armSync(immediately: true);
-      _loadUnread();
+      unreadBadge.load();
     } else {
       _paused = true;
       _syncTimer?.cancel();
@@ -102,9 +118,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     pendingSales.removeListener(_onPendingChanged);
+    pendingNavTarget.removeListener(_onNavTarget);
     _connSub?.cancel();
+    _linkSub?.cancel();
     _syncTimer?.cancel();
     _tab.dispose();
+    _stockSearchSeed.dispose();
+    _ordersSearchSeed.dispose();
     super.dispose();
   }
 
@@ -113,58 +133,32 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _index = i;
       _tab.value = i;
     });
-    _loadUnread();
+    unreadBadge.load();
   }
 
-  /// Best-effort unread badge count; keeps the previous value on failure.
-  Future<void> _loadUnread() async {
-    try {
-      final body = await api.get('/notifications/unread-count');
-      final count =
-          body is Map && body['count'] is num ? (body['count'] as num).toInt() : 0;
-      if (!mounted || count == _unread) return;
-      setState(() => _unread = count);
-    } catch (_) {
-      // Network loss: badge simply stays as-is.
-    }
-  }
-
-  Future<void> _openInbox() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const NotificationsScreen()),
-    );
-    _loadUnread();
+  /// mob-24: a notification tap (or external deep link) switches to the
+  /// target tab and pre-fills its search. Defensive clamp keeps an
+  /// IndexedStack RangeError impossible if a producer ever changes.
+  void _onNavTarget() {
+    final t = pendingNavTarget.value;
+    if (t == null) return;
+    pendingNavTarget.value = null;
+    if (t.tab == 1) _stockSearchSeed.value = t.search;
+    if (t.tab == 2) _ordersSearchSeed.value = t.search;
+    final clamped = t.tab.clamp(0, 4);
+    if (clamped != _index) _setTab(clamped);
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n.appTitle),
-        actions: [
-          IconButton(
-            tooltip: l10n.notifBellTooltip,
-            onPressed: _openInbox,
-            icon: Badge.count(
-              count: _unread,
-              isLabelVisible: _unread > 0,
-              child: Semantics(
-                label: _unread > 0
-                    ? l10n.notifUnreadBadge('$_unread')
-                    : l10n.notifBellTooltip,
-                child: const Icon(Icons.notifications_outlined),
-              ),
-            ),
-          ),
-        ],
-      ),
       body: IndexedStack(
         index: _index,
         children: [
           const PosScreen(),
-          StockScreen(refreshSignal: _tab, tabIndex: 1),
-          OrdersScreen(refreshSignal: _tab, tabIndex: 2),
+          StockScreen(refreshSignal: _tab, tabIndex: 1, searchSeed: _stockSearchSeed),
+          OrdersScreen(refreshSignal: _tab, tabIndex: 2, searchSeed: _ordersSearchSeed),
           ReturnsScreen(refreshSignal: _tab, tabIndex: 3),
           TodayScreen(refreshSignal: _tab, tabIndex: 4, onNavigateTab: _setTab),
         ],
