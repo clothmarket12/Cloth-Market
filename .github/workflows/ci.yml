@@ -124,16 +124,17 @@ jobs:
         image: postgres:16-alpine
         env:
           # qa-04 (6.20): the container entrypoint superuser is `postgres`.
-          # The `clothmarket` role is created on first init by the mounted
-          # 002_dev_setup.sql, and migration 070 creates the least-privilege
-          # `clothmarket_app` login role the API then runs as.
+          # The `clothmarket` role (002_dev_setup.sql) is created by a step
+          # below — service containers start BEFORE actions/checkout, so a
+          # workspace initdb mount cannot work (Docker would create a
+          # directory at the mount point and initdb would fail).
+          # Migration 070 then creates the least-privilege
+          # `clothmarket_app` login role the API runs as.
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: clothmarket_e2e
         ports:
           - 5432:5432
-        volumes:
-          - ${{ github.workspace }}/apps/api/migrations/002_dev_setup.sql:/docker-entrypoint-initdb.d/002_dev_setup.sql:ro
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -166,6 +167,21 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
+      - name: Create app role (002_dev_setup.sql equivalent — service containers start before checkout)
+        working-directory: apps/api
+        run: |
+          node <<'NODE'
+          const { Client } = require('pg');
+          (async () => {
+            const client = new Client({ connectionString: process.env.PG_SUPER_URL });
+            await client.connect();
+            const exists = await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'clothmarket'");
+            if (exists.rowCount === 0) {
+              await client.query("CREATE ROLE clothmarket LOGIN PASSWORD 'clothmarket_dev'");
+            }
+            await client.end();
+          })().catch((err) => { console.error(err); process.exit(1); });
+          NODE
       - name: Apply all migrations (version-agnostic)
         working-directory: apps/api
         run: npx ts-node scripts/migrate.ts --super
@@ -255,18 +271,18 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          # qa-04 (6.20): entrypoint superuser is `postgres`; `clothmarket`
-          # comes from the mounted 002_dev_setup.sql on first init. The
-          # harness provisions the least-privilege `clothmarket_app` login
-          # role (migration 070) inside each ephemeral database and boots
-          # the API as that role via E2E_APP_ROLE.
+          # qa-04 (6.20): entrypoint superuser is `postgres`; the
+          # `clothmarket` role (002_dev_setup.sql) is created by a step
+          # below — service containers start before checkout, so workspace
+          # initdb mounts cannot work. The harness provisions the
+          # least-privilege `clothmarket_app` login role (migration 070)
+          # inside each ephemeral database and boots the API as that role
+          # via E2E_APP_ROLE.
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: clothmarket_e2e
         ports:
           - 5432:5432
-        volumes:
-          - ${{ github.workspace }}/apps/api/migrations/002_dev_setup.sql:/docker-entrypoint-initdb.d/002_dev_setup.sql:ro
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -295,6 +311,21 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
+      - name: Create app role (002_dev_setup.sql equivalent — service containers start before checkout)
+        working-directory: apps/api
+        run: |
+          node <<'NODE'
+          const { Client } = require('pg');
+          (async () => {
+            const client = new Client({ connectionString: process.env.PG_SUPER_URL });
+            await client.connect();
+            const exists = await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'clothmarket'");
+            if (exists.rowCount === 0) {
+              await client.query("CREATE ROLE clothmarket LOGIN PASSWORD 'clothmarket_dev'");
+            }
+            await client.end();
+          })().catch((err) => { console.error(err); process.exit(1); });
+          NODE
       - name: Install Playwright browsers
         run: pnpm --filter @clothmarket/e2e exec playwright install --with-deps chromium
       # qa-11 (6.12): typecheck the whole tests/e2e workspace package

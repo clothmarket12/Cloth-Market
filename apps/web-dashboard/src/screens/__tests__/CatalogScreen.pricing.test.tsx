@@ -122,6 +122,8 @@ describe('CatalogScreen pricing (qa-07)', () => {
         patchBody = JSON.parse(String(init.body));
         return jsonResponse(200, { id: 'v-1', sku: 'SKU-1', pricePaisa: 240000 });
       }
+      // The screen refetches /categories alongside /products — keep it an array.
+      if (url.endsWith('/categories') && (init?.method ?? 'GET') === 'GET') return jsonResponse(200, [CATEGORY]);
       return jsonResponse(200, { data: [PRODUCT], meta: { page: 1, page_size: 20, total: 1 } });
     });
     fireEvent.click(within(dialog).getByRole('button', { name: /Save variant/ }));
