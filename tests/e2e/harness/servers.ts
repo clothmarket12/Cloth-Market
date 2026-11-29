@@ -359,7 +359,13 @@ export function buildWebServerUrlsAndEnv(
   adminEnv: NodeJS.ProcessEnv;
 } {
   const apiUrl = normalizeLoopbackUrl(opts.apiUrl);
-  const storeUrl = buildLocalUrl(opts.storePort, '', '127.0.0.1');
+  // The storefront (Next) runs on 'localhost', not '127.0.0.1': Next dev
+  // normalizes 127.0.0.1 -> localhost when rewriting non-locale URLs
+  // (proxy.ts), so a 127.0.0.1-based storeUrl makes the browser Origin
+  // (127.0.0.1) mismatch the rewritten Host (localhost) and the BFF's
+  // sameOrigin CSRF check 403s mutating BFF routes (/account/disputes).
+  // Serving on localhost keeps Origin and Host aligned end to end.
+  const storeUrl = buildLocalUrl(opts.storePort, '', 'localhost');
   const dashUrl = buildLocalUrl(opts.dashPort, '', '127.0.0.1');
   const adminUrl = buildLocalUrl(opts.adminPort, '', '127.0.0.1');
 

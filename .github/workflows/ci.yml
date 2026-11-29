@@ -228,20 +228,21 @@ jobs:
             kill $api_pid 2>/dev/null || true
             exit 1
           fi
-          # qa-10 (6.11): run the e2e suite as parallel shards against the
-          # one API. Each shard seeds its own tenant namespace (E2E_TENANT_NS
-          # derives disjoint tenant IDs/slugs) and runs the sections assigned
-          # by index modulo plus their transitive dependencies. Fail the job
-          # if any shard exits non-zero.
+          # qa-10 (6.11): run the e2e suite as shards against the one API.
+          # Each shard seeds its own tenant namespace (E2E_TENANT_NS derives
+          # disjoint tenant IDs/slugs) and runs the sections assigned by
+          # index modulo plus their transitive dependencies. Shards run
+          # SEQUENTIALLY on purpose: the migration-seeded demo tenant (and
+          # the platform admin) stay shared by design, and parallel shards
+          # race on their mutation windows (suspend/reactivate, loyalty
+          # config flip) — observed as intermittent DB-004/P4-H03 failures.
+          # Fail the job if any shard exits non-zero.
           SHARD_COUNT=4
-          pids=()
-          for shard in $(seq 0 $((SHARD_COUNT - 1))); do
-            E2E_SHARD=$shard E2E_SHARD_COUNT=$SHARD_COUNT E2E_TENANT_NS="-s$shard" pnpm test:e2e &
-            pids+=($!)
-          done
           shard_fail=0
-          for pid in "${pids[@]}"; do
-            if ! wait "$pid"; then shard_fail=1; fi
+          for shard in $(seq 0 $((SHARD_COUNT - 1))); do
+            if ! E2E_SHARD=$shard E2E_SHARD_COUNT=$SHARD_COUNT E2E_TENANT_NS="-s$shard" pnpm test:e2e; then
+              shard_fail=1
+            fi
           done
           if [ "$shard_fail" = "1" ]; then
             echo "one or more e2e shards failed"

@@ -86,7 +86,11 @@ test.describe('t3-admin', () => {
         const apiError = page.locator('p.error', { hasText: 'API error' });
         if (await apiError.isVisible().catch(() => false)) {
           const text = (await apiError.textContent()) ?? '';
-          if (/TOTP/i.test(text)) {
+          // The API's replay message is 'Two-factor code already used; wait
+          // for next code' — it never contains the literal 'TOTP', so the
+          // old regex never matched and the replay retry never ran. Match the
+          // real rendered text (plus TOTP_* codes for future messages).
+          if (/already used|two-factor|TOTP/i.test(text)) {
             // Wait out the current 30s TOTP step, then retry with a fresh code.
             await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 1_000);
             continue;
@@ -142,21 +146,37 @@ test.describe('t3-admin', () => {
     await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
     await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
 
-    const row = page.locator('tr', { hasText: shopName });
+    // The page renders two tables: the shops list and the audit log. The
+    // shop.register audit entry's Details JSON contains the shop name, so a
+    // page-wide `tr` with hasText matches both rows (strict-mode violation).
+    // Scope to the first .tablewrap — the shops table.
+    const row = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
     await expect(row).toBeVisible({ timeout: 30_000 });
-    await expect(row.getByText('pending')).toBeVisible();
+    // exact:true — the shop name ('T3 Pending Shop …') and slug prefix
+    // ('t3pending-…') both contain 'pending', so a substring match also hits
+    // those cells.
+    await expect(row.getByText('pending', { exact: true })).toBeVisible();
 
+    // Approve/reactivate ask for confirmation through the in-app
+    // 'Confirm action' alertdialog before the API call fires.
     await row.getByRole('button', { name: 'Approve' }).click();
-    await expect(row.getByText('approved')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(row.getByText('approved', { exact: true })).toBeVisible({ timeout: 30_000 });
 
-    // Suspend asks for a reason through the in-app PromptModal.
+    // Suspend asks for a reason through the in-app PromptModal. The modal
+    // shows the question as a paragraph and labels its input 'Input value'
+    // (aria-label), so the reason is filled through that label. Like
+    // approve/reactivate, suspend first asks for 'Confirm action' consent.
     await row.getByRole('button', { name: 'Suspend' }).click();
-    await page.getByLabel('Suspension reason (recorded in the audit log):').fill('Fraud suspicion');
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByText('Suspension reason (recorded in the audit log):')).toBeVisible();
+    await page.getByLabel('Input value').fill('Fraud suspicion');
     await page.getByRole('button', { name: 'OK' }).click();
-    await expect(row.getByText('suspended')).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByText('suspended', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     await row.getByRole('button', { name: 'Reactivate' }).click();
-    await expect(row.getByText('approved')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(row.getByText('approved', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     // The durable audit log (migration 043) records the actions + reason.
     await expect(page.getByRole('heading', { name: 'Audit log (newest first)' })).toBeVisible();

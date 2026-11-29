@@ -419,7 +419,9 @@ test.describe('t4-storefront', () => {
       await expect(page.getByText(/Available balance: 10 points/)).toBeVisible({ timeout: 30_000 });
       await page.getByLabel(/Points to redeem/).fill('5');
       // 5 points x Rs 1 = Rs 5 off the Rs 1,000 grand total (zero tax/shipping).
-      await expect(page.getByText('Rs 995.00')).toBeVisible();
+      // exact:true — the place-order button's name is 'Place COD order · Rs
+      // 995.00', which also contains the total.
+      await expect(page.getByText('Rs 995.00', { exact: true })).toBeVisible();
 
       await page.getByRole('button', { name: /Place COD order/ }).click();
       await expect(page.getByRole('heading', { name: /Order placed/ })).toBeVisible({ timeout: 30_000 });
@@ -489,7 +491,14 @@ test.describe('t4-storefront', () => {
     });
 
     try {
-      // Deliver the order so the 7-day return window opens.
+      // Deliver the order so the 7-day return window opens. Storefront
+      // checkout creates the order as 'pending', and /fulfill only accepts
+      // 'processing' — walk the direct transitions first (pending -> confirmed
+      // -> processing), mirroring the shop's confirmation flow.
+      for (const to of ['confirmed', 'processing']) {
+        const step = await shop.ownerClient.post(`/orders/${order.order.id}/status`, { to });
+        expect(step.status).toBe(200);
+      }
       const fulfill = await shop.ownerClient.post(`/orders/${order.order.id}/fulfill`, {
         courier: 'tcs',
         tracking_no: 'T4-TKR-1'
@@ -571,7 +580,16 @@ test.describe('t4-storefront', () => {
       adminClient: admin.client,
       superUrl: state.superUrl
     });
-    const context = await browser.newContext({ javaScriptEnabled: false });
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      // Next 16 dev honors the fetch-level revalidate=300 cache in
+      // serverFetchShops; the harness readiness poll (and any earlier test
+      // visiting /) primes that cache before this shop exists. A hard-refresh
+      // request bypasses the dev fetch cache so the SSR directory reflects
+      // the shop created moments ago (equivalent to Ctrl+Shift+R in a real
+      // browser — the no-JS SSR contract under test is unchanged).
+      extraHTTPHeaders: { 'Cache-Control': 'no-cache' }
+    });
     try {
       const page = await context.newPage();
       await page.goto(`${state.storeUrl}/`, { waitUntil: 'domcontentloaded', timeout: 90_000 });

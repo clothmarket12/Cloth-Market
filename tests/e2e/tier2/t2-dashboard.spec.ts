@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { ApiClient } from '../harness/api-client.ts';
 import { clearAdminLoginCache, loginAdmin } from '../harness/auth.ts';
-import { seedOtpChallenge } from '../harness/db.ts';
+import { clearOtpRateLimits, seedOtpChallenge } from '../harness/db.ts';
 import {
   checkoutPosCart,
   createApprovedShop,
@@ -65,6 +65,11 @@ test.describe('t2-dashboard', () => {
     });
 
     try {
+      // P5-B03: createApprovedShop just used this phone for shop_register and
+      // login OTPs, so the 60s per-phone cooldown would reject the UI's own
+      // OTP request. Clear the phone's rate windows first — the flow under
+      // test is the real sign-in screen, not the harness's rate limiter.
+      await clearOtpRateLimits(state.superUrl, shop.ownerPhone);
       await page.goto(state.dashUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
       await expect(page.getByRole('heading', { name: 'Sign in to your shop' })).toBeVisible({
         timeout: 60_000
@@ -85,7 +90,12 @@ test.describe('t2-dashboard', () => {
         code = '654321';
         await seedOtpChallenge(state.superUrl, shop.ownerPhone, 'login', code);
       }
-      await page.getByPlaceholder('123456').first().fill(code);
+      // exact:true — getByPlaceholder matches substrings, and the phone
+      // field's placeholder '03001234567' contains '123456', so the default
+      // match resolves to the phone input first (and would overwrite the
+      // phone number with the code). Only the OTP/TOTP inputs are exact
+      // matches; the first of those is the OTP input.
+      await page.getByPlaceholder('123456', { exact: true }).first().fill(code);
       await page.getByRole('button', { name: 'Sign in' }).click();
 
       await expect(page.getByRole('heading', { level: 2, name: 'Today' })).toBeVisible({
