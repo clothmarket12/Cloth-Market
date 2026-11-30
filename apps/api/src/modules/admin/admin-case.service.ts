@@ -294,6 +294,13 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
         refundMethod: 'original', createdAt: new Date().toISOString()
       });
       await this.ordersRepo.setPaidPaisa(report.tenantId, order.id, Math.max(0, paid - refundPaisa));
+      // AUD-C3-012: a FULL dispute refund must mirror the order-cancel fix
+      // (AUD-C2-010) — otherwise payments.status stays 'paid' while paid_paisa
+      // is 0 and a full credit note exists. markPaymentsRefunded joins the
+      // ambient withTx transaction (no partial-refund status exists yet).
+      if (refundPaisa >= paid) {
+        await this.ordersRepo.markPaymentsRefunded?.(report.tenantId, order.id, 'dispute_refund');
+      }
       const phone = order.customerSnapshot?.phone;
       if (phone) {
         await this.customersRepo.reverseOnRefund(report.tenantId, phone, refundPaisa);

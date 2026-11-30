@@ -2,9 +2,53 @@
 
 import '../api.dart';
 import '../l10n/app_localizations.dart';
+import '../models.dart';
 import '../offline_queue.dart';
 import 'ltr_text.dart';
 import 'manager_pin_dialog.dart';
+
+/// AUD-C3-020: the sale discount exactly as the server applies it
+/// (packages/shared/src/tax.ts — percent is `round(subtotal * pct / 100)`,
+/// amount is the stored paisa value clamped to the subtotal).
+int _estimateDiscountPaisa(int subtotalPaisa, Map<String, dynamic>? discount) {
+  if (discount == null || subtotalPaisa <= 0) return 0;
+  final type = discount['type']?.toString();
+  final value = (discount['value'] as num?)?.toDouble() ?? 0;
+  final raw = type == 'percent'
+      ? (subtotalPaisa * value / 100).round()
+      : value.round();
+  return raw.clamp(0, subtotalPaisa);
+}
+
+/// AUD-C3-020: discount + tax aware estimate of the edited cart, mirroring
+/// `pos_screen._total` (subtotal - discount + [posNetTaxPaisa]). Items queued
+/// by older builds carry no `taxClass`, so the fallback is the zero rate
+/// rather than the 17% 'std' default: an estimate must never overstate the
+/// cash owed and wrongly block a legitimate correction. The authoritative
+/// total is the server quote, which replaces this estimate on save.
+int _estimateTotalPaisa(
+    List<Map<String, dynamic>> items, Map<String, dynamic>? discount) {
+  var subtotal = 0;
+  final lines = <CartLine>[];
+  for (final item in items) {
+    final qty = ((item['qty'] ?? 0) as num).toInt();
+    final price = ((item['unitPricePaisa'] ?? 0) as num).toInt();
+    subtotal += qty * price;
+    lines.add(CartLine(
+      productId: item['productId']?.toString() ?? '',
+      variantId: item['variantId']?.toString() ?? '',
+      name: item['name']?.toString() ?? '',
+      sku: item['sku']?.toString() ?? '',
+      qty: qty,
+      unitPricePaisa: price,
+      taxClass: item['taxClass']?.toString() ?? 'zero',
+    ));
+  }
+  final discountPaisa = _estimateDiscountPaisa(subtotal, discount);
+  final taxPaisa = posNetTaxPaisa(lines, discountPaisa, api.taxClasses);
+  final total = subtotal - discountPaisa + taxPaisa;
+  return total < 0 ? 0 : total;
+}
 
 /// Comprehensive Dead-Letter Conflict Resolution dialog (PR4-04).
 /// Allows cashiers and managers to resolve 409 STOCK_INSUFFICIENT,
@@ -24,6 +68,11 @@ class DeadLetterResolutionDialog extends StatefulWidget {
 class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog> {
   String? _activeSaleId;
   bool _busy = false;
+  /// AUD-C3-022: (saleId|variantId) pairs already restocked by this dialog.
+  /// A mid-loop failure leaves the committed SKUs here so a re-tap skips
+  /// them; the stable idempotency key makes that replay safe even if this
+  /// in-memory set is lost (app restart, dialog reopen).
+  final Set<String> _reconciledVariants = <String>{};
 
   /// mob-21: localize the conflict type; unknown values fall back to the
   /// generic 'Unknown conflict' label instead of the raw enum name.
@@ -108,6 +157,12 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
           failedSkus.add(sku);
           continue;
         }
+        // AUD-C3-022: skip SKUs this dialog already restocked. A previous
+        // attempt may have committed them before a later SKU failed; the
+        // stable key below also makes a re-send a server-side replay rather
+        // than a second delta.
+        final reconcileId = '${sale.id}|$variantId';
+        if (_reconciledVariants.contains(reconcileId)) continue;
         final productId = await _resolveProductId(item, variantId);
         if (productId == null) {
           failedSkus.add(sku);
@@ -123,9 +178,17 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
             note: l10n.reconciliationNote(sale.id),
             allowNegative: true,
             elevationToken: token,
+            // AUD-C3-022: stable per-(sale, variant) key so the server's
+            // 'adjust:' replay returns the committed result for an already
+            // restocked SKU instead of double-applying the delta on re-tap.
+            idempotencyKey: 'reconcile:${sale.id}:$variantId',
           );
           final success = res is Map && (res['success'] == true || res['new_stock'] != null);
-          if (!success) failedSkus.add(sku);
+          if (success) {
+            _reconciledVariants.add(reconcileId);
+          } else {
+            failedSkus.add(sku);
+          }
         } catch (_) {
           // Per-variant failure recorded; the sale must not be reported synced.
           failedSkus.add(sku);
@@ -177,23 +240,28 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
     // the setSubState rebuilds (a rejected quote must keep the dialog open).
     String? saveError;
     bool saving = false;
+    // AUD-C3-020: the last successful server quote for the CURRENT edited
+    // cart. Once set, the banner / New Total / cap read the quote total (the
+    // exact amount checkout will require) instead of the queue-time estimate.
+    // Invalidated on every edit. Lets the guard path show the true refund.
+    int? quotedTotalPaisa;
 
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSubState) {
-          int computedTotalPaisa = 0;
-          for (final item in editableItems) {
-            final qty = ((item['qty'] ?? 0) as num).toInt();
-            final price = ((item['unitPricePaisa'] ?? 0) as num).toInt();
-            computedTotalPaisa += qty * price;
-          }
+          // AUD-C3-020: discount + tax aware estimate mirroring
+          // `pos_screen._total` (the old gross queue-time sum ignored both and
+          // instructed the wrong refund on every discounted sale).
+          final estimatedTotalPaisa =
+              _estimateTotalPaisa(editableItems, sale.discount);
+          final displayTotalPaisa = quotedTotalPaisa ?? estimatedTotalPaisa;
           // AUD-C2-020: baseline on the NET cash actually kept (tendered minus
           // change already handed back), never the tendered sum — otherwise
           // the refund is overstated by the change and the cap lets staff
           // record cash that was never collected.
           final collectedPaisa = sale.netPaidOrTendered;
-          final refundDuePaisa = collectedPaisa - computedTotalPaisa;
+          final refundDuePaisa = collectedPaisa - displayTotalPaisa;
 
           return AlertDialog(
             title: Text(l10n.modifyItemsTitle),
@@ -214,14 +282,15 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       final item = entry.value;
                       final isConflict = sale.conflictingSku != null &&
                           item['sku'] == sale.conflictingSku;
-                      // AUD-C1-030 / AUD-C2-020: never let a correction record
-                      // more cash than was actually collected. Increments are
-                      // allowed only while the new total stays within the NET
-                      // cash kept (tendered minus change already returned).
+                      // AUD-C1-030 / AUD-C2-020 / AUD-C3-020: never let a
+                      // correction record more cash than was actually
+                      // collected. Increments are allowed only while the
+                      // discount/tax aware total stays within the NET cash
+                      // kept (tendered minus change already returned).
                       final unitPrice =
                           ((item['unitPricePaisa'] ?? 0) as num).toInt();
                       final canIncrement =
-                          computedTotalPaisa + unitPrice <= collectedPaisa;
+                          displayTotalPaisa + unitPrice <= collectedPaisa;
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
@@ -252,11 +321,18 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                               icon: const Icon(Icons.remove_circle_outline, size: 20),
                               onPressed: () {
                                 final current = ((item['qty'] ?? 1) as num).toInt();
-                                if (current > 1) {
-                                  setSubState(() => item['qty'] = current - 1);
-                                } else {
-                                  setSubState(() => editableItems.removeAt(idx));
-                                }
+                                setSubState(() {
+                                  if (current > 1) {
+                                    item['qty'] = current - 1;
+                                  } else {
+                                    editableItems.removeAt(idx);
+                                  }
+                                  // AUD-C3-020: the cached quote priced the
+                                  // pre-edit cart — drop it so the display
+                                  // reverts to the fresh estimate.
+                                  quotedTotalPaisa = null;
+                                  saveError = null;
+                                });
                               },
                             ),
                             Text(
@@ -271,15 +347,22 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                                   ? () {
                                       final current =
                                           ((item['qty'] ?? 1) as num).toInt();
-                                      setSubState(
-                                          () => item['qty'] = current + 1);
+                                      setSubState(() {
+                                        item['qty'] = current + 1;
+                                        quotedTotalPaisa = null;
+                                        saveError = null;
+                                      });
                                     }
                                   : null,
                             ),
                             IconButton(
                               icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
                               onPressed: () {
-                                setSubState(() => editableItems.removeAt(idx));
+                                setSubState(() {
+                                  editableItems.removeAt(idx);
+                                  quotedTotalPaisa = null;
+                                  saveError = null;
+                                });
                               },
                             ),
                           ],
@@ -303,7 +386,10 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       children: [
                         Text(l10n.newTotal,
                             style: const TextStyle(fontWeight: FontWeight.bold)),
-                        Text(formatPaisa(computedTotalPaisa),
+                        // AUD-C3-020: quote total once the server has priced
+                        // the edited cart, otherwise the discount/tax aware
+                        // estimate.
+                        Text(formatPaisa(displayTotalPaisa),
                             style: const TextStyle(fontWeight: FontWeight.bold)),
                       ],
                     ),
@@ -355,57 +441,102 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                 // AUD-C2-021: on save the edited cart is re-priced by the
                 // server (POST /pos/quote) so the recorded payment matches the
                 // CURRENT price+tax checkout will require.
+                // AUD-C3-020: the disable gate reads the discount/tax aware
+                // estimate (or the quote already obtained), not the gross
+                // queue-time sum.
                 onPressed: editableItems.isEmpty ||
-                        computedTotalPaisa > collectedPaisa ||
+                        displayTotalPaisa > collectedPaisa ||
                         saving
                     ? null
                     : () async {
                         final messenger = ScaffoldMessenger.of(context);
-                        int paidPaisa = computedTotalPaisa;
+                        int paidPaisa = quotedTotalPaisa ?? estimatedTotalPaisa;
                         setSubState(() {
                           saving = true;
                           saveError = null;
                         });
-                        try {
-                          final quote = await api.quoteCart(
-                            items: editableItems
-                                .map((i) => {
-                                      'variantId': i['variantId'],
-                                      'qty': i['qty'],
-                                    })
-                                .toList(),
-                            discount: sale.discount,
-                          );
-                          paidPaisa = quote.totalPaisa;
-                        } on ApiException catch (e) {
-                          // The server priced the cart and rejected it (e.g.
-                          // an archived variant): surface the reason instead
-                          // of saving a total the replay will bounce on.
-                          if (!ctx.mounted) return;
-                          setSubState(() {
-                            saving = false;
-                            saveError = e.message;
-                          });
-                          return;
-                        } catch (_) {
-                          // AUD-C2-021 risk: offline — the quote could not be
-                          // reached, so fall back to queue-time unit prices
-                          // (the previous behaviour). If a price/tax changed
-                          // since queueing, the replayed total may differ from
-                          // this one (INVALID_PAYMENT 400 or a change-due
-                          // drift); with no network nothing better is possible.
-                          paidPaisa = computedTotalPaisa;
+                        if (quotedTotalPaisa == null) {
+                          try {
+                            final quote = await api.quoteCart(
+                              items: editableItems
+                                  .map((i) => {
+                                        'variantId': i['variantId'],
+                                        'qty': i['qty'],
+                                      })
+                                  .toList(),
+                              discount: sale.discount,
+                            );
+                            paidPaisa = quote.totalPaisa;
+                            if (!ctx.mounted) return;
+                            // AUD-C3-020: recompute New Total / refund from the
+                            // authoritative quote before the guard or pop so
+                            // the instruction matches the recorded payment.
+                            setSubState(() => quotedTotalPaisa = paidPaisa);
+                          } on ApiException catch (e) {
+                            // The server priced the cart and rejected it (e.g.
+                            // an archived variant): surface the reason instead
+                            // of saving a total the replay will bounce on.
+                            if (!ctx.mounted) return;
+                            setSubState(() {
+                              saving = false;
+                              saveError = e.message;
+                            });
+                            return;
+                          } catch (_) {
+                            // AUD-C2-021 risk: offline — the quote could not
+                            // be reached, so fall back to the discount/tax
+                            // aware estimate. If a price/tax changed since
+                            // queueing, the replayed total may differ from
+                            // this one (INVALID_PAYMENT 400 or a change-due
+                            // drift); with no network nothing better is
+                            // possible.
+                            paidPaisa = estimatedTotalPaisa;
+                          }
                         }
 
-                        // AUD-C2-021: recording a payment above the cash
-                        // collected would understate what the customer owes.
+                        // AUD-C2-021 / AUD-C3-021: a quoted total above the
+                        // cash collected is not a dead end — the cashier can
+                        // confirm the customer paid the difference, and the
+                        // payment is then recorded at the quoted total.
                         if (paidPaisa > collectedPaisa) {
                           if (!ctx.mounted) return;
+                          setSubState(() => saving = false);
+                          final confirmed = await showDialog<bool>(
+                            context: ctx,
+                            builder: (confirmCtx) => AlertDialog(
+                              title: Text(l10n.confirm),
+                              content: Text(l10n.collectAdditionalCash),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(confirmCtx).pop(false),
+                                  child: Text(l10n.cancel),
+                                ),
+                                FilledButton(
+                                  onPressed: () =>
+                                      Navigator.of(confirmCtx).pop(true),
+                                  child: Text(l10n.customerPaidDifference),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirmed != true) {
+                            if (!ctx.mounted) return;
+                            setSubState(() {
+                              // Drop the cached quote so the estimate (and a
+                              // re-enabled Save) is shown again; the staff may
+                              // still remove items to fit the cash on hand.
+                              quotedTotalPaisa = null;
+                              saving = false;
+                              saveError = l10n.collectAdditionalCash;
+                            });
+                            return;
+                          }
+                          if (!ctx.mounted) return;
                           setSubState(() {
-                            saving = false;
-                            saveError = l10n.collectAdditionalCash;
+                            saving = true;
+                            saveError = null;
                           });
-                          return;
                         }
 
                         // Record the payment against the quoted (server) total.

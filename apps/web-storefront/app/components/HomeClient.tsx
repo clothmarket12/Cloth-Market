@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { Suspense } from 'react';
 import { useI18n } from '@/lib/i18n';
 import type { ShopDirectoryShop } from '@/lib/server-catalog';
@@ -17,9 +17,9 @@ export default function HomeClient(props: { shops: ShopDirectoryShop[] | null; c
           <span className="mark">C</span> ClothMarket
         </span>
         <nav className="links">
-          <Link href="#shops">{t('nav.shops')}</Link>
-          <Link href="/track">{t('nav.trackOrder')}</Link>
-          <Link href="/account">{t('nav.account')}</Link>
+          <LocaleLink href="#shops">{t('nav.shops')}</LocaleLink>
+          <LocaleLink href="/track">{t('nav.trackOrder')}</LocaleLink>
+          <LocaleLink href="/account">{t('nav.account')}</LocaleLink>
           <LangToggle />
         </nav>
       </header>
@@ -34,31 +34,31 @@ export default function HomeClient(props: { shops: ShopDirectoryShop[] | null; c
           <MarketplaceSearch />
         </Suspense>
         <div className="chips">
-          <Link className="chip" href="/?q=Lawn">{t('home.chipLawn')}</Link>
-          <Link className="chip" href="/?q=Kameez">{t('home.chipKameez')}</Link>
-          <Link className="chip" href="/?q=Shalwar">{t('home.chipShalwar')}</Link>
-          <Link className="chip" href="/?q=Dupatta">{t('home.chipDupatta')}</Link>
-          <Link className="chip" href="/?q=Eid">{t('home.chipEid')}</Link>
-          <Link className="chip" href="/?max_price=200000">{t('home.chipUnder')}</Link>
+          <LocaleLink className="chip" href="/?q=Lawn">{t('home.chipLawn')}</LocaleLink>
+          <LocaleLink className="chip" href="/?q=Kameez">{t('home.chipKameez')}</LocaleLink>
+          <LocaleLink className="chip" href="/?q=Shalwar">{t('home.chipShalwar')}</LocaleLink>
+          <LocaleLink className="chip" href="/?q=Dupatta">{t('home.chipDupatta')}</LocaleLink>
+          <LocaleLink className="chip" href="/?q=Eid">{t('home.chipEid')}</LocaleLink>
+          <LocaleLink className="chip" href="/?max_price=200000">{t('home.chipUnder')}</LocaleLink>
         </div>
       </section>
 
       <section className="bento">
-        <Link href="/?q=Eid" style={{ background: 'linear-gradient(135deg, #c73e57, #d65a71)' }}>
+        <LocaleLink href="/?q=Eid" style={{ background: 'linear-gradient(135deg, #c73e57, #d65a71)' }}>
           <span className="tag">{t('home.bentoWeek')}</span>
           <strong>{t('home.bentoEid')}</strong>
           <span className="cta">{t('home.bentoCtaCollection')}</span>
-        </Link>
-        <Link href="/?q=Khadi&city=Karachi" style={{ background: 'linear-gradient(135deg, #b87414, #d48d25)' }}>
+        </LocaleLink>
+        <LocaleLink href="/?q=Khadi&city=Karachi" style={{ background: 'linear-gradient(135deg, #b87414, #d48d25)' }}>
           <span className="tag">{t('home.bentoNew')}</span>
           <strong>{t('home.bentoKhadi')}</strong>
           <span className="cta">{t('home.bentoCtaExplore')}</span>
-        </Link>
-        <Link href="/?city=Lahore#shops" style={{ background: 'linear-gradient(135deg, #0e6f66, #1d8f84)' }}>
+        </LocaleLink>
+        <LocaleLink href="/?city=Lahore#shops" style={{ background: 'linear-gradient(135deg, #0e6f66, #1d8f84)' }}>
           <span className="tag">{t('home.bentoNear')}</span>
           <strong>{t('home.bentoLahore')}</strong>
           <span className="cta">{t('home.bentoCtaBrowse')}</span>
-        </Link>
+        </LocaleLink>
       </section>
 
       <div id="shops">
@@ -91,20 +91,20 @@ export default function HomeClient(props: { shops: ShopDirectoryShop[] | null; c
         </div>
         <div className="col">
           <b>{t('home.footerShoppers')}</b>
-          <Link href="#shops">{t('nav.browseShops')}</Link>
-          <Link href="/track">{t('nav.trackOrder')}</Link>
-          <Link href="/account">{t('home.footerMyAccount')}</Link>
+          <LocaleLink href="#shops">{t('nav.browseShops')}</LocaleLink>
+          <LocaleLink href="/track">{t('nav.trackOrder')}</LocaleLink>
+          <LocaleLink href="/account">{t('home.footerMyAccount')}</LocaleLink>
         </div>
         <div className="col">
           <b>{t('home.footerCategories')}</b>
-          <Link href="/?q=Kameez">{t('home.chipKameez')}</Link>
-          <Link href="/?q=Shalwar">{t('home.chipShalwar')}</Link>
-          <Link href="/?q=Lawn">{t('home.chipLawn')}</Link>
+          <LocaleLink href="/?q=Kameez">{t('home.chipKameez')}</LocaleLink>
+          <LocaleLink href="/?q=Shalwar">{t('home.chipShalwar')}</LocaleLink>
+          <LocaleLink href="/?q=Lawn">{t('home.chipLawn')}</LocaleLink>
         </div>
         <div className="col">
           <b>{t('home.footerPlatform')}</b>
-          <Link href="#about">{t('home.footerHow')}</Link>
-          <Link href="/track">{t('home.footerReturns')}</Link>
+          <LocaleLink href="#about">{t('home.footerHow')}</LocaleLink>
+          <LocaleLink href="/track">{t('home.footerReturns')}</LocaleLink>
         </div>
       </footer>
     </main>

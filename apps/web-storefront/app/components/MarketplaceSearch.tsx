@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, formatPaisa, isTimeoutError, timeoutSignal } from '@/lib/api';
@@ -158,9 +158,9 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
                   {r.city ? ' · ' + r.city : ''}
                 </span>
                 {/* cms-007: deep link to the dedicated product page URL. */}
-                <Link className="btn" href={'/s/' + encodeURIComponent(r.shop_slug) + '/p/' + encodeURIComponent(r.product_id)}>
+                <LocaleLink className="btn" href={'/s/' + encodeURIComponent(r.shop_slug) + '/p/' + encodeURIComponent(r.product_id)}>
                   {t('search.viewOn', { name: r.shop_name })}
-                </Link>
+                </LocaleLink>
               </div>
             );
           })}

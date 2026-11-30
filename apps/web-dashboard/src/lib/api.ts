@@ -1,3 +1,5 @@
+import { safeStorageGet, safeStorageRemove, safeStorageSet } from './safeStorage';
+
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 export const API = metaEnv.VITE_API_URL ?? 'http://localhost:3000/api/v1';
 export const DEFAULT_TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -32,7 +34,8 @@ export function getActiveTenantId(): string {
   if (typeof window !== 'undefined') {
     // adm-06: an in-memory support token wins over the stored owner session —
     // support mode must never read the owner's tenant context.
-    const token = getSupportToken() ?? localStorage.getItem('cm-dashboard-token');
+    // AUD-C3-027: guarded storage read (blocked storage degrades to no token).
+    const token = getSupportToken() ?? safeStorageGet('cm-dashboard-token');
     if (token) {
       try {
         const parts = token.split('.');
@@ -68,9 +71,9 @@ export function getSupportToken(): string | null {
 }
 
 export function setAuthToken(token: string | null): void {
-  if (typeof window === 'undefined') return;
-  if (token) localStorage.setItem('cm-dashboard-token', token);
-  else localStorage.removeItem('cm-dashboard-token');
+  // AUD-C3-027: guarded storage writes.
+  if (token) safeStorageSet('cm-dashboard-token', token);
+  else safeStorageRemove('cm-dashboard-token');
 }
 
 export function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -84,8 +87,8 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | null 
 }
 
 export function getStoredRefreshToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  return localStorage.getItem(REFRESH_KEY);
+  // AUD-C3-027: guarded storage read.
+  return safeStorageGet(REFRESH_KEY);
 }
 
 export function getStoredUser(): SessionUser | null {
@@ -107,29 +110,31 @@ export function saveSession(
   user?: SessionUser | null
 ): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem('cm-dashboard-token', accessToken);
-  if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
-  else localStorage.removeItem(REFRESH_KEY);
+  // AUD-C3-027: guarded storage writes.
+  safeStorageSet('cm-dashboard-token', accessToken);
+  if (refreshToken) safeStorageSet(REFRESH_KEY, refreshToken);
+  else safeStorageRemove(REFRESH_KEY);
   // dash-21 review fix: an explicit null user argument REMOVES the stored
   // identity (rotation responses without `user` must not leave a stale one).
-  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
-  else if (user === null) localStorage.removeItem(USER_KEY);
+  if (user) safeStorageSet(USER_KEY, JSON.stringify(user));
+  else if (user === null) safeStorageRemove(USER_KEY);
   // dash-03: saving a new session re-arms the once-per-expiry notification.
   expiryNotified = false;
 }
 
 export function clearSession(): void {
   if (typeof window === 'undefined') return;
-  localStorage.removeItem('cm-dashboard-token');
-  localStorage.removeItem(REFRESH_KEY);
-  localStorage.removeItem(USER_KEY);
+  // AUD-C3-027: guarded storage removals.
+  safeStorageRemove('cm-dashboard-token');
+  safeStorageRemove(REFRESH_KEY);
+  safeStorageRemove(USER_KEY);
 }
 
 /** A session is valid while its access JWT decodes and has not expired (30s skew margin). */
 export function isSessionValid(): boolean {
   // adm-06: the in-memory support token is the active session when present.
-  const token =
-    typeof window !== 'undefined' ? getSupportToken() ?? localStorage.getItem('cm-dashboard-token') : null;
+  // AUD-C3-027: guarded storage read (the boot session gate reads this).
+  const token = getSupportToken() ?? safeStorageGet('cm-dashboard-token');
   if (!token) return false;
   const payload = decodeJwtPayload(token);
   if (!payload) return false; // malformed/undecodable tokens are not a session
@@ -149,7 +154,7 @@ export function refreshAccessToken(): Promise<boolean> {
     refreshInFlight = (async () => {
       try {
         const refreshToken = getStoredRefreshToken();
-        const accessToken = typeof window !== 'undefined' ? localStorage.getItem('cm-dashboard-token') : null;
+        const accessToken = safeStorageGet('cm-dashboard-token');
         if (!refreshToken) return false;
         const payload = accessToken ? decodeJwtPayload(accessToken) : null;
         const body: Record<string, string> = { refresh_token: refreshToken };
@@ -218,7 +223,7 @@ export async function switchTenant(tenantId: string, refreshTokenOverride?: stri
 export async function logoutSession(): Promise<void> {
   try {
     const refreshToken = getStoredRefreshToken();
-    const accessToken = typeof window !== 'undefined' ? localStorage.getItem('cm-dashboard-token') : null;
+    const accessToken = safeStorageGet('cm-dashboard-token');
     if (accessToken) {
       await boundedFetch(API + '/auth/logout', {
         method: 'POST',
@@ -239,7 +244,8 @@ export function getAuthHeaders(): Record<string, string> {
   if (typeof window !== 'undefined') {
     // adm-06: the in-memory support token takes precedence over the stored
     // owner session for every request made during a support session.
-    const token = getSupportToken() ?? localStorage.getItem('cm-dashboard-token');
+    // AUD-C3-027: guarded storage read.
+    const token = getSupportToken() ?? safeStorageGet('cm-dashboard-token');
     if (token) {
       return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
     }

@@ -2,9 +2,12 @@
 // reversal, loyalty clawback + full-return redeemed-points credit, credit note
 // and refund webhook. Used by ReturnsService.approve (online returns) and
 // PosService.returnItems (in-store) so partial/full and prepaid/COD rules
-// cannot diverge again. Follow-up candidates not covered here (different
-// semantics — always-full, no refundMethod, no webhook): admin dispute
-// refunds (admin.service.ts) and order cancel / invoice void (orders.service.ts).
+// cannot diverge again. Admin dispute refunds (admin-case.service.ts) and
+// order cancel / invoice void (orders.service.ts) keep their own money logic
+// (always-full / pre-existing semantics) but now mirror this service's
+// webhook + payments.status consistency: cancel/void emit 'order.refunded'
+// (+ 'order.cancelled'/'invoice.voided'), and a full dispute refund marks the
+// payments refunded under reason 'dispute_refund' (AUD-C3-011/012).
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { CustomerRepository } from '../../modules/customers/customer.repository';

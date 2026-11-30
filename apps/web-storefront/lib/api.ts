@@ -21,7 +21,13 @@ export const CLIENT_FETCH_TIMEOUT_MS = 5000;
 
 export function timeoutSignal(signal?: AbortSignal | null): AbortSignal {
   const timeout = AbortSignal.timeout(CLIENT_FETCH_TIMEOUT_MS);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  // AUD-C3-017: AbortSignal.any is Baseline-2024 (Safari 17.4+, Chrome 116+,
+  // Firefox 124+). On older engines it is undefined and calling it throws
+  // before fetch is issued, breaking shop browsing + marketplace search.
+  // There is no polyfill, so feature-detect and fall back to the timeout
+  // signal alone (caller supersede-abort is lost on those engines only).
+  if (!signal || typeof AbortSignal.any !== 'function') return timeout;
+  return AbortSignal.any([signal, timeout]);
 }
 
 // AbortSignal.timeout rejects with a DOMException named 'TimeoutError'. A

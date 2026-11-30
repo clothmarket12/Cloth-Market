@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useI18n } from '@/lib/i18n';
 
 export default function NotFound() {
@@ -10,12 +10,12 @@ export default function NotFound() {
       <h1>{t('notFound.title')}</h1>
       <p className="muted">{t('notFound.body')}</p>
       <div className="row" style={{ justifyContent: 'center', marginTop: 18 }}>
-        <Link className="btn" href="/">
+        <LocaleLink className="btn" href="/">
           {t('nav.browseShops')}
-        </Link>
-        <Link className="btn ghost" href="/track">
+        </LocaleLink>
+        <LocaleLink className="btn ghost" href="/track">
           {t('notFound.track')}
-        </Link>
+        </LocaleLink>
       </div>
     </main>
   );

@@ -207,6 +207,23 @@ function shellResponseFor(url: string): Response {
   return jsonResponse(200, {});
 }
 
+describe('blocked storage boot (AUD-C3-027)', () => {
+  it('still reaches the login screen when localStorage.getItem throws', async () => {
+    shellFetchMock();
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError: storage is blocked');
+    });
+    try {
+      renderApp();
+      // Boot-path storage reads are guarded, so a blocked store degrades to the
+      // login screen instead of a white screen / permanent crash loop.
+      expect(await screen.findByText('Sign in to your shop')).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('Settings gating (dash-15)', () => {
   const setRoleToken = (role?: string, scoped = false) => {
     localStorage.setItem(
@@ -388,6 +405,24 @@ describe('support code sessions (adm-06)', () => {
     renderApp();
     await screen.findByRole('button', { name: 'Sign out' });
     fireEvent.click(screen.getByRole('button', { name: 'Exit support session' }));
+    const logoutCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/logout'));
+    expect(logoutCalls.length).toBe(0);
+    expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+  });
+
+  it('AUD-C3-028: sign-out during a support session preserves the owner session and never calls /auth/logout', async () => {
+    const ownerToken = makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'owner-1' }, 60_000);
+    localStorage.setItem('cm-dashboard-token', ownerToken);
+    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    shellFetchMock();
+    exchangeMock();
+    window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE + '&shop=demo-shop');
+    renderApp();
+    await screen.findByRole('button', { name: 'Sign out' });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    // Support-mode sign-out must behave like "Exit support session": the stored
+    // owner token pair is neither sent to /auth/logout nor cleared.
     const logoutCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/logout'));
     expect(logoutCalls.length).toBe(0);
     expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);

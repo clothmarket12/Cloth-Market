@@ -7,6 +7,7 @@ describe('toHundredths (AUD-C2-027)', () => {
   it('rounds three-decimal inputs half-up instead of drifting down', () => {
     // 1.005 * 100 === 100.49999999999999 in float, so Math.round gives 100.
     expect(toHundredths('1.005')).toBe(101);
+    expect(toHundredths('2.675')).toBe(268);
     expect(toHundredths('1.015')).toBe(102);
     expect(toHundredths('1.235')).toBe(124);
   });

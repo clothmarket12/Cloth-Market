@@ -30,21 +30,30 @@ export function isMetricsEnabled(): boolean {
 // per-route counter stays bounded instead of minting a series per resource.
 const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NUMERIC_SEGMENT = /^\d+$/;
-// AUD-C2-033: order/invoice/credit-note/RMA numbers and md5-shaped tokens
-// (track/by-token) are also per-resource identifiers — collapse them so the
-// public tracking routes do not create unbounded metrics cardinality.
-const DOC_NUMBER_SEGMENT = /^(ORD|INV|CRN|RMA|ADJ)-\d{4}-\d{6}$/i;
+// AUD-C2-033 / AUD-C3-030: order/invoice/credit-note/RMA numbers are
+// per-resource identifiers. Generalize the prefix to any 2-8 uppercase letters
+// so a tenant-configurable invoice_prefix (F-055) is collapsed too, rather than
+// only the built-in ORD/INV/CRN/RMA/ADJ.
+const DOC_NUMBER_SEGMENT = /^[A-Z]{2,8}-\d{4}-\d{6}$/i;
 const MD5_SEGMENT = /^[0-9a-f]{32}$/i;
+// AUD-C3-030: public storefront routes live at /s/<slug>/... and are fully
+// unauthenticated. Without collapsing the slug the byRoute map mints one
+// series per slug an anonymous requester invents (the requestFinished hook
+// fires on every response, including 404s). Slugs are DNS-label-ish.
+const SLUG_SEGMENT = /^[a-z0-9][a-z0-9-]{1,63}$/i;
 
 export function normalizeRoutePath(path: string): string {
   const clean = (path ?? '').split('?')[0];
-  return clean
-    .split('/')
-    .map((seg) =>
-      UUID_SEGMENT.test(seg) || NUMERIC_SEGMENT.test(seg) || DOC_NUMBER_SEGMENT.test(seg) || MD5_SEGMENT.test(seg)
+  const segments = clean.split('/');
+  return segments
+    .map((seg, i) => {
+      // The slug occupies the /s/ position (segments[i-1] === 's'); check it
+      // first so a slug-shaped numeric/value is treated as a slug, not :id.
+      if (i > 0 && segments[i - 1] === 's' && SLUG_SEGMENT.test(seg)) return ':slug';
+      return UUID_SEGMENT.test(seg) || NUMERIC_SEGMENT.test(seg) || DOC_NUMBER_SEGMENT.test(seg) || MD5_SEGMENT.test(seg)
         ? ':id'
-        : seg
-    )
+        : seg;
+    })
     .join('/');
 }
 

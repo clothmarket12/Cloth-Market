@@ -59,3 +59,26 @@ Verification evidence per cycle and per batch. Only tests actually run are recor
 | `pnpm check:env` | 92 keys, no drift |
 | `pnpm deps:check` | PASS |
 | live API health | 200; 5xx log shows `"phone":"[REDACTED]"` (AUD-C1-005 live-proof) |
+
+## Cycle 2 final verification (2026-11-30, HEAD 400c01d)
+
+| Gate | Result |
+| --- | --- |
+| api `pnpm lint` + `pnpm lint:scripts` | PASS |
+| api `NODE_ENV=test pnpm test` | **295 suites** |
+| api `pnpm test:financial` | 16/16 |
+| api `pnpm test:contract` | 164/164 |
+| api `pnpm test:openapi` | 206/206 |
+| api `pnpm test:challenger` | 83/83 |
+| api `pnpm test:prod-auth` | 28/28 (incl. TOTP re-enroll guard paths) |
+| api `E2E_ALLOW_LOCAL_DB=1 pnpm test:concurrency` | 6/6 |
+| api `pnpm test:coverage` | ratchet green, 16 modules (catalog lines 51.9, +5.6 from the adjust tests) |
+| storefront `pnpm lint` + `pnpm test` | 80/80 |
+| dashboard `pnpm lint` + `pnpm test` + build | 168/168, build PASS |
+| admin `pnpm lint` + `pnpm test` + build | 54/54 (optimizer disabled, documented), build PASS |
+| mobile `flutter analyze` + `flutter test` | clean, 104/104 |
+| `pnpm --dir tests/e2e lint` | PASS |
+| `node scripts/check-file-budgets.mjs` | 17/17 (ReportsTab 399/400) |
+| `pnpm check:env` | 92 keys, no drift |
+| `pnpm deps:check` | PASS |
+| restore-drill/release YAML | parses; deploy-release.sh `bash -n` clean |

@@ -639,4 +639,388 @@ void main() {
     expect(unchanged.netPaidPaisa, 100000);
   });
 
+  testWidgets('Modify Items banner and New Total are discount-aware (AUD-C3-020)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-discount-1',
+      items: [
+        {
+          'variantId': 'var-d',
+          'sku': 'KUR-D',
+          'name': 'Discounted Kurta',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+          'taxClass': 'zero',
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+      netPaidPaisa: 100000,
+      discount: {'type': 'percent', 'value': 10},
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-D';
+
+    var quoteCalls = 0;
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/pos/quote')) {
+        quoteCalls++;
+        return http.Response(
+          jsonEncode({
+            'subtotalPaisa': 100000,
+            'discountPaisa': 10000,
+            'taxPaisa': 0,
+            'totalPaisa': 90000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/pos/checkout')) {
+        return http.Response(
+          jsonEncode({'code': 'INVALID_PAYMENT', 'message': 'rejected'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+
+    // Gross queue-time total was Rs 1,000 and the old banner showed no refund.
+    // Mirroring pos_screen._total: 1,000 - 10% = 900, so the cashier must hand
+    // back 100 and the New Total is the discounted 900.
+    expect(find.text('Rs 900.00'), findsOneWidget);
+    expect(find.text('Refund Rs 100.00 cash to customer.'), findsOneWidget);
+
+    // A discounted tax-exempt sale no longer blocks Save at open.
+    final save = find.widgetWithText(FilledButton, 'Save & Resync');
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    expect(quoteCalls, 1);
+    final updated =
+        pendingSales.items.firstWhere((s) => s.id == 'conflict-discount-1');
+    expect(updated.payments.first['amountPaisa'], 90000);
+    expect(updated.netPaidPaisa, 90000);
+  });
+
+  testWidgets('Modify Items estimate includes tenant tax at the std rate (AUD-C3-020)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-tax-1',
+      items: [
+        {
+          'variantId': 'var-tax',
+          'sku': 'KUR-TAX',
+          'name': 'Taxed Kurta',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+          'taxClass': 'std',
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 120000},
+      ],
+      netPaidPaisa: 120000,
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-TAX';
+
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/pos/quote')) {
+        return http.Response(
+          jsonEncode({
+            'subtotalPaisa': 100000,
+            'discountPaisa': 0,
+            'taxPaisa': 17000,
+            'totalPaisa': 117000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/pos/checkout')) {
+        return http.Response(
+          jsonEncode({'code': 'INVALID_PAYMENT', 'message': 'rejected'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+
+    // Tenants' default std rate is 17%: 1,000 + 170 = the 1,170 New Total the
+    // server will require, with 30 due back from the 1,200 collected.
+    expect(find.text('Rs 1,170.00'), findsOneWidget);
+    expect(find.text('Refund Rs 30.00 cash to customer.'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Save & Resync'))
+          .onPressed,
+      isNotNull,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & Resync'));
+    await tester.pumpAndSettle();
+
+    final updated =
+        pendingSales.items.firstWhere((s) => s.id == 'conflict-tax-1');
+    expect(updated.payments.first['amountPaisa'], 117000);
+    expect(updated.netPaidPaisa, 117000);
+  });
+
+  testWidgets(
+      'Modify Items recomputes from the quote and records a confirmed cash difference (AUD-C3-020/021)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-diff-1',
+      items: [
+        {
+          'variantId': 'var-diff',
+          'sku': 'KUR-DIFF',
+          'name': 'Drifted Kurta',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+          'taxClass': 'zero',
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+      netPaidPaisa: 100000,
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-DIFF';
+
+    var quoteCalls = 0;
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/pos/quote')) {
+        quoteCalls++;
+        // Current price drift: the quote exceeds the stale estimate AND the
+        // cash already collected.
+        return http.Response(
+          jsonEncode({
+            'subtotalPaisa': 120000,
+            'discountPaisa': 0,
+            'taxPaisa': 0,
+            'totalPaisa': 120000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/pos/checkout')) {
+        return http.Response(
+          jsonEncode({'code': 'INVALID_PAYMENT', 'message': 'rejected'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & Resync'));
+    await tester.pumpAndSettle();
+
+    // The collect-additional-cash guard now offers a confirmed continuation
+    // instead of dead-ending.
+    expect(
+      find.text(
+          'The new total exceeds the cash collected. Collect the additional cash before saving.'),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(FilledButton, 'Customer paid the difference'),
+      findsOneWidget,
+    );
+    // New Total was recomputed from the quote (not the stale Rs 1,000 estimate).
+    expect(find.text('Rs 1,200.00'), findsOneWidget);
+
+    await tester
+        .tap(find.widgetWithText(FilledButton, 'Customer paid the difference'));
+    await tester.pumpAndSettle();
+
+    expect(quoteCalls, 1);
+    final updated =
+        pendingSales.items.firstWhere((s) => s.id == 'conflict-diff-1');
+    expect(updated.payments.first['amountPaisa'], 120000);
+    expect(updated.netPaidPaisa, 120000);
+    expect(find.text('Sale items modified and re-queued for sync.'),
+        findsOneWidget);
+  });
+
+  testWidgets('Reconcile sends a stable per-(sale,variant) key and skips committed SKUs (AUD-C3-022)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-reconcile-2',
+      items: [
+        {
+          'productId': 'prod-a',
+          'variantId': 'var-a',
+          'sku': 'KUR-A',
+          'name': 'Kurta A',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+        },
+        {
+          'productId': 'prod-b',
+          'variantId': 'var-b',
+          'sku': 'KUR-B',
+          'name': 'Kurta B',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 200000},
+      ],
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    // No SKU in the message → no conflictingSku → both items are targets.
+    sale.lastError = 'ApiException(409): STOCK_INSUFFICIENT';
+
+    final adjustVariants = <String>[];
+    final idemKeys = <String>[];
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/auth/pin/verify')) {
+        return http.Response(
+          jsonEncode({'elevation_token': 'rec-token-2'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.contains('/stock/adjust')) {
+        final segments = request.url.pathSegments;
+        // .../variants/{variantId}/stock/adjust
+        final variantId = segments[segments.length - 3];
+        adjustVariants.add(variantId);
+        idemKeys.add(request.headers['idempotency-key'] ?? '');
+        final firstB = variantId == 'var-b' &&
+            adjustVariants.where((v) => v == 'var-b').length == 1;
+        if (firstB) {
+          return http.Response(
+            jsonEncode({'code': 'STOCK_ADJUST_FAILED', 'message': 'boom'}),
+            500,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'success': true, 'new_stock': 5}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/pos/checkout')) {
+        return http.Response(
+          jsonEncode({'code': 'INVALID_PAYMENT', 'message': 'rejected'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> reconcileOnce() async {
+      await tester.tap(find.text('Reconcile Stock & Sync (Recommended)'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Authorize'));
+      await tester.pumpAndSettle();
+    }
+
+    // First tap: var-a commits, var-b fails mid-loop.
+    await reconcileOnce();
+    expect(adjustVariants, ['var-a', 'var-b']);
+    expect(idemKeys, [
+      'reconcile:conflict-reconcile-2:var-a',
+      'reconcile:conflict-reconcile-2:var-b',
+    ]);
+    expect(find.textContaining('Stock adjustment failed for: KUR-B'),
+        findsOneWidget);
+
+    // Second tap: var-a is skipped (already committed) and var-b retries with
+    // the SAME stable key (server-side replay/dedupe).
+    await reconcileOnce();
+    expect(adjustVariants, ['var-a', 'var-b', 'var-b']);
+    expect(idemKeys.last, 'reconcile:conflict-reconcile-2:var-b');
+  });
+
 }

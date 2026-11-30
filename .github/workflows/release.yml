@@ -59,8 +59,12 @@ jobs:
           # No `public/` token: this storefront intentionally has no public/
           # directory (favicon lives in app/), and tar exits 2 on a missing
           # path under `set -euo pipefail`.
+          # AUD-C3-005: next.config.ts imports ./lib/image-host and
+          # ./lib/security-headers; `next start` runs Next's own loadConfig at
+          # boot, so lib/ MUST ship or the released storefront cannot start
+          # ("Cannot find module ./lib/image-host").
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-storefront-${VERSION}.tar.gz" \
-            -C apps/web-storefront .next package.json next.config.ts
+            -C apps/web-storefront .next package.json next.config.ts lib
           # AUD-C2-003: the dashboard/admin payloads are static (serve with
           # any static server), but they must carry package.json so the deploy
           # script can provenance-check and serve them coherently.

@@ -9,6 +9,12 @@
 #   APP_DIR            release root            (default /opt/clothmarket)
 #   SERVICE_NAME       systemd unit to restart (default clothmarket-api; set
 #                      to an empty string to skip)
+#   STOREFRONT_SERVICE_NAME
+#                      systemd unit running the Next.js storefront (default:
+#                      unset = skip). AUD-C3-005: the storefront is a Node
+#                      process, so a release that ships a new .next/ build must
+#                      restart it or the old build keeps serving. Set this to
+#                      the storefront unit (e.g. clothmarket-storefront).
 #   HEALTH_URL         API health endpoint     (default http://127.0.0.1:3000/api/v1/health)
 #   MIGRATION_CHECKOUT repo checkout used to run migrate:super (default: this repo)
 #   DEPLOY_HOST        only "localhost"/"127.0.0.1" is supported here; remote
@@ -101,6 +107,15 @@ ln -sfn "$RELEASE_DIR" "$APP_DIR/current"
 if [ -n "$SERVICE_NAME" ]; then
   log "restarting $SERVICE_NAME"
   sudo systemctl restart "$SERVICE_NAME"
+fi
+
+# AUD-C3-005: the storefront payload is a Node SSR process (`next start`), not
+# a static host. Without this restart a release would keep serving the previous
+# build from the switched `current` symlink. Opt-in via STOREFRONT_SERVICE_NAME
+# so hosts without a storefront unit remain unaffected.
+if [ -n "${STOREFRONT_SERVICE_NAME:-}" ]; then
+  log "restarting storefront unit $STOREFRONT_SERVICE_NAME"
+  sudo systemctl restart "$STOREFRONT_SERVICE_NAME"
 fi
 
 log "health gate: $HEALTH_URL"

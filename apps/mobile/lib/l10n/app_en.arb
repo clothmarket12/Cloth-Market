@@ -318,6 +318,7 @@
   "returnsElevationReason": "Resolving return requests requires Manager PIN elevation.",
   "posReturnElevationReason": "POS Returns require Manager PIN elevation.",
   "posReturnSuccess": "POS Return processed successfully.",
+  "posReturnKeyConflict": "A previous submission of this return has different details. Record it as a new return?",
 
   "receipt": "Receipt",
   "receiptError": "Could not load receipt: {error}",
@@ -488,6 +489,7 @@
   "saveAndResync": "Save & Resync",
   "itemsModified": "Sale items modified and re-queued for sync.",
   "collectAdditionalCash": "The new total exceeds the cash collected. Collect the additional cash before saving.",
+  "customerPaidDifference": "Customer paid the difference",
   "offlineQueueCorrupt": "Some queued sales could not be read. {count} row(s) were set aside for review.",
   "@offlineQueueCorrupt": {
     "placeholders": {

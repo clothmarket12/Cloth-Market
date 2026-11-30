@@ -7,10 +7,10 @@ import { I18nProvider } from './lib/i18n'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <I18nProvider>
-      <ErrorBoundary>
+    <ErrorBoundary>
+      <I18nProvider>
         <App />
-      </ErrorBoundary>
-    </I18nProvider>
+      </I18nProvider>
+    </ErrorBoundary>
   </StrictMode>,
 )

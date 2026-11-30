@@ -73,6 +73,36 @@ describe('web-admin App', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
   });
 
+  it('AUD-C3-027: still renders the shell when localStorage.getItem throws', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (url.includes('/admin/platform/settings')) return jsonResponse(200, []);
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 0, approved_shops: 0, pending_shops: 0, suspended_shops: 0,
+          deleted_shops: 0, active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    // A browser with storage blocked throws on every localStorage read; the
+    // guarded boot path must still paint the console instead of crashing.
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError: storage is blocked');
+    });
+    try {
+      render(<App />);
+      expect(await screen.findByText('ClothMarket · Admin')).toBeTruthy();
+      expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('opens the in-console shop workspace with the reason banner and per-click support deep links (adm-06)', async () => {
     const shop = {
       id: 'shop-1',

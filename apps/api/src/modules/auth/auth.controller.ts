@@ -149,6 +149,16 @@ export class AuthController {
           throw new HttpException({ code: 'TOTP_REPLAYED', message: 'Two-factor code already used; wait for next code' }, 401);
         }
         await this.auth.confirmTotpSecret(identity.phone, gate.pending);
+        // AUD-C3-009: activating/replacing the second factor is the sensitive
+        // mutation this whole gate protects; give it a distinct audit event
+        // (the generic auth.otp.verify below cannot tell enrollment apart).
+        this.audit.record({
+          actor: identity.userId,
+          tenantId: null,
+          action: 'auth.2fa.confirm',
+          resource: 'user/' + identity.userId,
+          reason: 'totp_activated'
+        });
       }
     }
 
@@ -446,6 +456,15 @@ export class AuthController {
         }
       }
       await this.auth.confirmTotpSecret(phone, state.pending);
+      // AUD-C3-009: audit the activation/replacement. `state.active` being set
+      // means an existing factor is being REPLACED (the C2-005-sensitive path).
+      this.audit.record({
+        actor: phone,
+        tenantId: null,
+        action: 'auth.2fa.confirm',
+        resource: 'user',
+        reason: state.active ? 'totp_replaced' : 'totp_activated'
+      });
       return { valid: true };
     }
     // No pending secret: validation-only against the active factor.

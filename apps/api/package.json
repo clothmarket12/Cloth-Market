@@ -21,6 +21,7 @@
     "migrate:super": "ts-node scripts/migrate.ts --super",
     "migrate:super-only": "ts-node scripts/migrate.ts --super-only",
     "admin:provision": "ts-node scripts/admin.ts",
+    "admin:reset-totp": "ts-node scripts/admin.ts",
     "test:pdf-golden:update": "ts-node scripts/unit-pdf-golden.spec.ts --update",
     "test:repo-parity:typeorm": "ts-node scripts/repo-parity-typeorm.spec.ts",
     "test:concurrency": "ts-node scripts/concurrency.spec.ts",

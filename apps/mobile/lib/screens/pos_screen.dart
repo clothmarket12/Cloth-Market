@@ -317,6 +317,9 @@ class _PosScreenState extends State<PosScreen> {
                 'unitPricePaisa': l.unitPricePaisa,
                 'name': l.name,
                 'sku': l.sku,
+                // AUD-C3-020: persist the line tax class so the dead-letter
+                // Modify Items estimate can mirror pos_screen._total offline.
+                'taxClass': l.taxClass,
               })
           .toList(),
       payments: payments,

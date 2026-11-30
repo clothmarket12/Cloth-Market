@@ -6,7 +6,7 @@
 //   pnpm test:coverage:update  recomputes the baseline from the fresh run
 //                              (`ts-node scripts/coverage-ratchet.ts --update`)
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface CoverageBucket {
@@ -33,6 +33,85 @@ interface FileBucket {
 
 const BASELINE_PATH = join(__dirname, 'coverage-baseline.json');
 const SUMMARY_PATH = join(__dirname, '..', 'coverage', 'coverage-summary.json');
+const MODULES_DIR = join(__dirname, '..', 'src', 'modules');
+
+// AUD-C3-033: a c8 run that silently matched almost nothing (wrong cwd/glob on
+// a different platform) would produce a tiny summary; refuse to ratchet or
+// regenerate floors from it. 140 files today, so 20 is a conservative floor.
+export const MIN_SUMMARY_FILES = 20;
+
+/** Directory names under src/modules (the coverage unit the ratchet tracks). */
+export function moduleDirectoryNames(modulesDir: string = MODULES_DIR): string[] {
+  try {
+    return readdirSync(modulesDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+export function patternForModule(name: string): string {
+  return `modules/${name}/`;
+}
+
+/** Module directories with no pattern in the committed baseline. */
+export function missingModulePatterns(moduleNames: string[], patterns: string[]): string[] {
+  const set = new Set(patterns);
+  return moduleNames.filter((name) => !set.has(patternForModule(name)));
+}
+
+/** Number of (non-total) file entries in a c8 json-summary. */
+export function countSummaryFiles(summary: CoverageSummaryJson): number {
+  return Object.keys(summary).filter((k) => k !== 'total').length;
+}
+
+function countSourceFiles(dir: string): number {
+  let count = 0;
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) count += countSourceFiles(join(dir, entry.name));
+      else if (/\.ts$/.test(entry.name) && !/\.(spec|test)\.ts$/.test(entry.name)) count += 1;
+    }
+  } catch {
+    // absent directory == no source
+  }
+  return count;
+}
+
+/** True when the module backing `modules/<name>/` contains at least one .ts source. */
+export function patternHasSource(pattern: string, modulesDir: string = MODULES_DIR): boolean {
+  const match = /^modules\/([^/]+)\/$/.exec(pattern);
+  if (!match) return false;
+  return countSourceFiles(join(modulesDir, match[1])) > 0;
+}
+
+export interface ZeroFloorContext {
+  patterns: string[];
+  fresh: Record<string, { lines: number; functions: number }>;
+  /** Previous floors (absent for newly added patterns). */
+  previous?: Record<string, { lines: number; functions: number }>;
+  /** Does this pattern map to a source directory with .ts files? */
+  hasSourceFiles: (pattern: string) => boolean;
+}
+
+// AUD-C2-031 / AUD-C3-033: a fresh 0 for a pattern that previously had real
+// coverage, OR for a module whose source directory is non-empty, almost always
+// means the c8 include/glob stopped matching (cross-platform drift) — refuse to
+// write a toothless floor. An empty module directory is allowed at 0.
+export function zeroFloorRefusals(ctx: ZeroFloorContext): string[] {
+  const refusals: string[] = [];
+  for (const pattern of ctx.patterns) {
+    const fresh = ctx.fresh[pattern];
+    if (!fresh) continue;
+    if (fresh.lines !== 0 || fresh.functions !== 0) continue;
+    const prev = ctx.previous?.[pattern];
+    const previouslyCovered = Boolean(prev && prev.lines > 0);
+    if (previouslyCovered || ctx.hasSourceFiles(pattern)) refusals.push(pattern);
+  }
+  return refusals;
+}
 
 /** Groups a c8 json-summary by path substring and returns per-pattern pct. */
 export function summarizeByPattern(
@@ -97,24 +176,43 @@ function main(): void {
   const summary = JSON.parse(readFileSync(SUMMARY_PATH, 'utf8')) as CoverageSummaryJson;
   const baseline = readBaseline();
   const patterns = Object.keys(baseline.patterns);
+  const moduleNames = moduleDirectoryNames();
+  const fileCount = countSummaryFiles(summary);
 
   if (process.argv.includes('--update')) {
-    const next = summarizeByPattern(summary, patterns);
-    // AUD-C2-031: a 0 floor while the fresh run has real coverage is almost
-    // always a config/glob mistake (the pattern stopped matching) — refuse to
-    // silently write a toothless floor. Pass --force to record a 0 floor as a
-    // conscious choice (e.g. a module genuinely without coverage).
-    const zeroFloorMistakes = patterns.filter(
-      (k) => (next[k]?.lines ?? 0) === 0 && (next[k]?.functions ?? 0) === 0 && (baseline.patterns[k]?.lines ?? 0) > 0
-    );
-    if (zeroFloorMistakes.length > 0 && !process.argv.includes('--force')) {
-      console.error(
-        'Refusing to zero floors that previously had coverage: ' + zeroFloorMistakes.join(', ') +
-          '. This usually means the c8 include/config stopped matching the module. ' +
-          'Fix the run and re-try, or pass --force for a conscious 0 floor.'
-      );
-      process.exitCode = 1;
-      return;
+    // AUD-C3-033: auto-register any new module directory so it cannot ship
+    // with a green, uncovered ratchet. summarizeByPattern computes the union.
+    const missing = missingModulePatterns(moduleNames, patterns);
+    const targetPatterns = [...patterns, ...missing.map(patternForModule)];
+    const next = summarizeByPattern(summary, targetPatterns);
+
+    // Cross-platform drift guard: a summary that matched (almost) nothing is a
+    // broken c8 run, not real data — never write floors from it.
+    const zeroFloorMistakes = zeroFloorRefusals({
+      patterns: targetPatterns,
+      fresh: next,
+      previous: baseline.patterns,
+      hasSourceFiles: (p) => patternHasSource(p)
+    });
+    if (!process.argv.includes('--force')) {
+      if (fileCount < MIN_SUMMARY_FILES) {
+        console.error(
+          `Refusing to regenerate the baseline: the coverage summary has only ${fileCount} files ` +
+            `(< ${MIN_SUMMARY_FILES}). This usually means the c8 include/glob stopped matching ` +
+            '(e.g. cross-platform path drift). Fix the run and re-try, or pass --force.'
+        );
+        process.exitCode = 1;
+        return;
+      }
+      if (zeroFloorMistakes.length > 0) {
+        console.error(
+          'Refusing to zero floors with source or prior coverage: ' + zeroFloorMistakes.join(', ') +
+            '. This usually means the c8 include/config stopped matching the module. ' +
+            'Fix the run and re-try, or pass --force for a conscious 0 floor.'
+        );
+        process.exitCode = 1;
+        return;
+      }
     }
     const updated: CoverageBaseline = {
       note: baseline.note,
@@ -123,10 +221,21 @@ function main(): void {
     };
     writeFileSync(BASELINE_PATH, JSON.stringify(updated, null, 2) + '\n');
     console.log('coverage-baseline.json regenerated:');
+    if (missing.length > 0) console.log('  auto-added patterns for new modules: ' + missing.join(', '));
     for (const [k, v] of Object.entries(next)) {
       console.log(`  ${k}: lines ${v.lines}% / functions ${v.functions}%`);
     }
     return;
+  }
+
+  // AUD-C3-033 (runs in CI's test:coverage): every src/modules/<name>/ must be
+  // represented in the baseline, else the ratchet silently excludes it.
+  const missing = missingModulePatterns(moduleNames, patterns);
+  if (missing.length > 0) {
+    for (const name of missing) {
+      console.error(`  RATCHET FAIL: module '${name}' has no baseline pattern (run pnpm test:coverage:update).`);
+    }
+    process.exitCode = 1;
   }
 
   const fresh = summarizeByPattern(summary, patterns);
@@ -137,7 +246,7 @@ function main(): void {
   if (!result.ok) {
     for (const f of result.failures) console.error('  RATCHET FAIL: ' + f);
     process.exitCode = 1;
-  } else {
+  } else if (missing.length === 0) {
     console.log('Coverage ratchet passed — no module dropped below its floor.');
   }
 }

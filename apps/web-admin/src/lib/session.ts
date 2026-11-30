@@ -4,6 +4,8 @@
 // explicit re-auth signal when the refresh fails. Mirrors the house pattern in
 // apps/web-dashboard/src/lib/api.ts but for the admin token pair (no tenant
 // claim on platform-admin JWTs).
+import { safeStorageGet, safeStorageRemove, safeStorageSet } from './safeStorage';
+
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 export const API = metaEnv.VITE_API_URL ?? 'http://localhost:3000/api/v1';
 
@@ -28,7 +30,8 @@ export class ApiError extends Error {
 }
 
 export function buildAdminHeaders(): Record<string, string> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
+  // AUD-C3-027: guarded storage read (blocked storage degrades to dev headers).
+  const token = safeStorageGet(ADMIN_TOKEN_KEY);
   if (token) {
     return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
   }
@@ -36,20 +39,19 @@ export function buildAdminHeaders(): Record<string, string> {
 }
 
 export function getStoredAdminRefresh(): string | null {
-  return typeof window !== 'undefined' ? localStorage.getItem(ADMIN_REFRESH_KEY) : null;
+  return safeStorageGet(ADMIN_REFRESH_KEY);
 }
 
 export function saveAdminSession(accessToken: string, refreshToken: string | null): void {
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(ADMIN_TOKEN_KEY, accessToken);
-  if (refreshToken) localStorage.setItem(ADMIN_REFRESH_KEY, refreshToken);
-  else localStorage.removeItem(ADMIN_REFRESH_KEY);
+  // AUD-C3-027: guarded storage writes.
+  safeStorageSet(ADMIN_TOKEN_KEY, accessToken);
+  if (refreshToken) safeStorageSet(ADMIN_REFRESH_KEY, refreshToken);
+  else safeStorageRemove(ADMIN_REFRESH_KEY);
 }
 
 export function clearAdminSession(): void {
-  if (typeof window === 'undefined') return;
-  localStorage.removeItem(ADMIN_TOKEN_KEY);
-  localStorage.removeItem(ADMIN_REFRESH_KEY);
+  safeStorageRemove(ADMIN_TOKEN_KEY);
+  safeStorageRemove(ADMIN_REFRESH_KEY);
 }
 
 // AUD-C1-038: bounded admin requests (mirrors the dashboard's dash-22 20s
@@ -145,7 +147,7 @@ export function refreshAccessToken(): Promise<boolean> {
 
 export async function logoutAdminSession(): Promise<void> {
   try {
-    const accessToken = typeof window !== 'undefined' ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
+    const accessToken = safeStorageGet(ADMIN_TOKEN_KEY);
     const refreshToken = getStoredAdminRefresh();
     if (accessToken) {
       await fetch(API + '/auth/logout', {
@@ -188,7 +190,7 @@ export async function fetchWithRefresh(
   if (!res.ok && res.status === 401 && allowRefresh && (await refreshAccessToken())) {
     // Rebuild headers with the fresh token for the replay.
     const headers = new Headers(init.headers ?? {});
-    const token = typeof window !== 'undefined' ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
+    const token = safeStorageGet(ADMIN_TOKEN_KEY);
     if (token) headers.set('Authorization', 'Bearer ' + token);
     let retry: Response;
     try {

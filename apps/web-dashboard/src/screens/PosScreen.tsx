@@ -4,6 +4,7 @@ import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { API, api, boundedFetch, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
+import { toHundredths } from '../lib/decimal';
 import { useI18n } from '../lib/i18n';
 import { posTotals } from '../lib/pos-tax';
 import { getSessionRole } from '../lib/role';
@@ -50,7 +51,10 @@ export default function PosScreen() {
   const [results, setResults] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [selected, setSelected] = useState<Record<string, string>>({});
-  const [discount, setDiscount] = useState<{ type: 'percent' | 'amount'; value: number }>({ type: 'percent', value: 0 });
+  // AUD-C3-025: keep the raw typed text for the discount so the rupee/percent
+  // -> paisa/bps conversion is decimal-string safe (a Number round-trip loses
+  // the exact half-up boundary on inputs like 1.005).
+  const [discount, setDiscount] = useState<{ type: 'percent' | 'amount'; value: string }>({ type: 'percent', value: '' });
   const [customer, setCustomer] = useState('');
   const [received, setReceived] = useState('');
   const [done, setDone] = useState<CheckoutResult | null>(null);
@@ -286,12 +290,17 @@ export default function PosScreen() {
   // Amount discounts are entered in rupees and converted to paisa (server
   // contract: value is always paisa). Percent discounts are clamped to 100
   // (dash-09, same <=100 rule as pos.service.ts checkoutDirect).
+  // AUD-C3-025: amount discounts are parsed straight from the rupee text;
+  // percent values stay numeric but are only used for a rate (never money).
+  const discountValueNum = Number(discount.value) || 0;
+  const discountHundredths = discount.value.trim() === '' ? 0 : toHundredths(discount.value);
+  const amountDiscountPaisa = Number.isFinite(discountHundredths) ? discountHundredths : 0;
   const totals = posTotals(
     cart,
-    discount.value > 0
+    discountValueNum > 0
       ? {
           type: discount.type,
-          value: discount.type === 'percent' ? Math.min(100, discount.value) : Math.round(discount.value * 100)
+          value: discount.type === 'percent' ? Math.min(100, discountValueNum) : amountDiscountPaisa
         }
       : null,
     taxClasses
@@ -305,8 +314,10 @@ export default function PosScreen() {
   // authoritatively — this only drives the displayed total/change/tendered.
   const loyalty = applyLoyaltyRedemption(total, Number(redeemPoints) || 0);
   const payableTotal = loyalty.payableTotalPaisa;
-  // F-31: round rupee float input to integer paisa
-  const receivedPaisa = Math.round((Number(received) || 0) * 100);
+  // AUD-C3-025 / F-31: parse the tendered rupee text straight to integer paisa
+  // so a three-decimal input rounds half-up instead of drifting a paisa low.
+  const receivedHundredths = received.trim() === '' ? 0 : toHundredths(received);
+  const receivedPaisa = Number.isFinite(receivedHundredths) ? receivedHundredths : 0;
 
   // dash-09: one Idempotency-Key per sale attempt — stable across PIN retries
   // and re-clicks of the same cart+payload (the server replays the stored
@@ -364,11 +375,11 @@ export default function PosScreen() {
             {
               device_id: 'web-dashboard',
               items: cart.map((l) => ({ variantId: l.variantId, qty: l.qty })),
-              ...(discount.value > 0
+              ...(discountValueNum > 0
                 ? {
                     discount: {
                       type: discount.type,
-                      value: discount.type === 'percent' ? Math.min(100, discount.value) : Math.round(discount.value * 100)
+                      value: discount.type === 'percent' ? Math.min(100, discountValueNum) : amountDiscountPaisa
                     }
                   }
                 : {}),
@@ -389,7 +400,7 @@ export default function PosScreen() {
           setDone(co);
           setCart([]);
           setReceived('');
-          setDiscount({ type: 'percent', value: 0 });
+          setDiscount({ type: 'percent', value: '' });
           setRedeemPoints('');
           setLoyaltyBalance(null);
           setGatewayRef('');
@@ -428,7 +439,7 @@ export default function PosScreen() {
                 setDone(probe.receipt);
                 setCart([]);
                 setReceived('');
-                setDiscount({ type: 'percent', value: 0 });
+                setDiscount({ type: 'percent', value: '' });
                 setRedeemPoints('');
                 setLoyaltyBalance(null);
                 setGatewayRef('');
@@ -595,14 +606,23 @@ export default function PosScreen() {
             placeholder="0"
             value={discount.value || ''}
             onChange={(e) => {
-              // dash-09: clamp percent discounts to 100 client-side (server rule
-              // pos.service.ts checkoutDirect rejects >100) so the total can
-              // never go negative.
-              const v = Number(e.target.value);
-              setDiscount({
-                ...discount,
-                value: discount.type === 'percent' ? Math.min(100, Math.max(0, v)) : Math.max(0, v)
-              });
+              // AUD-C3-025: keep the raw typed text so the conversion is
+              // decimal-string safe. dash-09 still clamps percent discounts to
+              // 100 client-side (pos.service.ts checkoutDirect rejects >100)
+              // and nothing may go negative so the total never inverts.
+              const raw = e.target.value;
+              const n = Number(raw);
+              if (raw !== '' && Number.isFinite(n)) {
+                if (n < 0) {
+                  setDiscount({ ...discount, value: '0' });
+                  return;
+                }
+                if (discount.type === 'percent' && n > 100) {
+                  setDiscount({ ...discount, value: '100' });
+                  return;
+                }
+              }
+              setDiscount({ ...discount, value: raw });
             }}
           />
         </div>

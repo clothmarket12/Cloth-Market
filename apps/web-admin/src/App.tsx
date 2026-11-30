@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { logoutAdminSession, setSessionExpiredHandler } from './lib/session';
 import { api } from './lib/api';
+import { safeStorageGet, safeStorageSet } from './lib/safeStorage';
 import LoginCard from './components/LoginCard';
 import ShopsTab from './tabs/ShopsTab';
 import BillingTab from './tabs/BillingTab';
@@ -84,8 +85,10 @@ export default function App() {
   const [shopDetail, setShopDetail] = useState<AdminShopDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState('');
-  const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
-  const [hasToken, setHasToken] = useState(() => Boolean(localStorage.getItem('cm-admin-token')));
+  // AUD-C3-027: boot-path storage reads are guarded so a browser that blocks
+  // localStorage still reaches first paint (the login card).
+  const [dark, setDark] = useState(() => safeStorageGet('cm-theme') === 'dark');
+  const [hasToken, setHasToken] = useState(() => Boolean(safeStorageGet('cm-admin-token')));
   const [showLogin, setShowLogin] = useState(false);
   const [kpis, setKpis] = useState<PlatformKpis | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
@@ -94,7 +97,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    localStorage.setItem('cm-theme', dark ? 'dark' : 'light');
+    safeStorageSet('cm-theme', dark ? 'dark' : 'light');
   }, [dark]);
 
   // adm-03: an unrecoverable 401 (refresh rejected) re-auths — the shell

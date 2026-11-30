@@ -1,13 +1,14 @@
 /* oxlint-disable react/only-export-components */
 import { ADMIN_TOKEN_KEY, ApiError, buildAdminHeaders, fetchWithRefresh } from './session';
+import { safeStorageGet } from './safeStorage';
 
 // Shared JSON API helper (ARCH-008): every tab/handler issues admin requests
 // through this one wrapper so refresh/401 semantics stay in a single place.
 export async function api(path: string, method = 'GET', body?: unknown, token?: string): Promise<unknown> {
   // adm-03: only requests that carried the stored admin JWT may trigger a
   // refresh; /auth/* endpoints and explicit-token flows (TOTP enroll) never do.
-  const usedStoredToken =
-    token === undefined && Boolean(typeof window !== 'undefined' && localStorage.getItem(ADMIN_TOKEN_KEY));
+  // AUD-C3-027: guarded storage read (blocked storage means "no stored token").
+  const usedStoredToken = token === undefined && Boolean(safeStorageGet(ADMIN_TOKEN_KEY));
   const res = await fetchWithRefresh(
     path,
     {
@@ -40,3 +41,4 @@ export { ApiError };
 // AUD-C1-040: shared integer-math money formatter, re-exported so money-
 // rendering tabs import it alongside api() without an extra import line.
 export { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
+export { toHundredths } from './decimal';

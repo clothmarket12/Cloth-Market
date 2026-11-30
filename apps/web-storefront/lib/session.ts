@@ -14,7 +14,15 @@ export function parseSessionToken(request: Request): string | null {
     const name = part.slice(0, eq).trim();
     if (name !== SESSION_COOKIE) continue;
     const value = part.slice(eq + 1).trim();
-    return value ? decodeURIComponent(value) : null;
+    // AUD-C3-018: a corrupted/tampered cookie value (e.g. '%zz') makes
+    // decodeURIComponent throw URIError, which would 500 every BFF route. Treat
+    // an unparseable value as absent (unauthenticated) instead.
+    if (!value) return null;
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return null;
+    }
   }
   return null;
 }

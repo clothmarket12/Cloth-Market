@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { en } from './i18n/en';
 import type { MessageKey } from './i18n/en';
 import { ur } from './i18n/ur';
+import { safeStorageGet } from './safeStorage';
 
 /** Supported UI languages. */
 export type Lang = 'en' | 'ur';
@@ -14,10 +15,10 @@ const STORAGE_KEY = 'cm-lang';
 const dictionaries: Record<Lang, Messages> = { en, ur };
 
 function resolveInitialLang(): Lang {
-  if (typeof window !== 'undefined') {
-    const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === 'en' || stored === 'ur') return stored;
-  }
+  // AUD-C3-027: guarded read — blocked storage must not throw out of the
+  // provider's useState initializer (which sits outside the ErrorBoundary).
+  const stored = safeStorageGet(STORAGE_KEY);
+  if (stored === 'en' || stored === 'ur') return stored;
   if (typeof navigator !== 'undefined' && navigator.language) {
     if (navigator.language.toLowerCase().startsWith('ur')) return 'ur';
   }

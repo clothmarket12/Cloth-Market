@@ -205,6 +205,73 @@ export async function runOrdersSpecs(check: UnitCheck): Promise<void> {
     assert.equal((await orders.findOrder(TENANT, order.id))?.status, 'cancelled');
   });
 
+  await check('AUD-C3-011: cancel enqueues order.refunded (paid) + order.cancelled webhooks', async () => {
+    const calls: { event: string; data: Record<string, unknown> }[] = [];
+    const webhooks = {
+      dispatch: async (_tenant: string, event: string, data: Record<string, unknown>) => {
+        calls.push({ event, data });
+      }
+    };
+    const orders = new InMemoryOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const { variantId } = await seedVariant(catalog, 0);
+    const svc = new OrdersService(
+      orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork,
+      undefined, undefined, webhooks as unknown as never
+    );
+    const order = await orders.addOrder(
+      baseOrder({
+        paidPaisa: 500000,
+        items: [{ variantId, name: 'Kameez', sku: 'ORD-SPEC-1', qty: 1, unitPricePaisa: 100000, discountPaisa: 0, taxPaisa: 0, status: 'deducted', returnedQty: 0 }]
+      })
+    );
+    await svc.cancel(TENANT, order.id, 'customer request', 'u1');
+    const refund = calls.find((c) => c.event === 'order.refunded');
+    assert.ok(refund, 'cancel of a paid order emits order.refunded');
+    assert.equal(refund!.data.order, order.number);
+    assert.equal(refund!.data.amount_paisa, 500000);
+    assert.ok(calls.some((c) => c.event === 'order.cancelled'), 'cancellation event emitted');
+  });
+
+  await check('AUD-C3-011: voidInvoice enqueues order.refunded (paid) + invoice.voided webhooks', async () => {
+    const calls: { event: string; data: Record<string, unknown> }[] = [];
+    const webhooks = {
+      dispatch: async (_tenant: string, event: string, data: Record<string, unknown>) => {
+        calls.push({ event, data });
+      }
+    };
+    const orders = new InMemoryOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const { variantId } = await seedVariant(catalog, 0);
+    const svc = new OrdersService(
+      orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork,
+      undefined, undefined, webhooks as unknown as never
+    );
+    const order = await orders.addOrder(
+      baseOrder({
+        status: 'confirmed',
+        paidPaisa: 100000,
+        items: [{ variantId, name: 'Kameez', sku: 'ORD-SPEC-1', qty: 1, unitPricePaisa: 100000, discountPaisa: 0, taxPaisa: 0, status: 'deducted', returnedQty: 0 }]
+      })
+    );
+    const invoice = await orders.addInvoice({
+      id: randomUUID(),
+      tenantId: TENANT,
+      orderId: order.id,
+      type: 'sale',
+      number: 'INV-2026-000009',
+      totalPaisa: 100000,
+      taxBreakdown: [],
+      voided: false,
+      createdAt: new Date().toISOString()
+    });
+    await svc.voidInvoice(TENANT, invoice.id, 'mistake', 'u1');
+    const refund = calls.find((c) => c.event === 'order.refunded');
+    assert.ok(refund, 'void of a paid invoice emits order.refunded');
+    assert.equal(refund!.data.amount_paisa, 100000);
+    assert.ok(calls.some((c) => c.event === 'invoice.voided'), 'invoice.voided event emitted');
+  });
+
   await check('OrdersService.voidInvoice rejects non-sale invoices and double voids (repository guards)', async () => {
     const orders = new InMemoryOrdersRepository();
     const catalog = new InMemoryCatalogRepository();

@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
 import { calculateOrderTotals, DEFAULT_TAX_CLASSES } from '@clothmarket/shared';
+import { recordFailure } from './lib/failure-dump';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -32,6 +33,9 @@ async function test(suite: string, name: string, fn: () => void | Promise<void>)
   } catch (err: any) {
     const errorMsg = err instanceof Error ? err.stack || err.message : String(err);
     results.push({ suite, name, passed: false, error: errorMsg, data: err?.data });
+    // AUD-C3-031: persist the failure for the CI artifact (no-op without
+    // CI_RESULTS_DIR), mirroring challenger.spec.ts/contract.spec.ts.
+    recordFailure('challenger-financial', name, errorMsg.slice(0, 1000));
     console.error(`  [FAIL] [${suite}] ${name}\n         ${err?.message || err}`);
   }
 }

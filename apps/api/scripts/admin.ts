@@ -12,6 +12,20 @@
 // secret whenever the active secret is missing (a lost one-time secret is
 // therefore always recoverable - never a dead end), and re-activates a
 // blocked row (the documented recovery path for the legacy 023 seed).
+//
+// AUD-C3-007 - lost/desynced authenticator recovery. C2-005 correctly made
+// every re-enroll/promotion path require proof of the CURRENT factor, which
+// removed the last self-service recovery path. This script is the documented
+// out-of-band reset for ANY account (not just platform admins):
+//
+//   PG_SUPER_URL='postgres://super@db/clothmarket' \
+//     pnpm --filter @clothmarket/api admin:reset-totp --reset-totp +923001234567 --confirm
+//
+// It clears totp_secret / pending_totp_secret / totp_last_step and writes a
+// fresh one-time pending secret, printing it for the owner to relay. The user
+// then completes login (SMS OTP) + /auth/2fa/verify with the pending code to
+// activate it. PG_SUPER_URL is required (no DATABASE_URL fallback) and
+// --confirm acknowledges the destructive reset. See docs/Deployment-Runbook.md.
 
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
@@ -29,7 +43,74 @@ interface AdminRow {
   status: string;
 }
 
+// AUD-C3-007: out-of-band TOTP reset for a lost/desynced authenticator.
+// Destructive and superuser-only by design: requires PG_SUPER_URL (never the
+// app's DATABASE_URL) and an explicit --confirm, then clears the active and
+// pending secrets + replay step and issues a fresh one-time pending secret.
+async function resetTotp(rawPhone: string | undefined, argv: string[]): Promise<void> {
+  const die = (msg: string): void => {
+    console.error(msg);
+    process.exitCode = 1;
+  };
+  if (!rawPhone || rawPhone.startsWith('--')) {
+    die('Usage: pnpm --filter @clothmarket/api admin:reset-totp --reset-totp <phone> --confirm');
+    return;
+  }
+  if (!argv.includes('--confirm')) {
+    die('Refusing to reset TOTP without --confirm (this clears the active factor).');
+    return;
+  }
+  const superUrl = process.env.PG_SUPER_URL;
+  if (!superUrl) {
+    die('PG_SUPER_URL must be set to a superuser connection string for TOTP reset (DATABASE_URL is deliberately not used).');
+    return;
+  }
+  const phone = normalizePhone(rawPhone.trim());
+  if (!phone) {
+    die('Invalid phone number: ' + rawPhone);
+    return;
+  }
+  const client = new Client({ connectionString: superUrl });
+  await client.connect();
+  const totp = new TotpService();
+  try {
+    const found = await client.query<{ id: string }>(
+      `SELECT id::text AS id FROM users
+        WHERE phone = $1 OR normalize_pk_phone(phone) = $1
+        ORDER BY created_at ASC LIMIT 1`,
+      [phone]
+    );
+    if (found.rows.length === 0) {
+      die(phone + ': no user found to reset.');
+      return;
+    }
+    const secret = totp.generateSecret();
+    await client.query(
+      `UPDATE users
+          SET totp_secret = NULL,
+              pending_totp_secret = $2,
+              totp_last_step = NULL,
+              updated_at = now()
+        WHERE id = $1::uuid`,
+      [found.rows[0].id, secret]
+    );
+    console.log(phone + ': TOTP reset. ONE-TIME pending enrollment secret:');
+    console.log('  secret:  ' + secret);
+    console.log('  otpauth: ' + totp.otpauthUrl(secret, phone));
+    console.log('  Relay it to the account holder through a verified channel; at next login they present its current 6-digit code to confirm (activates the factor).');
+  } finally {
+    await client.end();
+  }
+}
+
 async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  const resetIdx = argv.indexOf('--reset-totp');
+  if (resetIdx !== -1) {
+    await resetTotp(argv[resetIdx + 1], argv);
+    return;
+  }
+
   const phones = (process.env.PLATFORM_ADMIN_PHONES ?? '')
     .split(',')
     .map((s) => normalizePhone(s.trim()))

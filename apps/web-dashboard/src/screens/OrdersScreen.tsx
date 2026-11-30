@@ -4,6 +4,7 @@ import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { api, formatPaisa } from '../lib/api';
 import type { Order } from '../lib/api';
 import { Ltr } from '../lib/bidi';
+import { toHundredths } from '../lib/decimal';
 import { useI18n } from '../lib/i18n';
 import { getSessionRole } from '../lib/role';
 import { usePrompts } from '../lib/usePrompts';
@@ -123,7 +124,8 @@ export default function OrdersScreen() {
     if (codFlag) {
       const amount = await prompt(t('orders.codCollectedPrompt'), String(totalPaisa / 100));
       if (amount === null) return;
-      codAmountPaisa = Math.round(Number(amount) * 100);
+      // AUD-C3-025: parse the typed rupee text straight to paisa (no float multiply).
+      codAmountPaisa = toHundredths(amount);
     }
     try {
       await api('/orders/' + id + '/cod-delivered', 'POST', { cod_amount_paisa: codAmountPaisa });

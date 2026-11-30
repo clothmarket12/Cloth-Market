@@ -937,6 +937,12 @@ abstract class AppLocalizations {
   /// **'POS Return processed successfully.'**
   String get posReturnSuccess;
 
+  /// No description provided for @posReturnKeyConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'A previous submission of this return has different details. Record it as a new return?'**
+  String get posReturnKeyConflict;
+
   /// No description provided for @receipt.
   ///
   /// In en, this message translates to:
@@ -1386,6 +1392,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The new total exceeds the cash collected. Collect the additional cash before saving.'**
   String get collectAdditionalCash;
+
+  /// No description provided for @customerPaidDifference.
+  ///
+  /// In en, this message translates to:
+  /// **'Customer paid the difference'**
+  String get customerPaidDifference;
 
   /// No description provided for @offlineQueueCorrupt.
   ///

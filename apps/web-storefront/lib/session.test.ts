@@ -42,6 +42,15 @@ describe('session cookie helpers (cms-0xx)', () => {
       parseSessionToken(new Request('http://localhost', { headers: { cookie: `${SESSION_COOKIE}=` } }))
     ).toBeNull();
   });
+
+  // AUD-C3-018: a malformed cookie must not turn every BFF route into a 500.
+  it('parseSessionToken treats a malformed percent-encoding as unauthenticated', () => {
+    const req = new Request('http://localhost/account/me', {
+      headers: { cookie: `${SESSION_COOKIE}=%zz` }
+    });
+    expect(() => parseSessionToken(req)).not.toThrow();
+    expect(parseSessionToken(req)).toBeNull();
+  });
 });
 
 // AUD-C2-015: the shared BFF fetch helper must carry the 5s deadline and turn

@@ -505,6 +505,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get posReturnSuccess => 'POS Return processed successfully.';
 
   @override
+  String get posReturnKeyConflict =>
+      'A previous submission of this return has different details. Record it as a new return?';
+
+  @override
   String get receipt => 'Receipt';
 
   @override
@@ -771,6 +775,9 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get collectAdditionalCash =>
       'The new total exceeds the cash collected. Collect the additional cash before saving.';
+
+  @override
+  String get customerPaidDifference => 'Customer paid the difference';
 
   @override
   String offlineQueueCorrupt(int count) {

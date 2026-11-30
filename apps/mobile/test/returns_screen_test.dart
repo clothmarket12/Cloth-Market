@@ -366,4 +366,188 @@ void main() {
       isEmpty,
     );
   });
+
+  testWidgets(
+      'POS return with a different reason after a lost response gets a fresh key (AUD-C3-023)',
+      (WidgetTester tester) async {
+    final idemKeys = <String>[];
+    var submission = 0;
+    api.client = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/returns')) {
+        return http.Response(
+          jsonEncode({'data': [], 'meta': {'total': 0}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/pos/returns')) {
+        submission++;
+        idemKeys.add(request.headers['idempotency-key'] ?? '');
+        if (submission == 1) {
+          throw TimeoutException('response lost');
+        }
+        return http.Response(
+          jsonEncode({'id': 'ret-new3', 'status': 'approved'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const ReturnsScreen()));
+    await tester.pumpAndSettle();
+
+    Future<void> submitOnce(
+        {required String invoice,
+        required String variant,
+        required String reason}) async {
+      await tester.tap(find.byIcon(Icons.add_shopping_cart));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+          of: find.byType(AlertDialog), matching: find.byType(TextField));
+      await tester.enterText(fields.at(0), invoice);
+      await tester.enterText(fields.at(1), variant);
+      await tester.enterText(fields.at(3), reason);
+      await tester.tap(find.widgetWithText(FilledButton, 'Process Return'));
+      for (var i = 0; i < 10; i += 1) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await submitOnce(
+      invoice: 'INV-2026-00300',
+      variant: 'var-300',
+      reason: 'Customer in-store return',
+    );
+    expect(find.textContaining('TimeoutException'), findsOneWidget);
+    expect(idemKeys, hasLength(1));
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Same invoice/variant/qty but a DIFFERENT reason: it is a different
+    // submission identity, so it must not reuse the lost-response key.
+    await submitOnce(
+      invoice: 'INV-2026-00300',
+      variant: 'var-300',
+      reason: 'Size too small',
+    );
+    await tester.pumpAndSettle();
+
+    expect(submission, 2);
+    expect(idemKeys, hasLength(2));
+    expect(idemKeys[1], isNot(idemKeys[0]));
+    expect(find.text('POS Return processed successfully.'), findsOneWidget);
+
+    // The second (different-reason) identity was cleared on success. The
+    // original lost-response key is deliberately retained: it is scoped to
+    // the payload that MAY have committed, so an exact retry can still replay
+    // it instead of double-refunding.
+    final prefs = await SharedPreferences.getInstance();
+    final keys = prefs
+        .getKeys()
+        .where((k) => k.startsWith('posReturnIdemKey:'))
+        .toList();
+    expect(keys, hasLength(1));
+    expect(keys.single, contains('Customer in-store return'));
+    expect(keys.single, isNot(contains('Size too small')));
+  });
+
+  testWidgets(
+      'POS return normalizes the invoice and recovers from a reused key with confirmation (AUD-C3-023)',
+      (WidgetTester tester) async {
+    final idemKeys = <String>[];
+    var submission = 0;
+    api.client = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/returns')) {
+        return http.Response(
+          jsonEncode({'data': [], 'meta': {'total': 0}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/pos/returns')) {
+        submission++;
+        idemKeys.add(request.headers['idempotency-key'] ?? '');
+        if (submission == 1) {
+          throw TimeoutException('response lost');
+        }
+        if (submission == 2) {
+          // The stored key was first used with a differently-cased invoice, so
+          // the server's payload hash differs → IDEMPOTENCY_KEY_REUSED.
+          return http.Response(
+            jsonEncode({
+              'code': 'IDEMPOTENCY_KEY_REUSED',
+              'message': 'Idempotency-Key was already used with a different return payload',
+            }),
+            409,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'id': 'ret-new4', 'status': 'approved'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const ReturnsScreen()));
+    await tester.pumpAndSettle();
+
+    Future<void> submitOnce(String invoice) async {
+      await tester.tap(find.byIcon(Icons.add_shopping_cart));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+          of: find.byType(AlertDialog), matching: find.byType(TextField));
+      await tester.enterText(fields.at(0), invoice);
+      await tester.enterText(fields.at(1), 'var-400');
+      await tester.tap(find.widgetWithText(FilledButton, 'Process Return'));
+      for (var i = 0; i < 10; i += 1) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    // Lower-case invoice is persisted under the normalised identity.
+    await submitOnce('inv-400');
+    expect(find.textContaining('TimeoutException'), findsOneWidget);
+    expect(idemKeys, hasLength(1));
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Re-typed with different casing: the normalised identity finds the same
+    // pending key, so the retry is a true replay (not a double refund). The
+    // submit button spins while the 409 confirmation dialog is open, so do not
+    // pumpAndSettle here.
+    await submitOnce('INV-400');
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(submission, 2);
+    expect(idemKeys[1], idemKeys[0]); // normalisation reused the pending key
+    // The 409 offers an explicit staff confirmation rather than dead-ending.
+    expect(
+      find.text(
+          'A previous submission of this return has different details. Record it as a new return?'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+    for (var i = 0; i < 10; i += 1) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+
+    expect(submission, 3);
+    expect(idemKeys[2], isNot(idemKeys[1])); // fresh key after confirmation
+    expect(find.text('POS Return processed successfully.'), findsOneWidget);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getKeys().where((k) => k.startsWith('posReturnIdemKey:')),
+      isEmpty,
+    );
+  });
 }

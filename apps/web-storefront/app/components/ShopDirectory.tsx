@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useCallback, useEffect, useState } from 'react';
 import { API_BASE, timeoutSignal } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
@@ -51,7 +51,7 @@ export default function ShopDirectory(props: {
             ? t('dir.shopsIn', { city: props.city })
             : t('dir.allShops')}
         </h2>
-        {cityFilter && <Link href="/#shops">{t('dir.showAllCities')}</Link>}
+        {cityFilter && <LocaleLink href="/#shops">{t('dir.showAllCities')}</LocaleLink>}
       </div>
       {loading && <p className="muted">{t('home.loadingShops')}</p>}
       {error && (
@@ -92,9 +92,9 @@ export default function ShopDirectory(props: {
               {s.city ? s.city + ' · ' : ''}
               {t('dir.items', { count: s.product_count })}
             </span>
-            <Link className="btn" href={'/s/' + encodeURIComponent(s.slug)}>
+            <LocaleLink className="btn" href={'/s/' + encodeURIComponent(s.slug)}>
               {t('dir.browse')}
-            </Link>
+            </LocaleLink>
           </div>
         ))}
       </div>

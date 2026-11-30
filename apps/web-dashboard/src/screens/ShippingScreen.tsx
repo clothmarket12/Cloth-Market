@@ -4,6 +4,7 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
+import { toHundredths } from '../lib/decimal';
 import { useI18n } from '../lib/i18n';
 import { getSessionRole } from '../lib/role';
 import { useRequest } from '../lib/useRequest';
@@ -65,11 +66,13 @@ export default function ShippingScreen() {
 
   const addZone = async () => {
     try {
+      // AUD-C3-025: parse the typed rupee text straight to paisa (no float
+      // multiply), so e.g. '1.005' stores 101 rather than 100.
       const payload = {
         city,
         areas: areas.split(',').map((a) => a.trim()).filter(Boolean),
-        charge_paisa: Math.round(Number(charge) * 100),
-        free_above_paisa: freeAbove ? Math.round(Number(freeAbove) * 100) : null,
+        charge_paisa: toHundredths(charge),
+        free_above_paisa: freeAbove.trim() !== '' ? toHundredths(freeAbove) : null,
         delivery_days: Number(days)
       };
       if (editingId) {

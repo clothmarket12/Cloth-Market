@@ -452,6 +452,26 @@ describe('CatalogScreen (dash-12)', () => {
     expect(await screen.findByText('Well Stocked Kurta')).toBeTruthy();
   });
 
+  it('AUD-C3-014: sends a stable Idempotency-Key with the stock-adjust POST', async () => {
+    const adjustHeaders: Record<string, string>[] = [];
+    routeList(async (url, init) => {
+      if (url.includes('/products/p-1/variants/v-1/stock/adjust')) {
+        adjustHeaders.push((init?.headers ?? {}) as Record<string, string>);
+        return jsonResponse(200, { stock: 5 });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    await screen.findByText('Embroidered Kameez');
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 stock of SKU-1' }));
+    await waitFor(() => expect(adjustHeaders.length).toBe(1));
+    // The server's 'adjust:' replay namespace only engages when the header is
+    // present; without it a lost response can double-apply the delta.
+    const key = adjustHeaders[0]['Idempotency-Key'];
+    expect(typeof key).toBe('string');
+    expect((key as string).length).toBeGreaterThan(0);
+  });
+
   it('dash-14: removes a category only after confirmation (DELETE /categories/:id)', async () => {
     let deleted = false;
     routeList(async (url, init) => {

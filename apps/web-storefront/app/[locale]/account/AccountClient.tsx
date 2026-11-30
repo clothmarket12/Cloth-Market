@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { Suspense } from 'react';
 import LangToggle from '../../components/LangToggle';
 import { useI18n } from '@/lib/i18n';
@@ -13,8 +13,8 @@ export default function AccountClient() {
       <header className="header">
         <span className="brand"><span className="mark">C</span> ClothMarket</span>
         <nav className="links">
-          <Link href="/">{t('nav.shops')}</Link>
-          <Link href="/track">{t('nav.trackOrder')}</Link>
+          <LocaleLink href="/">{t('nav.shops')}</LocaleLink>
+          <LocaleLink href="/track">{t('nav.trackOrder')}</LocaleLink>
           <LangToggle />
         </nav>
       </header>

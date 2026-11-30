@@ -1,6 +1,7 @@
 import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
+import { toHundredths } from '../lib/decimal';
 import { useI18n } from '../lib/i18n';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
@@ -230,6 +231,11 @@ export default function CatalogScreen() {
 
   const adjust = async (productId: string, variantId: string, sku: string, delta: number) => {
     setError('');
+    // AUD-C3-014: one stable Idempotency-Key per submission, reused across the
+    // PIN-reprompt retries below. The server's 'adjust:' namespace replays the
+    // first application for a repeated key, so a lost response followed by a
+    // re-click cannot double-apply the delta (mirrors the mobile per-dialog key).
+    const idempotencyKey = crypto.randomUUID();
     try {
       let elevationToken = '';
       for (let attempt = 0; ; attempt += 1) {
@@ -243,7 +249,10 @@ export default function CatalogScreen() {
               note: 'dashboard quick adjust',
               allow_negative: Boolean(elevationToken)
             },
-            elevationToken ? { 'X-Elevation-Token': elevationToken } : {}
+            {
+              ...(elevationToken ? { 'X-Elevation-Token': elevationToken } : {}),
+              'Idempotency-Key': idempotencyKey
+            }
           );
           break;
         } catch (e) {
@@ -334,17 +343,20 @@ export default function CatalogScreen() {
       const rows = variants
         .filter((v) => v.sku.trim() !== '')
         .map((v) => {
+          // AUD-C3-025: parse the typed decimal strings straight to paisa — a
+          // float multiply drifts (1.005 * 100 rounds down to 100, not 101).
           // dash-12 review fix (#8): a non-numeric compareAt must not become
           // NaN (JSON serializes NaN to null, silently dropping the value).
-          const compareAtNum = Number(v.compareAt);
+          const pricePaisa = toHundredths(v.price);
+          const compareAtPaisa = toHundredths(v.compareAt);
           return {
             sku: v.sku.trim(),
             size: v.size.trim() || undefined,
             color: v.color.trim() || undefined,
-            pricePaisa: Math.round(Number(v.price) * 100),
+            pricePaisa,
             compareAtPaisa:
-              v.compareAt.trim() !== '' && Number.isFinite(compareAtNum) && compareAtNum >= 0
-                ? Math.round(compareAtNum * 100)
+              v.compareAt.trim() !== '' && Number.isFinite(compareAtPaisa) && compareAtPaisa >= 0
+                ? compareAtPaisa
                 : undefined,
             barcode: v.barcode.trim() || undefined,
             stock: Number(v.stock) || 0,
@@ -514,27 +526,28 @@ export default function CatalogScreen() {
   const saveVariant = async () => {
     if (!variantEdit) return;
     const d = variantEdit.draft;
-    // dash-12 review fix: an empty/NaN price must never silently save 0.
-    const priceNum = Number(d.price);
-    if (d.price.trim() === '' || !Number.isFinite(priceNum) || priceNum < 0) {
+    // AUD-C3-025: decimal-string parse (no float multiply); also guards an
+    // empty/NaN price so it can never silently save 0.
+    const pricePaisa = toHundredths(d.price);
+    if (d.price.trim() === '' || !Number.isFinite(pricePaisa) || pricePaisa < 0) {
       setError(t('catalog.priceRequired'));
       return;
     }
     setVariantBusy(true);
     setError('');
     try {
-      // dash-12 review fix (#8): non-numeric compareAt must not become NaN.
-      const compareAtNum = Number(d.compareAt);
+      // AUD-C3-025 / dash-12 review fix (#8): non-numeric compareAt is dropped.
+      const compareAtPaisa = toHundredths(d.compareAt);
       await api('/products/' + variantEdit.productId + '/variants/' + variantEdit.variantId, 'PATCH', {
         sku: d.sku.trim(),
         size: d.size.trim(),
         color: d.color.trim(),
-        pricePaisa: Math.round(Number(d.price) * 100),
+        pricePaisa,
         // null clears compareAtPaisa (@IsOptional skips null; repo stores NULL).
         // barcode cannot be cleared via PATCH — the repo updates it only when truthy.
         compareAtPaisa:
-          d.compareAt.trim() !== '' && Number.isFinite(compareAtNum) && compareAtNum >= 0
-            ? Math.round(compareAtNum * 100)
+          d.compareAt.trim() !== '' && Number.isFinite(compareAtPaisa) && compareAtPaisa >= 0
+            ? compareAtPaisa
             : null,
         barcode: d.barcode.trim() || undefined,
         lowStockThreshold: Number(d.threshold) || 0

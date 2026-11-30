@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto';
 import { memoryStorage } from 'multer';
 import { AuditService } from '../../common/audit/audit.service';
 import { MAX_MEDIA_BYTES } from '../../common/media/media.config';
+import { UnitOfWork } from '../../database/unit-of-work';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { PinService } from '../auth/pin.service';
@@ -47,8 +48,16 @@ export class CatalogController {
     private readonly repo: CatalogRepository,
     private readonly audit: AuditService,
     private readonly pin: PinService,
-    @Optional() private readonly billing?: BillingRepository
+    @Optional() private readonly billing?: BillingRepository,
+    // AUD-C3-010: the adjust claim/mutation/complete sequence must share one
+    // transaction (DatabaseModule is @Global, so Nest always injects this;
+    // direct unit construction may omit it and falls back to no ambient UoW).
+    @Optional() private readonly uow?: UnitOfWork
   ) {}
+
+  private runAtomic<T>(fn: () => Promise<T>): Promise<T> {
+    return this.uow ? this.uow.run(fn) : fn();
+  }
 
   @Get()
   async list(@Query() query: CatalogListQueryDto) {
@@ -250,48 +259,67 @@ export class CatalogController {
     const note = dto.allow_negative === true
       ? (dto.note ? dto.note + ' [negative-stock override]' : '[negative-stock override]')
       : dto.note;
-    // AUD-C2-023: claim ownership inside the mutation so a concurrent
-    // duplicate cannot double-apply; release only when THIS request claimed
-    // (the C1-012 ownership lesson applied to the adjust namespace).
-    let ownedClaim = false;
-    try {
-      if (nsKey) {
-        ownedClaim = await this.repo.tryClaimAdjust(ctx.tenantId, nsKey, requestHash!);
-        if (!ownedClaim) {
-          const replay = await this.repo.getAdjustReplay(ctx.tenantId, nsKey, requestHash);
-          if (replay) return replay;
-          throw new HttpException({ code: 'ADJUST_IN_PROGRESS', message: 'The same adjustment is already being applied' }, 409);
+    // AUD-C2-023 / AUD-C3-010: claim + mutation + complete must commit or roll
+    // back TOGETHER. Running them in three independent withTx transactions let
+    // an ambiguous commit (or a completeAdjust retry exhaustion) leave the
+    // delta committed while the catch deleted the still-incomplete claim, so a
+    // client retry double-applied. pos.service's checkout uses the same
+    // single-uow topology (claim + mutation + complete inside one uow.run);
+    // withTx joins this ambient transaction so the repository calls below all
+    // share it.
+    return this.runAtomic(async () => {
+      // Claim ownership inside the mutation so a concurrent duplicate cannot
+      // double-apply; release only when THIS request claimed (the C1-012
+      // ownership lesson applied to the adjust namespace).
+      let ownedClaim = false;
+      // `applied` distinguishes "claimed but nothing written" (safe to release)
+      // from "delta committed" (never release — the claim must survive so a
+      // retry replays instead of re-applying). With the ambient UoW the release
+      // also rolls back with the transaction; this flag keeps the no-UoW unit
+      // path safe too.
+      let applied = false;
+      try {
+        if (nsKey) {
+          ownedClaim = await this.repo.tryClaimAdjust(ctx.tenantId, nsKey, requestHash!);
+          if (!ownedClaim) {
+            const replay = await this.repo.getAdjustReplay(ctx.tenantId, nsKey, requestHash);
+            if (replay) return replay;
+            throw new HttpException({ code: 'ADJUST_IN_PROGRESS', message: 'The same adjustment is already being applied' }, 409);
+          }
         }
+        const updated = await this.repo.adjustStock(
+          ctx.tenantId,
+          variantId,
+          dto.delta,
+          dto.reason,
+          note,
+          ctx.userId,
+          dto.allow_negative === true,
+          // DB-009 (6.31): manual admin adjustments are 'adjustment' with no
+          // business-document reference.
+          { refType: 'adjustment', refId: null }
+        );
+        applied = true;
+        this.audit.record({
+          actor: ctx.userId,
+          tenantId: ctx.tenantId,
+          action: 'stock.adjust',
+          resource: 'variant/' + variantId,
+          reason: dto.reason,
+          after: { stock: updated.stock }
+        });
+        const result = { variant_id: variantId, stock: updated.stock };
+        if (nsKey) await this.repo.completeAdjust(ctx.tenantId, nsKey, result, requestHash!);
+        return result;
+      } catch (err) {
+        // Only an unapplied claim is safe to release; releasing after the delta
+        // committed is exactly the double-apply this guard closes.
+        if (nsKey && ownedClaim && !applied) {
+          await this.repo.releaseAdjust(ctx.tenantId, nsKey).catch(() => undefined);
+        }
+        throw err;
       }
-      const updated = await this.repo.adjustStock(
-        ctx.tenantId,
-        variantId,
-        dto.delta,
-        dto.reason,
-        note,
-        ctx.userId,
-        dto.allow_negative === true,
-        // DB-009 (6.31): manual admin adjustments are 'adjustment' with no
-        // business-document reference.
-        { refType: 'adjustment', refId: null }
-      );
-      this.audit.record({
-        actor: ctx.userId,
-        tenantId: ctx.tenantId,
-        action: 'stock.adjust',
-        resource: 'variant/' + variantId,
-        reason: dto.reason,
-        after: { stock: updated.stock }
-      });
-      const result = { variant_id: variantId, stock: updated.stock };
-      if (nsKey) await this.repo.completeAdjust(ctx.tenantId, nsKey, result, requestHash!);
-      return result;
-    } catch (err) {
-      if (nsKey && ownedClaim) {
-        await this.repo.releaseAdjust(ctx.tenantId, nsKey).catch(() => undefined);
-      }
-      throw err;
-    }
+    });
   }
 }
 

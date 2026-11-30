@@ -115,8 +115,18 @@ cd apps/web-storefront && NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 pn
 #   cd apps/web-dashboard && VITE_API_URL=https://api.example.com/api/v1 pnpm build
 ```
 
-Shop pages (`/s/[slug]`) are server-rendered with ISR (revalidate 60s): the
-server fetches shop + catalog from `NEXT_PUBLIC_API_BASE` at render time. If
+Storefront release payload (AUD-C3-005): the release tarball ships `.next`,
+`package.json`, `next.config.ts` AND `lib/`. `next.config.ts` imports
+`./lib/image-host` and `./lib/security-headers`, and `next start` runs Next's
+own `loadConfig` at boot — without `lib/` the released storefront throws
+`Cannot find module ./lib/image-host` and never starts. Because the storefront
+is a long-lived Node process, deploying a release must also restart its unit
+(`deploy-release.sh` does this when `STOREFRONT_SERVICE_NAME` is set, e.g.
+`clothmarket-storefront`), otherwise the old build keeps serving. Static
+assets are served by Next itself out of `.next/static`; the app has no
+`public/` directory (the favicon lives in `app/`).
+
+Shop pages (`/s/[slug]`) are server-rendered with ISR (revalidate 60s): the server fetches shop + catalog from `NEXT_PUBLIC_API_BASE` at render time. If
 that URL is unreachable from the server, pages still render the app shell and
 fall back to client-side fetching, but that render carries a robots noindex
 (cms-005) so outages do not mint indexable soft-empty shop pages. Server
@@ -134,6 +144,32 @@ Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
 - `health` reports `degraded` (503) when the DB is down or outbox events are
   stuck — wire this to your load balancer.
 - Rate limiting is fixed-window per identity (verified JWT sub) or client IP, persisted in PostgreSQL; production boot refuses while TRUST_PROXY is unset. Checkout uses RATE_LIMIT_CHECKOUT_MAX (60/min) instead of the strict OTP/auth tier.
+
+### Account recovery: lost or desynced authenticator (AUD-C3-007)
+
+Since C2-005, every 2FA enrollment/promotion path requires proof of the
+*current* factor, and there is intentionally no unauthenticated reset endpoint.
+A user (including a platform admin, whose TOTP is mandatory) who loses their
+authenticator is recovered **out of band** by an operator with superuser DB
+access:
+
+```bash
+# PG_SUPER_URL must be explicitly set (no DATABASE_URL fallback); --confirm
+# acknowledges the destructive reset. The account need not be a platform admin.
+PG_SUPER_URL='postgres://super@db:5432/clothmarket' \
+  pnpm --filter @clothmarket/api admin:reset-totp --reset-totp +923001234567 --confirm
+```
+
+This clears `totp_secret`, `pending_totp_secret` and `totp_last_step`, then
+prints a fresh ONE-TIME `pending_totp_secret` (and its otpauth URL). Relay
+that pending secret to the user through a verified channel: at their next
+login they enter the current code from the newly-provisioned authenticator,
+which confirms (activates) it via `confirmTotpSecret`. Never send the pending
+secret over the same channel that the 2FA protects; bundle/relay it in person
+or through the verified support call. For platform admins the 036 CHECK is
+satisfied because the reset writes a new `pending_totp_secret` in the same
+statement; the legacy provisioning path (`admin:provision`) still refuses to
+rotate an ENROLLED account, which is exactly why this reset mode exists.
 
 ## 7. Release gates (CI)
 
@@ -227,7 +263,10 @@ Release artifacts are reproducible and attached to a GitHub Release:
    dependencies** (AUD-C2-003: `pnpm install --frozen-lockfile` in the
    checkout — which must be checked out at the same tag — then symlinks the
    checkout's app `node_modules` into the release dir), swaps the `current`
-   symlink, restarts the service, and requires `GET /api/v1/health`.
+   symlink, restarts the API unit, restarts the storefront unit when
+   `STOREFRONT_SERVICE_NAME` is set (AUD-C3-005 — the Next.js SSR process must
+   be restarted to pick up a new `.next/` build; the tarball also ships `lib/`
+   so `next.config.ts` resolves at boot), and requires `GET /api/v1/health`.
    The dashboard/admin payloads are static builds: serve them with any static
    server (nginx, or `pnpm exec serve`) pointed at
    `releases/<tag>/app/{dashboard,admin}/dist`.

@@ -59,6 +59,7 @@ import { AuditService } from '../src/common/audit/audit.service';
 import { PosService } from '../src/modules/pos/pos.service';
 import { NoopUnitOfWork, UnitOfWork } from '../src/database/unit-of-work';
 import { CustomerRepository } from '../src/modules/customers/customer.repository';
+import { AdminCaseService } from '../src/modules/admin/admin-case.service';
 import { CustomersController } from '../src/modules/customers/customers.controller';
 import { OrdersController } from '../src/modules/orders/orders.controller';
 import { PlansController, SubscriptionsController } from '../src/modules/billing/billing.controller';
@@ -126,6 +127,14 @@ import {
 
 // ---- qa-08 (6.10) / ARCH-009 (6.2) / ARCH-010 (6.3): extracted spec modules ----
 import { createChecker } from './lib/check';
+import {
+  countSummaryFiles,
+  missingModulePatterns,
+  patternForModule,
+  ratchetCoverage,
+  summarizeByPattern,
+  zeroFloorRefusals
+} from './coverage-ratchet';
 import { runPdfGoldenSpecs } from './unit-pdf-golden.spec';
 import { runOrdersSpecs } from './unit-orders.spec';
 import { runReturnsSpecs } from './unit-returns.spec';
@@ -2657,8 +2666,9 @@ async function runUnitTests(): Promise<void> {
       return { active: st.enabled ? 'JBSWY3DPEHPK3PXP' : null, pending: st.pending ? 'JBSWY3DPEHPK3PXP' : null };
     };
     auth.issueRefreshToken = async () => 'rt';
+    const events: { action?: string; reason?: string }[] = [];
     const controller = new AuthController(
-      fakeOtp as any, jwt, { record: () => undefined } as any, auth, {} as any, new TotpService()
+      fakeOtp as any, jwt, { record: (e: { action?: string; reason?: string }) => events.push(e) } as any, auth, {} as any, new TotpService()
     );
     await auth.setTotpSecret('+923000000000', 'JBSWY3DPEHPK3PXP'); // pending until confirmed
     await assert.rejects(
@@ -2671,6 +2681,12 @@ async function runUnitTests(): Promise<void> {
     assert.equal((res.user as { is_platform_admin: boolean }).is_platform_admin, true);
     const status = await (auth as AuthService).getTotpStatus('+923000000000');
     assert.deepEqual(status, { enabled: true, pending: false });
+    // AUD-C3-009: the login-path pending -> active promotion must leave a
+    // distinct audit event (not just the generic auth.otp.verify).
+    assert.ok(
+      events.some((e) => e.action === 'auth.2fa.confirm' && e.reason === 'totp_activated'),
+      'login-path TOTP activation audited as auth.2fa.confirm'
+    );
   });
 
   await check('ADM-01: ProblemFilter preserves enroll_token and expires_in end-to-end', () => {
@@ -2706,6 +2722,87 @@ async function runUnitTests(): Promise<void> {
     assert.equal(body.code, 'TOTP_ENROLL_REQUIRED');
     assert.equal(body.enroll_token, 'totp-enroll-jwt');
     assert.equal(body.expires_in, 900);
+  });
+
+  // AUD-C3-008: the C2-005 recommendation required unit coverage of the
+  // re-enrollment guard itself (the prior tests mocked it away). These cover
+  // the real guard branches against an in-memory AuthService (no dataSource).
+  await check('AUD-C2-005: enroll2fa requires proof of the CURRENT factor before replacing it', async () => {
+    const PHONE = '+923001112233';
+    const ACTIVE = 'JBSWY3DPEHPK3PXP';
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    const bearer = 'Bearer ' + jwt.sign({ sub: ADMIN_ID, phone: PHONE, typ: 'access', role: 'owner' });
+    const events: { action?: string; reason?: string }[] = [];
+    const auth = new AuthService() as any; // no dataSource -> in-memory TOTP store
+    await auth.setTotpSecret(PHONE, ACTIVE); // staged pending
+    await auth.confirmTotpSecret(PHONE, ACTIVE); // promote to active
+    const controller = new AuthController(
+      {} as any, jwt, { record: (e: { action?: string; reason?: string }) => events.push(e) } as any, auth, {} as any, new TotpService()
+    );
+    await assert.rejects(
+      () => controller.enroll2fa({ phone: PHONE } as any, bearer),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 401 &&
+        (err.getResponse() as Record<string, unknown>).code === 'TOTP_REQUIRED'
+    );
+    await assert.rejects(
+      () => controller.enroll2fa({ phone: PHONE, current_code: 'zzzzzz' } as any, bearer),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 401 &&
+        (err.getResponse() as Record<string, unknown>).code === 'TOTP_INVALID'
+    );
+    const res = await controller.enroll2fa({ phone: PHONE, current_code: totpCode(ACTIVE) } as any, bearer);
+    assert.equal(typeof res.secret, 'string');
+    assert.notEqual(res.secret, ACTIVE, 'a fresh pending secret is issued');
+    const state = await auth.getTotpState(PHONE);
+    assert.equal(state.active, ACTIVE, 'active factor unchanged by re-enroll');
+    assert.equal(state.pending, res.secret, 'new pending secret staged');
+    assert.ok(events.some((e) => e.action === 'auth.2fa.enroll'), 'enroll audited');
+  });
+
+  await check('AUD-C2-005: verify2fa needs pending code AND current active code to replace a factor; logs auth.2fa.confirm', async () => {
+    const PHONE = '+923001112244';
+    const ACTIVE = 'JBSWY3DPEHPK3PXP';
+    const PENDING = 'KRSXG5CTMVRXEZLU';
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    const bearer = 'Bearer ' + jwt.sign({ sub: ADMIN_ID, phone: PHONE, typ: 'access', role: 'owner' });
+    const events: { action?: string; reason?: string }[] = [];
+    const auth = new AuthService() as any;
+    await auth.setTotpSecret(PHONE, ACTIVE);
+    await auth.confirmTotpSecret(PHONE, ACTIVE); // active = ACTIVE
+    await auth.setTotpSecret(PHONE, PENDING); // stage replacement alongside active
+    const controller = new AuthController(
+      {} as any, jwt, { record: (e: { action?: string; reason?: string }) => events.push(e) } as any, auth, {} as any, new TotpService()
+    );
+    await assert.rejects(
+      () => controller.verify2fa({ phone: PHONE, code: totpCode(PENDING) } as any, bearer),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 401 &&
+        (err.getResponse() as Record<string, unknown>).code === 'TOTP_REQUIRED'
+    );
+    await assert.rejects(
+      () => controller.verify2fa({ phone: PHONE, code: totpCode(PENDING), current_code: 'zzzzzz' } as any, bearer),
+      (err: unknown) => err instanceof HttpException && err.getStatus() === 401 &&
+        (err.getResponse() as Record<string, unknown>).code === 'TOTP_INVALID'
+    );
+    const res = await controller.verify2fa({ phone: PHONE, code: totpCode(PENDING), current_code: totpCode(ACTIVE) } as any, bearer);
+    assert.deepEqual(res, { valid: true });
+    const state = await auth.getTotpState(PHONE);
+    assert.equal(state.active, PENDING, 'pending promoted to active only after proof');
+    assert.equal(state.pending, null);
+    assert.ok(
+      events.some((e) => e.action === 'auth.2fa.confirm' && e.reason === 'totp_replaced'),
+      'AUD-C3-009: promotion audited as totp_replaced'
+    );
+  });
+
+  await check('AUD-C2-005: confirmTotpSecret refuses a stale verified pending secret (no promotion)', async () => {
+    const PHONE = '+923001112255';
+    const PENDING = 'JBSWY3DPEHPK3PXP';
+    const auth = new AuthService() as any;
+    await auth.setTotpSecret(PHONE, PENDING);
+    // A concurrent re-enroll changed the pending secret between verify and confirm.
+    await auth.confirmTotpSecret(PHONE, 'STALEDOESNOTMATCH');
+    const state = await auth.getTotpState(PHONE);
+    assert.equal(state.active, null, 'stale secret must not be promoted to active');
+    assert.equal(state.pending, PENDING, 'current pending secret retained');
   });
 
   await check('ADM-01: refresh refuses platform-admin tokens once TOTP is removed and revokes sessions', async () => {
@@ -4449,6 +4546,170 @@ async function runUnitTests(): Promise<void> {
     const orderRouteCount = after.byRoute['GET /api/v1/orders/:id'] ?? 0;
     const orderRouteBefore = before.byRoute['GET /api/v1/orders/:id'] ?? 0;
     assert.equal(orderRouteCount - orderRouteBefore, 1, 'numeric segments normalize too');
+  });
+
+  await check('AUD-C3-030/032: /s/<slug>, doc-number prefixes and by-token ids collapse to one metrics series', () => {
+    const before = getMetricsSnapshot();
+    const token = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; // 32 hex -> md5 segment
+    requestFinished('GET', '/api/v1/s/random-slug-a1/products', 404);
+    requestFinished('GET', '/api/v1/s/random-slug-a1/zones', 404);
+    requestFinished('GET', '/api/v1/s/another-shop/checkout', 404);
+    requestFinished('GET', '/api/v1/s/demo-shop/products', 404);
+    requestFinished('GET', '/api/v1/track/ACME-2026-000123', 404);
+    requestFinished('GET', '/api/v1/track/ZZ-2026-000999', 404);
+    requestFinished('GET', '/api/v1/track/by-token/' + token, 404);
+    const after = getMetricsSnapshot();
+    const delta = (route: string): number => (after.byRoute[route] ?? 0) - (before.byRoute[route] ?? 0);
+    assert.equal(delta('GET /api/v1/s/:slug/products'), 2, 'slug rows normalize to one products series');
+    assert.equal(delta('GET /api/v1/s/:slug/zones'), 1);
+    assert.equal(delta('GET /api/v1/s/:slug/checkout'), 1);
+    assert.equal(delta('GET /api/v1/track/:id'), 2, 'arbitrary uppercase prefixes collapse (tenant invoice_prefix covered)');
+    assert.equal(delta('GET /api/v1/track/by-token/:id'), 1, 'md5 token collapses');
+    for (const route of Object.keys(after.byRoute)) {
+      assert.ok(
+        !route.includes('random-slug-a1') &&
+          !route.includes('another-shop') &&
+          !route.includes('demo-shop') &&
+          !route.includes('ACME-2026') &&
+          !route.includes('ZZ-2026') &&
+          !route.includes(token),
+        'raw identifier leaked into a metrics route key: ' + route
+      );
+    }
+  });
+
+  await check('AUD-C2-036/032: ProblemFilter masks the by-token capability and strips the query string in error logs', () => {
+    const filter = new ProblemFilter();
+    const token = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    let logged = '';
+    const original = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      logged += chunk.toString();
+      return true;
+    }) as unknown as typeof process.stdout.write;
+    const res = {
+      status: () => res,
+      setHeader: () => res,
+      json: () => res
+    };
+    const host = {
+      switchToHttp: () => ({
+        getResponse: () => res,
+        getRequest: () => ({ method: 'GET', originalUrl: '/api/v1/track/by-token/' + token + '?phone=03001234567' })
+      })
+    } as unknown as ArgumentsHost;
+    try {
+      filter.catch(new Error('boom'), host);
+    } finally {
+      process.stdout.write = original;
+    }
+    assert.ok(logged.includes('/track/by-token/:token'), 'token path segment masked: ' + logged);
+    assert.ok(!logged.includes(token), 'raw tracking capability must never reach logs');
+    assert.ok(!logged.includes('03001234567') && !logged.includes('?phone='), 'query string stripped from logged URL');
+  });
+
+  await check('AUD-C3-033: coverage ratchet refuses summary drift and unregistered modules', () => {
+    // Every src/modules/<name>/ must have a baseline pattern.
+    assert.deepEqual(missingModulePatterns(['pos', 'rewards'], ['modules/pos/']), ['rewards']);
+    assert.deepEqual(missingModulePatterns(['pos'], ['modules/pos/']), []);
+    assert.equal(patternForModule('pos'), 'modules/pos/');
+    // Cross-platform drift: a summary that matched almost nothing is refused.
+    assert.equal(countSummaryFiles({ total: {}, 'a.ts': {}, 'b.ts': {} } as never), 2);
+    // Zero-floor guard: a NEW module with source files at 0% is refused...
+    assert.deepEqual(
+      zeroFloorRefusals({
+        patterns: ['modules/pos/', 'modules/rewards/', 'modules/empty/'],
+        fresh: {
+          'modules/pos/': { lines: 40, functions: 50 },
+          'modules/rewards/': { lines: 0, functions: 0 },
+          'modules/empty/': { lines: 0, functions: 0 }
+        },
+        previous: { 'modules/pos/': { lines: 30, functions: 40 } },
+        hasSourceFiles: (p) => p !== 'modules/empty/'
+      }),
+      ['modules/rewards/'],
+      'new module with source but 0 coverage refused'
+    );
+    // ...and a pattern that previously had coverage cannot be zeroed either
+    // (--force is the caller's explicit bypass of exactly this list).
+    assert.deepEqual(
+      zeroFloorRefusals({
+        patterns: ['modules/pos/'],
+        fresh: { 'modules/pos/': { lines: 0, functions: 0 } },
+        previous: { 'modules/pos/': { lines: 30, functions: 40 } },
+        hasSourceFiles: () => false
+      }),
+      ['modules/pos/']
+    );
+    // summarizeByPattern + ratchetCoverage sanity (the ratchet compares pct floors).
+    const summary = {
+      total: { lines: { covered: 0, total: 0, pct: 0 }, functions: { covered: 0, total: 0, pct: 0 } },
+      'C:/x/src/modules/pos/a.ts': {
+        lines: { covered: 8, total: 10, pct: 80 },
+        functions: { covered: 1, total: 2, pct: 50 }
+      }
+    } as never;
+    const pats = summarizeByPattern(summary, ['modules/pos/']);
+    assert.deepEqual(pats['modules/pos/'], { lines: 80, functions: 50 });
+    const ratchet = ratchetCoverage(pats, {
+      note: '', generated: '',
+      patterns: { 'modules/pos/': { lines: 90, functions: 50 } }
+    });
+    assert.equal(ratchet.ok, false);
+    assert.match(ratchet.failures.join(' '), /lines dropped 80% < floor 90%/);
+  });
+
+  await check('AUD-C3-012: a FULL dispute refund marks payments refunded (dispute_refund); a partial does not', async () => {
+    const TENANT = 'eeee1111-2222-4333-8444-555566667777';
+    const ORDER_NUMBER = 'ORD-2026-000777';
+    const paid = 500000;
+    const refundCalls: { orderId: string; reason?: string }[] = [];
+    const ordersRepo = {
+      findInvoiceByOrder: async () => undefined,
+      nextNumber: async () => 'CN-2026-000001',
+      addCreditNote: async (n: unknown) => n,
+      setPaidPaisa: async () => undefined,
+      markPaymentsRefunded: async (_tenant: string, orderId: string, reason?: string) => {
+        refundCalls.push({ orderId, reason });
+      }
+    };
+    const customersRepo = { reverseOnRefund: async () => undefined };
+    const loyaltyRepo = {
+      clawback: async () => undefined,
+      redeemReversal: async () => undefined,
+      getConfig: async () => ({ earnDivisorPaisa: 100, paisaPerPoint: 1 })
+    };
+    const notifications = { send: async () => undefined };
+    const makeEm = () => ({
+      query: async (sql: string) => {
+        if (/FROM reports r/i.test(sql)) {
+          return [{ id: 'report-1', tenantId: TENANT, kind: 'dispute', targetType: 'order', targetId: ORDER_NUMBER, status: 'open' }];
+        }
+        if (/FROM orders o/i.test(sql)) {
+          return [{ id: 'order-1', number: ORDER_NUMBER, paidPaisa: paid, customerSnapshot: {}, loyaltyRedeemedPaisa: 0 }];
+        }
+        if (/UPDATE reports/i.test(sql)) return [{ tenantId: TENANT }];
+        return [];
+      }
+    });
+    const makeSvc = () => new AdminCaseService(
+      ordersRepo as never,
+      {} as never,
+      customersRepo as never,
+      loyaltyRepo as never,
+      notifications as never,
+      {} as never,
+      { transaction: async (cb: (em: unknown) => Promise<unknown>) => cb(makeEm()) } as never
+    );
+
+    await (makeSvc() as unknown as { refundDispute: (r: string, a: number, n: string | null, u: string | null) => Promise<unknown> })
+      .refundDispute('report-1', paid, null, null);
+    assert.deepEqual(refundCalls, [{ orderId: 'order-1', reason: 'dispute_refund' }], 'full refund marks payments refunded');
+
+    refundCalls.length = 0;
+    await (makeSvc() as unknown as { refundDispute: (r: string, a: number, n: string | null, u: string | null) => Promise<unknown> })
+      .refundDispute('report-1', 100000, null, null);
+    assert.equal(refundCalls.length, 0, 'a partial refund leaves payments captured');
   });
 
   await check('metrics: renderMetrics emits Prometheus text with escaped route labels', () => {

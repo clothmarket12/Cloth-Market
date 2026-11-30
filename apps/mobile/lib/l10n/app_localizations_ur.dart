@@ -505,6 +505,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get posReturnSuccess => 'پوس واپسی کامیابی سے مکمل ہو گئی۔';
 
   @override
+  String get posReturnKeyConflict =>
+      'اس ریٹرن کی پچھلی جمع آوری کی تفصیلات مختلف ہیں۔ کیا اسے نئی ریٹرن کے طور پر ریکارڈ کریں؟';
+
+  @override
   String get receipt => 'رسید';
 
   @override
@@ -771,6 +775,9 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get collectAdditionalCash =>
       'نیا کل وصول شدہ نقد سے زیادہ ہے۔ محفوظ کرنے سے پہلے اضافی نقد وصول کریں۔';
+
+  @override
+  String get customerPaidDifference => 'کسٹمر نے بقایا رقم ادا کر دی';
 
   @override
   String offlineQueueCorrupt(int count) {

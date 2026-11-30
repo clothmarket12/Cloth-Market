@@ -80,3 +80,33 @@ The platform completed a prior full audit-and-remediation program (224 findings:
 ## CYCLE 3
 
 (entries appended as batches complete)
+
+### Cycle 3 — Audit results
+
+- 8 dimension auditors re-audited HEAD 400c01d. Raw findings: 36 → deduped to **30** (4 pairs collapsed: the migrate-gate break was reported by 3 dimensions, the adjust atomicity by 2). Severity: 1 Critical, 4 High, 10 Medium, 15 Low (post-dedup). Classification: 26 Confirmed, 4 Potential Risk.
+- The Critical + 2 Highs were defects in the Cycle-2 fixes, proven by a REAL red CI run (46389054939): the C2-013 statement gate broke migrate:super on the legacy ledger (047/055/060/069), the C2-002 drill curl lacked the required X-Dev-User-Id, and CodeQL was missing actions:read (pre-existing). Fixed in commit 1e5abe3: gate scoped to 074+ (new-files-only, zero migration edits → zero checksum drift) + GRANT/REVOKE ON FUNCTION/TABLE/SCHEMA whitelisted; drill header added; CodeQL permissions fixed; gitleaks allowlist switched to regexTarget="line" + e2e JWT fixture entry (C3-004); deploy-release.sh tag check moved BEFORE migrate and made fatal (C3-006). Pushed.
+- Implementation batches running (4 parallel agents): API (11 findings), storefront (4), mobile (4), consoles (6).
+
+(entries appended as batches complete)
+
+- Storefront agent (aea36436bb39b9899) DONE — AUD-C3-016 (locale-aware LocaleLink + localizeHref util; ALL in-app links switched across 11 files; SSR HTML spot-checked to emit /en and /ur hrefs; proxy rewrite kept as legacy fallback), 017 (timeoutSignal feature-detects AbortSignal.any, graceful degradation on pre-Baseline-2024 engines), 018 (parseSessionToken try/catch on decodeURIComponent → unauthenticated), 019 (loadMe 401/403 path now routes through the awaited signOut helper instead of fire-and-forget + manual setters). Verified: lint, 86 tests (was 80), build (596 pages), prerender, SSR href spot-checks. en/ur parity untouched.
+- Running: API agent (11 findings), mobile agent (4), consoles agent (6).
+
+- Consoles agent (a02831a5254795148) DONE — AUD-C3-014 (dashboard adjust sends a stable Idempotency-Key through the retry loop), 024 (vitest optimizer mystery SOLVED: the disabled keys were no-ops in vitest 5.1.1 — `web` is a deprecated alias, `ssr` unconsumed, optimizer default-off; crash unreproducible on HEAD after the stale-cache purge, so the config block was REMOVED and the knowledge documented in-config), 025 (dashboard float→decimal at 8 sites + app-local toHundredths + a static guard test against future Math.round(x*100); PosScreen discount state now raw strings, clamp preserved), 026 (admin ReportsTab refund input decimal-safe, 1.005→101 test), 027 (safeStorage wrappers on both consoles' boot paths + api/session read-writes; throw-stub tests), 028 (sign-out during a support session exits the support session only — the stored owner token pair is never touched; zero /auth/logout test). Verified: dashboard 175 (was 168) + build; admin 56 (was 54) + build; no new lint warnings.
+- Running: API agent (11 findings), mobile agent (4).
+
+- Mobile agent (a8423035dd74bd50b) DONE — AUD-C3-020 (Modify Items estimate now discount/tax-aware via a pos_screen-mirroring _estimateTotalPaisa; queued items persist taxClass; quote invalidated on edits), 021 (the over-collected guard now offers a confirmed "Customer paid the difference" continuation that records at the quoted total; cancel restores the prior flow), 022 (reconcile batch derives stable 'reconcile:<sale>:<variant>' keys and skips already-committed SKUs on re-tap), 023 (return-key identity expanded to invoice+variant+qty+reason+refundMethod; IDEMPOTENCY_KEY_REUSED prompts staff confirmation then retries with a fresh persisted key; key cleared only on definitive 4xx rejections, retained on network/timeout/5xx). Verified: flutter analyze clean, 110 tests (was 104), l10n en+ur regenerated.
+- Running: API agent (11 findings).
+
+- API agent (a02cf067b634c0c31) DONE — AUD-C3-005 (storefront tar now ships lib/ so next's loadConfig resolves its imports; opt-in STOREFRONT_SERVICE_NAME restart; runbook updated), 007 (admin.ts --reset-totp <phone> with PG_SUPER_URL + --confirm; documented out-of-band recovery), 008 (3 unit checks for the enroll/verify guards), 009 (auth.2fa.confirm audit events on promotion/activation), 010 (adjust claim->mutate->complete wrapped in ONE UoW + applied-guard so a committed delta is never released), 011 (cancel/void now dispatch order.refunded + order.cancelled / invoice.voided webhooks), 012 (full dispute refund marks payments refunded), 030 (metrics collapse /s/<slug> + generalized [A-Z]{2,8} doc prefixes), 031 (recordFailure in challenger-financial + financial-selfcheck), 032 (observability unit coverage incl. by-token log normalization), 033 (ratchet detects missing module patterns, auto-adds on --update, refuses drift-sized summaries and zero-floor regressions). Verified: lint + lint:scripts, unit 305 (was 295), financial 16, contract 164, openapi 206, ratchet green (catalog 52.4), challenger 83, prod-auth 28, concurrency 6, financial-selfcheck, health 200.
+
+### Cycle 3 — FINAL TOTALS
+
+- Findings: **30** after dedup (raw 36; 1 Critical, 4 High, 10 Medium, 15 Low). FIXED: **30/30**.
+- Report: `audit-artifacts/CYCLE_3_AUDIT_REPORT.html` (0 open).
+- Commits: `1e5abe3` (CI-critical batch) + the consolidated remediation commit (this one).
+- Verdict: Cycle 3 FULLY REMEDIATED.
+
+## CYCLE 4
+
+(entries appended as batches complete)

@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useI18n } from '@/lib/i18n';
 
 export default function GlobalError({
@@ -19,9 +19,9 @@ export default function GlobalError({
         <button type="button" className="btn" onClick={() => reset()}>
           {t('common.tryAgain')}
         </button>
-        <Link className="btn ghost" href="/">
+        <LocaleLink className="btn ghost" href="/">
           {t('error.back')}
-        </Link>
+        </LocaleLink>
       </div>
     </main>
   );

@@ -8,38 +8,68 @@ import '../models.dart';
 import '../widgets/manager_pin_dialog.dart';
 import '../widgets/notif_bell.dart';
 
-/// AUD-C2-022: persisted pending POS-return idempotency keys, keyed by the
-/// submission identity (invoiceId + variantId + qty). A lost response followed
-/// by cancel-and-reopen reuses the same key so the server's 'return:' replay
+/// AUD-C2-022 / AUD-C3-023: persisted pending POS-return idempotency keys,
+/// keyed by the submission identity. A lost response followed by
+/// cancel-and-reopen reuses the same key so the server's 'return:' replay
 /// confirms the committed return instead of double-restocking/double-refunding
 /// a PARTIAL return.
+///
+/// AUD-C3-023: the identity now matches the fields the server hashes for the
+/// replay (invoiceId, variantId, qty, reason, refundMethod — see
+/// pos.service.ts returnItems). A later return with a different reason or
+/// refund method therefore gets its OWN key instead of replaying an unrelated
+/// committed credit note, and the staff-typed invoice is normalised so a
+/// re-typed casing after a lost response still finds the pending key.
 const String _posReturnKeyPrefix = 'posReturnIdemKey:';
 
-String _posReturnIdentity(String invoice, String variantId, int qty) =>
-    '$invoice|$variantId|$qty';
+String _normalizePosReturnInvoice(String invoice) =>
+    invoice.trim().toUpperCase();
 
-/// Returns the persisted key for [identity], creating one on first use.
-Future<String> _getOrCreatePosReturnKey(String identity) async {
+String _posReturnIdentity(String invoice, String variantId, int qty,
+        String reason, String refundMethod) =>
+    '${_normalizePosReturnInvoice(invoice)}|${variantId.trim()}|$qty|'
+    '${reason.trim()}|$refundMethod';
+
+Future<String?> _readPosReturnKey(String identity) async {
   try {
     final prefs = await SharedPreferences.getInstance();
     final stored = prefs.getString('$_posReturnKeyPrefix$identity');
-    if (stored != null && stored.isNotEmpty) return stored;
-    final key = uuidV4();
-    await prefs.setString('$_posReturnKeyPrefix$identity', key);
-    return key;
+    return (stored != null && stored.isNotEmpty) ? stored : null;
   } catch (_) {
-    // Storage unavailable: still submit with a key for this attempt.
-    return uuidV4();
+    return null;
   }
 }
 
-/// Drops the persisted key once the return has committed successfully.
+Future<void> _storePosReturnKey(String identity, String key) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_posReturnKeyPrefix$identity', key);
+  } catch (_) {
+    // Storage unavailable: the in-memory key still covers this dialog's
+    // retries; a lost response across a restart cannot be replayed, which is
+    // the pre-C2-022 behaviour.
+  }
+}
+
+/// Returns the persisted key for [identity], creating one on first use.
+Future<String> _getOrCreatePosReturnKey(String identity) async {
+  final stored = await _readPosReturnKey(identity);
+  if (stored != null) return stored;
+  final key = uuidV4();
+  await _storePosReturnKey(identity, key);
+  return key;
+}
+
+/// Drops the persisted key once the return has committed (or the server gave
+/// a definitive business rejection, which rolls the claim back).
 Future<void> _clearPosReturnKey(String identity) async {
   try {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('$_posReturnKeyPrefix$identity');
   } catch (_) {
-    // Best-effort; a stale key only risks a harmless replay next time.
+    // AUD-C3-023: storage failure here can only be corrected on the next
+    // submission (the server answers IDEMPOTENCY_KEY_REUSED, which the dialog
+    // recovers from with explicit staff confirmation).
   }
 }
 
@@ -597,15 +627,19 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
       _dialogError = null;
     });
 
-    // AUD-C2-022: reuse the persisted key for this identity so a lost response
-    // (e.g. 15s TimeoutException) followed by cancel-and-reopen still replays
-    // server-side instead of double-restocking a PARTIAL return.
-    final identity = _posReturnIdentity(invoice, variantId, qty);
-    final idempotencyKey = await _getOrCreatePosReturnKey(identity);
+    final reason = _reasonCtrl.text.trim();
+    // AUD-C2-022 / AUD-C3-023: reuse the persisted key for this identity so a
+    // lost response (e.g. 15s TimeoutException) followed by cancel-and-reopen
+    // still replays server-side instead of double-restocking a PARTIAL return.
+    final identity =
+        _posReturnIdentity(invoice, variantId, qty, reason, _refundMethod);
+    var idempotencyKey = await _getOrCreatePosReturnKey(identity);
 
     String? elevationToken;
+    var pinRetried = false;
+    var freshKeyRetried = false;
     try {
-      for (int attempt = 0; attempt < 2; attempt++) {
+      while (true) {
         try {
           await api.posReturn(
             invoiceId: invoice,
@@ -613,7 +647,7 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
               {
                 'variantId': variantId,
                 'qty': qty,
-                'reason': _reasonCtrl.text.trim(),
+                'reason': reason,
               }
             ],
             refundMethod: _refundMethod,
@@ -622,7 +656,8 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
           );
           break;
         } on ApiException catch (e) {
-          if (e.code == 'PIN_REQUIRED' && attempt == 0) {
+          if (e.code == 'PIN_REQUIRED' && !pinRetried) {
+            pinRetried = true;
             if (!mounted) rethrow;
             final l10n = AppLocalizations.of(context)!;
             final tok = await promptManagerPinElevation(
@@ -634,6 +669,37 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
             elevationToken = tok;
             continue;
           }
+          if (e.code == 'IDEMPOTENCY_KEY_REUSED' && !freshKeyRetried) {
+            // AUD-C3-023: the stored key belongs to a different payload (e.g.
+            // a lost response was followed by an edited re-submission). Ask
+            // the cashier to confirm recording this as a NEW return, then
+            // retry once with a fresh key instead of dead-ending on the 409.
+            if (!mounted) rethrow;
+            final l10n = AppLocalizations.of(context)!;
+            final retry = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text(l10n.posReturnDialogTitle),
+                content: Text(l10n.posReturnKeyConflict),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(false),
+                    child: Text(l10n.cancel),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.of(ctx).pop(true),
+                    child: Text(l10n.confirm),
+                  ),
+                ],
+              ),
+            );
+            if (retry != true) rethrow;
+            freshKeyRetried = true;
+            await _clearPosReturnKey(identity);
+            idempotencyKey = uuidV4();
+            await _storePosReturnKey(identity, idempotencyKey);
+            continue;
+          }
           rethrow;
         }
       }
@@ -642,11 +708,29 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
       await _clearPosReturnKey(identity);
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } catch (e) {
+    } on ApiException catch (e) {
+      // AUD-C3-023: a definitive business rejection (4xx) rolls the server
+      // claim back, so nothing is replayable — drop the stored key so a later
+      // legitimate return is neither silently replayed nor blocked. A
+      // PIN_REQUIRED is deliberately retained: its retry must reuse the key.
+      if (e.code != 'PIN_REQUIRED' &&
+          e.statusCode != null &&
+          e.statusCode! >= 400 &&
+          e.statusCode! < 500) {
+        await _clearPosReturnKey(identity);
+      }
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _dialogError = e is ApiException ? e.message : e.toString();
+        _dialogError = e.message;
+      });
+    } catch (e) {
+      // Network failure / timeout / 5xx: the return may have committed, so
+      // keep the key — a later attempt replays instead of double-applying.
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _dialogError = e.toString();
       });
     }
   }

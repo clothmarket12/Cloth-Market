@@ -4,6 +4,7 @@ import PlanPill from './components/PlanPill';
 import { API, boundedFetch, clearSupportToken, getStoredUser, getSupportToken, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken, setSupportToken, switchTenant, type SessionUser } from './lib/api';
 import { useI18n } from './lib/i18n';
 import { getSessionRole } from './lib/role';
+import { safeStorageGet, safeStorageSet } from './lib/safeStorage';
 import { useTabRoute, type DashboardTab } from './lib/useTabRoute';
 import LoginScreen from './screens/LoginScreen'; // eager: first screen for anon users
 
@@ -24,7 +25,9 @@ export default function App() {
   // dash-20: tab state is synced to ?tab= (see lib/useTabRoute.ts). The
   // adm-25 support flow deep-links with ?tab= and ?shop=.
   const [tab, navigate] = useTabRoute();
-  const [dark, setDark] = useState(() => localStorage.getItem('cm-theme') === 'dark');
+  // AUD-C3-027: boot-path storage reads are guarded — a browser that blocks
+  // localStorage must still reach first paint (login screen).
+  const [dark, setDark] = useState(() => safeStorageGet('cm-theme') === 'dark');
   const [supportActive, setSupportActive] = useState(false);
   const [supportShopSlug, setSupportShopSlug] = useState('');
   const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
@@ -187,7 +190,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    localStorage.setItem('cm-theme', dark ? 'dark' : 'light');
+    safeStorageSet('cm-theme', dark ? 'dark' : 'light');
   }, [dark]);
 
   const exitSupportSession = () => {
@@ -199,6 +202,14 @@ export default function App() {
   };
 
   const signOut = () => {
+    // AUD-C3-028: sign-out during a support session must only end the support
+    // view. logoutSession() reads + revokes the stored OWNER token pair, which
+    // would break this module's invariant that support never touches it, so
+    // route a support-scoped sign-out through exitSupportSession instead.
+    if (getSupportToken()) {
+      exitSupportSession();
+      return;
+    }
     void logoutSession();
     window.location.reload();
   };

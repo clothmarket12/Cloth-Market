@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, formatPaisa, formatPktDateTime } from '../lib/api';
+import { api, formatPaisa, formatPktDateTime, toHundredths } from '../lib/api';
 import OrderCaseBlock from '../components/OrderCaseBlock';
 import type { AdminReport, AdminReportsMeta, AdminReportsResponse, ReportDetail } from '../types';
 
@@ -110,16 +110,15 @@ export default function ReportsTab(props: {
     if (!d) return;
     let body: { action: 'refund' | 'cancel'; amount_paisa?: number; note?: string };
     if (action === 'refund') {
-      const paid = d.target?.order?.paidPaisa ?? 0;
-      // Pre-fill is a plain rupee number (Number() must parse it); displayed money uses formatPaisa.
+      const paid = d.target?.order?.paidPaisa ?? 0; // pre-fill: plain rupees parsed by toHundredths; display uses formatPaisa
       const raw = await askPrompt('Refund amount (PKR):', (paid / 100).toFixed(2));
       if (raw === null) return;
-      const rupees = Number(raw.trim());
-      if (!Number.isFinite(rupees) || rupees <= 0) {
+      // AUD-C3-026: parse rupee text straight to paisa (no float multiply) — '1.005' stores 101, not 100.
+      const amountPaisa = toHundredths(raw);
+      if (!Number.isFinite(amountPaisa) || amountPaisa <= 0) {
         setError('Enter a positive refund amount.');
         return;
       }
-      const amountPaisa = Math.round(rupees * 100);
       if (amountPaisa > paid) {
         setError('Refund cannot exceed the collected amount (' + formatPaisa(paid) + ').');
         return;

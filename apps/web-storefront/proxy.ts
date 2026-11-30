@@ -8,7 +8,9 @@ const LOCALES = ['en', 'ur'] as const;
 //   searchParams and stays statically generated / ISR-cached. The redirect is
 //   handled first so its Location keeps/gains the locale prefix.
 // - /en and /ur pass through; every other path is rewritten (not redirected)
-//   to /en, so existing Links, crawler URLs and the tier4 URL assertions keep
+//   to /en. AUD-C3-016: in-app navigation now always carries the locale prefix
+//   (LocaleLink + lib/locale-href), so this rewrite is a legacy fallback for
+//   external/crawler URLs and old bookmarks only; the tier4 URL assertions keep
 //   working without a visible redirect.
 // (Next 16 renamed middleware to proxy; a client-side JS redirect would break
 // the no-JS crawler contract from cms-007.)
@@ -33,8 +35,8 @@ export function proxy(request: NextRequest) {
   const hasLocale = LOCALES.some((l) => pathname === `/${l}` || pathname.startsWith(`/${l}/`));
   if (hasLocale) return NextResponse.next();
 
-  // Invisible rewrite: the URL bar and any unprefixed <Link>/crawler URL keep
-  // working, but the request resolves under /en.
+  // Invisible rewrite (legacy fallback): any unprefixed external/crawler URL
+  // keeps working, but resolves under /en. In-app Links are LocaleLink-prefixed.
   const url = request.nextUrl.clone();
   url.pathname = pathname === '/' ? '/en' : `/en${pathname}`;
   return NextResponse.rewrite(url);

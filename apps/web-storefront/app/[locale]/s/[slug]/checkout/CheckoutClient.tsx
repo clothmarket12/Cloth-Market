@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../components/LangToggle';
@@ -317,7 +317,7 @@ export default function CheckoutClient() {
         <header className="header">
           <span className="brand"><span className="mark">C</span> ClothMarket</span>
           <nav className="links">
-            <Link href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</Link>
+            <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</LocaleLink>
             <LangToggle />
           </nav>
         </header>
@@ -333,12 +333,12 @@ export default function CheckoutClient() {
           </p>
           <p className="muted">{t('checkout.sent')}</p>
           <div className="row" style={{ justifyContent: 'center', marginTop: 18 }}>
-            <Link className="btn" href={accountTrackHref(order, slug)}>
+            <LocaleLink className="btn" href={accountTrackHref(order, slug)}>
               {t('checkout.track')}
-            </Link>
-            <Link className="btn ghost" href={'/s/' + encodeURIComponent(slug)}>
+            </LocaleLink>
+            <LocaleLink className="btn ghost" href={'/s/' + encodeURIComponent(slug)}>
               {t('checkout.keepShopping')}
-            </Link>
+            </LocaleLink>
           </div>
         </div>
       </main>
@@ -357,7 +357,7 @@ export default function CheckoutClient() {
     return (
       <main className="container">
         <p>{t('checkout.empty')}</p>
-        <Link className="btn" href={'/s/' + encodeURIComponent(slug)}>{t('checkout.browseProducts')}</Link>
+        <LocaleLink className="btn" href={'/s/' + encodeURIComponent(slug)}>{t('checkout.browseProducts')}</LocaleLink>
       </main>
     );
   }
@@ -367,7 +367,7 @@ export default function CheckoutClient() {
       <header className="header">
         <span className="brand"><span className="mark">C</span> {t('checkout.title')}</span>
         <nav className="links">
-          <Link href={'/s/' + encodeURIComponent(slug)}>{t('checkout.shopLink')}</Link>
+          <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.shopLink')}</LocaleLink>
           <LangToggle />
         </nav>
       </header>

@@ -7,6 +7,7 @@ import { BadRequestException, HttpException, PayloadTooLargeException } from '@n
 import { unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { CatalogService } from '../src/modules/catalog/catalog.service';
+import { NoopUnitOfWork, UnitOfWork } from '../src/database/unit-of-work';
 import { CatalogController } from '../src/modules/catalog/catalog.controller';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
@@ -245,5 +246,39 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
         e.getStatus() === 409 &&
         (e.getResponse() as { code?: string }).code === 'IDEMPOTENCY_KEY_REUSED'
     );
+  });
+
+  await check('AUD-C3-010: a claim is NOT released once the mutation committed (completeAdjust failure cannot double-apply)', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const products = await repo.listProducts(TENANT, { status: 'active', page: 1, pageSize: 10 });
+    const product = products.data[0];
+    const variant = product.variants[0];
+    const before = variant.stock;
+    let released = 0;
+    const realRelease = repo.releaseAdjust.bind(repo);
+    repo.releaseAdjust = async (tenantId: string, key: string) => {
+      released += 1;
+      return realRelease(tenantId, key);
+    };
+    // Simulate a transient failure AFTER adjustStock committed.
+    repo.completeAdjust = async () => {
+      throw new Error('transient complete failure');
+    };
+    const ctrl = new CatalogController(
+      repo,
+      { record: () => undefined } as never,
+      { checkElevationAsync: async () => true } as never,
+      undefined,
+      new NoopUnitOfWork() as unknown as UnitOfWork
+    );
+    await assert.rejects(
+      () =>
+        runWithTenant({ tenantId: TENANT, userId: 'staff-1', role: 'owner', scoped: false, scopes: [] }, () =>
+          ctrl.adjust(product.id, variant.id, { delta: 3, reason: 'restock' } as never, undefined, 'adjust-atomic-key')
+        ) as Promise<unknown>,
+      /transient complete failure/
+    );
+    assert.equal(await repo.findVariant(TENANT, variant.id).then((f) => f?.variant.stock), before + 3, 'delta applied once');
+    assert.equal(released, 0, 'a committed claim must not be released (retry would double-apply)');
   });
 }

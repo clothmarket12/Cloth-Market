@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../components/LangToggle';
 import CardImage from '../../../components/CardImage';
@@ -158,9 +158,9 @@ export default function ShopBrowser(props: {
                 {t('common.retry')}
               </button>
             )}
-            <Link className="btn small ghost" href="/">
+            <LocaleLink className="btn small ghost" href="/">
               {t('nav.browseShops')}
-            </Link>
+            </LocaleLink>
           </div>
         </div>
       </main>
@@ -195,9 +195,9 @@ export default function ShopBrowser(props: {
       <header className="header">
         <span className="brand"><span className="mark">C</span> {shop.name}</span>
         <nav className="links">
-          <Link href="/">{t('nav.shops')}</Link>
-          <Link href="/track">{t('nav.trackOrder')}</Link>
-          <Link href={'/s/' + encodeURIComponent(slug) + '/checkout'}>{t('nav.cart', { count: cartCount })}</Link>
+          <LocaleLink href="/">{t('nav.shops')}</LocaleLink>
+          <LocaleLink href="/track">{t('nav.trackOrder')}</LocaleLink>
+          <LocaleLink href={'/s/' + encodeURIComponent(slug) + '/checkout'}>{t('nav.cart', { count: cartCount })}</LocaleLink>
           <LangToggle />
         </nav>
       </header>
@@ -304,7 +304,7 @@ export default function ShopBrowser(props: {
             <div className="card" key={p.id} id={'product-' + p.id}>
               {/* cms-007: card image and title link to the dedicated product
                   page so catalog URLs are crawlable and shareable. */}
-              <Link
+              <LocaleLink
                 className="card-link"
                 href={'/s/' + encodeURIComponent(slug) + '/p/' + encodeURIComponent(p.id)}
               >
@@ -319,12 +319,12 @@ export default function ShopBrowser(props: {
                 ) : (
                   <div className="ph">{variant?.sku ?? p.name}</div>
                 )}
-              </Link>
+              </LocaleLink>
               {p.brand && <span className="muted" style={{ fontSize: 12, fontWeight: 700 }}>{p.brand}</span>}
               <h3>
-                <Link href={'/s/' + encodeURIComponent(slug) + '/p/' + encodeURIComponent(p.id)}>
+                <LocaleLink href={'/s/' + encodeURIComponent(slug) + '/p/' + encodeURIComponent(p.id)}>
                   {p.name}
-                </Link>
+                </LocaleLink>
               </h3>
               {p.description && <p className="muted" style={{ margin: 0 }}>{p.description}</p>}
               <div className="row" style={{ gap: 8 }}>

@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../../components/LangToggle';
 import CardImage from '../../../../../components/CardImage';
@@ -86,11 +86,11 @@ export default function ProductDetails(props: {
           {shopName ?? ''}
         </span>
         <nav className="links">
-          <Link href="/">{t('nav.shops')}</Link>
-          <Link href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</Link>
-          <Link href={'/s/' + encodeURIComponent(slug) + '/checkout'}>
+          <LocaleLink href="/">{t('nav.shops')}</LocaleLink>
+          <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</LocaleLink>
+          <LocaleLink href={'/s/' + encodeURIComponent(slug) + '/checkout'}>
             {t('nav.cart', { count: cartCount })}
-          </Link>
+          </LocaleLink>
           <LangToggle />
         </nav>
       </header>
@@ -105,9 +105,9 @@ export default function ProductDetails(props: {
                 {t('common.retry')}
               </button>
             )}
-            <Link className="btn small ghost" href={'/s/' + encodeURIComponent(slug)}>
+            <LocaleLink className="btn small ghost" href={'/s/' + encodeURIComponent(slug)}>
               {t('checkout.backToShop')}
-            </Link>
+            </LocaleLink>
           </div>
         </div>
       )}

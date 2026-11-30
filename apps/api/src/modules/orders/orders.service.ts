@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { CatalogRepository } from '../catalog/catalog.repository';
 import { CustomerRepository } from '../customers/customer.repository';
+import { WebhooksService } from '../integrations/webhooks.service';
 import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import {
   InvoiceRecord,
@@ -47,7 +48,11 @@ export class OrdersService {
     private readonly catalog: CatalogRepository,
     private readonly uow: UnitOfWork,
     @Optional() private readonly customers?: CustomerRepository,
-    @Optional() private readonly loyalty?: LoyaltyRepository
+    @Optional() private readonly loyalty?: LoyaltyRepository,
+    // AUD-C3-011: webhook feed parity with RefundAccountingService. Optional so
+    // unit/desktop constructions without the integrations module still work
+    // (dispatch is a no-op without an outbox/DB).
+    @Optional() private readonly webhooks?: WebhooksService
   ) {}
 
   // ARCH-011 (6.4): the checkout document-write facade consumed by
@@ -188,7 +193,21 @@ export class OrdersService {
           refundMethod: 'original',
           createdAt: new Date().toISOString()
         });
+        // AUD-C3-011: cancel issued a real refund (credit note + payments
+        // refunded) but — unlike the returns paths routed through
+        // RefundAccountingService — never told webhook consumers. Enqueue the
+        // same 'order.refunded' event here (joins the ambient uow via the
+        // outbox) so accounting/ERP integrations see cancel refunds too.
+        await this.webhooks?.dispatch(tenantId, 'order.refunded', {
+          order: order.number,
+          amount_paisa: paidToRefund
+        });
       }
+      // AUD-C3-011: also surface the state change itself (previously no
+      // cancellation event existed anywhere in the API).
+      await this.webhooks?.dispatch(tenantId, 'order.cancelled', {
+        order: order.number
+      });
       const phone = order.customerSnapshot?.phone;
       if (phone) {
         // F-017: Only reverse paid amount (unpaid COD orders have paidPaisa=0
@@ -279,6 +298,14 @@ export class OrdersService {
           await this.orders.markItemsRestored(tenantId, order.id);
           await this.orders.setPaidPaisa(tenantId, order.id, 0);
           await this.orders.markPaymentsRefunded?.(tenantId, order.id, reason);
+          // AUD-C3-011: a void that refunds collected money is the same money
+          // event as a return refund — emit it on the webhook feed.
+          if (priorPaidPaisa > 0) {
+            await this.webhooks?.dispatch(tenantId, 'order.refunded', {
+              order: order.number,
+              amount_paisa: priorPaidPaisa
+            });
+          }
           const phone = order.customerSnapshot?.phone;
           if (phone) {
             await this.customers?.reverseOnRefund(tenantId, phone, priorPaidPaisa, true);
@@ -300,6 +327,12 @@ export class OrdersService {
           });
         }
       }
+      // AUD-C3-011: surface the invoice state change itself (previously no
+      // invoice.voided event existed anywhere in the API).
+      await this.webhooks?.dispatch(tenantId, 'invoice.voided', {
+        invoice: invoice.number,
+        reason
+      });
       if (idempotency) {
         await this.orders.completeCheckout(tenantId, idempotency.key, invoice.number, invoice, idempotency.requestHash);
       }

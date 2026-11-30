@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { recordFailure } from './lib/failure-dump';
 
 // qa-01 gate self-test: run challenger-financial.spec.ts with a forced
 // failure (FINANCIAL_SELF_CHECK=1) and assert the process exits non-zero.
@@ -24,7 +25,9 @@ child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
 child.stderr.on('data', (chunk: Buffer) => (out += chunk.toString()));
 
 child.on('error', (err) => {
-  console.error('SELF-CHECK FAILED: could not spawn child:', err);
+  const detail = 'could not spawn child: ' + (err instanceof Error ? err.message : String(err));
+  recordFailure('financial-selfcheck', 'spawn', detail);
+  console.error('SELF-CHECK FAILED: ' + detail);
   process.exitCode = 1;
 });
 
@@ -33,12 +36,16 @@ child.on('error', (err) => {
 child.on('close', (code) => {
   process.stdout.write(out);
   if (code !== 1) {
-    console.error(`SELF-CHECK FAILED: expected exit code 1, got ${code}.`);
+    const detail = `expected exit code 1, got ${code}.`;
+    recordFailure('financial-selfcheck', 'unexpected-exit-code', detail);
+    console.error('SELF-CHECK FAILED: ' + detail);
     process.exitCode = 1;
     return;
   }
   if (!out.includes('[FAIL]')) {
-    console.error('SELF-CHECK FAILED: child exited 1 but reported no [FAIL] assertion.');
+    const detail = 'child exited 1 but reported no [FAIL] assertion.';
+    recordFailure('financial-selfcheck', 'missing-fail-assertion', detail);
+    console.error('SELF-CHECK FAILED: ' + detail);
     process.exitCode = 1;
     return;
   }

@@ -252,6 +252,25 @@ describe('storefront api client contracts (cms-019)', () => {
     expect(signal.aborted).toBe(false);
   });
 
+  // AUD-C3-017: legacy engines have AbortSignal.timeout but not .any; the helper
+  // must degrade to the timeout signal instead of throwing before fetch.
+  it('timeoutSignal degrades gracefully when AbortSignal.any is missing', async () => {
+    const { timeoutSignal } = await import('./api');
+    const anyFn = AbortSignal.any;
+    (AbortSignal as unknown as { any?: unknown }).any = undefined;
+    try {
+      const ctrl = new AbortController();
+      const signal = timeoutSignal(ctrl.signal);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal.aborted).toBe(false);
+      // Supersede-abort is lost on legacy engines, but it must not throw.
+      ctrl.abort();
+      expect(signal.aborted).toBe(false);
+    } finally {
+      (AbortSignal as unknown as { any: typeof anyFn }).any = anyFn;
+    }
+  });
+
   it('isTimeoutError recognises TimeoutError but not a caller-side AbortError', async () => {
     const { isTimeoutError } = await import('./api');
     const timeoutErr = new DOMException('The operation was aborted due to timeout', 'TimeoutError');

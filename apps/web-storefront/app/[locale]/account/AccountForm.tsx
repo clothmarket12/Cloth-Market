@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import LocaleLink from '@/app/components/LocaleLink';
 import { useCallback, useEffect, useState } from 'react';
 import { PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 import { Ltr, useI18n } from '@/lib/i18n';
@@ -69,11 +69,13 @@ export default function AccountForm() {
       setStep('signed-in');
     } catch (err) {
       // cms-0xx: clear the httpOnly cookie on 401/403 so the user is not stuck
-      // in an invalid session (fire-and-forget).
+      // in an invalid session.
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
-        void fetch('/account/session', { method: 'DELETE' });
-        setMe(null);
-        setStep('request');
+        // AUD-C3-019: reuse the audited signOut helper (5s budget + one retry)
+        // instead of a fire-and-forget DELETE that could hang forever and leave
+        // a stale cm_session cookie behind. signOut also resets me/step, so the
+        // user lands back on the 'request' step.
+        void signOut();
       }
       // The mount probe (silent) must not surface an error to anonymous
       // visitors — only real actions should show a message.
@@ -317,9 +319,9 @@ export default function AccountForm() {
                 <strong>
                   <Ltr>{formatPaisa(o.totalPaisa)}</Ltr>
                 </strong>
-                <Link className="btn small ghost" href={accountTrackHref(o, slug)}>
+                <LocaleLink className="btn small ghost" href={accountTrackHref(o, slug)}>
                   {t('account.trackReturn')}
-                </Link>
+                </LocaleLink>
                 {/* E14 (CM-076): per-order dispute entry point. */}
                 {disputeFor !== o.number && (
                   <button
