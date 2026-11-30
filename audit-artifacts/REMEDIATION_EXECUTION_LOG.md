@@ -235,3 +235,8 @@ enabled (CodeQL green); the five production repo variables and the four Android 
 still recommended before the FIRST production tag (runbook §9).
 
 **FINAL VERDICT: FULLY AUDITED + FULLY REMEDIATED + MASTER CI ALL-GREEN.**
+
+## SYSTEM AUDIT v2 (post-remediation verification pass)
+
+- 11/11 read-only auditors succeeded over HEAD e2d79e6. Findings: **48 NEW** (1 High, 18 Medium, 29 Low; ids SYS2-*), none duplicating the 93 first-pass items. Report: `audit-artifacts/SYSTEM_AUDIT_REPORT_v2.html` (all six matrices + phase roadmap + exact totals).
+- The High: release publication runs CONCURRENTLY with the tag-triggered CI battery — a tag can be published before its gates finish (SYS2-TST-001). Notable Mediums: the subscription gate's SQL CASE falls to 'ok' for cancelled-but-expired rows (SYS2-DB-001/002), the dispute-refund clawback still uses the legacy constant (SYS2-backend-api-002), the elevation header name drift in openapi (SYS2-backend-api-003), cart MUTATION endpoints still lock-free (SYS2-DB-003), both POS surfaces send rounded percent discounts while displaying fractional totals (SYS2-CON-001/002 — silent revenue/change misstatement), and SYS-TST-004 recorded Fixed in the first pass but the production-smoke fix never actually landed (SYS2-TST-004). AUDIT-ONLY per the prompt: no remediation performed in this pass.
