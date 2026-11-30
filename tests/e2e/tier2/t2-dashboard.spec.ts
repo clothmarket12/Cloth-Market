@@ -345,7 +345,10 @@ test.describe('t2-dashboard', () => {
       });
       await page.getByPlaceholder('Search name, SKU, or barcode').fill(product.name);
       await page.getByPlaceholder('Search name, SKU, or barcode').press('Enter');
-      await expect(page.getByText(product.name).first()).toBeVisible({ timeout: 30_000 });
+      // PERF-008 keep-alive: previously visited tabs stay mounted in HIDDEN
+      // panes, so the product name can match a hidden instance first — assert
+      // a VISIBLE match inside the active pane.
+      await expect(page.getByText(product.name).locator('visible=true').first()).toBeVisible({ timeout: 30_000 });
     } finally {
       clearAdminLoginCache(state.apiUrl);
     }
