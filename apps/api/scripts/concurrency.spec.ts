@@ -373,6 +373,36 @@ async function main(): Promise<void> {
       assert.equal(Number(keys[0]?.n ?? 0), 1, 'exactly one idempotency row');
     });
 
+    await check('AUD-C1-012: a rejected same-key different-payload checkout leaves the original claim intact', async () => {
+      const { variantId, pricePaisa } = await createVariant(10);
+      const key = randomUUID();
+      const cart = await api('/pos/carts', 'POST', { device_id: 'conc-idem-foreign-device' });
+      const cartId = cart.json?.id ?? '';
+      await api('/pos/carts/' + cartId + '/items', 'POST', { variantId, qty: 1 });
+      const payload = { payments: [{ method: 'cash', amountPaisa: pricePaisa }] };
+      const winner = await api('/pos/carts/' + cartId + '/checkout', 'POST', payload, { 'Idempotency-Key': key });
+      assert.ok(winner.status === 200 || winner.status === 201, 'winner owns the key: ' + winner.status);
+      const receipt = winner.json;
+      // Same key, DIFFERENT payload -> 409 IDEMPOTENCY_KEY_REUSED and the
+      // original claim must survive (the old catch released it unconditionally
+      // and a replay of the original payload would then mint a duplicate order).
+      const reuse = await api(
+        '/pos/carts/' + cartId + '/checkout',
+        'POST',
+        { payments: [{ method: 'cash', amountPaisa: pricePaisa + 100 }] },
+        { 'Idempotency-Key': key }
+      );
+      assert.equal(reuse.status, 409, 'reuse rejected');
+      assert.equal(reuse.json?.code, 'IDEMPOTENCY_KEY_REUSED', 'reuse code');
+      const replay = await api('/pos/carts/' + cartId + '/checkout', 'POST', payload, { 'Idempotency-Key': key });
+      assert.ok(replay.status === 200 || replay.status === 201, 'replay after rejected reuse returns the receipt: ' + replay.status);
+      assert.equal(replay.json?.order?.number, receipt?.order?.number, 'replay returns the ORIGINAL order');
+      const orders = await pgRows<{ n: number }>('SELECT count(*)::int AS n FROM orders WHERE tenant_id = $1::uuid AND number = $2', [TENANT, receipt?.order?.number]);
+      assert.equal(Number(orders[0]?.n ?? 0), 1, 'no duplicate order was created');
+      const keys = await pgRows<{ n: number }>('SELECT count(*)::int AS n FROM checkout_idempotency WHERE tenant_id = $1::uuid AND key = $2', [TENANT, key]);
+      assert.equal(Number(keys[0]?.n ?? 0), 1, 'claim row survived the rejected reuse');
+    });
+
     // ---------------------------------------------- (c) webhook retry/backoff
     await check('webhooks: 500-then-200 endpoint succeeds with failure-only attempts and growing backoff gaps', async () => {
       const sink = await startLocalWebhookSink(500);

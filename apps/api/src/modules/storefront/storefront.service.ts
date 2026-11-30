@@ -385,11 +385,16 @@ export class StorefrontService {
     const orderId = randomUUID();
 
     let result: unknown;
+    // AUD-C1-012: track claim OWNERSHIP — release in the catch only when this
+    // request acquired the claim; a foreign claim (IDEMPOTENCY_KEY_REUSED from
+    // a concurrent same-key/different-payload checkout) must survive so the
+    // original order keeps its replay protection.
+    let ownedClaim = false;
     try {
       result = await this.uow.run(async () => {
         if (idempotencyKey) {
-          const owned = await this.ordersService.tryClaimCheckout(shop.tenantId, idempotencyKey, requestHash);
-          if (!owned) {
+          ownedClaim = await this.ordersService.tryClaimCheckout(shop.tenantId, idempotencyKey, requestHash);
+          if (!ownedClaim) {
             const replay = await this.orders.getCheckoutReplay(shop.tenantId, idempotencyKey, requestHash);
             // cs-09: new rows store camelCase; rows written before the rename
             // still carry the old snake_case keys (single-use per checkout, so
@@ -553,7 +558,8 @@ export class StorefrontService {
         return response;
       });
     } catch (err) {
-      if (idempotencyKey) {
+      // AUD-C1-012: release only a claim this request owned.
+      if (idempotencyKey && ownedClaim) {
         await this.ordersService.releaseCheckout(shop.tenantId, idempotencyKey);
       }
       if (err instanceof HttpException) throw err;

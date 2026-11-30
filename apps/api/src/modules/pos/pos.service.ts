@@ -529,11 +529,17 @@ export class PosService {
     const tenderedPaisa = payments.reduce((sum, p) => sum + p.amountPaisa, 0);
 
     let response: unknown = null;
+    // AUD-C1-012: track claim OWNERSHIP — the catch must only release a claim
+    // this request actually acquired. A concurrent duplicate with the same key
+    // but a different payload throws IDEMPOTENCY_KEY_REUSED without owning the
+    // claim; releasing then deleted the OTHER (completed) checkout's
+    // idempotency row and a replay of its payload would create a duplicate order.
+    let ownedClaim = false;
     try {
       response = await this.uow.run(async () => {
         if (idempotencyKey) {
-          const owned = await this.ordersService.tryClaimCheckout(tenantId, idempotencyKey, requestHash);
-          if (!owned) {
+          ownedClaim = await this.ordersService.tryClaimCheckout(tenantId, idempotencyKey, requestHash);
+          if (!ownedClaim) {
             const replay = await this.orders.getCheckoutReplay(tenantId, idempotencyKey, requestHash);
             if (replay) return replay;
             throw new HttpException(
@@ -680,7 +686,9 @@ export class PosService {
       });
     } catch (err) {
       cart.status = 'open';
-      if (idempotencyKey) {
+      // AUD-C1-012: release only a claim this request owned; a foreign claim
+      // (IDEMPOTENCY_KEY_REUSED) must survive so its order stays replay-safe.
+      if (idempotencyKey && ownedClaim) {
         await this.ordersService.releaseCheckout(tenantId, idempotencyKey);
       }
       const message = err instanceof Error ? err.message : String(err);
