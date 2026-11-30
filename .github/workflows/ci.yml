@@ -38,7 +38,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: pnpm
+          # SYS-TST-001/zizmor cache-poisoning: tag pushes (v*) now trigger
+          # this workflow; keep them out of the shared branch dependency
+          # cache (no reads, no writes) so a tag run cannot poison what
+          # branch runs consume.
+          cache: ${{ github.ref_type == 'branch' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       # DEV-003: build before lint/test. @clothmarket/shared publishes only
       # gitignored dist/* (packages/shared/package.json main/module/types/exports
@@ -109,7 +113,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: pnpm
+          # SYS-TST-001/zizmor cache-poisoning: tag pushes (v*) now trigger
+          # this workflow; keep them out of the shared branch dependency
+          # cache (no reads, no writes) so a tag run cannot poison what
+          # branch runs consume.
+          cache: ${{ github.ref_type == 'branch' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - name: Assert checkout carries no build artifacts
         run: |
@@ -179,7 +187,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: pnpm
+          # SYS-TST-001/zizmor cache-poisoning: tag pushes (v*) now trigger
+          # this workflow; keep them out of the shared branch dependency
+          # cache (no reads, no writes) so a tag run cannot poison what
+          # branch runs consume.
+          cache: ${{ github.ref_type == 'branch' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
       - name: Create app role (002_dev_setup.sql equivalent — service containers start before checkout)
@@ -376,7 +388,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: pnpm
+          # SYS-TST-001/zizmor cache-poisoning: tag pushes (v*) now trigger
+          # this workflow; keep them out of the shared branch dependency
+          # cache (no reads, no writes) so a tag run cannot poison what
+          # branch runs consume.
+          cache: ${{ github.ref_type == 'branch' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
       - name: Create app role (002_dev_setup.sql equivalent — service containers start before checkout)
