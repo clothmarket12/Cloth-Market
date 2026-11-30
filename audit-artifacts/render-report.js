@@ -30,6 +30,8 @@ for (const f of all) {
 }
 const byClass = {};
 for (const f of all) byClass[f.classification] = (byClass[f.classification] || 0) + 1;
+const byStatus = {};
+for (const f of all) byStatus[statusOf(f)] = (byStatus[statusOf(f)] || 0) + 1;
 const dims = Object.keys(data);
 
 const esc = (s) =>
@@ -42,10 +44,15 @@ function sevBadge(s) {
   return '<span style="background:' + c + ';color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">' + esc(s) + '</span>';
 }
 
+function statusBadge(s) {
+  const c = { Fixed: '#0e6f33', 'Not Verified': '#6b7280', Open: '#b00020' }[s] || '#555';
+  return '<span style="background:' + c + ';color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">' + esc(s) + '</span>';
+}
+
 const findingsRows = all
   .map(
     (f) => `<tr data-sev="${esc(f.severity)}" data-cat="${esc(f.category)}" data-platform="${esc(f.platform)}">
-<td>${esc(f.id)}</td><td>${sevBadge(f.severity)}</td><td>${esc(statusOf(f))}</td><td>${esc(f.category)}</td><td>${esc(f.platform)}</td>
+<td>${esc(f.id)}</td><td>${sevBadge(f.severity)}</td><td>${statusBadge(statusOf(f))}</td><td>${esc(f.category)}</td><td>${esc(f.platform)}</td>
 <td><code>${esc(f.location)}</code></td>
 <td>${esc(f.problem)}<br/><em>Evidence:</em> ${esc(f.evidence)}<br/><em>Root cause:</em> ${esc(f.rootCause)}</td>
 <td>${esc(f.recommendation)}</td><td>${esc(f.fixComplexity)}</td></tr>`
@@ -168,6 +175,8 @@ footer{margin-top:40px;color:var(--muted);font-size:12px;border-top:1px solid va
 <div class="card"><b>${bySev('Medium')}</b><span>Medium</span></div>
 <div class="card"><b>${bySev('Low')}</b><span>Low</span></div>
 <div class="card"><b>${all.length}</b><span>Total findings</span></div>
+<div class="card"><b>${byStatus['Fixed'] || 0}</b><span>Fixed</span></div>
+<div class="card"><b>${byStatus['Not Verified'] || 0}</b><span>Not Verified</span></div>
 <div class="card"><b>${open.length}</b><span>Open</span></div>
 </div>
 <h3>Category counts</h3>
@@ -177,6 +186,10 @@ ${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${e
 <h3>Classification counts</h3>
 <table><tr><th>Classification</th><th>Count</th></tr>
 ${Object.entries(byClass).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}
+</table>
+<h3>Findings by status (remediation outcome)</h3>
+<table><tr><th>Status</th><th>Count</th><th>Meaning</th></tr>
+${Object.entries(byStatus).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${statusBadge(k)}</td><td>${v}</td><td>${esc(k === 'Fixed' ? 'implemented, verified, and pushed' : k === 'Not Verified' ? 'environment/owner-side item recorded with evidence (no in-repo defect)' : 'outstanding')}</td></tr>`).join('')}
 </table>
 </section>
 <section id="findings">
