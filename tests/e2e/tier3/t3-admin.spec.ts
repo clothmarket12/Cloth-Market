@@ -83,7 +83,9 @@ test.describe('t3-admin', () => {
         await page.getByText('Sign out (JWT)').waitFor({ timeout: 8_000 });
         signedIn = true;
       } catch {
-        const apiError = page.locator('p.error', { hasText: 'API error' });
+        // SYS-UX-019: the banner is now a role=alert paragraph carrying the
+        // RAW API message (the old 'API error:' prefix was removed).
+        const apiError = page.locator('p.error[role="alert"]');
         if (await apiError.isVisible().catch(() => false)) {
           const text = (await apiError.textContent()) ?? '';
           // The API's replay message is 'Two-factor code already used; wait
