@@ -30,8 +30,6 @@ jobs:
           /tmp/actionlint --version
       - name: Lint workflow files
         run: /tmp/actionlint -color .github/workflows/*.yml
-      - name: Lint workflow files
-        run: ./actionlint -color .github/workflows/*.yml
 
   zizmor:
     runs-on: ubuntu-latest
