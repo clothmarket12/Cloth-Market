@@ -16,7 +16,6 @@
 - Storefront home is server-rendered (cms-008, fetch-level revalidate 300) and
   shop/product pages are SSR+ISR (revalidate 60s); checkout is a server shell
   with client interactivity.
-- Webhooks accept any host at creation time (DNS pinning deferred, cycle 1).
 
 ## Phase 2 remediations
 
@@ -35,21 +34,23 @@
 
 ## Verification performed in this cycle
 
+Current baselines at HEAD (the five-cycle audit program + system audit):
+
 | Check | Result |
 | --- | --- |
-| API e2e (dev-auth, 41 sections) | 285 passed / 0 failed |
-| API unit | 37/37 suites |
-| Security challenger | 58/58 |
-| Financial challenger | 14/14 |
-| Production-auth path (no dev headers) | 10/10 |
-| Playwright browser tier4 (storefront browse → add → COD checkout) | 1/1 |
+| API unit (ts-node runner) | 315 suites |
+| API e2e (4 shards, strict validation gate) | 616 checks, 0 failed |
+| Contract / openapi | 164 / 206 |
+| Financial / challenger / prod-auth | 16 / 83 / 35 |
+| Concurrency / repo-parity | 6 / 14 |
+| Coverage ratchet | 16 modules, all floors green |
+| Browser tiers (Playwright tier1-4) | 26 tests |
+| web-dashboard unit (vitest) + build | 180 + build |
+| web-admin unit (vitest) + build | 57 + build |
+| storefront vitest + build + prerender | 100 + 600 pages |
+| Flutter analyze / tests | clean / 118 |
 | Harness checks | 18/18 |
-| web-dashboard unit (vitest) | 3/3 |
-| web-admin unit (vitest) | 1/1 |
-| Flutter tests | 31/31 |
-| Flutter analyze | clean |
-| API `tsc --noEmit` / `nest build` | clean |
-| Dashboard/admin oxlint + tsc + vite build; storefront lint + build | clean |
+| Budgets / env-drift / deps | 23 paths / 92 keys / pass |
 
 ## Fixes landed in this cycle (QA & release readiness)
 
@@ -107,8 +108,8 @@
 
 ## Repository state
 
-- Branch: working tree (local). Latest commits: 5-cycle remediation series
-  (`b05d909`…`d981861`), optional increments (`9959c8f`), docs (`bcb9c2c`),
-  storefront SSR (`9d0b401`).
+- Branch: master (pushed). The five-cycle audit program commits span
+  `1285dd9`..`d76dc28`; the system-audit report and its remediation follow.
+  Authoritative history: `git log` on master.
 - Live tunnel URLs (dev demo): API-only tunnel for the mobile app. Not a
   production deploy.

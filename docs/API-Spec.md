@@ -46,7 +46,7 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /products | create with nested variants (example B) |
 | GET /products/{id} | product + variants + stock |
 | PATCH /products/{id} | edit fields; status transitions |
-| DELETE /products/{id} | delete product |
+| DELETE /products/{id} | soft-archive product (status=archived, returns {archived:true}; order history preserved) |
 | POST /products/{id}/variants | add variant row (VariantInput; barcode defaults to SKU) |
 | PATCH /products/{id}/variants/{variantId} | price, barcode, threshold |
 | POST /products/{id}/variants/{variantId}/stock/adjust | { delta, reason: received|damaged|count_adjustment|sale|return, note } → stock ledger row |

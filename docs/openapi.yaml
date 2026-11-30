@@ -263,11 +263,19 @@ paths:
               schema: { $ref: "#/components/schemas/Product" }
     delete:
       tags: [Catalog]
-      summary: Delete product
+      summary: Soft-archive product
+      description: Archives the product (status=archived); order history and analytics are preserved.
       parameters:
         - { $ref: "#/components/parameters/ProductId" }
       responses:
-        "200": { description: Deleted }
+        "200":
+          description: Archived
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  archived: { type: boolean }
   /products/{productId}/variants:
     post:
       tags: [Catalog]

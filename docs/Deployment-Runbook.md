@@ -65,7 +65,7 @@ pnpm -r build                 # API (nest build), web apps (tsc + vite/next)
 
 ```bash
 cd apps/api
-NODE_ENV=production pnpm migrate:super   # applies 001-071, checksum ledger
+NODE_ENV=production pnpm migrate:super   # applies all pending migrations (ledger currently at 074), checksum-verified
 ```
 
 - Migrations are immutable once applied (checksum ledger,
