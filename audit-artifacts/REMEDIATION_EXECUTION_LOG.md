@@ -216,3 +216,22 @@ The system-audit remediation exposed two CI-only issues, both fixed and locally 
 GitHub CI verification of these fixes is CURRENTLY IMPOSSIBLE: runs 46504797822 and its re-run both failed to START any job with the annotation "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings." — an owner-side account-billing action, not a repository issue.
 
 Local evidence stands in place of the CI run: the complete battery at 025630d (api 339 unit / 164-167 contract / 232 openapi / dual ratchets / 83 challenger / 35 prod-auth / 8 concurrency / 18 parity; storefront 121; dashboard 192; admin 71; mobile 148; budgets 23; env 97 keys; e2e 4 shards 147+173+148+148 under the strict gate). Once the owner resolves billing (or the free-tier quota resets), re-run CI on master and expect: build ✓ (ratchet floor fixed), browser-e2e ✓ (tier-2 assertion fixed), e2e ✓, mobile ✓, clean-checkout-smoke ✓; Security/Workflow-lint ✓; CodeQL red only until GHAS+Code Scanning is enabled (owner checklist).
+
+### SYSTEM-AUDIT CI VERDICT — ALL GREEN (2026-12-01)
+
+CI run 46515562927 on b31ded2 (master): **completed success** — build ✓, clean-checkout-smoke ✓,
+e2e ✓, browser-e2e ✓ (all 26 tier tests), mobile ✓. Security ✓, Workflow lint ✓, and CodeQL ✓
+(the owner enabled Code Scanning during the run) — the FULL eight-workflow surface is green.
+
+The CI verification round itself caught and fixed four issues, all now proven in CI:
+1. tier-2 catalog assertion vs the keep-alive hidden panes (1049ca5) — visible-pane locator.
+2. The Linux coverage-ratchet floor for load-env.ts (ddfaaf3/025630d) — env-dependent file excluded.
+3. tier-3 TOTP-replay retry vs the new role=alert banner (0a91451) — locator updated.
+4. zizmor cache-poisoning on the v* trigger (c3c6040/b31ded2) — tag refs excluded from the dependency
+   cache via an expression + documented inline suppression (zizmor cannot evaluate the expression).
+
+Remaining owner-side items: none blocking — the billing issue resolved itself; GHAS/Code Scanning is
+enabled (CodeQL green); the five production repo variables and the four Android signing secrets are
+still recommended before the FIRST production tag (runbook §9).
+
+**FINAL VERDICT: FULLY AUDITED + FULLY REMEDIATED + MASTER CI ALL-GREEN.**
