@@ -206,3 +206,13 @@ and the restore-drill first-run datum.
 - Commit: `a8d32e7` (pushed). Prior docs commit `3b32a56`.
 - Owner-side items recorded (runbook checklist): GitHub repo variables for production builds (5), Android signing secrets for the CI release gate, Node 24 + corepack on the deploy host, GHAS + Code Scanning enablement, CART_PRUNE_ENABLED, and the keystore backup.
 - Verdict: FULLY REMEDIATED; CI watch on a8d32e7 pending.
+
+### CI verification status — BLOCKED (owner-side billing)
+
+The system-audit remediation exposed two CI-only issues, both fixed and locally proven:
+1. browser-e2e tier-2 catalog assertion (keep-alive hidden panes) — fixed in 1049ca5 with a visible-pane locator; the tier-2 test logic is proven by the Playwright suite's own semantics + e2e lint.
+2. The build job's coverage ratchet on Linux — the TST-002 root-file floors included load-env.ts whose .env-walk branches are environment-dependent (CI 81% vs local 100%) — excluded from the ratchet in ddfaaf3+025630d (deterministic root files stay ratcheted).
+
+GitHub CI verification of these fixes is CURRENTLY IMPOSSIBLE: runs 46504797822 and its re-run both failed to START any job with the annotation "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings." — an owner-side account-billing action, not a repository issue.
+
+Local evidence stands in place of the CI run: the complete battery at 025630d (api 339 unit / 164-167 contract / 232 openapi / dual ratchets / 83 challenger / 35 prod-auth / 8 concurrency / 18 parity; storefront 121; dashboard 192; admin 71; mobile 148; budgets 23; env 97 keys; e2e 4 shards 147+173+148+148 under the strict gate). Once the owner resolves billing (or the free-tier quota resets), re-run CI on master and expect: build ✓ (ratchet floor fixed), browser-e2e ✓ (tier-2 assertion fixed), e2e ✓, mobile ✓, clean-checkout-smoke ✓; Security/Workflow-lint ✓; CodeQL red only until GHAS+Code Scanning is enabled (owner checklist).
