@@ -56,7 +56,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const t = useCallback<Translate>(
     (key, vars) => {
-      const template = dictionaries[lang][key] ?? en[key] ?? key;
+      // `en` is a literal-keyed const; index it through the flat Messages map
+      // so strict mode accepts the (MessageKey | string) lookup.
+      const template = dictionaries[lang][key] ?? (en as Messages)[key] ?? key;
       if (!vars) return template;
       let out = template;
       for (const [name, value] of Object.entries(vars)) {

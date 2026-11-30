@@ -6,6 +6,7 @@ import type { Order } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 import { getSessionRole } from '../lib/role';
+import { usePrompts } from '../lib/usePrompts';
 import { useRequest } from '../lib/useRequest';
 // F-12: Use DIRECT_ORDER_TRANSITIONS so generic 'delivered' button is not rendered;
 // 'delivered' is reached via COD Delivered reconciliation.
@@ -19,6 +20,8 @@ export default function OrdersScreen() {
   // order endpoints are NOT OwnerGuard (SRS: staff may view/fulfill orders),
   // so canMutate (owner/admin only) would wrongly hide them from staff.
   const { isOwner, canMutate, scoped } = getSessionRole();
+  // AUD-C1-044: in-app replacements for the blocking native prompt/alert.
+  const { prompt, alert, dialogs } = usePrompts();
   const [orders, setOrders] = useState<Order[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   // dash-10: applied list filters. Search applies on submit (Enter/button);
@@ -93,9 +96,9 @@ export default function OrdersScreen() {
   };
 
   const fulfill = async (id: string) => {
-    const courier = window.prompt(t('orders.courierPrompt'), 'tcs');
+    const courier = await prompt(t('orders.courierPrompt'), 'tcs');
     if (!courier) return;
-    const tracking = window.prompt(t('orders.trackingPrompt'), '');
+    const tracking = await prompt(t('orders.trackingPrompt'), '');
     if (!tracking) return;
     try {
       // shp-03 (2.16): surface courier gateway failures instead of failing silently.
@@ -118,7 +121,7 @@ export default function OrdersScreen() {
   const codDelivered = async (id: string, totalPaisa: number, codFlag = true) => {
     let codAmountPaisa = 0;
     if (codFlag) {
-      const amount = window.prompt(t('orders.codCollectedPrompt'), String(totalPaisa / 100));
+      const amount = await prompt(t('orders.codCollectedPrompt'), String(totalPaisa / 100));
       if (amount === null) return;
       codAmountPaisa = Math.round(Number(amount) * 100);
     }
@@ -133,14 +136,14 @@ export default function OrdersScreen() {
   const pickupCode = async (id: string) => {
     try {
       const res = await api<{ code: string }>('/orders/' + id + '/pickup-code', 'POST', {});
-      window.alert(t('orders.pickupIssued', { code: res.code }));
+      await alert(t('orders.pickupOtp'), t('orders.pickupIssued', { code: res.code }));
     } catch (e) {
       reportError(e);
     }
   };
 
   const verifyPickup = async (id: string) => {
-    const code = window.prompt(t('orders.enterPickupCode'));
+    const code = await prompt(t('orders.enterPickupCode'));
     if (!code) return;
     try {
       await api('/orders/' + id + '/pickup-code', 'POST', { code });
@@ -286,6 +289,7 @@ export default function OrdersScreen() {
           }}
         />
       )}
+      {dialogs}
     </div>
   );
 }

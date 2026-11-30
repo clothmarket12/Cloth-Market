@@ -20,7 +20,8 @@ for (const [dim, r] of Object.entries(data)) {
     all.push({ ...f, dimension: dim, dimensionSummary: summary });
   }
 }
-const open = all.filter((f) => !['Fixed', 'Partially Fixed', 'Accepted Limitation'].includes(f.classification));
+const statusOf = (f) => f.cycleStatus ?? f.classification;
+const open = all.filter((f) => !['Fixed', 'Partially Fixed', 'Accepted Limitation', 'Not Verified'].includes(statusOf(f)));
 const bySev = (s) => all.filter((f) => f.severity === s).length;
 const byCat = {};
 for (const f of all) {
@@ -44,7 +45,7 @@ function sevBadge(s) {
 const findingsRows = all
   .map(
     (f) => `<tr data-sev="${esc(f.severity)}" data-cat="${esc(f.category)}" data-platform="${esc(f.platform)}">
-<td>${esc(f.id)}</td><td>${sevBadge(f.severity)}</td><td>${esc(f.classification)}</td><td>${esc(f.category)}</td><td>${esc(f.platform)}</td>
+<td>${esc(f.id)}</td><td>${sevBadge(f.severity)}</td><td>${esc(statusOf(f))}</td><td>${esc(f.category)}</td><td>${esc(f.platform)}</td>
 <td><code>${esc(f.location)}</code></td>
 <td>${esc(f.problem)}<br/><em>Evidence:</em> ${esc(f.evidence)}<br/><em>Root cause:</em> ${esc(f.rootCause)}</td>
 <td>${esc(f.recommendation)}</td><td>${esc(f.fixComplexity)}</td></tr>`

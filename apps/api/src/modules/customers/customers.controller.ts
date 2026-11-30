@@ -193,7 +193,12 @@ export class CustomersController {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (message === 'SELF_MERGE') throw new HttpException({ code: 'SELF_MERGE', message: 'keep_id and merge_id must differ' }, 400);
-      throw new HttpException(message, 404);
+      // AUD-C1-010: map ONLY the repository's not-found code to 404. Any other
+      // failure (malformed UUID -> Postgres 22P02, unique violation, connection
+      // error) is rethrown so ProblemFilter applies its F-38 redaction and the
+      // correct 400/500 status instead of leaking the raw DB message as a 404.
+      if (message === 'CUSTOMER_NOT_FOUND') throw new HttpException('CUSTOMER_NOT_FOUND', 404);
+      throw err;
     }
   }
 }

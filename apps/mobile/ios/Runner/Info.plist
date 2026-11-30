@@ -26,6 +26,15 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- AUD-C1-033: the dev login screen offers plain-http LAN endpoints
+	(emulator 10.0.2.2, adb-reverse localhost, detected-LAN chip). ATS blocks
+	cleartext by default, so allow LOCAL networking only — arbitrary Internet
+	hosts stay ATS-enforced (production uses https and is unaffected). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>ClothMarket POS uses the camera to scan product barcodes at checkout.</string>
 	<key>UIApplicationSceneManifest</key>

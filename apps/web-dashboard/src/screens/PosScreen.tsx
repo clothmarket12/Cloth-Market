@@ -7,6 +7,7 @@ import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 import { posTotals } from '../lib/pos-tax';
 import { getSessionRole } from '../lib/role';
+import { usePrompts } from '../lib/usePrompts';
 
 interface CheckoutResult {
   order: { number: string; totalPaisa: number };
@@ -42,6 +43,9 @@ export default function PosScreen() {
   // not canMutate: POS is a staff role's primary job, so canMutate (owner/admin
   // only) would disable the Charge button for cashiers.
   const { isOwner, canMutate, scoped } = getSessionRole();
+  // AUD-C1-044: in-app replacements for the blocking native manager-PIN
+  // prompts (no raw browser popups in the themed, RTL-capable POS).
+  const { prompt, dialogs } = usePrompts();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -158,9 +162,9 @@ export default function PosScreen() {
   };
 
   const obtainElevationToken = async (): Promise<string> => {
-    const phone = window.prompt(t('common.managerPhonePrompt'), '03007778888');
+    const phone = await prompt(t('common.managerPhonePrompt'), '03007778888');
     if (!phone) throw new Error(t('common.managerPinRequired'));
-    const pin = window.prompt(t('common.managerPinPrompt'), '');
+    const pin = await prompt(t('common.managerPinPrompt'), '');
     if (!pin) throw new Error(t('common.managerPinRequired'));
     const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
       phone,
@@ -397,9 +401,9 @@ export default function PosScreen() {
           // Same /auth/pin/verify contract as obtainElevationToken, but this
           // loop must rethrow the ORIGINAL error on cancel/attempts-exhausted.
           if (err.code === 'PIN_REQUIRED' && attempt < 2) {
-            const phone = window.prompt(t('common.managerPhonePrompt'), '03007778888');
+            const phone = await prompt(t('common.managerPhonePrompt'), '03007778888');
             if (!phone) throw e;
-            const pin = window.prompt(t('common.managerPinPrompt'), '');
+            const pin = await prompt(t('common.managerPinPrompt'), '');
             if (!pin) throw e;
             const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
               phone,
@@ -767,6 +771,7 @@ export default function PosScreen() {
           )}
         </div>
       </div>
+      {dialogs}
     </div>
   );
 }

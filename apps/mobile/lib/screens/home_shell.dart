@@ -1,10 +1,8 @@
 import 'dart:async';
 
-import 'package:app_links/app_links.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
-import '../deep_links.dart';
 import '../l10n/app_localizations.dart';
 import '../offline_queue.dart';
 import '../widgets/notif_bell.dart';
@@ -29,7 +27,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final ValueNotifier<int> _tab = ValueNotifier<int>(0);
   Timer? _syncTimer;
   StreamSubscription<List<ConnectivityResult>>? _connSub;
-  StreamSubscription<Uri>? _linkSub;
   bool _paused = false;
   int _consecutiveOffline = 0;
 
@@ -54,14 +51,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _armSync(immediately: true);
     });
     _armSync(immediately: true);
-    // mob-24: external deep links (cold start + while running).
-    final links = AppLinks();
-    links.getInitialLink().then((u) {
-      if (u != null && mounted) pendingNavTarget.value = parseDeepLink(u);
-    });
-    _linkSub = links.uriLinkStream.listen((u) {
-      pendingNavTarget.value = parseDeepLink(u);
-    });
+    // mob-24 + AUD-C1-034: external deep links are captured at app-root level
+    // (startDeepLinkCapture in main) into the module-level pendingNavTarget
+    // buffer — including cold starts that booted to the login screen first.
+    // Drain anything buffered before this shell mounted, then the listener
+    // keeps handling running-app links.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onNavTarget());
   }
 
   /// A sale was queued (or the last one cleared): re-arm the one-shot timer
@@ -120,7 +115,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     pendingSales.removeListener(_onPendingChanged);
     pendingNavTarget.removeListener(_onNavTarget);
     _connSub?.cancel();
-    _linkSub?.cancel();
     _syncTimer?.cancel();
     _tab.dispose();
     _stockSearchSeed.dispose();

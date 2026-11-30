@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { formatPaisa } from '@clothmarket/shared';
 import { API, buildAdminHeaders } from '../lib/session';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
 import type {
@@ -111,7 +112,7 @@ export default function ShopsTab(props: {
     <>
     <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
       <span className="small">
-        <b>Support session</b> for {props.workspace.shop.name} — reason: “{props.workspace.reason}” · read-only support access · every dashboard tab is a new audited session · sessions expire in 15 minutes
+        <b>Support session</b> for {workspace.shop.name} — reason: “{workspace.reason}” · read-only support access · every dashboard tab is a new audited session · sessions expire in 15 minutes
       </span>
       <button className="btn small" onClick={() => void props.openDashboardTab(workspace.shop, 'today')}>
         Open Shop Dashboard (Read-only)
@@ -182,7 +183,7 @@ export default function ShopsTab(props: {
       <div className="kpi-card"><span className="label">Total shops</span><span className="num">{props.kpis ? props.kpis.total_shops : '—'}</span></div>
       <div className="kpi-card"><span className="label">Pending approval</span><span className={'num' + (props.kpis && props.kpis.pending_shops > 0 ? ' warn' : '')}>{props.kpis ? props.kpis.pending_shops : '—'}{props.kpis && props.kpis.pending_shops > 0 && <span className="sr-only"> (warning)</span>}</span></div>
       <div className="kpi-card"><span className="label">Suspended</span><span className="num">{props.kpis ? props.kpis.suspended_shops : '—'}</span></div>
-      <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">{mrrPaisa !== null ? 'Rs ' + Math.round(mrrPaisa / 100) : '—'}</span></div>
+      <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">{mrrPaisa !== null ? formatPaisa(mrrPaisa) : '—'}</span></div>
     </div>
     {/* adm-09: server-side search + status tabs + plan filter (newest first). */}
     <div className="search-row" style={{ marginBottom: 10, flexWrap: 'wrap' }}>

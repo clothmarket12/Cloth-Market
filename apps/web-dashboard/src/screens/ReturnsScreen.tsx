@@ -4,6 +4,7 @@ import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { api, getActiveTenantId } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { getSessionRole } from '../lib/role';
+import { usePrompts } from '../lib/usePrompts';
 
 // FR-ORD-008: shop-side view of customer return requests with approve/reject.
 interface ReturnRequest {
@@ -27,6 +28,8 @@ export default function ReturnsScreen() {
   // than canMutate — refunds are a staff permission (not OwnerGuard), so
   // canMutate would wrongly hide them from staff/manager sessions.
   const { isOwner, canMutate, scoped } = getSessionRole();
+  // AUD-C1-044: in-app replacement for the blocking native prompts.
+  const { prompt, dialogs } = usePrompts();
   const [statusFilter, setStatusFilter] = useState('pending');
   const [rows, setRows] = useState<ReturnRequest[]>([]);
   const [error, setError] = useState('');
@@ -75,7 +78,7 @@ export default function ReturnsScreen() {
     try {
       let note = '';
       if (action === 'reject') {
-        const prompted = window.prompt(t('returns.rejectionPrompt'), '');
+        const prompted = await prompt(t('returns.rejectionPrompt'), '');
         if (prompted === null) return;
         note = prompted;
       }
@@ -100,9 +103,9 @@ export default function ReturnsScreen() {
         } catch (e) {
           const err = e as { code?: string };
           if (err.code !== 'PIN_REQUIRED' || attempt >= 2) throw e;
-          const phone = window.prompt(t('common.managerPhonePrompt'), '03007778888');
+          const phone = await prompt(t('common.managerPhonePrompt'), '03007778888');
           if (!phone) throw e;
-          const pin = window.prompt(t('common.managerPinPrompt'), '');
+          const pin = await prompt(t('common.managerPinPrompt'), '');
           if (!pin) throw e;
           const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
             phone,
@@ -158,6 +161,7 @@ export default function ReturnsScreen() {
           </div>
         ))}
       </div>
+      {dialogs}
     </div>
   );
 }

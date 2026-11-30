@@ -254,4 +254,18 @@ void main() {
     final field = tester.widget<TextField>(find.byType(TextField).first);
     expect(field.controller?.text, 'ORD-2026-00077');
   });
+
+  testWidgets('AUD-C1-034: a deep link buffered BEFORE the shell mounts (signed-out cold start) is applied after sign-in', (WidgetTester tester) async {
+    // Simulate the app-root capture (startDeepLinkCapture) having buffered the
+    // cold-start link while the app was on DevLoginScreen: the target is set
+    // BEFORE HomeShell mounts, and the shell must drain it on mount.
+    pendingNavTarget.value = const NotificationTarget(tab: 1, search: 'SKU-COLD');
+    await tester.pumpWidget(localizedApp(const HomeShell()));
+    await tester.pumpAndSettle();
+    final navBar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(navBar.selectedIndex, 1, reason: 'buffered target applied on mount');
+    final field = tester.widget<TextField>(find.byType(TextField).first);
+    expect(field.controller?.text, 'SKU-COLD', reason: 'search seed from the buffered link');
+    expect(pendingNavTarget.value, isNull, reason: 'buffer drained exactly once');
+  });
 }

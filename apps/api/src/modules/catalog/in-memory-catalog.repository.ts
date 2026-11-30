@@ -246,7 +246,6 @@ export class InMemoryCatalogRepository extends CatalogRepository {
       id: randomUUID(),
       tenantId,
       name: trimmed,
-      slug: trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
       parentId: input.parentId,
       sortOrder: input.sortOrder ?? 0
     };
@@ -271,7 +270,6 @@ export class InMemoryCatalogRepository extends CatalogRepository {
         throw err;
       }
       cat.name = trimmed;
-      cat.slug = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     }
     if (input.parentId !== undefined) cat.parentId = input.parentId;
     if (input.sortOrder !== undefined) cat.sortOrder = input.sortOrder;

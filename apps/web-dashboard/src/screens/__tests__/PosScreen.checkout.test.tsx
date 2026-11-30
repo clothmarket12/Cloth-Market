@@ -148,10 +148,6 @@ describe('PosScreen atomic checkout (dash-09)', () => {
   });
 
   it('retries with an elevation token on PIN_REQUIRED and reuses the Idempotency-Key', async () => {
-    const promptMock = vi.fn()
-      .mockReturnValueOnce('03007778888') // manager phone
-      .mockReturnValueOnce('1234'); // manager pin
-    vi.stubGlobal('prompt', promptMock);
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/auth/pin/verify')) {
@@ -171,6 +167,12 @@ describe('PosScreen atomic checkout (dash-09)', () => {
     fireEvent.change(screen.getByLabelText('Discount value'), { target: { value: '50' } });
     fireEvent.change(screen.getByPlaceholderText('Cash received (Rs)'), { target: { value: '500' } });
     fireEvent.click(screen.getByRole('button', { name: /Charge/ }));
+    // AUD-C1-044: the PIN elevation now runs through PromptDialog (phone is
+    // pre-filled; the pin dialog follows once the phone is confirmed).
+    await screen.findByRole('textbox', { name: 'Manager phone for PIN verification:' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Enter 4–6 digit Manager PIN:' }), { target: { value: '1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
 
     expect(await screen.findByText(/Order: ORD-1 · Invoice: INV-1/)).toBeTruthy();
     const checkoutCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/pos/checkout'));

@@ -52,8 +52,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 | POST /products/{id}/variants/{variantId}/stock/adjust | { delta, reason: received|damaged|count_adjustment|sale|return, note } → stock ledger row |
 | GET /stock-movements?variant&from&to&page&page_size | ledger view (append-only, newest first) → { data, meta } |
 | GET /categories | category list |
-| POST /categories | { name, slug?, parent_id?, sort_order? } → 201 (owner) |
-| PATCH /categories/{categoryId} | { name?, slug?, parent_id?, sort_order? } (owner) |
+| POST /categories | { name, parent_id?, sort_order? } → 201 (owner) |
+| PATCH /categories/{categoryId} | { name?, parent_id?, sort_order? } (owner) |
 | DELETE /categories/{categoryId} | (owner) |
 | POST /catalog/media/presigned-url | { filename (≤255), contentType: image/jpeg|image/png|image/webp, sizeBytes? ≤ 5MB } → presigned upload URL (owner) |
 | POST /catalog/media/upload | multipart field "file", 5MB cap, mimetype-validated → saved media record (owner) |

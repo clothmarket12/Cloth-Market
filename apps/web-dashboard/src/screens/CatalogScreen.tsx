@@ -5,6 +5,7 @@ import { useI18n } from '../lib/i18n';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { getSessionRole } from '../lib/role';
+import { usePrompts } from '../lib/usePrompts';
 
 interface Variant {
   id: string;
@@ -80,6 +81,8 @@ export default function CatalogScreen() {
   // cs-06: owner-only catalog mutations (POST/PATCH/DELETE products,
   // categories, media upload, batch labels are all OwnerGuard on the server).
   const { isOwner, canMutate } = getSessionRole();
+  // AUD-C1-044: in-app replacement for the blocking manager-PIN prompts.
+  const { prompt, dialogs } = usePrompts();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCatName, setNewCatName] = useState('');
@@ -246,9 +249,9 @@ export default function CatalogScreen() {
         } catch (e) {
           const err = e as { code?: string };
           if ((err.code !== 'PIN_REQUIRED' && err.code !== 'STOCK_INSUFFICIENT') || attempt >= 2) throw e;
-          const phone = window.prompt(t('catalog.managerPhoneNegative'), '03007778888');
+          const phone = await prompt(t('catalog.managerPhoneNegative'), '03007778888');
           if (!phone) throw e;
-          const pin = window.prompt(t('common.managerPinPrompt'), '');
+          const pin = await prompt(t('common.managerPinPrompt'), '');
           if (!pin) throw e;
           const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
             phone,
@@ -1345,6 +1348,7 @@ export default function CatalogScreen() {
           onCancel={() => setDeleteCatTarget(null)}
         />
       )}
+      {dialogs}
     </div>
   );
 }

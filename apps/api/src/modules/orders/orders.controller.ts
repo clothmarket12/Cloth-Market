@@ -161,8 +161,12 @@ export class OrdersController {
       return order;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const status = message === 'ORDER_NOT_FOUND' ? 404 : message === 'INVALID_TRANSITION' ? 409 : 500;
-      throw new HttpException(message, status);
+      // AUD-C1-011: map only the known repository codes; rethrow everything else
+      // so ProblemFilter emits its redacted generic INTERNAL_ERROR (and logs the
+      // stack) rather than echoing an arbitrary internal message in a 500.
+      if (message === 'ORDER_NOT_FOUND') throw new HttpException('ORDER_NOT_FOUND', 404);
+      if (message === 'INVALID_TRANSITION') throw new HttpException('INVALID_TRANSITION', 409);
+      throw err;
     }
   }
 

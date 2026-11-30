@@ -10,7 +10,10 @@
   --accent-dark: #0a5952;
   --ink: #161f2b;
   --ink-2: #3c4757;
-  --muted: #6b7280;
+  /* AUD-C1-022: darkened from #6b7280 (4.40:1 on --bg) to reach WCAG AA for
+     the 13px .muted text. Ratios: 4.99 on --bg, 5.40 on --card, 5.48 on
+     #fff. Do not lighten without re-checking lib/globals-css.test.ts. */
+  --muted: #616a76;
   --line: #e5e1d6;
   --bg: #f6f4ef;
   --card: #fffdf9;
@@ -153,6 +156,13 @@ a { color: var(--primary); text-decoration: none; }
 }
 .search-row input::placeholder { color: #5c6470; }
 .search-row .btn { border-radius: 999px; }
+/* AUD-C1-023: the input's outline is intentionally removed above, so the
+   container signals keyboard focus (WCAG 2.4.7). The dark ring carries the
+   3:1 UI contrast; the soft halo widens the hit area visually. */
+.search-row:focus-within {
+  border-color: var(--primary-strong);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
 
 /* ---------- Chips ---------- */
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
@@ -437,4 +447,21 @@ html[lang='ur'] .footer-site .col b {
 [dir='rtl'] .ph {
   letter-spacing: 0;
   direction: ltr;
+}
+
+/* ============================================================
+   AUD-C1-024 — reduced motion
+   ============================================================ */
+
+/* Motion-sensitive users get no continuous skeleton pulse and no hover
+   lift/active-press transforms. Color/box-shadow feedback is retained. */
+@media (prefers-reduced-motion: reduce) {
+  .sk { animation: none; }
+  .btn:active,
+  .card:hover,
+  .bento a:hover,
+  .chip:hover { transform: none; }
+  .card,
+  .bento a,
+  .chip { transition: box-shadow .15s ease; }
 }

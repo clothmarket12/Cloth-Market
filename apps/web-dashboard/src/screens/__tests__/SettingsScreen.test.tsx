@@ -200,4 +200,24 @@ describe('SettingsScreen (dash-15)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Register' }));
     expect(await screen.findByRole('alert')).toBeTruthy();
   });
+
+  it('AUD-C1-045: API-key timestamps render in fixed PKT (not the browser timezone)', async () => {
+    routeMock({
+      '/staff': [],
+      // 20:00 UTC is 01:00 the NEXT day in PKT — the date must not drift.
+      '/api-keys': [
+        {
+          id: 'k-1',
+          name: 'CI key',
+          scopes: ['orders'],
+          active: true,
+          lastUsedAt: '2026-11-30T20:00:00.000Z',
+          createdAt: '2026-11-30T20:00:00.000Z'
+        }
+      ]
+    });
+    renderSettings();
+    fireEvent.click(await screen.findByRole('button', { name: 'API keys' }));
+    expect(await screen.findAllByText('01 Dec 2026, 01:00 am PKT')).toHaveLength(2);
+  });
 });

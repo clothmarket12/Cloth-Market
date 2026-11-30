@@ -262,7 +262,9 @@ describe('CatalogScreen (dash-12)', () => {
     fireEvent.change(screen.getByPlaceholderText('Compare-at (Rs)'), { target: { value: 'abc' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save product' }));
     await waitFor(() => expect(createBody).not.toBeNull());
-    const variant = (createBody as { variants: Array<Record<string, unknown>> }).variants[0];
+    // waitFor above guarantees the request fired; the closure-assigned var is
+    // only narrowed to null by TS's control-flow analysis, so go through unknown.
+    const variant = (createBody as unknown as { variants: Array<Record<string, unknown>> }).variants[0];
     expect('compareAtPaisa' in variant).toBe(false);
   });
 

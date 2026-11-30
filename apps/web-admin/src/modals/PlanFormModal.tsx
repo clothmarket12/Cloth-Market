@@ -6,8 +6,9 @@
 // never silently create a 0-paisa plan or 0-limits). In no-database dev mode
 // the toggle does not persist (in-memory catalogue stays active-only) — the
 // server-side listAllPlans is DB-backed in all real deployments.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Plan } from '../types';
+import { useModalA11y } from './useModalA11y';
 
 export default function PlanFormModal(props: {
   plan: Plan | null;
@@ -27,16 +28,9 @@ export default function PlanFormModal(props: {
   const [active, setActive] = useState(init?.active ?? true);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
-
-  // dash-10 review fix: Escape dismisses the modal (a11y parity with the
-  // other dialogs).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') props.onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [props.onCancel]);
+  // AUD-C1-043: shared modal a11y (focus trap, initial focus, Escape, focus
+  // restore to the trigger) — replaces the hand-rolled Escape listener.
+  const ref = useModalA11y<HTMLFormElement>(props.onCancel);
 
   const submit = async () => {
     const trimmed = name.trim();
@@ -118,6 +112,7 @@ export default function PlanFormModal(props: {
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
       <form
+        ref={ref}
         className="modal-card"
         role="dialog"
         aria-modal="true"

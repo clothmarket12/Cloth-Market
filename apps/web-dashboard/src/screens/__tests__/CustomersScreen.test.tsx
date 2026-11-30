@@ -78,6 +78,21 @@ describe('CustomersScreen (dash-15)', () => {
     expect(screen.getByText('03001234567')).toBeTruthy();
   });
 
+  it('AUD-C1-045: renders timestamps in fixed PKT (not the browser timezone)', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      // 20:00 UTC is 01:00 the NEXT day in PKT — the date must not drift.
+      const nearMidnight = { ...CUSTOMER, lastOrderAt: '2026-11-30T20:00:00.000Z' };
+      if (url.includes('/customers/c-1')) return jsonResponse(200, nearMidnight);
+      if (url.includes('/customers')) {
+        return jsonResponse(200, { data: [nearMidnight], meta: { page: 1, page_size: 20, total: 1 } });
+      }
+      return jsonResponse(404, { code: 'NOT_FOUND', message: 'nope' });
+    });
+    renderScreen();
+    expect(await screen.findByText('01 Dec 2026, 01:00 am PKT')).toBeTruthy();
+  });
+
   it('opens the detail drawer from GET /customers/:id', async () => {
     renderScreen();
     fireEvent.click(await screen.findByRole('button', { name: 'View Sana' }));

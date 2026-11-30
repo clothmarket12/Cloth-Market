@@ -181,7 +181,10 @@ export async function getShopProducts(
   const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/products?' + qs.toString(), {
     signal: timeoutSignal(signal)
   });
-  if (!res.ok) return { data: [] };
+  // AUD-C1-020: a failed catalog read must be distinguishable from a genuinely
+  // empty catalog. Callers render an error + retry state instead of the
+  // "no products" empty state.
+  if (!res.ok) throw new Error('CATALOG_LOAD_FAILED');
   return res.json() as Promise<{ data: Product[]; meta?: { total: number; page: number; page_size?: number; pageSize?: number } }>;
 }
 

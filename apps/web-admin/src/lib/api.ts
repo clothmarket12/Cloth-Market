@@ -19,9 +19,24 @@ export async function api(path: string, method = 'GET', body?: unknown, token?: 
     },
     usedStoredToken && !path.startsWith('/auth/')
   );
-  const json = await res.json();
+  // AUD-C1-047: never call res.json() before checking res.ok — a gateway HTML
+  // 502 (or any empty body) would throw a SyntaxError that masks the real
+  // problem code/message. Read text first, parse only when non-empty, and let
+  // ApiError carry whatever the body was (undefined for empty/non-JSON).
+  const text = await res.text();
+  let json: unknown;
+  if (text !== '') {
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+  }
   if (!res.ok) throw new ApiError(res.status, json);
   return json;
 }
 
 export { ApiError };
+// AUD-C1-040: shared integer-math money formatter, re-exported so money-
+// rendering tabs import it alongside api() without an extra import line.
+export { formatPaisa } from '@clothmarket/shared';

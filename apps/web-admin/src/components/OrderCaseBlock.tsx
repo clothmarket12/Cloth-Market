@@ -1,9 +1,11 @@
+import { formatPaisa } from '@clothmarket/shared';
 import type { CaseOrder } from '../types';
 
 // adm-16: the order payload inside a dispute case (items/payments/timeline/
-// credit notes/customer/shop).
+// credit notes/customer/shop). AUD-C1-040: money via the shared integer-math
+// formatter so figures match the dashboard/receipts.
 export default function OrderCaseBlock({ order }: { order: CaseOrder }) {
-  const rs = (p: number) => 'Rs ' + (p / 100).toFixed(2);
+  const rs = formatPaisa;
   return (
     <div style={{ marginTop: 8 }}>
       <div className="row2" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>

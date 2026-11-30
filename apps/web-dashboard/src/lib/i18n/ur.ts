@@ -11,6 +11,8 @@ const urStrings = {
   'common.refresh': 'تازہ کریں',
   'common.search': 'تلاش کریں',
   'common.cancel': 'منسوخ کریں',
+  'common.ok': 'ٹھیک ہے',
+  'common.retry': 'دوبارہ کوشش کریں',
   'common.previous': 'پچھلا',
   'common.next': 'اگلا',
   'common.add': 'شامل کریں',

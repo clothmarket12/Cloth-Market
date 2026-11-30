@@ -1,6 +1,8 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { IPv6, parse } from 'ipaddr.js';
 import { DataSource } from 'typeorm';
 import { withTx } from '../../database/tx-context';
@@ -99,7 +101,10 @@ export class WebhooksService {
   }
 
   async register(tenantId: string, url: string): Promise<WebhookEndpointRecord & { secret: string }> {
-    const pinned = await this.assertSafeUrl(url, false);
+    // AUD-C1-006: require successful DNS resolution at registration so every
+    // non-loopback endpoint stores pinned IPs (previously an unresolvable
+    // hostname registered with no pins and verifyPinnedIps no-oped).
+    const pinned = await this.assertSafeUrl(url, true);
     const secret = randomBytes(24).toString('hex');
     const id = randomUUID();
     const createdAt = new Date().toISOString();
@@ -190,7 +195,10 @@ export class WebhooksService {
       } catch (err) {
         if (err instanceof HttpException) throw err;
         if (requireDnsResolution) {
-          throw new Error('Webhook DNS resolution failed');
+          throw new HttpException(
+            { code: 'WEBHOOK_URL_BLOCKED', message: 'Webhook hostname could not be resolved' },
+            400
+          );
         }
       }
     }
@@ -289,6 +297,59 @@ export class WebhooksService {
     }
   }
 
+  /**
+   * AUD-C1-006: connect using the addresses validated/pinned at delivery time
+   * instead of resolving the hostname a second time. Node's request accepts a
+   * custom `lookup`, so the socket can only ever go to an address that
+   * assertSafeUrl() and verifyPinnedIps() just approved — closing the
+   * check-then-connect DNS-rebinding TOCTOU. Host header and TLS SNI remain the
+   * URL hostname, so virtual-host routing and certificate checks are unchanged.
+   * Redirects are never followed: a 3xx surfaces as a failed delivery.
+   */
+  private postPinned(
+    url: string,
+    addresses: string[],
+    headers: Record<string, string>,
+    body: string
+  ): Promise<{ status: number }> {
+    const u = new URL(url);
+    const isHttps = u.protocol === 'https:';
+    const hostname = u.hostname.replace(/^\[|\]$/g, '');
+    const requestFn = (isHttps ? httpsRequest : httpRequest) as typeof httpsRequest;
+    return new Promise((resolve, reject) => {
+      const req = requestFn(
+        {
+          protocol: u.protocol,
+          hostname,
+          port: u.port || undefined,
+          path: u.pathname + u.search,
+          method: 'POST',
+          headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
+          // Force a fresh socket so the pinned lookup is always consulted
+          // (a kept-alive socket could outlive the validation).
+          agent: false,
+          // Never consult DNS: return only the verified addresses.
+          lookup: ((_host: string, options: { all?: boolean } | undefined, cb: (...args: any[]) => void) => {
+            const entries = addresses.map((address) => ({
+              address,
+              family: address.includes(':') ? 6 : 4
+            }));
+            if (options?.all) cb(null, entries);
+            else cb(null, entries[0]?.address, entries[0]?.family);
+          }) as any,
+          ...(isHttps ? { servername: hostname } : {})
+        },
+        (res) => {
+          res.resume(); // drain; only the status code matters
+          resolve({ status: res.statusCode ?? 0 });
+        }
+      );
+      req.setTimeout(10_000, () => req.destroy(new Error('Webhook request timed out after 10000ms')));
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+
   // protected (instead of private) purely so the behavioral challenger tests
   // can subclass WebhooksService and expose a delivery entry point (6.18).
   protected async deliver(
@@ -306,23 +367,33 @@ export class WebhooksService {
       const resolved = await this.assertSafeUrl(ep.url, true);
       // DNS pinning: the hostname must still resolve to the IPs pinned at registration.
       this.verifyPinnedIps(ep.pinnedIps, resolved);
-      const res = await this.fetchImpl(ep.url, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CM-Event': event,
-          'X-CM-Delivery': deliveryId,
-          'X-CM-Signature': signature
-        },
-        body,
-        signal: AbortSignal.timeout(10000)
-      });
-      if (res.status >= 200 && res.status < 300) {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-CM-Event': event,
+        'X-CM-Delivery': deliveryId,
+        'X-CM-Signature': signature
+      };
+      // AUD-C1-006: for https endpoints connect through the verified addresses
+      // (no second DNS resolution). Dev loopback (http, no pins) keeps the
+      // injectable fetch seam; production is https-only per assertSafeUrl.
+      let status: number;
+      if (ep.url.startsWith('https:') && resolved.length > 0) {
+        status = (await this.postPinned(ep.url, resolved, headers, body)).status;
+      } else {
+        const res = await this.fetchImpl(ep.url, {
+          method: 'POST',
+          redirect: 'manual',
+          headers,
+          body,
+          signal: AbortSignal.timeout(10000)
+        });
+        status = res.status;
+      }
+      if (status >= 200 && status < 300) {
         await this.recordResult(tenantId, ep, true);
         return;
       }
-      throw new Error('HTTP ' + res.status);
+      throw new Error('HTTP ' + status);
     } catch (err) {
       await this.recordResult(tenantId, ep, false);
       throw err instanceof Error ? err : new Error(String(err));

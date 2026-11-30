@@ -29,7 +29,6 @@ export interface CategoryRecord {
   id: string;
   tenantId: string;
   name: string;
-  slug?: string;
   parentId?: string;
   sortOrder: number;
 }

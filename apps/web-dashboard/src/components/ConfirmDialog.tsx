@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
 import { useI18n } from '../lib/i18n';
+import { useModalA11y } from '../lib/useModalA11y';
 
 interface Props {
   title: string;
@@ -15,49 +15,9 @@ interface Props {
 // closes, Tab trapped, Cancel auto-focused, focus restored to the trigger.
 export default function ConfirmDialog({ title, message, confirmLabel, busy, onConfirm, onCancel }: Props) {
   const { t } = useI18n();
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLElement | null>(document.activeElement as HTMLElement | null);
-  const onCancelRef = useRef(onCancel);
-  // Keep the latest onCancel without re-subscribing the keydown listener
-  // (the trigger ref is captured once at mount, so is the handler identity).
-  useEffect(() => {
-    onCancelRef.current = onCancel;
-  }, [onCancel]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    // Capture the trigger once at mount (it never changes across the dialog's
-    // lifetime); the cleanup restores focus to it.
-    const trigger = triggerRef.current;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onCancelRef.current();
-        return;
-      }
-      if (event.key !== 'Tab' || !dialog) return;
-      const focusables = dialog.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey) {
-        if (active === first || !dialog.contains(active)) {
-          event.preventDefault();
-          last.focus();
-        }
-      } else if (active === last || !dialog.contains(active)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      trigger?.focus();
-    };
-  }, []);
+  // AUD-C1-044: the trap/Escape/restore logic now lives in the shared hook so
+  // ConfirmDialog, PromptDialog and AlertDialog behave identically.
+  const dialogRef = useModalA11y<HTMLDivElement>(onCancel);
 
   return (
     <div

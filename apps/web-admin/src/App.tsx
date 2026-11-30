@@ -412,9 +412,13 @@ export default function App() {
   const logoutAdmin = () => {
     // adm-03: revoke the refresh token server-side (best effort) and clear
     // both tokens so the next boot lands on the login screen.
+    // AUD-C1-039: do NOT re-run refresh() against the now-tokenless session —
+    // its 401s painted a bogus "API error: HTTP 401" banner and never opened
+    // the login card. Show the login card immediately and clear the error.
     void logoutAdminSession();
     setHasToken(false);
-    void refresh();
+    setShowLogin(true);
+    setError('');
   };
 
   // Each tab that owns a loader registers it here so the shell's Refresh

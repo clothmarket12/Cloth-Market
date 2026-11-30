@@ -32,8 +32,11 @@ export default function ShopBrowser(props: {
   const [shop, setShop] = useState<ShopInfo | null>(initialShop);
   const [catalog, setCatalog] = useState<Product[]>(initialProducts ?? []);
   const [error, setError] = useState('');
+  const [catalogError, setCatalogError] = useState('');
   const [notFound, setNotFound] = useState(false);
   const [loadingProducts, setLoadingProducts] = useState(false);
+  // AUD-C1-020: bumped by the catalog retry button to re-run the fetch effect.
+  const [productsReload, setProductsReload] = useState(0);
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [cartCount, setCartCount] = useState(0);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -97,6 +100,7 @@ export default function ShopBrowser(props: {
   useEffect(() => {
     if (!slug || notFound) return;
     const ctrl = new AbortController();
+    setCatalogError('');
     if (skipInitialProducts && page === 1 && !debouncedQuery && !categoryId) {
       // Server seeded the unfiltered first page.
       return;
@@ -110,14 +114,18 @@ export default function ShopBrowser(props: {
         setCatalog((prev) => (page === 1 ? list : [...prev, ...list.filter((item) => !prev.some((x) => x.id === item.id))]));
       })
       .catch(() => {
-        /* ignore aborted product fetch */
+        // AUD-C1-020: a caller abort is a supersede, not a failure; any other
+        // rejection (HTTP error, network, timeout) gets an error + retry state
+        // so an outage is not rendered as an empty shop.
+        if (ctrl.signal.aborted) return;
+        setCatalogError(t('shop.loadFailed'));
       })
       .finally(() => {
         if (!ctrl.signal.aborted) setLoadingProducts(false);
       });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug, debouncedQuery, categoryId, page, notFound, skipInitialProducts]);
+  }, [slug, debouncedQuery, categoryId, page, notFound, skipInitialProducts, productsReload]);
 
   const add = (p: Product) => {
     const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];
@@ -270,7 +278,23 @@ export default function ShopBrowser(props: {
           </div>
         )}
       </section>
-      {visibleProducts.length === 0 && !loadingProducts && (
+      {catalogError && (
+        <div
+          className="notice warn"
+          role="alert"
+          style={{ marginTop: 16, marginBottom: 16, justifyContent: 'space-between', alignItems: 'center' }}
+        >
+          <span>{catalogError}</span>
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() => setProductsReload((n) => n + 1)}
+          >
+            {t('common.retry')}
+          </button>
+        </div>
+      )}
+      {!catalogError && visibleProducts.length === 0 && !loadingProducts && (
         <p className="muted" style={{ marginBottom: 24 }}>{t('shop.noProducts')}</p>
       )}
       <div className="grid">

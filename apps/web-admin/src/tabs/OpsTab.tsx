@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { formatPaisa } from '@clothmarket/shared';
 import { API } from '../lib/session';
 import { api } from '../lib/api';
 import type { ApiHealth, OutboxData, PlatformKpis } from '../types';
@@ -73,7 +74,7 @@ export default function OpsTab(props: {
       <div className="kpi-card"><span className="label">Suspended</span><span className="num">{props.kpis ? compact(props.kpis.suspended_shops) : '—'}</span></div>
       <div className="kpi-card"><span className="label">Deleted</span><span className="num">{props.kpis ? compact(props.kpis.deleted_shops) : '—'}</span></div>
       <div className="kpi-card"><span className="label">Active subscriptions</span><span className="num">{props.kpis ? compact(props.kpis.active_subscriptions) : '—'}</span></div>
-      <div className="kpi-card"><span className="label">Platform MRR</span><span className="num">{props.kpis ? 'Rs ' + compact(Math.round(props.kpis.mrr_paisa / 100)) : '—'}</span></div>
+      <div className="kpi-card"><span className="label">Platform MRR</span><span className="num">{props.kpis ? formatPaisa(props.kpis.mrr_paisa) : '—'}</span></div>
     </div>
     <h2>Outbox health</h2>
     {props.outbox && props.outbox.stuck > 0 && (

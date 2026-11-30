@@ -275,13 +275,30 @@ async getShopSettings(tenantId: string): Promise<Record<string, unknown>> {
 
 async updateShopSettings(tenantId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
     const { name, tax_classes, invoice_prefix, loyalty_config, ...rawSettingsPatch } = patch;
-    // F-025: Strip privileged internal fields and validate URLs, invoice_prefix, and tax_classes.
+    // AUD-C1-009: `extra` is a forward-compat escape hatch the controller
+    // spreads into the patch. Validate it against the known settings key set
+    // so typos/junk keys cannot silently persist (FORBID_NON_WHITELISTED only
+    // covers the typed DTO fields, not this free-form object). Enforce string
+    // values and a 10 KB total cap as well.
+    const ALLOWED_SETTING_KEYS = new Set(['city', 'phone', 'address', 'logo_url', 'banner_url', 'return_policy']);
+    const MAX_SETTINGS_BYTES = 10 * 1024;
+    // F-025 (defense in depth): privileged/internal fields can never be written.
     const FORBIDDEN_KEYS = new Set(['suspended_reason', 'status', 'deleted_at', 'plan_id', '__proto__', 'constructor']);
     const settingsPatch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rawSettingsPatch)) {
-      if (!FORBIDDEN_KEYS.has(k)) {
-        settingsPatch[k] = v;
+      if (FORBIDDEN_KEYS.has(k) || !ALLOWED_SETTING_KEYS.has(k)) {
+        throw new HttpException({ code: 'UNKNOWN_SETTING_KEY', message: `Unknown setting key: ${k}` }, 400);
       }
+      if (typeof v !== 'string') {
+        throw new HttpException({ code: 'INVALID_SETTING_VALUE', message: `${k} must be a string value` }, 400);
+      }
+      settingsPatch[k] = v;
+    }
+    if (Buffer.byteLength(JSON.stringify(settingsPatch), 'utf8') > MAX_SETTINGS_BYTES) {
+      throw new HttpException(
+        { code: 'SETTINGS_TOO_LARGE', message: 'Settings patch must not exceed 10 KB' },
+        400
+      );
     }
     for (const urlKey of ['logo_url', 'banner_url'] as const) {
       const val = settingsPatch[urlKey];

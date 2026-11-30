@@ -25,4 +25,17 @@ describe('image-host allowlist (cms-017)', () => {
     expect(isOptimizableImageUrl('https://cdn.myco.dev/b/x.jpg')).toBe(true);
     expect(isOptimizableImageUrl('https://storage.clothmarket.pk/x.jpg')).toBe(false);
   });
+
+  it('accepts only absolute http(s) URLs for og:image (AUD-C1-026)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_S3_ENDPOINT', undefined);
+    const { isAbsoluteHttpUrl } = await import('./image-host');
+    expect(isAbsoluteHttpUrl('https://storage.clothmarket.pk/b/x.jpg')).toBe(true);
+    expect(isAbsoluteHttpUrl('http://localhost:9000/bucket/k.jpg')).toBe(true);
+    // Merchant-entered relative paths must not reach og:image.
+    expect(isAbsoluteHttpUrl('/uploads/x.jpg')).toBe(false);
+    expect(isAbsoluteHttpUrl('uploads/x.jpg')).toBe(false);
+    expect(isAbsoluteHttpUrl('storage.clothmarket.pk/x.jpg')).toBe(false);
+    expect(isAbsoluteHttpUrl('data:image/png;base64,AAAA')).toBe(false);
+    expect(isAbsoluteHttpUrl('')).toBe(false);
+  });
 });

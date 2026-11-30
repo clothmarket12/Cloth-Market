@@ -512,7 +512,6 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         id: r.id,
         tenantId: r.tenant_id,
         name: r.name,
-        slug: r.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
         parentId: r.parent_id ?? undefined,
         sortOrder: Number(r.sort_order ?? 0)
       }));
@@ -547,7 +546,6 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         id,
         tenantId,
         name: trimmedName,
-        slug: trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
         parentId: parentId ?? undefined,
         sortOrder
       };
@@ -590,7 +588,6 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         id: categoryId,
         tenantId,
         name,
-        slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
         parentId: parentId ?? undefined,
         sortOrder
       };

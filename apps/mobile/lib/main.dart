@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'api.dart';
+import 'deep_links.dart';
 import 'l10n/app_localizations.dart';
 import 'locale.dart';
 import 'screens/dev_login.dart';
@@ -16,6 +17,9 @@ const _sentryDsn = String.fromEnvironment('SENTRY_DSN');
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // AUD-C1-034: capture the cold-start deep link at ROOT level — before any
+  // await — so a signed-out boot to DevLoginScreen does not drop the target.
+  startDeepLinkCapture();
   await loadSavedConnection(); // restore the dev API URL/identity from prefs
   final locale = await loadResolvedLocale(); // E16: restore UI language
   appLocale.value = locale;

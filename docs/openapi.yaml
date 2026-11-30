@@ -940,7 +940,6 @@ paths:
               type: object
               properties:
                 name: { type: string }
-                slug: { type: string }
                 parent_id: { type: string, nullable: true }
                 sort_order: { type: integer }
       responses:
@@ -3074,7 +3073,6 @@ components:
       required: [name]
       properties:
         name: { type: string }
-        slug: { type: string }
         parent_id: { type: string }
         sort_order: { type: integer }
     PageMeta:

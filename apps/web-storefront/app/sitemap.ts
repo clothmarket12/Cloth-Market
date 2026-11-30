@@ -1,13 +1,15 @@
 import type { MetadataRoute } from 'next';
 import { API_BASE } from '@/lib/api';
+import { SITE_URL } from '@/lib/seo';
 
 // PERF-010: crawlers regenerate this route at most once per hour instead of
 // forcing a fresh projection (previously a full-table aggregate) per crawl.
 // The fail-closed try/catch below (ARCH-001) is unchanged.
 export const revalidate = 3600;
 
+// AUD-C1-025: single validated resolver shared with canonical/hreflang.
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const base = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://clothmarket.pk';
+  const base = SITE_URL;
   const entries: MetadataRoute.Sitemap = [
     {
       url: `${base}/en`,

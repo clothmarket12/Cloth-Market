@@ -7,8 +7,9 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import ProductDetails from './ProductDetails';
 import { Product } from '@/lib/api';
+import { isAbsoluteHttpUrl } from '@/lib/image-host';
 import type { Lang } from '@/lib/i18n';
-import { alternatesFor, NOINDEX, t } from '@/lib/seo';
+import { alternatesFor, NOINDEX, SITE_URL, t } from '@/lib/seo';
 import { serverFetchProduct, serverFetchShop } from '@/lib/server-catalog';
 
 export const revalidate = 60;
@@ -56,6 +57,11 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
       product.description ||
       `${product.name} from ${shopRes.shop.name} — order online with cash on delivery.`
     ).slice(0, 200);
+    // AUD-C1-026: only emit an absolute http(s) image. Social crawlers do not
+    // resolve metadataBase-relative merchant paths, so a relative entry would
+    // 404; fall back to the shop's file-based OG card, which always exists.
+    const ogImage = product.images.find(isAbsoluteHttpUrl);
+    const shopOgImage = `${SITE_URL}/${lang}/s/${encodeURIComponent(slug)}/opengraph-image`;
     return {
       // absolute opts out of the layout template so the exact-title
       // assertion stays `${product.name} — ${shop.name}` (no brand suffix).
@@ -66,7 +72,7 @@ export async function generateMetadata({ params }: ProductPageProps): Promise<Me
         title: `${product.name} — ${shopRes.shop.name}`,
         description,
         type: 'website',
-        ...(product.images[0] ? { images: [product.images[0]] } : {})
+        images: [ogImage ?? shopOgImage]
       },
       twitter: { card: 'summary_large_image' }
     };

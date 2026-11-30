@@ -3,9 +3,15 @@ import { IMAGE_HOST, IMAGE_PROTOCOL } from './image-host';
 // cms-011: baseline response security headers for every storefront route.
 // CSP ships Report-Only first: an enforced nonce-based CSP forces dynamic
 // rendering of every page (Next 16 CSP guide), regressing the Phase 4
-// ISR/static contract (4.15, 4.24, 4.25). Report-Only still collects the
-// violation log to tighten later; frame-ancestors enforcement meanwhile comes
-// from X-Frame-Options: DENY.
+// ISR/static contract (4.15, 4.24, 4.25). AUD-C1-021: violations are now
+// actually delivered — `report-uri` (universal) and `report-to csp` (CSP3,
+// driven by the Reporting-Endpoints header) both point at the tiny collector
+// in app/api/csp-report/route.ts, so the collect-then-tighten loop is real.
+// frame-ancestors enforcement meanwhile comes from X-Frame-Options: DENY.
+
+// AUD-C1-021: collector route served by this app (relative to the document
+// origin). Kept relative so the header is valid on every deployment host.
+export const CSP_REPORT_PATH = '/api/csp-report';
 
 const API_ORIGIN = (process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:3000/api/v1')
   .replace(/\/api\/v1\/?$/, '');
@@ -26,7 +32,12 @@ export function securityHeaders() {
     "frame-ancestors 'none'",
     // Inert under Report-Only (CSP3 non-fetch directive) but retained so the
     // eventual enforced promotion already carries the HTTPS upgrade.
-    'upgrade-insecure-requests'
+    'upgrade-insecure-requests',
+    // AUD-C1-021: deliver violations to the same-origin collector. report-uri
+    // covers non-Chromium engines; report-to covers CSP3 user agents that
+    // resolve the group via the Reporting-Endpoints response header below.
+    `report-uri ${CSP_REPORT_PATH}`,
+    'report-to csp'
   ].join('; ');
   return [
     {
@@ -36,6 +47,8 @@ export function securityHeaders() {
         { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         { key: 'X-Frame-Options', value: 'DENY' },
         { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
+        // AUD-C1-021: names the `csp` group referenced by report-to.
+        { key: 'Reporting-Endpoints', value: `csp="${CSP_REPORT_PATH}"` },
         { key: 'Content-Security-Policy-Report-Only', value: csp }
       ]
     }

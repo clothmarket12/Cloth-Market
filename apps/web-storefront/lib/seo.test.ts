@@ -41,4 +41,14 @@ describe('lib/seo (cms-006 / cms-020)', () => {
     const { SITE_URL: resolved } = await import('./seo');
     expect(resolved).toBe('https://clothmarket.pk');
   });
+
+  it('strips a trailing slash so robots/sitemap reuse the normalized base (AUD-C1-025)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://shop.example.com/');
+    vi.resetModules();
+    const { SITE_URL: resolved } = await import('./seo');
+    expect(resolved).toBe('https://shop.example.com');
+    // The URL join used by robots.ts/sitemap.ts must not double the slash.
+    expect(`${resolved}/sitemap.xml`).toBe('https://shop.example.com/sitemap.xml');
+    expect(`${resolved}/en`).toBe('https://shop.example.com/en');
+  });
 });

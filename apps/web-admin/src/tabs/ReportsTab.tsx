@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from '../lib/api';
+import { api, formatPaisa } from '../lib/api';
 import OrderCaseBlock from '../components/OrderCaseBlock';
 import type { AdminReport, AdminReportsMeta, AdminReportsResponse, ReportDetail } from '../types';
 
@@ -111,6 +111,7 @@ export default function ReportsTab(props: {
     let body: { action: 'refund' | 'cancel'; amount_paisa?: number; note?: string };
     if (action === 'refund') {
       const paid = d.target?.order?.paidPaisa ?? 0;
+      // Pre-fill is a plain rupee number (Number() must parse it); displayed money uses formatPaisa.
       const raw = await askPrompt('Refund amount (PKR):', (paid / 100).toFixed(2));
       if (raw === null) return;
       const rupees = Number(raw.trim());
@@ -120,10 +121,10 @@ export default function ReportsTab(props: {
       }
       const amountPaisa = Math.round(rupees * 100);
       if (amountPaisa > paid) {
-        setError('Refund cannot exceed the collected amount (Rs ' + (paid / 100).toFixed(2) + ').');
+        setError('Refund cannot exceed the collected amount (' + formatPaisa(paid) + ').');
         return;
       }
-      if (!(await askConfirm('Refund Rs ' + rupees.toFixed(2) + ' for order ' + (d.target?.order?.number ?? '') + '?'))) return;
+      if (!(await askConfirm('Refund ' + formatPaisa(amountPaisa) + ' for order ' + (d.target?.order?.number ?? '') + '?'))) return;
       body = { action, amount_paisa: amountPaisa, note: 'Admin dispute refund' };
     } else {
       if (!(await askConfirm('Cancel order ' + (d.target?.order?.number ?? '') + ' and restore its stock?'))) return;
@@ -233,7 +234,7 @@ export default function ReportsTab(props: {
         <p className="small" style={{ margin: '0 0 8px' }}>
           <span className={'badge ' + (reportDetail.status === 'open' ? 'warn' : reportDetail.status === 'resolved' ? 'ok' : 'muted')}>{reportDetail.status}</span>{' '}
           {reportDetail.outcome && <span className="badge info">{reportDetail.outcome}</span>}{' '}
-          {reportDetail.remedyPaisa != null && <span className="small">refunded Rs {(reportDetail.remedyPaisa / 100).toFixed(2)}</span>}{' '}
+          {reportDetail.remedyPaisa != null && <span className="small">refunded {formatPaisa(reportDetail.remedyPaisa)}</span>}{' '}
           <span className="small" style={{ color: 'var(--muted)' }}>
             created {new Date(reportDetail.createdAt).toLocaleString()}
             {reportDetail.resolvedAt ? ' · resolved ' + new Date(reportDetail.resolvedAt).toLocaleString() + (reportDetail.resolvedByName ? ' by ' + reportDetail.resolvedByName : '') : ''}
@@ -245,7 +246,7 @@ export default function ReportsTab(props: {
           <div className="small">
             Product: {reportDetail.target.product.name} · status{' '}
             <span className={'badge ' + (reportDetail.target.product.status === 'active' ? 'ok' : 'muted')}>{reportDetail.target.product.status}</span>
-            {' · '}variants: {reportDetail.target.product.variants.map((v) => v.sku + ' (Rs ' + (v.pricePaisa / 100).toFixed(0) + ', stock ' + v.stock + ')').join('; ')}
+            {' · '}variants: {reportDetail.target.product.variants.map((v) => v.sku + ' (' + formatPaisa(v.pricePaisa) + ', stock ' + v.stock + ')').join('; ')}
             {' · '}shop: {reportDetail.target.product.shop?.name ?? '—'}
           </div>
         )}
@@ -332,9 +333,8 @@ export default function ReportsTab(props: {
       </thead>
       <tbody>
         {reports.map((r) => (
-          <tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => void openReportDetail(r.id)}>
-            <td onClick={(e) => e.stopPropagation()}>
-              <input
+          <tr key={r.id}>
+            <td><input
                 type="checkbox"
                 aria-label={'Select report ' + r.id}
                 disabled={r.status !== 'open'}
@@ -344,12 +344,12 @@ export default function ReportsTab(props: {
                   if (e.target.checked) next.add(r.id); else next.delete(r.id);
                   setReportSelection(next);
                 }}
-              />
-            </td>
+              /></td>
             <td>
               <span className={'badge ' + (r.kind === 'dispute' ? 'warn' : 'info')}>{r.kind}</span>
             </td>
-            <td className="small truncate" title={r.targetType + ' #' + r.targetId}>{r.targetType} #{r.targetId}</td>
+            {/* AUD-C1-042: real button (not a row onClick) — keyboard-reachable case detail. */}
+            <td className="small truncate" title={r.targetType + ' #' + r.targetId}><button type="button" className="link" onClick={() => void openReportDetail(r.id)}>{r.targetType} #{r.targetId}</button></td>
             <td>{r.tenantName || r.tenantId.slice(0, 8)}</td>
             <td className="small">{r.reporterName || '—'}{r.reporterPhone ? ' (' + r.reporterPhone + ')' : ''}</td>
             <td className="small truncate" title={r.reason}>{r.reason}</td>
@@ -372,8 +372,8 @@ export default function ReportsTab(props: {
             <td>
               {r.status === 'open' && (
                 <>
-                  <button className="btn small" onClick={(e) => { e.stopPropagation(); void actOnReport(r, 'resolve'); }}>Resolve</button>{' '}
-                  <button className="btn small warn" onClick={(e) => { e.stopPropagation(); void actOnReport(r, 'dismiss'); }}>Dismiss</button>
+                  <button className="btn small" onClick={() => void actOnReport(r, 'resolve')}>Resolve</button>{' '}
+                  <button className="btn small warn" onClick={() => void actOnReport(r, 'dismiss')}>Dismiss</button>
                 </>
               )}
             </td>

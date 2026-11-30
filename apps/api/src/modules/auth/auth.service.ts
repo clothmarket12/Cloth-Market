@@ -2,6 +2,7 @@ import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
+import { logJson } from '../../common/observability/json-log';
 
 export interface ResolvedTenantMembership {
   tenantId: string;
@@ -369,15 +370,12 @@ export class AuthService {
         // hash in place with no trace).
         if (user.manager_pin_hash && !user.manager_pin_hash.startsWith('scryptv1:')) {
           await this.setManagerPin(phone, pin).catch((err) =>
-            console.error(
-              JSON.stringify({
-                level: 'error',
-                type: 'PIN_REHASH_FAILED',
-                phone,
-                error: err instanceof Error ? err.message : String(err),
-                timestamp: new Date().toISOString()
-              })
-            )
+            // AUD-C1-005: route through logJson so the phone-key redaction applies.
+            logJson('error', 'PIN_REHASH_FAILED', {
+              type: 'PIN_REHASH_FAILED',
+              phone,
+              error: err instanceof Error ? err.message : String(err)
+            })
           );
         }
         return true;

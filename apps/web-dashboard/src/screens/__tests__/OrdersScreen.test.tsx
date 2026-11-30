@@ -113,6 +113,19 @@ function renderScreen(): void {
   );
 }
 
+/**
+ * AUD-C1-044: the courier + tracking entry now runs through the in-app
+ * PromptDialog (PromptDialog title = prompt text, input aria-label = title).
+ */
+async function completeFulfillDialogs(tracking = 'M-1'): Promise<void> {
+  const courier = await screen.findByRole('textbox', { name: 'Courier (tcs / leopard / self):' });
+  expect((courier as HTMLInputElement).value).toBe('tcs');
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  const trackingInput = await screen.findByRole('textbox', { name: 'Tracking number:' });
+  fireEvent.change(trackingInput, { target: { value: tracking } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+}
+
 describe('OrdersScreen (dash-10)', () => {
   it('lists orders and opens the detail drawer on View', async () => {
     mockFetchRoutes();
@@ -195,9 +208,9 @@ describe('OrdersScreen (dash-10)', () => {
     });
     renderScreen();
     await screen.findByText('ORD-2026-000123');
-    // Fulfill prompts for courier + tracking via window.prompt.
-    vi.spyOn(window, 'prompt').mockReturnValueOnce('tcs').mockReturnValueOnce('M-1');
+    // AUD-C1-044: courier + tracking come from the in-app PromptDialog.
     fireEvent.click(screen.getByRole('button', { name: 'Fulfill' }));
+    await completeFulfillDialogs();
     // Inline live-region banner, never a blocking alert.
     expect(await screen.findByRole('status')).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('Courier booking warning');
@@ -218,8 +231,8 @@ describe('OrdersScreen (dash-10)', () => {
     });
     renderScreen();
     await screen.findByText('ORD-2026-000123');
-    vi.spyOn(window, 'prompt').mockReturnValueOnce('tcs').mockReturnValueOnce('M-1');
     fireEvent.click(screen.getByRole('button', { name: 'Fulfill' }));
+    await completeFulfillDialogs();
     await waitFor(() => {
       const calls = fetchMock.mock.calls.map((c) => String(c[0]));
       expect(calls.some((u) => u.includes('/orders/ord-1/fulfill'))).toBe(true);

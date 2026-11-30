@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { formatPktDateTime } from '@clothmarket/shared';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
@@ -171,7 +172,8 @@ export default function CustomersScreen() {
               <td><Ltr>{(c.addresses ?? []).length}</Ltr></td>
               <td><Ltr>{c.totalOrders}</Ltr></td>
               <td><Ltr>{formatPaisa(c.totalSpentPaisa)}</Ltr></td>
-              <td><Ltr>{c.lastOrderAt ? new Date(c.lastOrderAt).toLocaleDateString('en-PK') : '—'}</Ltr></td>
+              {/* AUD-C1-045: PKT-fixed formatting, matching the order drawer. */}
+              <td><Ltr>{c.lastOrderAt ? formatPktDateTime(c.lastOrderAt) : '—'}</Ltr></td>
             </tr>
           ))}
           {customers.length === 0 && !busy && (
@@ -215,10 +217,10 @@ export default function CustomersScreen() {
               {t('customers.detailOrders')}: <Ltr>{detail.totalOrders}</Ltr> · {t('customers.detailTotalSpent')}: <Ltr>{formatPaisa(detail.totalSpentPaisa)}</Ltr>
             </p>
             <p className="muted">
-              {t('customers.detailLastOrder')}: <Ltr>{detail.lastOrderAt ? new Date(detail.lastOrderAt).toLocaleDateString('en-PK') : '—'}</Ltr>
+              {t('customers.detailLastOrder')}: <Ltr>{detail.lastOrderAt ? formatPktDateTime(detail.lastOrderAt) : '—'}</Ltr>
             </p>
             <p className="muted">
-              {t('customers.detailCreated')}: <Ltr>{new Date(detail.createdAt).toLocaleDateString('en-PK')}</Ltr>
+              {t('customers.detailCreated')}: <Ltr>{formatPktDateTime(detail.createdAt)}</Ltr>
             </p>
           </div>
         </div>

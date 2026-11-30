@@ -274,4 +274,22 @@ describe('storefront api client contracts (cms-019)', () => {
     const [, init] = lastCall();
     expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
+
+  // AUD-C1-020: a failed catalog read must not masquerade as an empty catalog.
+  it('getShopProducts throws on a non-OK response instead of returning empty data', async () => {
+    const { getShopProducts } = await import('./api');
+    fetchMock.mockResolvedValueOnce(okJson({ message: 'down' }, 500));
+
+    await expect(getShopProducts('my-shop', 1, 24)).rejects.toThrow('CATALOG_LOAD_FAILED');
+  });
+
+  it('getShopProducts returns the payload on success', async () => {
+    const { getShopProducts } = await import('./api');
+    fetchMock.mockResolvedValueOnce(okJson({ data: [], meta: { total: 0, page: 1 } }));
+
+    await expect(getShopProducts('my-shop', 1, 24)).resolves.toEqual({
+      data: [],
+      meta: { total: 0, page: 1 }
+    });
+  });
 });

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { logJson } from '../../common/observability/json-log';
 import { smsGatewayUrlFromEnv } from '../../runtime-env';
 
 // FR-NTF-001 / SEC-011: the real SMS gateway adapter, shared by OtpService
@@ -71,19 +72,16 @@ export class SmsGatewayService implements SmsSender {
       const error = err instanceof Error ? err.message : String(err);
       const isTimeout =
         err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
-      console.error(
-        JSON.stringify({
-          level: 'warn',
-          type: 'GATEWAY_BOUNDARY_ERROR',
-          gateway: 'sms_gateway',
-          channel: 'sms',
-          recipient: phone,
-          durationMs: Date.now() - startedAt,
-          transient: isTimeout,
-          error,
-          timestamp: new Date().toISOString()
-        })
-      );
+      // AUD-C1-005: route through logJson so the recipient-phone redaction applies.
+      logJson('warn', 'GATEWAY_BOUNDARY_ERROR', {
+        type: 'GATEWAY_BOUNDARY_ERROR',
+        gateway: 'sms_gateway',
+        channel: 'sms',
+        recipient: phone,
+        durationMs: Date.now() - startedAt,
+        transient: isTimeout,
+        error
+      });
       throw err;
     }
   }

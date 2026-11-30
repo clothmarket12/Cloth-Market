@@ -8,7 +8,7 @@ describe('security headers (cms-011)', () => {
     vi.resetModules();
   });
 
-  it('emits the five baseline headers with a catch-all source', async () => {
+  it('emits the baseline headers with a catch-all source', async () => {
     vi.stubEnv('NEXT_PUBLIC_S3_ENDPOINT', undefined);
     vi.stubEnv('NEXT_PUBLIC_API_BASE', undefined);
     const { securityHeaders } = await import('./security-headers');
@@ -32,6 +32,23 @@ describe('security headers (cms-011)', () => {
     expect(csp).toContain('https://storage.clothmarket.pk');
     expect(csp).toContain('connect-src');
     expect(csp).toContain('http://localhost:3000');
+  });
+
+  it('delivers CSP reports to the same-origin collector (AUD-C1-021)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_BASE', undefined);
+    const { securityHeaders, CSP_REPORT_PATH } = await import('./security-headers');
+    expect(CSP_REPORT_PATH).toBe('/api/csp-report');
+    const byKey = Object.fromEntries(
+      securityHeaders()[0].headers.map((h) => [h.key, h.value])
+    );
+    // CSP3 group for Chromium…
+    expect(byKey['Reporting-Endpoints']).toBe('csp="/api/csp-report"');
+    const csp = byKey['Content-Security-Policy-Report-Only'];
+    expect(csp).toContain('report-to csp');
+    // …and the universally supported legacy endpoint for other engines.
+    expect(csp).toContain('report-uri /api/csp-report');
+    // Report-Only must remain the shipping mode (ISR/static contract).
+    expect(byKey['Content-Security-Policy']).toBeUndefined();
   });
 
   it('uses a custom S3 host in img-src', async () => {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { formatPaisa } from '@clothmarket/shared';
 import { api } from '../lib/api';
 import PlanFormModal from '../modals/PlanFormModal';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
@@ -121,7 +122,7 @@ export default function BillingTab(props: {
       <div className="kpi-card"><span className="label">Plans active</span><span className="num">{props.plans.filter((p) => p.active).length}</span></div>
       <div className="kpi-card"><span className="label">Plans inactive</span><span className={'num' + (props.plans.some((p) => !p.active) ? ' warn' : '')}>{props.plans.filter((p) => !p.active).length}{props.plans.some((p) => !p.active) && <span className="sr-only"> (warning)</span>}</span></div>
       <div className="kpi-card"><span className="label">Subscribed shops</span><span className="num">{props.kpis ? props.kpis.active_subscriptions : '—'}</span></div>
-      <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">{mrrPaisa !== null ? 'Rs ' + Math.round(mrrPaisa / 100) : '—'}</span></div>
+      <div className="kpi-card"><span className="label">Subscription MRR</span><span className="num">{mrrPaisa !== null ? formatPaisa(mrrPaisa) : '—'}</span></div>
     </div>
     <div className="row2" style={{ marginBottom: 10 }}>
       <h2 style={{ margin: 0 }}>Plans</h2>
@@ -139,8 +140,8 @@ export default function BillingTab(props: {
         {props.plans.map((p) => (
           <tr key={p.id}>
             <td>{p.name}</td>
-            <td>Rs {p.monthlyPricePaisa / 100}</td>
-            <td>Rs {p.yearlyPricePaisa / 100}</td>
+            <td>{formatPaisa(p.monthlyPricePaisa)}</td>
+            <td>{formatPaisa(p.yearlyPricePaisa)}</td>
             <td>{(p.commissionBps / 100).toFixed(2)}%</td>
             <td className="small">{p.limits?.products ?? 0} products / {p.limits?.staff ?? 0} staff</td>
             <td><span className={'badge ' + (p.active ? 'ok' : 'warn')}>{p.active ? 'active' : 'inactive'}</span></td>

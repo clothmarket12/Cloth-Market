@@ -3,6 +3,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { withTx } from '../../database/tx-context';
+import { logJson } from '../../common/observability/json-log';
 import { SmsGatewayService, type SmsSender } from '../notifications/sms-gateway.service';
 
 interface OtpRecord {
@@ -84,16 +85,13 @@ export class OtpService {
     } catch (err) {
       await this.rollbackChallenge(phone, purpose);
       const reason = err instanceof Error ? err.message : String(err);
-      console.error(
-        JSON.stringify({
-          level: 'error',
-          type: 'OTP_SMS_SEND_FAILED',
-          phone,
-          purpose,
-          error: reason,
-          timestamp: new Date().toISOString()
-        })
-      );
+      // AUD-C1-005: route through logJson so the phone-key redaction applies.
+      logJson('error', 'OTP_SMS_SEND_FAILED', {
+        type: 'OTP_SMS_SEND_FAILED',
+        phone,
+        purpose,
+        error: reason
+      });
       throw new HttpException(
         { code: 'SMS_SEND_FAILED', message: 'Could not deliver the verification code; please try again' },
         502

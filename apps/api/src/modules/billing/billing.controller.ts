@@ -148,8 +148,12 @@ export class SubscriptionsController {
       return sub;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const status = message === 'NO_SUBSCRIPTION' ? 404 : message === 'ALREADY_CANCELLED' ? 409 : 500;
-      throw new HttpException(message, status);
+      // AUD-C1-011: map only the known repository codes; rethrow everything else
+      // so ProblemFilter emits its redacted generic INTERNAL_ERROR (and logs the
+      // stack) rather than echoing an arbitrary internal message in a 500.
+      if (message === 'NO_SUBSCRIPTION') throw new HttpException('NO_SUBSCRIPTION', 404);
+      if (message === 'ALREADY_CANCELLED') throw new HttpException('ALREADY_CANCELLED', 409);
+      throw err;
     }
   }
 }

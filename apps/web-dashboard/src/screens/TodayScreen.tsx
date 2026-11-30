@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API, api, formatPaisa, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
@@ -157,26 +157,42 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
   const [kpis, setKpis] = useState<Kpis | null>(null);
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [error, setError] = useState('');
+  // AUD-C1-046: retryable KPI/trend load — the error state offers a Retry
+  // button instead of replacing the whole Today hub with a bare paragraph.
+  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState<ExportJob | null>(null);
   const [exportError, setExportError] = useState('');
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
+  // Cycle-3 fix: ignore stale results after unmount / superseded retries.
+  const requestId = useRef(0);
+
+  const load = useCallback(async () => {
+    const id = ++requestId.current;
+    setLoading(true);
+    setError('');
+    try {
+      const [k, tr] = await Promise.all([
+        api<Kpis>('/dashboard/kpis'),
+        api<TrendPoint[]>('/reports/sales/trend?days=14')
+      ]);
+      if (requestId.current !== id) return;
+      setKpis(k);
+      setTrend(tr);
+    } catch (e: unknown) {
+      if (requestId.current !== id) return;
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (requestId.current === id) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    // Cycle-3 fix: ignore stale results after unmount.
-    let active = true;
-    Promise.all([api<Kpis>('/dashboard/kpis'), api<TrendPoint[]>('/reports/sales/trend?days=14')])
-      .then(([k, tr]) => {
-        if (!active) return;
-        setKpis(k);
-        setTrend(tr);
-      })
-      .catch((e: unknown) => {
-        if (active) setError(e instanceof Error ? e.message : String(e));
-      });
+    // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount (sets the loading flag)
+    void load();
     return () => {
-      active = false;
+      requestId.current += 1;
     };
-  }, []);
+  }, [load]);
 
   // Onboarding checklist — fetched independently from the KPIs so a missing or
   // failing endpoint never blocks the Today screen. App.tsx unmounts this
@@ -232,20 +248,31 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
     }
   };
 
-  if (error) return <p className="error">{error}</p>;
   if (!kpis)
     return (
       <div>
         <h2>{t('today.title')}</h2>
         <OnboardingCard data={onboarding} onNavigate={onNavigate} />
-        <div className="grid">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <div className="card" key={i}>
-              <div className="sk" style={{ height: 13, width: '55%' }} />
-              <div className="sk kpi-skel" />
-            </div>
-          ))}
-        </div>
+        {error && (
+          <div className="card" style={{ marginBottom: 12 }}>
+            <p className="error" role="alert" style={{ marginTop: 0 }}>
+              {error}
+            </p>
+            <button type="button" className="btn small" onClick={() => void load()} disabled={loading}>
+              {t('common.retry')}
+            </button>
+          </div>
+        )}
+        {loading && (
+          <div className="grid">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div className="card" key={i}>
+                <div className="sk" style={{ height: 13, width: '55%' }} />
+                <div className="sk kpi-skel" />
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     );
 

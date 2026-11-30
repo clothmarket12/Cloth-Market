@@ -15,7 +15,8 @@
         "rootCause": "The packaging step was written against the conventional Next.js layout (which always has public/) while this storefront intentionally has no public/ directory; the tar command was never exercised because no `v*` tag has ever been pushed (git tag -l is empty) and the workflow has not been run.",
         "recommendation": "Delete the trailing `public` token from the storefront tar command in release.yml line 60 (the tarball contents .next/package.json/next.config.ts are complete for `next start`), or add `apps/web-storefront/public/.gitkeep` if a public dir is wanted for future static assets. One-line change; no other workflow reads that path.",
         "fixComplexity": "S",
-        "dimension": "build-runtime"
+        "dimension": "build-runtime",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-002",
@@ -30,7 +31,8 @@
         "rootCause": "The Vite tsconfig templates were scaffolded without strict mode and the Phase 6 type-safety hardening only covered the packages that had explicit strict flags.",
         "recommendation": "Add `\"strict\": true` to the four tsconfig files (app first), then run `pnpm --filter @clothmarket/web-dashboard build` and `pnpm --filter @clothmarket/web-admin build` and fix any surfaced nullability errors. Backward-compatible at runtime (types only); expect a one-time batch of code fixes.",
         "fixComplexity": "M",
-        "dimension": "build-runtime"
+        "dimension": "build-runtime",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-003",
@@ -45,7 +47,8 @@
         "rootCause": "Config was written with a relative path convenience that happens to match pnpm's execution context, diverging from the documented absolute-path contract.",
         "recommendation": "Change to an absolute path computed from the config's own location: `import path from 'node:path';` and `turbopack: { root: path.resolve(__dirname, '../..') }` (the docs' own pattern). Verify with `pnpm --filter @clothmarket/web-storefront build` and the CI prerender gate.",
         "fixComplexity": "S",
-        "dimension": "build-runtime"
+        "dimension": "build-runtime",
+        "cycleStatus": "Fixed"
       }
     ]
   },
@@ -65,7 +68,8 @@
         "rootCause": "Remediation added replay protection (totp_last_step) but never added failure accounting for TOTP, unlike the SMS OTP and static PIN paths.",
         "recommendation": "On TOTP_INVALID in auth.controller.verify (and the pending-secret admin branch), increment the existing otp_challenges.attempts counter for the purpose-scoped challenge (it already gates peekVerify at attempts < 3), or add totp_failed_attempts/totp_locked_until columns to users with a 5-failure/15-minute lockout mirroring pin_failed_attempts. Either change is small, backward-compatible, and kills the brute-force window.",
         "fixComplexity": "S",
-        "dimension": "auth-security"
+        "dimension": "auth-security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-005",
@@ -80,7 +84,8 @@
         "rootCause": "The 6.24 remediation generalized redaction into the logJson helper but never migrated the pre-existing raw console.error call sites, and the Sentry capture path applies no redaction at all.",
         "recommendation": "Route the four call sites through logJson (its SENSITIVE_KEY_RE masks 'phone'/'recipient' keys), or mask the phone before emitting; in ProblemFilter, pass req.path/route instead of originalUrl to captureError, or apply the same key regex to the URL before shipping. Add a test asserting no raw console output contains a phone in these code paths.",
         "fixComplexity": "S",
-        "dimension": "auth-security"
+        "dimension": "auth-security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-006",
@@ -95,7 +100,8 @@
         "rootCause": "Check-then-fetch by hostname is inherently racy; the pinning fix only applies to endpoints resolvable at registration, and registration intentionally allows unresolvable hostnames.",
         "recommendation": "Require successful DNS resolution at registration (or pin at first successful delivery) so every endpoint has pins, and connect using the verified addresses (e.g. Node https.request with a custom lookup that returns only the pinned IPs, Host header/SNI preserved) so the fetch cannot be redirected to a different address than the one validated.",
         "fixComplexity": "M",
-        "dimension": "auth-security"
+        "dimension": "auth-security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-007",
@@ -110,7 +116,8 @@
         "rootCause": "The single-use guarantee was implemented as an append-only set; entries outlive their usefulness by the entire process lifetime instead of the 300s token TTL.",
         "recommendation": "Store an expiry timestamp alongside each jti (or delete entries on check when now > insertedAt + 300s plus a small clock margin), and lazily prune on each check - mirroring the OTP store's expired-entry cleanup.",
         "fixComplexity": "S",
-        "dimension": "auth-security"
+        "dimension": "auth-security",
+        "cycleStatus": "Fixed"
       }
     ]
   },
@@ -129,7 +136,8 @@
         "rootCause": "`slug` was added speculatively to the DTOs and the spec (a CategoryRecord.slug? interface field also exists at catalog.repository.ts:32) but was never implemented in the repository or the schema.",
         "recommendation": "Remove `slug` from CategoryDto, UpdateCategoryDto, CategoryRecord, and both openapi.yaml blocks (backward compatible — no client can currently be receiving a persisted slug), or fully implement it (migration adding a categories.slug column + controller/repository pass-through). The removal is the minimal fix.",
         "fixComplexity": "S",
-        "dimension": "api-backend"
+        "dimension": "api-backend",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-009",
@@ -144,7 +152,8 @@
         "rootCause": "`extra` was retained as a forward-compatibility escape hatch when the settings DTO was formalized, without a key/type/size whitelist in either the DTO or updateShopSettings.",
         "recommendation": "Validate `extra` in updateShopSettings against the known settings key set (name, city, phone, address, logo_url, banner_url, return_policy, plus any genuinely supported extension keys), enforce per-key type and a size cap (e.g. 10 KB total), and 400 on unknown keys. Alternatively drop `extra` entirely until a concrete field needs it.",
         "fixComplexity": "S",
-        "dimension": "api-backend"
+        "dimension": "api-backend",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-010",
@@ -159,7 +168,8 @@
         "rootCause": "Over-broad catch-all error mapping: the catch was written for the repository's plain-Error contract but assumes any non-SELF_MERGE error means not-found.",
         "recommendation": "Map only `CUSTOMER_NOT_FOUND` to 404 and rethrow everything else (`throw err`) so ProblemFilter applies F-38 redaction and correct 400/500 status codes. Two-line change in the catch block.",
         "fixComplexity": "S",
-        "dimension": "api-backend"
+        "dimension": "api-backend",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-011",
@@ -174,7 +184,8 @@
         "rootCause": "Catch blocks wrap the raw message into the response instead of rethrowing the original error to the global ProblemFilter, which is the path that redacts and logs.",
         "recommendation": "After mapping the known codes, rethrow the original error (`throw err`) so ProblemFilter emits the generic INTERNAL_ERROR body, logs the stack, and applies its redaction rules. Same two-line pattern as AUD-C1-003.",
         "fixComplexity": "S",
-        "dimension": "api-backend"
+        "dimension": "api-backend",
+        "cycleStatus": "Fixed"
       }
     ],
     "summary": "The API backend is in strong post-remediation shape: all 21 controllers enforce tenant scope via TenantMiddleware/requireTenant, owner mutations via OwnerGuard, DTO whitelisting with FORBID_NON_WHITELISTED gated in CI, RFC7807 problem+json via ProblemFilter with F-38 redaction, idempotency keys on every money-mutating route (checkout, void, returns), and robust outbox/webhook/dunning/retention/cart-pruner background jobs. The openapi.yaml coverage is thorough at the path/method level. The four remaining findings are all low-severity: one doc-vs-code field gap (category slug documented and whitelisted but never persisted), one unbounded settings escape hatch (extra on PATCH /shop/settings), and two catch-block error-mapping defects that misclassify status codes or bypass ProblemFilter's redaction with raw error strings. No critical or high-severity issues were found in this dimension."
@@ -194,7 +205,8 @@
         "rootCause": "The setting was registered in the schema ahead of its consumer and the comments were never corrected after the worker was wired env-only (SEC-011 single-source-of-truth design).",
         "recommendation": "Either wire it: have SmsGatewayService resolve the URL with platform_settings['sms.gateway_url'] as a lower-priority fallback to env (requires injecting the settings reader into the service), or mark it `reserved: true` and correct both comments (settings.util.ts:50-53 and the doc string) until a consumer exists. Minimal, backward-compatible fix: the comment/doc correction plus reserved flag.",
         "fixComplexity": "M",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-017",
@@ -209,7 +221,8 @@
         "rootCause": "The BFF cookie migration replaced the token-storage flow but ReportForm was left on the legacy localStorage path; no BFF equivalent exists for POST /storefront/reports (unlike /account/disputes).",
         "recommendation": "Add a BFF route (e.g. POST /account/reports) that mirrors app/[locale]/account/disputes/route.ts: sameOrigin check + parseSessionToken + apiRequest forwarding to /storefront/reports with the cookie token. ReportForm then calls the BFF without any localStorage read, and the 401-retry branch becomes live again.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-018",
@@ -224,7 +237,8 @@
         "rootCause": "Full-strength text tokens were paired with soft-tint backgrounds without contrast verification.",
         "recommendation": "Darken the badge text tokens until ≥4.5:1 on their soft backgrounds (e.g. warn → #8a5a10, ok → #14663a, err → #b02a2a, info → #1d4f8a) or lighten the soft backgrounds; adjust only the CSS tokens so all badge usages improve at once.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-019",
@@ -239,7 +253,8 @@
         "rootCause": "Timeout hardening was applied only to server-side helpers during remediation; client fetches were not included.",
         "recommendation": "Add AbortSignal.timeout(5000) to client fetches (compose with existing controllers via AbortSignal.any), and map TimeoutError to the existing localized error strings (checkout.network, track.unreachable, shop.loadFailed) so busy state always resolves.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-020",
@@ -254,7 +269,8 @@
         "rootCause": "Error handling for the products fetch was designed around abort-on-unmount only; HTTP/network failures were conflated with the empty result.",
         "recommendation": "In the products effect, distinguish aborts from failures: on non-abort rejection or an !res.ok in getShopProducts, set an error state and render the existing notice-warn + retry pattern (as CheckoutClient does for zones at lines 359-366).",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-021",
@@ -269,7 +285,8 @@
         "rootCause": "Report-Only was chosen to preserve the ISR/static prerender contract, but the reporting directive was never added, so the 'collect violations' half of the plan is unimplemented.",
         "recommendation": "Add `report-to csp` to the policy plus a `Reporting-Endpoints` response header pointing at a small collector route (or the deprecated-but-functional `report-uri /api/csp-report`), and correct the comment; keep Report-Only.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-022",
@@ -284,7 +301,8 @@
         "rootCause": "Token colors chosen before a contrast pass; the remediation contrast work covered primary surfaces but not muted/danger/success text-on-white combos.",
         "recommendation": "Darken tokens slightly: --muted → #616a76 (≥4.6 on bg), --danger → #c23a3a, and use a darker success (#157347) for the .ok text class; verify with a contrast check in the CSS test suite.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-023",
@@ -299,7 +317,8 @@
         "rootCause": "Design relied on the always-on container border instead of a focus-visible state.",
         "recommendation": "Add `.search-row:focus-within { border-color: var(--primary-strong); box-shadow: 0 0 0 3px var(--primary-soft); }` (or restore the input outline) — a one-rule CSS fix.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-024",
@@ -314,7 +333,8 @@
         "rootCause": "The a11y hardening covered contrast/focus but not motion preferences.",
         "recommendation": "Add a `@media (prefers-reduced-motion: reduce)` block that disables sk-pulse animation and hover transforms.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-025",
@@ -329,7 +349,8 @@
         "rootCause": "Two independent site-URL resolution helpers were introduced at different times without reuse.",
         "recommendation": "Export SITE_URL/resolveSiteUrl from lib/seo.ts and reuse it in robots.ts and sitemap.ts (drop the local `??` fallbacks).",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-026",
@@ -344,7 +365,8 @@
         "rootCause": "og:image metadata generation was added without applying the existing image-host normalization helper.",
         "recommendation": "In generateMetadata, only use images that parse as absolute http(s) URLs (or resolve relative ones against IMAGE_HOST via IMAGE_PROTOCOL), and fall back to the shop-level file-based OG image when the product has no usable image. Requires a sample of live merchant data to confirm occurrence before prioritizing.",
         "fixComplexity": "S",
-        "dimension": "storefront-web"
+        "dimension": "storefront-web",
+        "cycleStatus": "Fixed"
       }
     ],
     "summary": "The storefront's SEO/security foundation is solid: locale routing via proxy.ts is correct (308 legacy redirect, invisible /en rewrite, dot-file matcher), canonical+hreflang+x-default metadata is applied on all indexable pages with NOINDEX on account/track/checkout, session cookies are httpOnly+SameSite=Lax+Secure with sameOrigin CSRF checks on all mutating BFF routes, en/ur i18n parity is exact (258/258 keys, matching placeholders), and the 5s AbortSignal budgets exist server-side. Remaining gaps cluster in three areas: (1) the confirmed unwired `sms.gateway_url` platform setting with a false schema doc, (2) a11y/UX debt — status badges and error/muted text below WCAG 4.5:1 (worst 2.91:1), removed focus outline on search inputs, no reduced-motion support, client fetches with no timeout budget, and shop catalog errors rendered as an empty state, and (3) smaller SEO/security gaps — CSP Report-Only with no report endpoint, dead localStorage token read in ReportForm that silently anonymizes authenticated content reports, inconsistent SITE_URL normalization between seo.ts and robots/sitemap, and unnormalized merchant image URLs in product og:image."
@@ -364,7 +386,8 @@
         "rootCause": "The failure handler cannot distinguish 'this request owned the claim' from 'another request owns it'; since the claim INSERT is atomic with the checkout transaction, a rolled-back checkout leaves no row behind anyway, so the release only ever deletes rows owned by other requests. The unconditional DELETE in the typeorm repository additionally removed the completed_at guard the in-memory implementation has.",
         "recommendation": "Track ownership: set 'let owned = false' and assign it from tryClaimCheckout's return; in the catch, call releaseCheckout only when owned (or drop the call entirely - the rollback already removes the claim). Alternatively, skip release when the error message is IDEMPOTENCY_KEY_REUSED or CHECKOUT_IN_PROGRESS. Align the typeorm repository with the in-memory guard (add 'AND completed_at IS NULL' to the DELETE) as a second layer.",
         "fixComplexity": "S",
-        "dimension": "database"
+        "dimension": "database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-013",
@@ -379,7 +402,8 @@
         "rootCause": "voidInvoice follows a lock-last pattern while all sibling reversal flows lock the order row before reading returnedQty/stock state; the write path (stock restore, ledger overwrite, spend/loyalty reversal) uses data read before acquiring the serialization lock.",
         "recommendation": "In voidInvoice, replace findOrder with the locking read (this.orders.findOrderForUpdate(tenantId, invoice.orderId)) before computing restorations; keep the final transition as is (double-locking the same row in one transaction is harmless). This serializes void with approve/returnItems/cancel exactly like the other flows.",
         "fixComplexity": "S",
-        "dimension": "database"
+        "dimension": "database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-014",
@@ -394,7 +418,8 @@
         "rootCause": "Table shipped without a tenant index and the index backfill migrations (054-064) covered order/customer/loyalty/audit hotspots but missed webhook_endpoints.",
         "recommendation": "Add migration 073: CREATE INDEX CONCURRENTLY IF NOT EXISTS webhook_endpoints_tenant_idx ON webhook_endpoints (tenant_id) (with the '-- migrate: non-transactional' header per the DB-012 discipline, or ordered (tenant_id, active) to serve the dispatch predicate).",
         "fixComplexity": "S",
-        "dimension": "database"
+        "dimension": "database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-015",
@@ -409,7 +434,8 @@
         "rootCause": "Index designed for the time predicate only; the tenant_id equality was added to the query later without a matching composite index.",
         "recommendation": "Add to migration 073: CREATE INDEX CONCURRENTLY IF NOT EXISTS checkout_idempotency_tenant_created_idx ON checkout_idempotency (tenant_id, created_at) (non-transactional header), or change the prune to run outside the checkout transaction in the cart-pruner-style background job.",
         "fixComplexity": "S",
-        "dimension": "database"
+        "dimension": "database",
+        "cycleStatus": "Fixed"
       }
     ],
     "summary": "The database layer is in strong shape: migrations 001-072 are contiguous with no duplicates or 073+ stragglers, the migrate runner keeps a checksummed schema_migrations ledger with advisory-lock serialization and expand/contract enforcement (DB-012/013), 042's tenant-composite FKs are complete, sequence allocation is atomic via the SECURITY DEFINER next_tenant_seq upsert, stock writes are single-writer guarded (DB-007/008/009), the loyalty ledger is advisory-locked with FIFO expiry consumption and idempotent reversal, and the 065 tenant-bind guard compares fail-closed (the dashboard caller passes the JWT-bound tenant id, so its GUC-less raw query is not exploitable). Four residual issues were found: one high-severity race where the checkout failure handlers delete another request's idempotency claim (enabling duplicate orders on replay, and a typeorm/in-memory parity divergence), one medium-severity lock-last race in voidInvoice that can double-restock stock and double-reverse spend/loyalty against concurrent return approvals, and two low-severity missing indexes for real query patterns (webhook_endpoints.tenant_id scanned on every checkout dispatch, and the per-checkout idempotency prune lacking a tenant-led composite index)."
@@ -430,7 +456,8 @@
         "rootCause": "The getBytes path was added later (mob-25) and mirrored only the refresh-retry part of get(), omitting the session-expiry notification branch.",
         "recommendation": "Add the same hadSession capture + notify logic to getBytes(): capture hadSession before tryRefreshToken(), and after a failed refresh call _notifySessionExpired() when hadSession was true. Also extend test/invoice_actions_test.dart with a dead-session 401 case asserting onSessionExpired fires.",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-028",
@@ -445,7 +472,8 @@
         "rootCause": "Leftover direct cacheCatalog call from the pre-cs-08 POS search implementation; the newer union logic in getProductsPage was never applied to the POS search path.",
         "recommendation": "Remove the cacheCatalog call from _searchProducts (search results already leave the union untouched per cs-08), or route the search through getProductsPage so only unfiltered browses seed the union. Add a regression test asserting the cached catalog is unchanged after a POS search.",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-029",
@@ -460,7 +488,8 @@
         "rootCause": "POS return submission was added without reusing the idempotency pattern already established for checkout and invoice voids; the server support was built (return: namespace) but the mobile client never wired a key.",
         "recommendation": "Generate a uuidV4() once per _PosReturnDialog instance (mirror InvoiceVoidDialog._idempotencyKey) and pass it as 'Idempotency-Key' in the extra headers of posReturn. Optionally add the same for approveReturn/rejectReturn, which are already guarded server-side by status='pending' (returns.service.ts:115-116, 290).",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-030",
@@ -475,7 +504,8 @@
         "rootCause": "The modify-items dialog was designed for reductions (dead-letter conflicts are stock/pin failures) and never constrained the increment direction; there is no invariant enforcing computedTotal <= paidAmount.",
         "recommendation": "In _showModifyItemsDialog, disable the add button when computedTotalPaisa >= sale.paidAmountPaisa (or show a 'collect additional cash' banner mirroring the refund banner), and/or reject the save when computedTotalPaisa > paidAmountPaisa. Extend test/dead_letter_dialog_test.dart with an increment-beyond-paid case.",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-031",
@@ -490,7 +520,8 @@
         "rootCause": "All-or-nothing queue deserialization with a swallow-and-forget catch, chosen for boot robustness without considering the financial data at stake.",
         "recommendation": "In load(), copy the raw string to a salvage key ('pendingSalesCorrupt') before discarding, parse rows one-by-one and keep the valid ones, surface a warning (e.g. dead-letter banner count) when rows were dropped, and only clear the salvage copy after a successful manual review or discard-with-audit.",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-032",
@@ -505,7 +536,8 @@
         "rootCause": "A UTF-8 '·' was pasted/re-saved through a Latin-1 layer at some point, double-encoding the byte; the repo contains only this one instance (grep for C3 82 found no others).",
         "recommendation": "Replace the C3 82 C2 B7 sequence with a single '·' (U+00B7) in dead_letter_dialog.dart:228.",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-033",
@@ -520,7 +552,8 @@
         "rootCause": "iOS dev connectivity was never configured when the Flutter runner was scaffolded; the Android debug manifest got the counterpart fix but the iOS plist did not.",
         "recommendation": "Add NSAppTransportSecurity with NSAllowsLocalNetworking=true (or NSAllowsArbitraryLoads for debug configurations only, e.g. via an xcconfig-driven plist value) so LAN HTTP dev endpoints work on iOS without weakening ATS for arbitrary hosts in production.",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-034",
@@ -535,7 +568,8 @@
         "rootCause": "Deep-link handling was designed around the always-signed-in HomeShell; the signed-out cold-start state was never wired.",
         "recommendation": "Capture the initial link (and stream links) at app root level into a module-level pending link buffer, and have HomeShell consume the buffer on initState (or after login) before setting up its own subscription. Add a test covering cold start signed-out -> sign in -> deep link applied.",
         "fixComplexity": "S",
-        "dimension": "mobile"
+        "dimension": "mobile",
+        "cycleStatus": "Fixed"
       }
     ]
   },
@@ -554,7 +588,8 @@
         "rootCause": "i18n was designed into the dashboard (dash-* findings) but never applied to the admin console; the console was treated as an English-only internal tool without recording that decision.",
         "recommendation": "Adopt the dashboard's Messages/MessageKey pattern in web-admin: extract all UI strings into en.ts, add ur.ts, wire I18nProvider + RTL dir; at minimum, document English-only as an explicit accepted limitation in the README/DECISIONS file.",
         "fixComplexity": "M",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-036",
@@ -569,7 +604,8 @@
         "rootCause": "The draft model defaults to '' (unset sentinel) and the Save handler does not distinguish 'untouched draft' from 'deliberately cleared', while the server intentionally treats '' as a valid clear operation.",
         "recommendation": "Disable the typed Save button when draft.trim()==='' (or when draft === current value), so clearing only happens through the confirmed Reset flow. Backward-compatible UI-only change.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-037",
@@ -584,7 +620,8 @@
         "rootCause": "Support-session read-only gating was retrofitted screen-by-screen (cs-06) and three screens were missed; the support-session e2e/harness coverage evidently never exercises mutations on these tabs.",
         "recommendation": "Import getSessionRole() in PosScreen, OrdersScreen and ReturnsScreen; render the ReadOnlyBanner when isOwner && !canMutate and hide/disable mutation controls when !canMutate (matching CatalogScreen). Optionally add a support-session test to one of the three screens to pin the behavior.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-038",
@@ -599,7 +636,8 @@
         "rootCause": "The dash-22 bounded-request fix was scoped to the dashboard's api() helper only; the admin's separate fetchWithRefresh/api pair never received the same timeout treatment.",
         "recommendation": "Add AbortSignal.timeout(20_000) in fetchWithRefresh (and map AbortError to a clear 'request timed out' message), plus the one-retry-on-timeout for GETs, mirroring dash-22. Single-point change, backward compatible.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-039",
@@ -614,7 +652,8 @@
         "rootCause": "Sign-out reuses the data refresh path without accounting for the now-tokenless requests; the session-expired handler is deliberately gated to requests that carried a stored token.",
         "recommendation": "In logoutAdmin(), after clearing the session set error to '' and setShowLogin(true) (or simply don't call refresh()); keep the existing 'next boot lands on login' behavior.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-040",
@@ -629,7 +668,8 @@
         "rootCause": "The admin console predates the shared formatter and its money rendering was never swept onto it during the cs-04 consolidation.",
         "recommendation": "Import formatPaisa from @clothmarket/shared and use it for all admin paisa rendering (keeping the compact() k/L/Cr form for KPI counts and MRR if desired).",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-041",
@@ -644,7 +684,8 @@
         "rootCause": "Error-boundary hardening was applied to the dashboard (dash-* a11y/robustness pass) but never replicated to the admin console.",
         "recommendation": "Port the dashboard ErrorBoundary into web-admin and wrap <App /> in main.tsx (with a 'Sign out / Reload' fallback like the dashboard).",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-042",
@@ -659,7 +700,8 @@
         "rootCause": "The clickable-row pattern was added for pointer convenience without the corresponding keyboard affordance; adm-21 a11y work covered modals/nav but not the reports table.",
         "recommendation": "Make the Target cell (or a new 'View' cell) a real <button className=\"link\"> that calls openReportDetail — simplest and fully keyboard-accessible; remove the row-level onClick or keep it but add tabIndex/role/Enter-Space handling.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-043",
@@ -674,7 +716,8 @@
         "rootCause": "The two form modals were written before/outside the useModalA11y extraction (adm-21) and were never migrated onto it.",
         "recommendation": "Attach useModalA11y to the two form modals (wrap the form node) and drop their hand-rolled Escape listeners; keep autoFocus fields as the first focusable.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-044",
@@ -689,7 +732,8 @@
         "rootCause": "The dashboard never received the 'replace native dialogs' cycle the admin got; the manager-PIN flow was added on top of window.prompt early and stayed.",
         "recommendation": "Add a small PromptDialog component beside ConfirmDialog (mirroring useModalA11y semantics) and migrate the 9 call sites — PIN entry, courier/tracking, COD amount, pickup code display, rejection note. Backward compatible; flows already resolve strings/null.",
         "fixComplexity": "M",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-045",
@@ -704,7 +748,8 @@
         "rootCause": "formatPktDateTime was adopted screen-by-screen (dash-10) but Customers/Settings were never swept onto it.",
         "recommendation": "Use formatPktDateTime (or toLocaleDateString('en-PK', { timeZone: 'Asia/Karachi' })) in CustomersScreen and SettingsScreen for all API timestamps.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-046",
@@ -719,7 +764,8 @@
         "rootCause": "The mount-only fetch + early-return error render predates the shared useRequest/error-banner conventions (dash-11) and was never migrated.",
         "recommendation": "Render the error inside the normal layout (below the title) with a Retry button that re-runs the KPI/trend fetch — e.g. extract the fetch into a callback and keep the skeleton while retrying.",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-047",
@@ -734,7 +780,8 @@
         "rootCause": "The admin kept its original parse-first helper while the dashboard's shared helper was hardened in dash-22; the hardening was never ported back.",
         "recommendation": "Port the dashboard fetchJson pattern (read text → parse when non-empty → check ok before throwing) into web-admin's api().",
         "fixComplexity": "S",
-        "dimension": "dashboards"
+        "dimension": "dashboards",
+        "cycleStatus": "Fixed"
       }
     ],
     "summary": "Both consoles are in strong post-remediation shape: session lifecycle (single-flight refresh, rotating tokens, logout, support-session memory-only token), role gating on the Settings tab and canMutate-based read-only support handling, keyset pagination UI for shops/audit, en/ur i18n parity (622/622 keys, zero drift), shared formatPaisa and PKT dates in the dashboard, loading/empty/error states and dialog a11y are all implemented with tests and contrast guards. The remaining findings concentrate in the admin console: confirmed English-only (no i18n) and a destructive unconfirmed settings-clear via an untouched draft Save are the top issues, followed by missing request timeouts that can permanently lock shop actions, and a set of smaller gaps (401 banner after sign-out, non-shared money formatting, no ErrorBoundary, mouse-only report rows, untrapped form modals). The dashboard's residual items are narrow: three screens (POS/Orders/Returns) never hide mutation controls during read-only support sessions, native prompt/alert dialogs persist in four flows, and minor date-timezone/error-retry inconsistencies."
@@ -754,7 +801,8 @@
         "rootCause": "The baseline was seeded with only the four patterns present when ARCH-015 landed; nothing in the ratchet or CI enumerates modules to force new patterns, and c8 has no include/--all so unloaded modules leave no trace in the summary.",
         "recommendation": "Extend coverage-baseline.json with the 12 missing module patterns at their current percentages (billing 97.7/100, returns 83.7/100, loyalty 100/86.7, catalog 89.9/73.3, customers 89/73.3, notifications 70.4/67.9, reports 86.5/88.6, admin 39/21.7, shipping 51.9/36.7, storefront 36.9/14.8) via `pnpm test:coverage:update` plus one manual edit, then add unit imports (or a first spec) for modules/staff and modules/public-api so they register in the summary and can be floored. Optionally add `--all`/include to the c8 invocation so unloaded files appear at 0%.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-049",
@@ -769,7 +817,8 @@
         "rootCause": "Not determinable from here: the 404 is consistent with a private repo (expected for non-member tokens) OR a rename/deletion/credential-expiry after the last push.",
         "recommendation": "From the owner account (clothmarket12), confirm the repo's visibility/name, re-add any lost credentials, and after the next push verify a fresh CI run + restore-drill schedule fire. No code change.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Not Verified"
       },
       {
         "id": "AUD-C1-050",
@@ -784,7 +833,8 @@
         "rootCause": "Drill relies solely on a cron schedule on a remote repo whose state cannot be confirmed from this environment; no first-run verification was recorded when it landed.",
         "recommendation": "From an owner-authenticated session, trigger `gh workflow run restore-drill.yml` once, confirm the run goes green, and record the run ID in docs/Deployment-Runbook.md so future audits have a verified first-run datum.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Not Verified"
       },
       {
         "id": "AUD-C1-051",
@@ -799,7 +849,8 @@
         "rootCause": "ProblemFilter predates DEV-011 and was never migrated to logJson; the redaction design covers logJson fields only, not Nest Logger output or the msg/URL channel.",
         "recommendation": "In ProblemFilter, replace the two Logger.error calls with logJson('error', ...) using a URL sanitized to drop the query string (e.g. path only, mirroring metrics' normalizeRoutePath split on '?'), and pass the stack/detail as a field so key-based redaction applies.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-052",
@@ -814,7 +865,8 @@
         "rootCause": "The missing-file case was treated as out-of-scope when the gate was written, without a counterpart check that the committed budget list still maps to real files.",
         "recommendation": "Fail (exit 1) when a budgeted path is missing from the working tree — a deletion/rename must remove the budget entry in the same commit; keep the current lenient behavior only for paths an explicit allowlist marks as not-yet-created.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-053",
@@ -829,7 +881,8 @@
         "rootCause": "The zizmor pinning pattern (6.22) was not applied to the older actionlint install step when the workflow was hardened.",
         "recommendation": "Mirror the zizmor approach for actionlint: download the release tarball, verify against the checksums published with v1.7.12, extract, then run — one small edit to workflow-lint.yml.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-054",
@@ -844,7 +897,8 @@
         "rootCause": "The drill was written before/independently of the least-privilege app-role convention and reused the container superuser for convenience.",
         "recommendation": "In the 'Boot the API against the restored database' step, provision/password the clothmarket_app role (as ci.yml does out-of-band) and set DATABASE_URL to that role, or add one authenticated RLS-gated query (e.g. a seeded tenant's orders read) to the verification before the health curl.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-055",
@@ -859,7 +913,8 @@
         "rootCause": "The ts-node suites were built as stdout-first console runners and never gained a failure-dump mechanism; the browser job's artifact pattern was not extended to them.",
         "recommendation": "Give the API suites a shared failure-dump (e.g. have scripts/lib/check.ts write failed-check name + request/response context to a CI_RESULTS dir), and add an upload-artifact step to the e2e job mirroring the browser job's `if: ${{ !cancelled() }}` + 7-day retention.",
         "fixComplexity": "M",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "AUD-C1-056",
@@ -874,7 +929,8 @@
         "rootCause": "Redaction was implemented for the fields in use at DEV-011 time and never generalized to nested values.",
         "recommendation": "Make redactFields recursive (walk objects/arrays, mask matching keys at any depth), add 'email' to the pattern set, and add unit cases for nested redaction in the existing observability unit checks so the invariant is enforced.",
         "fixComplexity": "S",
-        "dimension": "testing-observability"
+        "dimension": "testing-observability",
+        "cycleStatus": "Fixed"
       }
     ],
     "summary": "The verification battery is extensive and well-wired (SHA-pinned actions with zizmor/actionlint/gitleaks gates, serialized e2e shards under the least-privilege DB role, env/deps/budget drift gates, an honest restore-drill script pair, and env-gated Sentry/metrics), and the previously documented shared-DEMO race is genuinely mitigated by serial shards plus bounded retries. The main remaining structural gap is the coverage ratchet: it floors only 4 of 16 API modules, so the money modules (billing, returns, loyalty) can regress silently while staff and public-api are at zero unit coverage and invisible to c8 entirely. Secondary gaps: 5xx logs bypass json-log redaction and can print query-string phone numbers, the file-budget gate silently un-budgets renamed files, actionlint's installer is curl|bash-unpinned while zizmor is checksum-verified, the API e2e job retains no failure artifacts, and remote CI state — including whether the weekly restore-drill has ever actually run — could not be verified because the origin repo returns 404 from every credential available in this environment."

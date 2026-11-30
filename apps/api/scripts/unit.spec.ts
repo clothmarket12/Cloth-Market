@@ -45,6 +45,7 @@ import { TotpService } from '../src/modules/auth/totp.service';
 import { parseTtlSeconds } from '../src/runtime-env';
 import { parseProvisionedAdminPhones, assertProvisionedPlatformAdmins } from '../src/common/security/platform-admin-assert';
 import { ProblemFilter } from '../src/common/http/problem.filter';
+import { runWithTenant } from '../src/common/tenant/tenant-context';
 import { PinService } from '../src/modules/auth/pin.service';
 import { renderTemplate, NotificationService } from '../src/modules/notifications/notifications.service';
 import { MAX_CONCURRENT_DELIVERIES, OutboxService, type OutboxEvent } from '../src/modules/notifications/outbox.service';
@@ -58,6 +59,10 @@ import { AuditService } from '../src/common/audit/audit.service';
 import { PosService } from '../src/modules/pos/pos.service';
 import { NoopUnitOfWork, UnitOfWork } from '../src/database/unit-of-work';
 import { CustomerRepository } from '../src/modules/customers/customer.repository';
+import { CustomersController } from '../src/modules/customers/customers.controller';
+import { OrdersController } from '../src/modules/orders/orders.controller';
+import { PlansController, SubscriptionsController } from '../src/modules/billing/billing.controller';
+import { CategoryDto, UpdateCategoryDto } from '../src/modules/catalog/dto/catalog.dto';
 import { LoyaltyRepository } from '../src/modules/loyalty/loyalty.repository';
 import {
   checksum,
@@ -2924,6 +2929,23 @@ async function runUnitTests(): Promise<void> {
     assert.ok(sql.includes('ON barcodes (tenant_id, variant_id, is_active DESC, created_at ASC)'));
   });
 
+  await check('migrate: 073 webhook + checkout-idempotency tenant indexes are non-transactional and compliant (AUD-C1-014/015)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '073_webhook_checkout_tenant_indexes.sql'), 'utf8');
+    assert.equal(isNonTransactional(sql), true, 'CONCURRENTLY requires the non-transactional marker');
+    assert.deepEqual(nonTransactionalViolations(sql), []);
+    assert.deepEqual(expandContractViolations(sql), []);
+    assert.ok(
+      /CREATE INDEX CONCURRENTLY IF NOT EXISTS webhook_endpoints_tenant_idx\s+ON webhook_endpoints \(tenant_id\)/.test(sql),
+      'webhook_endpoints tenant index present'
+    );
+    assert.ok(
+      /CREATE INDEX CONCURRENTLY IF NOT EXISTS checkout_idempotency_tenant_created_idx\s+ON checkout_idempotency \(tenant_id, created_at\)/.test(
+        sql
+      ),
+      'composite (tenant_id, created_at) index present'
+    );
+  });
+
   // dash-08: repository state machine (no DB — in-memory implementation).
   await check('dash-08: InMemoryBillingRepository pending capture, verify, cancel, supersede', async () => {
     const repo = new InMemoryBillingRepository();
@@ -4520,6 +4542,232 @@ async function runUnitTests(): Promise<void> {
     assert.equal(captured, boom);
     assert.equal(parseTracesSampleRate(undefined), 0.1, 'default sample rate');
     assert.equal(parseTracesSampleRate('2'), 0.1, 'out-of-range falls back');
+  });
+
+  // =========================================================================
+  // Cycle-1 LOW-severity remediation regression checks
+  // =========================================================================
+
+  await check('AUD-C1-005: failed OTP SMS emits a redacted phone (no raw PII on stdout)', async () => {
+    const lines: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
+    try {
+      const otp = new OtpService({ send: async () => { throw new Error('gateway down'); } });
+      await assert.rejects(() => otp.request('03001234567', 'login'));
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+    const out = lines.join('');
+    assert.ok(out.includes('OTP_SMS_SEND_FAILED'), out);
+    assert.ok(out.includes('[REDACTED]'), 'phone key must be masked');
+    assert.equal(out.includes('3001234567'), false, 'raw phone digits must never reach stdout');
+  });
+
+  await check('AUD-C1-005: all phone-logging call sites route through logJson (no raw console.error JSON)', () => {
+    const files = [
+      ['modules/auth/otp.service.ts', 'OTP_SMS_SEND_FAILED'],
+      ['modules/auth/auth.service.ts', 'PIN_REHASH_FAILED'],
+      ['modules/notifications/sms-gateway.service.ts', 'GATEWAY_BOUNDARY_ERROR'],
+      ['modules/notifications/notifications.service.ts', 'GATEWAY_BOUNDARY_ERROR']
+    ] as const;
+    for (const [rel, eventType] of files) {
+      const content = readFileSync(resolve(__dirname, '..', 'src', rel), 'utf8');
+      assert.ok(content.includes(eventType), rel + ' still emits ' + eventType);
+      assert.ok(content.includes('logJson('), rel + ' must use the redacting logger');
+      assert.equal(/console\.error\(\s*JSON\.stringify/s.test(content), false, rel + ' must not emit raw JSON via console.error');
+    }
+  });
+
+  await check('AUD-C1-006: webhook registration requires resolvable DNS and pins the addresses', async () => {
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const failingDns = (async () => { throw new Error('ENOTFOUND'); }) as unknown as typeof import('node:dns/promises').lookup;
+      const blocked = new WebhooksService({} as any, { registerHandler: () => {} } as any, undefined, undefined, undefined, failingDns);
+      await assert.rejects(
+        () => blocked.register('tenant-1', 'https://no-such-host.example/hook'),
+        (e: any) =>
+          e instanceof HttpException &&
+          e.getStatus() === 400 &&
+          (e.getResponse() as { code?: string } | undefined)?.code === 'WEBHOOK_URL_BLOCKED',
+        'an unresolvable hostname must be refused at registration (no pin-less endpoint)'
+      );
+      const okDns = (async () => [{ address: '93.184.216.34', family: 4 }]) as unknown as typeof import('node:dns/promises').lookup;
+      const svc = new WebhooksService({} as any, { registerHandler: () => {} } as any, undefined, undefined, undefined, okDns);
+      const ep = await svc.register('tenant-1', 'https://shop.example/hook');
+      const listed = (await svc.list('tenant-1')).find((e) => e.id === ep.id);
+      assert.deepEqual(listed?.pinnedIps, ['93.184.216.34'], 'resolved addresses are pinned at registration');
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('AUD-C1-006: pinned delivery connects to the verified address and never resolves the hostname', async () => {
+    const http = await import('node:http');
+    let seenHost = '';
+    let seenBody = '';
+    const server = http.createServer((req, res) => {
+      seenHost = String(req.headers.host ?? '');
+      req.on('data', (chunk: Buffer) => (seenBody += chunk.toString('utf8')));
+      req.on('end', () => {
+        res.statusCode = 204;
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    try {
+      // `.invalid` never resolves; the pinned lookup must route to 127.0.0.1.
+      const svc = new WebhooksService({} as any, { registerHandler: () => {} } as any);
+      const res = await (svc as unknown as {
+        postPinned: (url: string, addrs: string[], headers: Record<string, string>, body: string) => Promise<{ status: number }>;
+      }).postPinned(`http://pinned.invalid:${port}/hook`, ['127.0.0.1'], { 'Content-Type': 'application/json' }, '{"ok":true}');
+      assert.equal(res.status, 204, 'response status is surfaced');
+      assert.equal(seenHost, `pinned.invalid:${port}`, 'Host header keeps the URL hostname (virtual-host routing intact)');
+      assert.equal(seenBody, '{"ok":true}', 'request body is sent');
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
+
+  await check('AUD-C1-007: consumed elevation jtis carry an expiry and are lazily pruned', async () => {
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    const otp = new OtpService({ send: async () => {} });
+    const auth = new AuthService();
+    const pin = new PinService(otp, jwt, auth);
+    await auth.setManagerPin('+923007778888', '4829');
+    const token = await pin.verify('03007778888', '4829', 'pos_sensitive', '11111111-1111-4111-8111-111111111111');
+    assert.equal(pin.checkElevation(token, 'pos_sensitive', '11111111-1111-4111-8111-111111111111', true), true);
+    const store = (pin as unknown as { consumedJtis: Map<string, number> }).consumedJtis;
+    assert.equal(store.size, 1, 'consumed jti recorded');
+    const expiry = [...store.values()][0];
+    assert.ok(expiry > Date.now(), 'entry carries a future expiry derived from the token exp');
+    (pin as unknown as { pruneConsumed: (now?: number) => void }).pruneConsumed(expiry + 1);
+    assert.equal(store.size, 0, 'expired jti is pruned instead of growing without bound');
+  });
+
+  await check('AUD-C1-008: category DTOs reject the undocumented slug field', async () => {
+    const { plainToInstance } = await import('class-transformer');
+    const { validate } = await import('class-validator');
+    const cases: Array<[new () => object, Record<string, unknown>]> = [
+      [CategoryDto, { name: 'Shirts', slug: 'shirts' }],
+      [UpdateCategoryDto, { slug: 'shirts' }]
+    ];
+    for (const [dto, body] of cases) {
+      const errors = await validate(plainToInstance(dto, body), { whitelist: true, forbidNonWhitelisted: true });
+      assert.ok(errors.some((e) => e.property === 'slug'), dto.name + ' must reject slug as non-whitelisted');
+    }
+  });
+
+  await check('AUD-C1-009: shop settings reject unknown/non-string extra keys (allowlist)', async () => {
+    const svc = new AdminShopService(undefined, {} as any, {} as any, {} as any);
+    svc.fallbackShops.push({
+      id: 'aa', tenantId: 'aa', slug: 'aa', name: 'Test Shop', city: null, status: 'approved',
+      suspendedReason: null, createdAt: new Date().toISOString()
+    } as any);
+    await assert.rejects(
+      () => svc.updateShopSettings('aa', { city: 'Lahore', log_url: 'https://x' }),
+      (e: any) =>
+        e instanceof HttpException &&
+        e.getStatus() === 400 &&
+        (e.getResponse() as { code?: string } | undefined)?.code === 'UNKNOWN_SETTING_KEY'
+    );
+    await assert.rejects(
+      () => svc.updateShopSettings('aa', { city: 123 as unknown as string }),
+      (e: any) =>
+        e instanceof HttpException &&
+        e.getStatus() === 400 &&
+        (e.getResponse() as { code?: string } | undefined)?.code === 'INVALID_SETTING_VALUE'
+    );
+    const ok = await svc.updateShopSettings('aa', { city: 'Lahore', phone: '03001112222' });
+    assert.equal((ok.settings as Record<string, unknown>).city, 'Lahore');
+  });
+
+  await check('AUD-C1-010: customers merge maps only CUSTOMER_NOT_FOUND to 404 and rethrows the rest', async () => {
+    const audit = { record: () => undefined } as any;
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'owner', scoped: false }, async () => {
+      const notFound = new CustomersController({ merge: async () => { throw new Error('CUSTOMER_NOT_FOUND'); } } as any, audit);
+      await assert.rejects(
+        () => notFound.merge({ keep_id: 'a', merge_id: 'b' }),
+        (e: any) => e instanceof HttpException && e.getStatus() === 404
+      );
+      const dbErr = new Error('invalid input syntax for type uuid: "abc"');
+      const broken = new CustomersController({ merge: async () => { throw dbErr; } } as any, audit);
+      await assert.rejects(
+        () => broken.merge({ keep_id: 'abc', merge_id: 'b' }),
+        (e: any) => e === dbErr,
+        'non-not-found errors must be rethrown (ProblemFilter redacts/maps them)'
+      );
+      // Sibling route wiring still works (also keeps the module's coverage floor).
+      const lister = new CustomersController(
+        {
+          listCustomers: async () => ({ data: [], total: 0 }),
+          findCustomerDetail: async () => ({ id: 'c1' })
+        } as any,
+        audit
+      );
+      assert.deepEqual(await lister.list(undefined, '1', '10'), {
+        data: [],
+        meta: { page: 1, page_size: 10, total: 0 }
+      });
+      assert.deepEqual(await lister.get('c1'), { id: 'c1' });
+    });
+  });
+
+  await check('AUD-C1-011: order-status and subscription-cancel rethrow unknown errors after mapping known codes', async () => {
+    const audit = { record: () => undefined } as any;
+    const order = { status: 'confirmed' } as any;
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'owner', scoped: false }, async () => {
+      const boom = new Error('driver exploded: connection reset');
+      const ctrlUnknown = new OrdersController(
+        { findOrder: async () => order } as any,
+        { cancel: async () => { throw boom; } } as any,
+        audit, {} as any, {} as any, undefined
+      );
+      await assert.rejects(
+        () => ctrlUnknown.status('oid', { to: 'cancelled' } as any),
+        (e: any) => e === boom,
+        'unknown order errors must be rethrown, not wrapped in a raw-message 500'
+      );
+      const ctrlNotFound = new OrdersController(
+        { findOrder: async () => order } as any,
+        { cancel: async () => { throw new Error('ORDER_NOT_FOUND'); } } as any,
+        audit, {} as any, {} as any, undefined
+      );
+      await assert.rejects(
+        () => ctrlNotFound.status('oid', { to: 'cancelled' } as any),
+        (e: any) => e instanceof HttpException && e.getStatus() === 404
+      );
+
+      const billingBoom = new Error('pool exhausted');
+      const cancelUnknown = new SubscriptionsController(
+        { cancel: async () => { throw billingBoom; } } as any, audit, {} as any
+      );
+      await assert.rejects(
+        () => cancelUnknown.cancel({ reason: 'x' }),
+        (e: any) => e === billingBoom
+      );
+      const cancelKnown = new SubscriptionsController(
+        { cancel: async () => { throw new Error('ALREADY_CANCELLED'); } } as any, audit, {} as any
+      );
+      await assert.rejects(
+        () => cancelKnown.cancel({ reason: 'x' }),
+        (e: any) => e instanceof HttpException && e.getStatus() === 409
+      );
+      // Sibling route wiring still works (also keeps the module's coverage floor).
+      const plans = new PlansController({ listPlans: async () => [] } as any);
+      assert.deepEqual(await plans.list(), []);
+      const me = new SubscriptionsController(
+        { getLatestSubscription: async () => ({ id: 's1' }) } as any,
+        audit,
+        {} as any
+      );
+      assert.deepEqual(await me.me(), { id: 's1' });
+    });
   });
 
   // ---- qa-08 (6.10): per-module unit specs (services against repository seams) ----

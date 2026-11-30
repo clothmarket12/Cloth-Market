@@ -19,3 +19,17 @@ export function isOptimizableImageUrl(url: string): boolean {
     return false;
   }
 }
+
+/**
+ * AUD-C1-026: true only for an absolute http(s) URL. Social crawlers fetch
+ * og:image themselves and do not resolve relative paths against metadataBase,
+ * so relative merchant URLs must be rejected rather than emitted.
+ */
+export function isAbsoluteHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}

@@ -233,7 +233,7 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                   ),
                                   Text(
-                                    '${item['sku'] ?? ''} Â· ${formatPaisa((item['unitPricePaisa'] as num).toInt())}',
+                                    '${item['sku'] ?? ''} · ${formatPaisa((item['unitPricePaisa'] as num).toInt())}',
                                     style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
                                   ),
                                 ],

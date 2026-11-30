@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { logJson } from '../../common/observability/json-log';
 import { withRead, withTx } from '../../database/tx-context';
 import { OutboxService, type OutboxEvent } from './outbox.service';
 import { SmsGatewayService } from './sms-gateway.service';
@@ -254,14 +255,11 @@ export class NotificationService {
     transient: boolean;
     error: string;
   }): void {
-    console.error(
-      JSON.stringify({
-        level: 'warn',
-        type: 'GATEWAY_BOUNDARY_ERROR',
-        timestamp: new Date().toISOString(),
-        ...details
-      })
-    );
+    // AUD-C1-005: route through logJson so `recipient` (phone) is redacted.
+    logJson('warn', 'GATEWAY_BOUNDARY_ERROR', {
+      type: 'GATEWAY_BOUNDARY_ERROR',
+      ...details
+    });
   }
 
   async send(input: NotificationInput): Promise<void> {

@@ -14,7 +14,16 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // single-use elevation token bound to the caller's tenant and persisted in PostgreSQL.
 @Injectable()
 export class PinService implements OnModuleInit {
-  private readonly consumedJtis = new Set<string>();
+  // AUD-C1-007: jti -> expiry epoch ms. Elevation tokens live 300s, so a
+  // consumed jti only needs to be remembered until the token can no longer
+  // verify (JWT exp). Storing the expiry lets pruneConsumed() lazily evict
+  // entries, mirroring the OTP store's expired-entry cleanup, instead of
+  // leaking one UUID per PIN-gated operation for the process lifetime.
+  private readonly consumedJtis = new Map<string, number>();
+  private static readonly CONSUMED_TTL_MS = 300_000;
+  // Keep entries a little past the JWT exp so a consumed jti is never evicted
+  // while clock skew could still let the token verify.
+  private static readonly CONSUMED_TTL_MARGIN_MS = 60_000;
 
   constructor(
     private readonly otp: OtpService,
@@ -23,6 +32,26 @@ export class PinService implements OnModuleInit {
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
   ) {}
 
+  /** Delete consumed jtis whose token has expired (they can no longer verify). */
+  private pruneConsumed(now = Date.now()): void {
+    for (const [jti, expiresAt] of this.consumedJtis) {
+      if (expiresAt <= now) this.consumedJtis.delete(jti);
+    }
+  }
+
+  private isConsumed(jti: string, now = Date.now()): boolean {
+    this.pruneConsumed(now);
+    return this.consumedJtis.has(jti);
+  }
+
+  private markConsumed(jti: string, payloadExp: unknown, now = Date.now()): void {
+    const tokenExpiryMs =
+      typeof payloadExp === 'number' && Number.isFinite(payloadExp) && payloadExp > 0
+        ? payloadExp * 1000
+        : now + PinService.CONSUMED_TTL_MS;
+    this.consumedJtis.set(jti, tokenExpiryMs + PinService.CONSUMED_TTL_MARGIN_MS);
+  }
+
   async onModuleInit(): Promise<void> {
     if (!this.dataSource?.isInitialized) return;
     try {
@@ -30,7 +59,9 @@ export class PinService implements OnModuleInit {
         `SELECT jti FROM elevation_tokens WHERE consumed_at IS NOT NULL AND expires_at > now()`
       );
       for (const r of rows) {
-        if (r.jti) this.consumedJtis.add(r.jti);
+        // Unconsumed-at-seed rows are known-unexpired; remember each for the
+        // full token lifetime from now (safe upper bound; pruned after).
+        if (r.jti) this.markConsumed(r.jti, undefined);
       }
     } catch {
       // ignore if table not yet migrated
@@ -112,11 +143,11 @@ export class PinService implements OnModuleInit {
       if (!jti) {
         return false;
       }
-      if (this.consumedJtis.has(jti)) {
+      if (this.isConsumed(jti)) {
         return false;
       }
       if (consume) {
-        this.consumedJtis.add(jti);
+        this.markConsumed(jti, payload.exp);
         if (this.dataSource?.isInitialized) {
           void this.dataSource
             .query(`UPDATE elevation_tokens SET consumed_at = now() WHERE jti = $1 AND consumed_at IS NULL`, [jti])
@@ -150,7 +181,7 @@ export class PinService implements OnModuleInit {
       if (!jti) {
         return false;
       }
-      if (this.consumedJtis.has(jti)) {
+      if (this.isConsumed(jti)) {
         return false;
       }
       if (this.dataSource?.isInitialized) {
@@ -166,10 +197,10 @@ export class PinService implements OnModuleInit {
           );
           const updated: { jti: string }[] = Array.isArray(rawUpdated?.[0]) ? rawUpdated[0] : (Array.isArray(rawUpdated) ? rawUpdated : []);
           if (updated.length === 0) {
-            this.consumedJtis.add(jti);
+            this.markConsumed(jti, payload.exp);
             return false;
           }
-          this.consumedJtis.add(jti);
+          this.markConsumed(jti, payload.exp);
           return true;
         } else {
           const rows: { jti: string; consumed_at: string | null; valid: boolean }[] = await this.dataSource.query(
@@ -179,14 +210,14 @@ export class PinService implements OnModuleInit {
             [jti]
           );
           if (rows.length === 0 || !rows[0].valid) {
-            this.consumedJtis.add(jti);
+            this.markConsumed(jti, payload.exp);
             return false;
           }
           return true;
         }
       }
       if (consume) {
-        this.consumedJtis.add(jti);
+        this.markConsumed(jti, payload.exp);
       }
       return true;
     } catch {

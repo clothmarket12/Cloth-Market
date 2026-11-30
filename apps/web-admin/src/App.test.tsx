@@ -530,11 +530,11 @@ describe('web-admin App', () => {
     render(<App />);
     fireEvent.click(await screen.findByText('💳 Billing'));
     // adm-09: the cards read the SQL aggregate now. The trial shop is excluded
-    // server-side -> Rs 4990 (not the old client rule's Rs 9980). The plans
-    // table also renders 'Rs 4990', so scope the assertion to the KPI card.
+    // server-side -> Rs 4,990.00 (not the old client rule's Rs 9,980.00).
+    // AUD-C1-040: money renders through the shared formatPaisa (grouped, 2dp).
     const mrrCard = (await screen.findByText('Subscription MRR')).closest('.kpi-card') as HTMLElement;
-    expect(within(mrrCard).getByText('Rs 4990')).toBeTruthy();
-    expect(screen.queryByText('Rs 9980')).toBeFalsy();
+    expect(within(mrrCard).getByText('Rs 4,990.00')).toBeTruthy();
+    expect(screen.queryByText('Rs 9,980.00')).toBeFalsy();
     // Subscribed shops counts active subscriptions only (1, not the old rule's 2).
     const subsCard = (await screen.findByText('Subscribed shops')).closest('.kpi-card') as HTMLElement;
     expect(within(subsCard).getByText('1')).toBeTruthy();
@@ -1131,5 +1131,40 @@ describe('Phase 6 adm-09/adm-15/adm-19 console wiring', () => {
     ).toBe(0);
     // Explicit clear remains available through the confirmed Reset flow.
     expect(screen.getAllByRole('button', { name: 'Reset' }).length).toBe(2);
+  });
+
+  it('AUD-C1-039: signing out shows the login card with no bogus 401 error and no tokenless refetch', async () => {
+    localStorage.setItem('cm-admin-token', 'stale-token');
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/auth/logout')) return jsonResponse(200, { ok: true });
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 0, approved_shops: 0, pending_shops: 0, suspended_shops: 0, deleted_shops: 0,
+          active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    await screen.findByRole('heading', { level: 2, name: 'Shops' });
+    const shopsCallsBefore = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/shops')).length;
+
+    fireEvent.click(screen.getByRole('button', { name: /Sign out \(JWT\)/ }));
+
+    // The login card appears immediately.
+    expect(await screen.findByText('Admin OTP + 2FA Sign In')).toBeTruthy();
+    // No error banner was painted by a tokenless refresh().
+    expect(screen.queryByText(/API error/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The token was cleared and no extra shops request fired post-sign-out.
+    expect(localStorage.getItem('cm-admin-token')).toBeNull();
+    const shopsCallsAfter = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/shops')).length;
+    expect(shopsCallsAfter).toBe(shopsCallsBefore);
+    localStorage.clear();
   });
 });

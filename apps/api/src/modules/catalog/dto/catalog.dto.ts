@@ -188,10 +188,6 @@ export class CategoryDto {
 
   @IsOptional()
   @IsString()
-  slug?: string;
-
-  @IsOptional()
-  @IsString()
   parent_id?: string;
 
   @IsOptional()
@@ -204,10 +200,6 @@ export class UpdateCategoryDto {
   @IsString()
   @IsNotEmpty()
   name?: string;
-
-  @IsOptional()
-  @IsString()
-  slug?: string;
 
   @IsOptional()
   @IsString()

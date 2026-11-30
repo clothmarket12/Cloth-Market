@@ -10,6 +10,8 @@ export const en = {
   'common.refresh': 'Refresh',
   'common.search': 'Search',
   'common.cancel': 'Cancel',
+  'common.ok': 'OK',
+  'common.retry': 'Retry',
   'common.previous': 'Previous',
   'common.next': 'Next',
   'common.add': 'Add',

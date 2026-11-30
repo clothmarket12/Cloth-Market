@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
 import { getSessionUserId } from '../lib/role';
 import { Ltr } from '../lib/bidi';
@@ -315,8 +316,9 @@ function ApiKeysPanel({ canMutate }: { canMutate: boolean }) {
               <td>{k.name}</td>
               <td><Ltr>{k.scopes.join(', ')}</Ltr></td>
               <td>{k.active ? t('settings.keys.statusActive') : t('settings.keys.statusInactive')}</td>
-              <td><Ltr>{k.lastUsedAt ? new Date(k.lastUsedAt).toLocaleDateString('en-PK') : '—'}</Ltr></td>
-              <td><Ltr>{new Date(k.createdAt).toLocaleDateString('en-PK')}</Ltr></td>
+              {/* AUD-C1-045: PKT-fixed formatting, matching the order drawer. */}
+              <td><Ltr>{k.lastUsedAt ? formatPktDateTime(k.lastUsedAt) : '—'}</Ltr></td>
+              <td><Ltr>{formatPktDateTime(k.createdAt)}</Ltr></td>
               {canMutate && (
                 <td>
                   <button className="btn small" disabled={!k.active} onClick={() => void deactivate(k.id)}>
@@ -450,7 +452,7 @@ function WebhooksPanel({ canMutate }: { canMutate: boolean }) {
             <tr key={ep.id}>
               <td><Ltr>{ep.url}</Ltr></td>
               <td>{ep.active ? t('settings.webhooks.statusActive') : t('settings.webhooks.statusInactive')}</td>
-              <td><Ltr>{new Date(ep.createdAt).toLocaleDateString('en-PK')}</Ltr></td>
+              <td><Ltr>{formatPktDateTime(ep.createdAt)}</Ltr></td>
               {canMutate && (
                 <td>
                   <button className="btn small" disabled={!ep.active} onClick={() => void deactivate(ep.id)}>

@@ -3,8 +3,9 @@
 // required reason whenever the shop currently holds an effective
 // subscription (the reason is recorded in the audit log and on the retired
 // row). Server errors keep the modal open (PlanFormModal pattern).
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Plan, Shop } from '../types';
+import { useModalA11y } from './useModalA11y';
 
 export default function SubscribeFormModal(props: {
   shop: Shop;
@@ -21,14 +22,9 @@ export default function SubscribeFormModal(props: {
   const [reason, setReason] = useState('');
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') props.onCancel();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [props.onCancel]);
+  // AUD-C1-043: shared modal a11y (focus trap, initial focus, Escape, focus
+  // restore to the trigger) — replaces the hand-rolled Escape listener.
+  const ref = useModalA11y<HTMLFormElement>(props.onCancel);
 
   const submit = async () => {
     if (!planId) {
@@ -55,6 +51,7 @@ export default function SubscribeFormModal(props: {
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && props.onCancel()}>
       <form
+        ref={ref}
         className="modal-card"
         role="dialog"
         aria-modal="true"
