@@ -44,7 +44,11 @@ const DATABASE_DIR = join(SRC_DIR, 'database');
 // tenant-isolation, refund-accounting or audit code could drop to zero without
 // any gate noticing. These extra patterns close that hole; directory areas
 // auto-register in --update mode exactly like module directories.
-const ROOT_SOURCE_FILES = ['main.ts', 'app.module.ts', 'health.controller.ts', 'runtime-env.ts', 'load-env.ts'];
+// SYS-TST-002 root-file floors. load-env.ts is deliberately EXCLUDED: its
+// upward .env walk takes environment-dependent branches (the runner's HOME
+// vs a Windows dev box), so its coverage legitimately differs per platform
+// and a floor would be a guaranteed cross-platform failure.
+const ROOT_SOURCE_FILES = ['main.ts', 'app.module.ts', 'health.controller.ts', 'runtime-env.ts'];
 
 // AUD-C3-033: a c8 run that silently matched almost nothing (wrong cwd/glob on
 // a different platform) would produce a tiny summary; refuse to ratchet or

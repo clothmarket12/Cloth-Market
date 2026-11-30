@@ -1,6 +1,6 @@
 {
   "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on ANY drop (tolerance 0).",
-  "generated": "2026-11-30T19:37:10.001Z",
+  "generated": "2026-11-30T20:16:08.573Z",
   "patterns": {
     "modules/pos/": {
       "lines": 58.5,
