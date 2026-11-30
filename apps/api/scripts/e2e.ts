@@ -93,7 +93,13 @@ const NS_SUFFIX = nsSuffix(TENANT_NS);
 let genSeq = 0;
 function nowSuffix(): string {
   genSeq += 1;
-  return String(Date.now()) + '-' + genSeq + TENANT_NS;
+  // AUD-C4-001b: base36 timestamp — shops.slug is varchar(30) with a
+  // ^[a-z0-9-]{3,30}$ CHECK, and the decimal 13-digit form pushed
+  // slug-bearing suffixes past 30 chars once the counter/TENANT_NS grew.
+  // Base36 (8 chars, still monotonic per ms) keeps every generated slug
+  // comfortably inside the constraint while the counter + TENANT_NS retain
+  // their cross-process disambiguation.
+  return Date.now().toString(36) + '-' + genSeq + TENANT_NS;
 }
 // Isolated test tenant (separate from the demo tenant in migrations).
 const TENANT = '22222222-2222-4222-8222-' + (NS_SUFFIX || '222222222222');
