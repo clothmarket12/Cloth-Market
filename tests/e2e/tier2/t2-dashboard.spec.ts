@@ -191,14 +191,14 @@ test.describe('t2-dashboard', () => {
         timeout: 60_000
       });
 
-      // The counter-return form collects manager phone + PIN via native
-      // window.prompt dialogs (PosScreen.obtainElevationToken).
-      page.on('dialog', (dialog) => {
-        void (async () => {
-          if (/Manager phone/.test(dialog.message())) await dialog.accept(shop.ownerPhone);
-          else if (/Manager PIN/.test(dialog.message())) await dialog.accept('1234');
-          else await dialog.dismiss();
-        })();
+      // AUD-C4-002: the dashboard no longer uses native window.prompt —
+      // obtainElevationToken renders the in-app PromptDialog (role=dialog,
+      // input aria-labelled by the prompt text). Drive those instead.
+      const phonePrompt = page.getByRole('dialog', {
+        name: 'Manager phone for PIN verification:'
+      });
+      const pinPrompt = page.getByRole('dialog', {
+        name: 'Enter 4–6 digit Manager PIN:'
       });
 
       await page.getByRole('button', { name: /Point of sale/ }).click();
@@ -214,6 +214,13 @@ test.describe('t2-dashboard', () => {
       await page.getByLabel('Quantity to return').fill('1');
       await page.getByPlaceholder('Return reason').fill('Wrong size');
       await page.getByRole('button', { name: 'Process Return' }).click();
+      // Manager phone prompt (in-app PromptDialog), then the PIN prompt.
+      await expect(phonePrompt).toBeVisible({ timeout: 15_000 });
+      await phonePrompt.getByRole('textbox').fill(shop.ownerPhone);
+      await phonePrompt.getByRole('button', { name: 'Confirm' }).click();
+      await expect(pinPrompt).toBeVisible({ timeout: 15_000 });
+      await pinPrompt.getByRole('textbox').fill('1234');
+      await pinPrompt.getByRole('button', { name: 'Confirm' }).click();
       await expect(
         page.getByText(`Counter return processed for ${sale.invoice.number}`)
       ).toBeVisible({ timeout: 30_000 });

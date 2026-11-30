@@ -2700,8 +2700,10 @@ async function main(): Promise<void> {
     check('4-digit manager PIN issues elevation token', pinElev.status === 201 && !!pinElev.json?.elevation_token, pinElev.status);
 
     // F-11: Category CRUD + Product PATCH/DELETE + Barcode lookup (F-49)
-    const catSlug = 'e2e-cat-' + nowSuffix();
-    const catCreate = await api('/categories', 'POST', { name: 'E2E Category', slug: catSlug }, demHeaders);
+    // AUD-C4-001: categories have NO slug field (removed from the DTOs in
+    // da64da6; uniqueness is lower(name) per tenant) — the stale slug payload
+    // 400s under the CI-only FORBID_NON_WHITELISTED gate.
+    const catCreate = await api('/categories', 'POST', { name: 'E2E Category ' + nowSuffix() }, demHeaders);
     check('category created (201)', catCreate.status === 201 && !!catCreate.json?.id, catCreate.status);
     const catId = catCreate.json?.id ?? '';
     // Per-run name: categories.name is unique per tenant and section 25 runs
@@ -3044,12 +3046,13 @@ async function main(): Promise<void> {
       [draftAdd.status, draftAdd.json?.code]
     );
 
-    // M-04: duplicate category name/slug returns 409 DUPLICATE_RESOURCE (not 500)
-    const dupSlug = 'dup-cat-' + nowSuffix();
-    await api('/categories', 'POST', { name: dupSlug, slug: dupSlug }, demHeaders);
-    const dupCat2 = await api('/categories', 'POST', { name: dupSlug, slug: dupSlug }, demHeaders);
+    // M-04: duplicate category name returns 409 DUPLICATE_RESOURCE (not 500)
+    // AUD-C4-001: uniqueness is lower(name) per tenant — no slug field.
+    const dupName = 'dup-cat-' + nowSuffix();
+    await api('/categories', 'POST', { name: dupName }, demHeaders);
+    const dupCat2 = await api('/categories', 'POST', { name: dupName }, demHeaders);
     check(
-      'duplicate category slug returns 409 DUPLICATE_RESOURCE (M-04)',
+      'duplicate category name returns 409 DUPLICATE_RESOURCE (M-04)',
       dupCat2.status === 409 && dupCat2.json?.code === 'DUPLICATE_RESOURCE',
       [dupCat2.status, dupCat2.json?.code]
     );

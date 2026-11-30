@@ -14,7 +14,10 @@ description = "Public CI/test fixtures: CI test JWT, e2e global handle key, RFC 
 regexTarget = "line"
 regexes = [
   '''JWT_SECRET:\s*ci-test-jwt-secret-[0-9a-f]{32}''',
-  '''E2E_TEST_JWT_SECRET\s*=\s*['"]e2e-test-jwt-secret-key-at-least-32-chars-long['"]''',
-  '''GLOBAL_HANDLES_KEY\s*=\s*['"]__clothmarketE2eHandles['"]''',
-  '''RFC_SECRET_BASE32\s*=\s*['"]GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ['"]''',
+  # AUD-C4-003: the audit artifacts quote this fixture in PROSE without
+  # quotes ('E2E_TEST_JWT_SECRET = e2e-test-...') — accept both forms (RE2
+  # has no backrefs, hence the optional-quote form rather than \1).
+  '''E2E_TEST_JWT_SECRET\s*=\s*['"]?e2e-test-jwt-secret-key-at-least-32-chars-long['"]?''',
+  '''GLOBAL_HANDLES_KEY\s*=\s*['"]?__clothmarketE2eHandles['"]?''',
+  '''RFC_SECRET_BASE32\s*=\s*['"]?GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ['"]?''',
 ]
