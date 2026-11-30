@@ -5,7 +5,7 @@ import { Type } from 'class-transformer';
 import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { getTenantContext, requireTenant } from '../../common/tenant/tenant-context';
-import { AdminService } from './admin.service';
+import { AdminService, type AdminShopRecord } from './admin.service';
 import { AuditLogQueryDto, ListShopsQueryDto } from './dto/admin-query.dto';
 import { NotificationService, type NotificationLang } from '../notifications/notifications.service';
 
@@ -359,9 +359,34 @@ export class AdminController {
     return plan;
   }
 
+  /**
+   * SYS-ADM-003: each lifecycle endpoint has ONE meaning. Without this guard
+   * the console could call Approve on a suspended shop (audited as
+   * shop.approve) or on a deleted shop instead of Restore; the audit log and
+   * the owner notification then mislabelled what really happened. The DB
+   * function already rejects some impossible transitions; this narrows each
+   * endpoint to its intended source state so the six audit actions stay the
+   * source of truth.
+   */
+  private async assertShopLifecycle(shopId: string, allowed: AdminShopRecord['status'][]): Promise<void> {
+    const shop = await this.admin.findShopById(shopId);
+    if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
+    if (!allowed.includes(shop.status)) {
+      throw new HttpException(
+        {
+          code: 'INVALID_TRANSITION',
+          message:
+            'Shop is ' + shop.status + '; this action requires ' + allowed.join(' or ')
+        },
+        409
+      );
+    }
+  }
+
   @Post('shops/:shopId/approve')
   async approve(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
     const ctx = this.requireAdmin();
+    await this.assertShopLifecycle(shopId, ['pending']);
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.approve', resource: 'shop/' + shopId });
     await this.notifyShopDecision(shop, 'shop_approved');
@@ -371,6 +396,7 @@ export class AdminController {
   @Post('shops/:shopId/reject')
   async reject(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
     const ctx = this.requireAdmin();
+    await this.assertShopLifecycle(shopId, ['pending']);
     const reason = dto.reason ?? 'Rejected during onboarding review';
     const shop = await this.admin.setStatus(shopId, 'suspended', reason);
     this.audit.record({
@@ -387,6 +413,7 @@ export class AdminController {
   @Post('shops/:shopId/suspend')
   async suspend(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
     const ctx = this.requireAdmin();
+    await this.assertShopLifecycle(shopId, ['approved']);
     const shop = await this.admin.setStatus(shopId, 'suspended', dto.reason);
     this.audit.record({
       actor: ctx.userId,
@@ -402,6 +429,7 @@ export class AdminController {
   @Post('shops/:shopId/reactivate')
   async reactivate(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
     const ctx = this.requireAdmin();
+    await this.assertShopLifecycle(shopId, ['suspended']);
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.reactivate', resource: 'shop/' + shopId });
     await this.notifyShopDecision(shop, 'shop_reactivated');
@@ -411,6 +439,7 @@ export class AdminController {
   @Post('shops/:shopId/delete')
   async softDelete(@Param('shopId', new ParseUUIDPipe()) shopId: string, @Body() dto: SuspendShopDto) {
     const ctx = this.requireAdmin();
+    await this.assertShopLifecycle(shopId, ['pending', 'approved', 'suspended']);
     const shop = await this.admin.setStatus(shopId, 'deleted', dto.reason);
     this.audit.record({
       actor: ctx.userId,
@@ -425,6 +454,7 @@ export class AdminController {
   @Post('shops/:shopId/restore')
   async restore(@Param('shopId', new ParseUUIDPipe()) shopId: string) {
     const ctx = this.requireAdmin();
+    await this.assertShopLifecycle(shopId, ['deleted']);
     const shop = await this.admin.setStatus(shopId, 'approved');
     this.audit.record({ actor: ctx.userId, tenantId: shop.tenantId, action: 'shop.restore', resource: 'shop/' + shopId });
     await this.notifyShopDecision(shop, 'shop_reactivated');

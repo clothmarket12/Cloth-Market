@@ -374,6 +374,7 @@ export const en = {
 
   /* ---------- Security ---------- */
   'security.accountPhone': 'Account phone',
+  'security.sessionPhoneNote': 'Read-only — taken from your signed-in session.',
   'security.phonePlaceholder': 'Phone (dev identity)',
   'security.checkStatus': 'Check status',
   'security.status': 'Status: {status}',
@@ -494,6 +495,21 @@ export const en = {
   'status.inactive': 'Inactive',
   'status.refund': 'Refund',
   'status.replace': 'Replace',
+
+  /* ---------- Display labels for API enums (UX-012) ---------- */
+  'source.pos': 'POS',
+  'source.storefront': 'Online store',
+  'source.marketplace': 'Marketplace',
+  'paymethod.cash': 'Cash',
+  'paymethod.card': 'Card',
+  'paymethod.jazzcash': 'JazzCash',
+  'paymethod.easypaisa': 'Easypaisa',
+  'paymethod.cod': 'Cash on delivery',
+  'role.owner': 'Owner',
+  'role.manager': 'Manager',
+  'role.staff': 'Staff',
+  'role.admin': 'Admin',
+  'role.customer': 'Customer',
 
   /* ---------- Notifications (bell + in-app center) ---------- */
   'notif.bell': 'Notifications',

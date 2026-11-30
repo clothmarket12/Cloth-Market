@@ -44,6 +44,11 @@ export interface OrderRecord {
   commissionPaisa?: number;
   /** loy-01: paisa value of loyalty points redeemed at checkout. */
   loyaltyRedeemedPaisa?: number;
+  /**
+   * SYS-API-002: exact points spent at checkout. NULL/undefined on legacy
+   * rows: reversal paths fall back to loyaltyRedeemedPaisa / current rate.
+   */
+  loyaltyRedeemedPoints?: number | null;
   createdBy?: string;
   createdAt: string;
 }
@@ -58,6 +63,23 @@ export interface InvoiceRecord {
   taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
   voided: boolean;
   voidReason?: string;
+  createdAt: string;
+}
+
+// PERF-003: slim order projection for the sales/statements JSON report paths —
+// only the scalar fields those consumers read, so the query never hydrates
+// items/payments (which multiplied rows order x item x payment).
+export interface OrderSummaryRow {
+  id: string;
+  number: string;
+  source: OrderRecord['source'];
+  status: OrderRecord['status'];
+  totalPaisa: number;
+  paidPaisa: number;
+  commissionPaisa: number;
+  codFlag: boolean;
+  /** First recorded payment method (statement 'payment_method'), if any. */
+  paymentMethod?: string;
   createdAt: string;
 }
 
@@ -82,6 +104,8 @@ export abstract class OrdersRepository {
   abstract nextNumber(tenantId: string, prefix: string): Promise<string>;
   abstract addOrder(order: OrderRecord): Promise<OrderRecord>;
   abstract setLoyaltyRedeemedPaisa(tenantId: string, orderId: string, paisa: number): Promise<void>;
+  /** SYS-API-002: persist the exact point count debited at checkout. */
+  abstract setLoyaltyRedeemedPoints(tenantId: string, orderId: string, points: number): Promise<void>;
   abstract addInvoice(invoice: InvoiceRecord): Promise<InvoiceRecord>;
   abstract addCreditNote(note: CreditNoteRecord): Promise<CreditNoteRecord>;
   abstract listOrders(
@@ -136,6 +160,12 @@ export abstract class OrdersRepository {
     requestHash?: string
   ): Promise<void>;
   abstract report(tenantId: string, from: Date, to: Date): Promise<{ orders: OrderRecord[]; creditNotes: CreditNoteRecord[] }>;
+  // PERF-003: scalar-only projection for the sales/statements JSON reports.
+  abstract reportSummary(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): Promise<{ orders: OrderSummaryRow[]; creditNotes: CreditNoteRecord[] }>;
   // PERF-003: SQL-side aggregation seams — KPI/trend/Z/COD paths must not
   // materialize the full order window. Row-level paths keep using report().
   abstract salesAggregates(tenantId: string, from: Date, to: Date): Promise<{

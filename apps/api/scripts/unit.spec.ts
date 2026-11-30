@@ -13,7 +13,7 @@ import { withRead, withTx } from '../src/database/tx-context';
 import { RateLimitMiddleware } from '../src/common/http/rate-limit.middleware';
 import { resolveListenHost } from '../src/common/http/listen-host';
 import { getRequestId, requestIdMiddleware } from '../src/common/observability/request-id.middleware';
-import { getMetricsSnapshot, renderMetrics, requestFinished } from '../src/common/observability/metrics';
+import { getMetricsSnapshot, histogramQuantileMs, renderMetrics, requestFinished } from '../src/common/observability/metrics';
 import { MetricsController } from '../src/common/observability/metrics.controller';
 import { logJson } from '../src/common/observability/json-log';
 import { captureError, initSentry, parseTracesSampleRate } from '../src/common/observability/sentry';
@@ -52,7 +52,7 @@ import {
 import { parseTtlSeconds } from '../src/runtime-env';
 import { parseProvisionedAdminPhones, assertProvisionedPlatformAdmins } from '../src/common/security/platform-admin-assert';
 import { ProblemFilter } from '../src/common/http/problem.filter';
-import { runWithTenant } from '../src/common/tenant/tenant-context';
+import { getTenantContext, runWithTenant } from '../src/common/tenant/tenant-context';
 import { PinService } from '../src/modules/auth/pin.service';
 import { renderTemplate, NotificationService } from '../src/modules/notifications/notifications.service';
 import { MAX_CONCURRENT_DELIVERIES, OutboxService, type OutboxEvent } from '../src/modules/notifications/outbox.service';
@@ -69,6 +69,7 @@ import { CustomerRepository } from '../src/modules/customers/customer.repository
 import { AdminCaseService } from '../src/modules/admin/admin-case.service';
 import { CustomersController } from '../src/modules/customers/customers.controller';
 import { OrdersController } from '../src/modules/orders/orders.controller';
+import { PosController } from '../src/modules/pos/pos.controller';
 import { PlansController, SubscriptionsController } from '../src/modules/billing/billing.controller';
 import { CategoryDto, UpdateCategoryDto } from '../src/modules/catalog/dto/catalog.dto';
 import { LoyaltyRepository } from '../src/modules/loyalty/loyalty.repository';
@@ -136,12 +137,16 @@ import {
 import { createChecker } from './lib/check';
 import {
   countSummaryFiles,
+  expectedPatterns,
   missingModulePatterns,
+  missingPatterns,
+  nonModulePatterns,
   patternForModule,
   ratchetCoverage,
   summarizeByPattern,
   zeroFloorRefusals
 } from './coverage-ratchet';
+import { ratchetTypeorm, summarizeTypeorm } from './typeorm-coverage-ratchet';
 import { runPdfGoldenSpecs } from './unit-pdf-golden.spec';
 import { runOrdersSpecs } from './unit-orders.spec';
 import { runReturnsSpecs } from './unit-returns.spec';
@@ -1465,26 +1470,24 @@ async function runUnitTests(): Promise<void> {
 
   await check('statements service: gross/refund/commission/net per order, COD method, non-cancelled only, created_at asc', async () => {
     const repo = {
-      report: async () => ({
+      countSalesOrders: async () => 0,
+      // PERF-003: the statements/sales JSON paths consume the scalar projection.
+      reportSummary: async () => ({
         orders: [
           {
             id: 'o-cancelled', tenantId: 't', number: 'ORD-1', source: 'pos', status: 'cancelled',
-            customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
-            totalPaisa: 999, paidPaisa: 999, codFlag: false, payments: [{ method: 'cash', amountPaisa: 999 }],
-            items: [], timeline: [], createdAt: '2026-11-24T06:00:00.000Z'
+            totalPaisa: 999, paidPaisa: 999, codFlag: false, commissionPaisa: 0, paymentMethod: 'cash',
+            createdAt: '2026-11-24T06:00:00.000Z'
           },
           {
             id: 'o-cod', tenantId: 't', number: 'ORD-2', source: 'storefront', status: 'delivered',
-            customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
-            totalPaisa: 200000, paidPaisa: 200000, codFlag: true, payments: [],
-            items: [], timeline: [], createdAt: '2026-11-24T07:00:00.000Z'
+            totalPaisa: 200000, paidPaisa: 200000, codFlag: true, commissionPaisa: 0,
+            createdAt: '2026-11-24T07:00:00.000Z'
           },
           {
             id: 'o-late', tenantId: 't', number: 'ORD-3', source: 'pos', status: 'confirmed',
-            customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
             totalPaisa: 300000, paidPaisa: 300000, codFlag: false, commissionPaisa: 25000,
-            payments: [{ method: 'card', amountPaisa: 300000 }], items: [], timeline: [],
-            createdAt: '2026-11-24T05:00:00.000Z'
+            paymentMethod: 'card', createdAt: '2026-11-24T05:00:00.000Z'
           }
         ],
         creditNotes: [
@@ -1656,6 +1659,31 @@ async function runUnitTests(): Promise<void> {
     assert.equal(today.orders, 0);
   });
 
+  // SYS-UX-004: bare YYYY-MM-DD order filters are expanded to Asia/Karachi
+  // (UTC+5) day boundaries, not UTC midnight, so an Orders "today" filter
+  // reconciles with the PKT Today KPIs.
+  await check('SYS-UX-004: order date filters use PKT day boundaries (not UTC)', async () => {
+    const repo = new InMemoryOrdersRepository();
+    const T = '00000000-0000-4000-8000-00000000c2e4';
+    const mk = async (id: string, iso: string) =>
+      repo.addOrder({
+        id, tenantId: T, number: 'ORD-' + id, source: 'pos', status: 'confirmed',
+        customerSnapshot: {}, subtotalPaisa: 0, discountPaisa: 0, taxPaisa: 0, shippingPaisa: 0,
+        totalPaisa: 1000, paidPaisa: 1000, codFlag: false, payments: [], items: [], timeline: [], createdAt: iso
+      });
+    // 2026-11-29T18:30Z = 29 Nov 23:30 PKT (previous PKT day)
+    await mk('late-prev', '2026-11-29T18:30:00.000Z');
+    // 2026-11-29T19:30Z = 30 Nov 00:30 PKT — must be INCLUDED under PKT but was
+    // excluded by the old UTC-midnight window.
+    await mk('early-pkt', '2026-11-29T19:30:00.000Z');
+    // 2026-11-30T18:30Z = 30 Nov 23:30 PKT — inside the PKT day.
+    await mk('late-pkt', '2026-11-30T18:30:00.000Z');
+    // 2026-11-30T19:30Z = 1 Dec 00:30 PKT — next PKT day, must be EXCLUDED.
+    await mk('next-day', '2026-11-30T19:30:00.000Z');
+    const res = await repo.listOrders(T, { from: '2026-11-30', to: '2026-11-30' });
+    assert.deepEqual(res.data.map((o) => o.id).sort(), ['early-pkt', 'late-pkt']);
+  });
+
   await check('PERF-003 parity: in-memory salesAggregates/salesTrend equal the old JS algorithm over report()', async () => {
     const repo = new InMemoryOrdersRepository();
     const T = '00000000-0000-4000-8000-00000000c2e0';
@@ -1820,6 +1848,7 @@ async function runUnitTests(): Promise<void> {
 
   await check('codReport: refunds derived from collected - paid, statuses, sorting, SQL totals passthrough', async () => {
     const codRepo = {
+      countSalesOrders: async () => 0,
       codRows: async () => ({
         rows: [
           { number: 'ORD-B', source: 'pos', createdAt: '2026-11-24T08:00:00.000Z', totalPaisa: 200000, paidPaisa: 180000, collectedPaisa: 180000 },
@@ -1871,9 +1900,13 @@ async function runUnitTests(): Promise<void> {
     }
   });
 
-  await check('codCsvStream throws 400 REPORT_TOO_LARGE over the cap; JSON codReport stays uncapped', async () => {
+  await check('PERF-002: codReport JSON is row-capped like codCsvStream (REPORT_TOO_LARGE)', async () => {
     const prev = process.env.REPORT_MAX_EXPORT_ROWS;
     process.env.REPORT_MAX_EXPORT_ROWS = '2';
+    const tooLarge = (err: unknown) =>
+      err instanceof HttpException &&
+      err.getStatus() === 400 &&
+      (err.getResponse() as { code?: string }).code === 'REPORT_TOO_LARGE';
     try {
       const rows = Array.from({ length: 3 }, (_, i) => ({
         number: 'ORD-' + i,
@@ -1883,22 +1916,21 @@ async function runUnitTests(): Promise<void> {
         paidPaisa: 1000,
         collectedPaisa: 1000
       }));
-      const repo = {
-        codRows: async () => ({
-          rows,
-          totals: { orders: 3, totalPaisa: 3000, collectedPaisa: 3000, refundsPaisa: 0, outstandingPaisa: 0 }
-        })
+      const totals = { orders: 3, totalPaisa: 3000, collectedPaisa: 3000, refundsPaisa: 0, outstandingPaisa: 0 };
+      const overRepo = {
+        countSalesOrders: async () => 3,
+        codRows: async () => ({ rows, totals })
       } as unknown as OrdersRepository;
-      const service = new ReportsService(repo, {} as CatalogRepository);
-      const json = await service.codReport('t');
-      assert.equal(json.data.length, 3, 'JSON path uncapped');
-      await assert.rejects(
-        () => service.codCsvStream('t'),
-        (err: unknown) =>
-          err instanceof HttpException &&
-          err.getStatus() === 400 &&
-          (err.getResponse() as { code?: string }).code === 'REPORT_TOO_LARGE'
-      );
+      const over = new ReportsService(overRepo, {} as CatalogRepository);
+      await assert.rejects(() => over.codReport('t'), tooLarge, 'JSON COD path is now capped');
+      await assert.rejects(() => over.codCsvStream('t'), tooLarge, 'CSV COD path stays capped');
+      // Under the cap the JSON path returns every row.
+      const underRepo = {
+        countSalesOrders: async () => 0,
+        codRows: async () => ({ rows, totals })
+      } as unknown as OrdersRepository;
+      const json = await new ReportsService(underRepo, {} as CatalogRepository).codReport('t');
+      assert.equal(json.data.length, 3, 'rows returned when under the cap');
     } finally {
       if (prev === undefined) delete process.env.REPORT_MAX_EXPORT_ROWS;
       else process.env.REPORT_MAX_EXPORT_ROWS = prev;
@@ -1907,6 +1939,7 @@ async function runUnitTests(): Promise<void> {
 
   await check('codCsvStream: 7-column rows + verbatim TOTALS footer line', async () => {
     const repo = {
+      countSalesOrders: async () => 0,
       codRows: async () => ({
         rows: [
           { number: 'ORD-C', source: 'pos', createdAt: '2026-11-24T08:00:00.000Z', totalPaisa: 123, paidPaisa: 123, collectedPaisa: 123 }
@@ -3789,6 +3822,40 @@ async function runUnitTests(): Promise<void> {
     assert.equal(one.activeDeliveries, 0); // every slot released, no leak
   });
 
+  // SYS-PERF-012: an idle queue backs off exponentially (no claim transaction
+  // every tick) and kick() resets the backoff so real work is immediate.
+  await check('SYS-PERF-012: outbox idles with backoff and resets on kick', async () => {
+    let txs = 0;
+    const fakeDs = {
+      transaction: async (
+        fn: (em: { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }) => Promise<unknown[]>
+      ) => {
+        txs += 1;
+        return fn({ query: async () => [] });
+      },
+      query: async () => []
+    } as unknown as DataSource;
+    const svc = new OutboxService(fakeDs);
+    const inner = svc as unknown as {
+      pollOnce: () => Promise<void>;
+      kick: () => void;
+      nextClaimAt: number;
+      idlePolls: number;
+    };
+    await inner.pollOnce(); // empty claim -> schedules backoff
+    assert.equal(txs, 1);
+    assert.ok(inner.nextClaimAt > Date.now(), 'idle backoff scheduled');
+    await inner.pollOnce(); // still backing off -> NO claim transaction
+    assert.equal(txs, 1, 'no claim transaction while idle');
+    inner.kick(); // enqueue/settle resets + polls immediately
+    let spins = 0;
+    while (txs < 2 && spins < 200) {
+      await new Promise((r) => setTimeout(r, 1));
+      spins += 1;
+    }
+    assert.ok(txs >= 2, 'kick resets the backoff and polls');
+  });
+
   // adm-08: dunning scheduler — env-gated timer, on-boot pass, audit actor, alerting.
   await check('dunning scheduler disabled by default: no timer, no pass', async () => {
     const prev = process.env.DUNNING_SCHEDULER_ENABLED;
@@ -4874,6 +4941,70 @@ async function runUnitTests(): Promise<void> {
     }
   });
 
+  // SYS-TST-002: the ratchet tracks src/common/<area>/, src/database/ and the
+  // root bootstrap files too — not just src/modules/*/.
+  await check('SYS-TST-002: coverage ratchet covers common areas, database and root files', () => {
+    const nonModule = nonModulePatterns();
+    assert.ok(nonModule.includes('common/tenant/'), 'common/tenant/ ratcheted');
+    assert.ok(nonModule.includes('common/refunds/'), 'common/refunds/ ratcheted');
+    assert.ok(nonModule.includes('common/audit/'), 'common/audit/ ratcheted');
+    assert.ok(nonModule.includes('database/'), 'database/ ratcheted');
+    assert.ok(nonModule.includes('src/main.ts') && nonModule.includes('src/app.module.ts'), 'root files ratcheted');
+    const expected = expectedPatterns();
+    assert.ok(expected.some((p) => p.startsWith('modules/')), 'module patterns still included');
+    assert.deepEqual(missingPatterns(['modules/pos/', 'common/tenant/'], ['modules/pos/']), ['common/tenant/']);
+    assert.deepEqual(missingPatterns(['modules/pos/'], ['modules/pos/']), []);
+  });
+
+  // SYS-TST-003: the TypeORM persistence layer gets its own instrumented floor.
+  await check('SYS-TST-003: TypeORM coverage ratchet summarizes and enforces per-file floors', () => {
+    const summary = {
+      total: {},
+      'C:/x/src/modules/orders/typeorm-orders.repository.ts': {
+        lines: { covered: 50, total: 100, pct: 50 },
+        functions: { covered: 4, total: 10, pct: 40 }
+      },
+      'C:/x/src/modules/catalog/typeorm-catalog.repository.ts': {
+        lines: { covered: 30, total: 100, pct: 30 },
+        functions: { covered: 1, total: 10, pct: 10 }
+      },
+      // A non-TypeORM file must be ignored.
+      'C:/x/src/modules/orders/in-memory-orders.repository.ts': {
+        lines: { covered: 0, total: 1, pct: 0 },
+        functions: { covered: 0, total: 1, pct: 0 }
+      }
+    };
+    const fresh = summarizeTypeorm(summary);
+    assert.deepEqual(Object.keys(fresh).sort(), [
+      'catalog/typeorm-catalog.repository.ts',
+      'orders/typeorm-orders.repository.ts'
+    ]);
+    const baseline = {
+      note: '',
+      generated: '',
+      tolerance: 3,
+      patterns: {
+        'orders/typeorm-orders.repository.ts': { lines: 50, functions: 40 },
+        'catalog/typeorm-catalog.repository.ts': { lines: 30, functions: 10 }
+      }
+    };
+    assert.deepEqual(ratchetTypeorm(fresh, baseline), [], 'floors met');
+    const dropped = summarizeTypeorm({
+      ...summary,
+      'C:/x/src/modules/orders/typeorm-orders.repository.ts': {
+        lines: { covered: 40, total: 100, pct: 40 },
+        functions: { covered: 3, total: 10, pct: 30 }
+      }
+    });
+    assert.ok(ratchetTypeorm(dropped, baseline).some((f) => /orders\/typeorm-orders/.test(f)), 'drop beyond tolerance fails');
+    assert.ok(
+      ratchetTypeorm({ 'orders/typeorm-orders.repository.ts': fresh['orders/typeorm-orders.repository.ts'] }, baseline).some((f) =>
+        /catalog\/typeorm-catalog/.test(f)
+      ),
+      'missing required repo fails'
+    );
+  });
+
   await check('AUD-C3-033: coverage ratchet refuses summary drift and unregistered modules', () => {
     // Every src/modules/<name>/ must have a baseline pattern.
     assert.deepEqual(missingModulePatterns(['pos', 'rewards'], ['modules/pos/']), ['rewards']);
@@ -5069,6 +5200,57 @@ async function runUnitTests(): Promise<void> {
     assert.equal(parsed.list[1].ok, 1, 'non-sensitive array element preserved');
   });
 
+  // SYS-TST-007: value-level scrub masks phones/emails embedded in strings.
+  await check('SYS-TST-007: logJson scrubs phone/email VALUES, not just keys', () => {
+    const lines: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
+    try {
+      // `error` is not a sensitive key, so only a VALUE-level scrub can catch
+      // the interpolated phone/email inside a stack string.
+      logJson('error', 'unexpected', {
+        error: 'TypeError: bad lookup for 03001234567\n  at f (a@b.example:1:1)',
+        detail: 'contact 03009876543 or a@b.example'
+      });
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+    const parsed = JSON.parse(lines[0]) as { error: string; detail: string };
+    assert.equal(/03001234567|03009876543/.test(parsed.error + parsed.detail), false, 'raw digit runs masked');
+    assert.equal(/a@b\.example/.test(parsed.error + parsed.detail), false, 'raw email masked');
+    assert.ok(parsed.error.includes('[REDACTED]'));
+  });
+
+  // SYS-TST-008: per-route latency histogram + aggregate p99.
+  await check('SYS-TST-008: requestFinished records a duration histogram and p99', () => {
+    const before = getMetricsSnapshot();
+    // Use an existing series (byRoute hit its 1000-series cap earlier in this
+    // suite, so a brand-new route folds into '<other>').
+    requestFinished('GET', '/api/v1/health', 200, 3);
+    requestFinished('GET', '/api/v1/health', 200, 120);
+    requestFinished('GET', '/api/v1/health', 200, 8000);
+    const after = getMetricsSnapshot();
+    const route = after.durationByRoute['GET /api/v1/health'];
+    assert.ok(route, 'per-route histogram present');
+    const beforeRoute = before.durationByRoute['GET /api/v1/health'];
+    assert.equal(route.count - (beforeRoute?.count ?? 0), 3, 'three samples recorded');
+    assert.equal(route.buckets.length, after.durationBucketsMs.length + 1, '+Inf bucket included');
+    assert.ok(route.sumMs - (beforeRoute?.sumMs ?? 0) >= 8123, 'sum includes the 8s sample: ' + route.sumMs);
+    const infIdx = route.buckets.length - 1;
+    assert.equal(route.buckets[infIdx] - (beforeRoute?.buckets[infIdx] ?? 0), 3, '+Inf bucket counted all samples');
+    // Quantile math: 100 samples where 99 <= 2500ms and one slower -> p99 = 2500.
+    const synth = { count: 100, sumMs: 0, buckets: [0, 0, 0, 0, 0, 0, 0, 0, 99, 99, 100, 100] };
+    assert.equal(histogramQuantileMs(synth, 0.99), 2500);
+    assert.equal(histogramQuantileMs({ count: 0, sumMs: 0, buckets: [] }, 0.99), 0, 'empty histogram is 0');
+    const text = renderMetrics();
+    assert.match(text, /# TYPE clothmarket_http_request_duration_seconds histogram/);
+    assert.match(text, /clothmarket_http_request_duration_seconds_bucket\{route="GET \/api\/v1\/health",le="\+Inf"\} \d+/);
+    assert.match(text, /clothmarket_http_request_duration_p99_seconds \d+(\.\d+)?/);
+  });
+
   // ---- DEV-014 (6.25): env-gated Sentry init ----
 
   await check('sentry: init is skipped entirely when SENTRY_DSN is unset (zero-cost default)', () => {
@@ -5108,9 +5290,45 @@ async function runUnitTests(): Promise<void> {
     assert.equal(initOpts?.tracesSampleRate, 0.5);
     const boom = new Error('boom');
     captureError(boom, { url: '/x' });
-    assert.equal(captured, boom);
+    // SYS-TST-006: a redacted COPY of the error is forwarded, not the raw
+    // object (the caller keeps the original for its own logging).
+    assert.ok(captured instanceof Error);
+    assert.equal((captured as Error).message, 'boom');
     assert.equal(parseTracesSampleRate(undefined), 0.1, 'default sample rate');
     assert.equal(parseTracesSampleRate('2'), 0.1, 'out-of-range falls back');
+  });
+
+  // SYS-TST-006: Sentry capture scrubs PII from the message/stack and extra.
+  await check('sentry: captureError redacts phones/emails in message, stack and extra (SYS-TST-006)', () => {
+    let initOpts: Record<string, unknown> | undefined;
+    let capturedErr: unknown;
+    let capturedOpts: Record<string, unknown> | undefined;
+    const fakeModule = {
+      init: (opts: Record<string, unknown>) => {
+        initOpts = opts;
+      },
+      setupExpressErrorHandler: () => undefined,
+      captureException: (err: unknown, opts?: Record<string, unknown>) => {
+        capturedErr = err;
+        capturedOpts = opts;
+      }
+    } as unknown as typeof SentryModuleImport;
+    initSentry({ SENTRY_DSN: 'https://x@y/1' }, fakeModule);
+    const boom = new Error('lookup failed for 03001234567 / a@b.example');
+    boom.stack = 'Error: lookup failed for 03001234567\n    at x (/a.js:1:1) a@b.example';
+    captureError(boom, { url: '/x', phone: '03009876543', note: 'email a@b.example here' });
+    assert.ok(capturedErr instanceof Error);
+    if (initOpts === undefined) assert.fail('init expected');
+    const msg = (capturedErr as Error).message;
+    assert.equal(/03001234567|03009876543/.test(msg), false, 'raw phone must not reach Sentry message: ' + msg);
+    assert.equal(/a@b\.example/.test(msg), false, 'raw email masked in message');
+    assert.ok(msg.includes('[REDACTED]'));
+    const stack = (capturedErr as Error).stack ?? '';
+    assert.equal(/03001234567|a@b\.example/.test(stack), false, 'stack scrubbed: ' + stack);
+    const extra = (capturedOpts?.extra ?? {}) as Record<string, unknown>;
+    assert.equal(extra.phone, '[REDACTED]', 'sensitive extra key masked');
+    assert.equal(/a@b\.example/.test(String(extra.note)), false, 'extra value email masked');
+    assert.ok(!/03009876543/.test(JSON.stringify(extra)), 'extra value phone masked');
   });
 
   // =========================================================================
@@ -5279,7 +5497,7 @@ async function runUnitTests(): Promise<void> {
         } as any,
         audit
       );
-      assert.deepEqual(await lister.list(undefined, '1', '10'), {
+      assert.deepEqual(await lister.list({ page: '1', page_size: '10' }), {
         data: [],
         meta: { page: 1, page_size: 10, total: 0 }
       });
@@ -5337,6 +5555,323 @@ async function runUnitTests(): Promise<void> {
       );
       assert.deepEqual(await me.me(), { id: 's1' });
     });
+  });
+
+  // ---- SYS audit remediation: money-path authorization, checkout DTO typing,
+  // ---- duplicate webhook, z-report role gate, tenant-admin routing ----
+  await check('SYS-API-010: staff cannot cancel a PAID order without PIN; owner and unpaid cancel still work', async () => {
+    const audit = { record: () => undefined } as any;
+    const cancelledOrder = {
+      status: 'cancelled',
+      number: 'ORD-CANCEL-1',
+      trackingNo: null,
+      customerSnapshot: {}
+    } as any;
+    const makeCtrl = (role: 'owner' | 'staff', paidPaisa: number, pinOk: boolean) => {
+      let cancelled = 0;
+      let pinCalls = 0;
+      const ctrl = new OrdersController(
+        { findOrder: async () => ({ status: 'confirmed', paidPaisa, number: 'ORD-CANCEL-1', customerSnapshot: {} } as any) } as any,
+        {
+          cancel: async () => {
+            cancelled += 1;
+            return { order: cancelledOrder, restoredItems: 0 };
+          }
+        } as any,
+        audit,
+        { send: async () => undefined } as any,
+        { dispatch: async () => undefined } as any,
+        undefined,
+        { checkElevationAsync: async () => { pinCalls += 1; return pinOk; } } as any
+      );
+      return { ctrl, counts: () => ({ cancelled, pinCalls }) };
+    };
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'staff', scoped: false }, async () => {
+      const denied = makeCtrl('staff', 5000, false);
+      await assert.rejects(
+        () => denied.ctrl.status('oid', { to: 'cancelled' } as any),
+        (e: any) => e instanceof HttpException && e.getStatus() === 403 && (e.getResponse() as { code?: string }).code === 'PIN_REQUIRED'
+      );
+      assert.equal(denied.counts().cancelled, 0, 'cancel must not run without elevation');
+      const elevated = makeCtrl('staff', 5000, true);
+      await elevated.ctrl.status('oid', { to: 'cancelled' } as any, 'elev-token');
+      assert.equal(elevated.counts().cancelled, 1, 'PIN-elevated staff cancel allowed');
+      const unpaid = makeCtrl('staff', 0, false);
+      await unpaid.ctrl.status('oid', { to: 'cancelled' } as any);
+      assert.equal(unpaid.counts().cancelled, 1, 'unpaid cancellation stays available to staff');
+    });
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'owner', scoped: false }, async () => {
+      const owner = makeCtrl('owner', 5000, false);
+      await owner.ctrl.status('oid', { to: 'cancelled' } as any);
+      assert.equal(owner.counts().cancelled, 1, 'owner may cancel a paid order without PIN');
+      assert.equal(owner.counts().pinCalls, 0, 'owner never needs elevation');
+    });
+  });
+
+  await check('SYS-API-004: the status controller does not re-emit order.cancelled (service owns it)', async () => {
+    const events: string[] = [];
+    const sms: string[] = [];
+    const ctrl = new OrdersController(
+      { findOrder: async () => ({ status: 'confirmed', paidPaisa: 0, number: 'ORD-4', customerSnapshot: { phone: '03001234567' } } as any) } as any,
+      { cancel: async () => ({ order: { status: 'cancelled', number: 'ORD-4', trackingNo: null, customerSnapshot: { phone: '03001234567' } }, restoredItems: 0 }) } as any,
+      { record: () => undefined } as any,
+      { send: async (n: { template: string }) => { sms.push(n.template); } } as any,
+      { dispatch: async (_t: string, e: string) => { events.push(e); } } as any,
+      undefined,
+      undefined
+    );
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'owner', scoped: false }, async () => {
+      await ctrl.status('oid', { to: 'cancelled' } as any);
+    });
+    assert.deepEqual(events, [], 'no controller-level order.cancelled webhook');
+    assert.deepEqual(sms, ['order_cancelled'], 'the SMS notification still fires');
+  });
+
+  await check('SYS-API-011: checkout customer object is nested-validated (phone pattern, unknown keys)', async () => {
+    const { plainToInstance } = await import('class-transformer');
+    const { validate } = await import('class-validator');
+    const { CheckoutDto, SingleCheckoutDto } = await import('../src/modules/pos/dto/pos.dto');
+    const opts = { whitelist: true, forbidNonWhitelisted: true, forbidUnknownValues: true };
+    const base = { payments: [{ method: 'cash', amountPaisa: 100 }] };
+    const single = { ...base, items: [{ variantId: '00000000-0000-4000-8000-000000000000', qty: 1 }] };
+    for (const [name, ctor, body] of [
+      ['CheckoutDto', CheckoutDto, base],
+      ['SingleCheckoutDto', SingleCheckoutDto, single]
+    ] as const) {
+      const ok = await validate(
+        plainToInstance(ctor as any, { ...body, customer: { phone: '03001234567', name: 'Customer' } }),
+        opts
+      );
+      assert.equal(ok.length, 0, name + ' accepts a valid customer');
+      const numeric = await validate(plainToInstance(ctor as any, { ...body, customer: { phone: 1234567890 } }), opts);
+      assert.ok(numeric.some((e) => e.property === 'customer'), name + ' rejects a numeric phone');
+      const extra = await validate(
+        plainToInstance(ctor as any, { ...body, customer: { phone: '03001234567', is_admin: true } }),
+        opts
+      );
+      assert.ok(extra.some((e) => e.property === 'customer'), name + ' rejects an unknown nested key');
+    }
+  });
+
+  await check('SYS-SEC-001: staff can read own Z-report only; other staff_id is 403 OWNER_REQUIRED', async () => {
+    const auditEvents: string[] = [];
+    const pos = { zReport: async (_t: string, _f?: string, _to?: string, s?: string) => ({ staff_id: s ?? null }) } as any;
+    const ctrl = new PosController(pos, { record: (e: { action: string }) => auditEvents.push(e.action) } as any);
+    await runWithTenant({ tenantId: 't1', userId: 'self-1', role: 'staff', scoped: false }, async () => {
+      await ctrl.zReport(undefined, undefined, undefined);
+      await ctrl.zReport(undefined, undefined, 'self-1');
+      await assert.rejects(
+        () => ctrl.zReport(undefined, undefined, 'other-2'),
+        (e: any) => e instanceof HttpException && e.getStatus() === 403 && (e.getResponse() as { code?: string }).code === 'OWNER_REQUIRED'
+      );
+    });
+    await runWithTenant({ tenantId: 't1', userId: 'owner-1', role: 'owner', scoped: false }, async () => {
+      assert.deepEqual(await ctrl.zReport(undefined, undefined, 'other-2'), { staff_id: 'other-2' });
+    });
+    assert.equal(auditEvents.filter((a) => a === 'pos.z_report').length, 3, 'each read is audited');
+  });
+
+  await check('SYS-ADM-006: a tenant JWT with role=admin stays tenant-scoped (never platform context)', async () => {
+    const { TenantMiddleware } = await import('../src/common/tenant/tenant.middleware');
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    const mw = new TenantMiddleware(jwt);
+    const token = jwt.sign({ sub: 'u-admin', role: 'admin', tenant_id: 'tenant-123' });
+    let captured: any;
+    await new Promise<void>((resolve, reject) => {
+      try {
+        mw.use(
+          { originalUrl: '/api/v1/products', method: 'GET', headers: { authorization: 'Bearer ' + token } },
+          {},
+          () => {
+            captured = getTenantContext();
+            resolve();
+          }
+        );
+      } catch (err) {
+        reject(err);
+      }
+    });
+    assert.equal(captured?.tenantId, 'tenant-123', 'tenant id preserved');
+    assert.equal(captured?.role, 'admin', 'claim role preserved for enforceTenantStatus to re-sync');
+    // A platform admin claim still routes to the platform lane on /admin.
+    const adminToken = jwt.sign({ sub: 'a1', role: 'admin', is_platform_admin: true });
+    let adminCtx: any;
+    await new Promise<void>((resolve) => {
+      mw.use(
+        { originalUrl: '/api/v1/admin/shops', method: 'GET', headers: { authorization: 'Bearer ' + adminToken } },
+        {},
+        () => {
+          adminCtx = getTenantContext();
+          resolve();
+        }
+      );
+    });
+    assert.equal(adminCtx?.tenantId, '', 'platform admin lane preserved');
+    assert.equal(adminCtx?.role, 'admin');
+  });
+
+  await check('SYS-ADM-003: each shop-lifecycle endpoint enforces its source status', async () => {
+    const { AdminController } = await import('../src/modules/admin/admin.controller');
+    const calls: string[] = [];
+    const admin = {
+      getOwnerContact: async () => undefined,
+      findShopById: async () => ({ id: 's1', tenantId: 's1', slug: 's', name: 'S', city: '', status: 'approved', suspendedReason: null, createdAt: new Date().toISOString() }),
+      setStatus: async () => {
+        calls.push('setStatus');
+        return { id: 's1', tenantId: 's1', slug: 's', name: 'S', city: '', status: 'approved', suspendedReason: null, createdAt: new Date().toISOString() };
+      }
+    } as any;
+    const ctrl = new AdminController(admin, { record: () => undefined } as any, { send: async () => undefined } as any);
+    await runWithTenant({ tenantId: '', userId: 'admin-1', role: 'admin', scoped: false }, async () => {
+      // approve is only for pending; an approved shop must use reactivate.
+      await assert.rejects(
+        () => ctrl.approve('11111111-1111-4111-8111-111111111111'),
+        (e: any) => e instanceof HttpException && e.getStatus() === 409 && (e.getResponse() as { code?: string }).code === 'INVALID_TRANSITION'
+      );
+      // suspend is valid from approved.
+      await ctrl.suspend('11111111-1111-4111-8111-111111111111', { reason: 'x' } as any);
+    });
+    assert.deepEqual(calls, ['setStatus'], 'only the valid transition reached setStatus');
+  });
+
+  await check('SYS-SEC-001: POS controller routes are wired (regression floor for z-report gate)', async () => {
+    const pos = {
+      openCart: async () => ({ id: 'c1' }),
+      addItem: async () => ({ id: 'c1' }),
+      applyDiscount: async () => ({ id: 'c1' }),
+      attachCustomer: async () => ({ id: 'c1' }),
+      hold: async () => ({ id: 'c1' }),
+      resume: async () => ({ id: 'c1' }),
+      checkout: async () => ({ ok: true }),
+      checkoutDirect: async () => ({ ok: true }),
+      quote: async () => ({ totalPaisa: 0 }),
+      getCheckoutIdempotencyStatus: async () => ({ status: 'not_found', receipt: null }),
+      getTenantTaxClasses: async () => [],
+      returnItems: async () => ({ credit_note: {}, restored: true }),
+      zReport: async () => ({ ok: true })
+    } as any;
+    const ctrl = new PosController(pos, { record: () => undefined } as any);
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'owner', scoped: false }, async () => {
+      assert.deepEqual(await ctrl.open({ device_id: 'd' } as any), { id: 'c1' });
+      await ctrl.add('c1', { variantId: 'v', qty: 1 } as any);
+      await ctrl.discount('c1', { type: 'percent', value: 1 } as any);
+      await ctrl.customer('c1', { phone: '03001234567' } as any);
+      await ctrl.hold('c1');
+      await ctrl.resume('c1');
+      await ctrl.checkout('c1', { payments: [{ method: 'cash', amountPaisa: 1 }] } as any, 'k');
+      await ctrl.checkoutDirect({ items: [{ variantId: 'v', qty: 1 }], payments: [{ method: 'cash', amountPaisa: 1 }] } as any, 'k');
+      await ctrl.quote({ items: [{ variantId: 'v', qty: 1 }] } as any);
+      await ctrl.checkoutIdempotencyStatus('k');
+      assert.deepEqual(await ctrl.taxClasses(), { tax_classes: [] });
+      await ctrl.returns({ invoiceId: 'i', items: [{ variantId: 'v', qty: 1 }], refundMethod: 'cash' } as any);
+      await ctrl.zReport();
+    });
+  });
+
+  await check('SYS-DB-001: cart claim uses a guarded UPDATE and 409s on zero rows', async () => {
+    const calls: string[] = [];
+    const makeDs = (rows: unknown[]) => ({
+      isInitialized: true,
+      transaction: async (cb: (em: unknown) => Promise<unknown>) =>
+        cb({
+          query: async (sql: string) => {
+            calls.push(sql);
+            return rows;
+          }
+        })
+    });
+    const deps = [
+      {} as never, {} as never, new NoopUnitOfWork() as unknown as UnitOfWork, {} as never, {} as never,
+      {} as never, {} as never, {} as never, {} as never, {} as never, {} as never
+    ] as const;
+    const okSvc = new PosService(...deps, makeDs([{ id: 'c1' }]) as never);
+    await (okSvc as unknown as { claimCartForCheckout: (t: string, c: string) => Promise<void> })
+      .claimCartForCheckout('t1', '11111111-1111-4111-8111-111111111111');
+    assert.ok(calls.some((sql) => sql.includes("status = 'completing'") && sql.includes("status = 'open'")), 'guarded transition issued');
+    const lostSvc = new PosService(...deps, makeDs([]) as never);
+    await assert.rejects(
+      () =>
+        (lostSvc as unknown as { claimCartForCheckout: (t: string, c: string) => Promise<void> })
+          .claimCartForCheckout('t1', '11111111-1111-4111-8111-111111111111'),
+      (e: any) => e instanceof HttpException && e.getStatus() === 409 && e.message === 'CART_COMPLETED'
+    );
+  });
+
+  await check('SYS-API-001: storefront shop info exposes the tenant loyalty rate', async () => {
+    const { StorefrontService } = await import('../src/modules/storefront/storefront.service');
+    const fakeDs: any = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('FROM tenants')) {
+          return [{ id: '11111111-1111-4111-8111-111111111111', slug: 'demo', name: 'Demo', settings: {}, tax_classes: [], status: 'approved', deleted_at: null }];
+        }
+        return [];
+      }
+    };
+    const svc = new StorefrontService(
+      { listProducts: async () => ({ data: [] }), listCategories: async () => [] } as any,
+      {} as any, {} as any, {} as any, {} as any, {} as any, {} as any,
+      { getConfig: async () => ({ enabled: true, earnDivisorPaisa: 10000, paisaPerPoint: 50, expiryDays: null }) } as any,
+      {} as any, {} as any, {} as any, {} as any, fakeDs
+    );
+    const info = (await svc.shopInfo('demo')) as { loyalty?: { paisaPerPoint: number } };
+    assert.equal(info.loyalty?.paisaPerPoint, 50, 'tenant rate (not the legacy 100) is published');
+  });
+
+  await check('SYS-DB-007: subscription gate blocks expired/suspended shops and fails closed on read errors', async () => {
+    const { assertSubscriptionActive } = await import('../src/common/billing/subscription-gate');
+    const ds = (state: string | Error) =>
+      ({
+        isInitialized: true,
+        query: async () => {
+          if (state instanceof Error) throw state;
+          return [{ state }];
+        }
+      }) as any;
+    await assertSubscriptionActive(ds('ok'), 't1');
+    await assert.rejects(
+      () => assertSubscriptionActive(ds('expired'), 't1'),
+      (e: any) => e instanceof HttpException && e.getStatus() === 403 && (e.getResponse() as { code?: string }).code === 'SUBSCRIPTION_INACTIVE'
+    );
+    await assert.rejects(
+      () => assertSubscriptionActive(ds('suspended'), 't1'),
+      (e: any) => e instanceof HttpException && e.getStatus() === 403 && (e.getResponse() as { code?: string }).code === 'SUBSCRIPTION_INACTIVE'
+    );
+    await assert.rejects(
+      () => assertSubscriptionActive(ds(new Error('db down')), 't1'),
+      (e: any) => e instanceof HttpException && e.getStatus() === 503
+    );
+    await assertSubscriptionActive(undefined, 't1'); // no DB (unit/dev) is a no-op
+  });
+
+  await check('SYS-ADM-001: dunning pass announces each affected shop and audits per tenant', async () => {
+    const { AdminPlanService } = await import('../src/modules/admin/admin-plan.service');
+    const notices: { template: string; channel: string; recipient: string; tenantId: string | null }[] = [];
+    const audits: { action: string; tenantId: string | null }[] = [];
+    const ds = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('platform_run_dunning')) {
+          return [{ dunning: 1, suspended: 1, dunning_tenants: ['t-dun'], suspended_tenants: ['t-sus'] }];
+        }
+        if (sql.includes('FROM subscriptions')) return [{ plan: 'Pro', current_period_end: new Date().toISOString() }];
+        if (sql.includes('platform_list_staff')) return [];
+        return [];
+      }
+    } as any;
+    const shops = { findShopById: async (id: string) => ({ id, tenantId: id, name: 'Shop ' + id, status: 'approved' }) } as any;
+    const svc = new AdminPlanService(shops, {} as any, ds,
+      { send: async (n: any) => { notices.push({ template: n.template, channel: n.channel, recipient: n.recipient, tenantId: n.tenantId }); } } as any,
+      { record: (e: any) => { audits.push({ action: e.action, tenantId: e.tenantId }); } } as any
+    );
+    const result = await svc.runDunning();
+    assert.deepEqual(result, { dunning: 1, suspended: 1 });
+    assert.ok(notices.some((n) => n.tenantId === 't-dun' && n.template === 'subscription_overdue' && n.channel === 'in_app'));
+    assert.ok(notices.some((n) => n.tenantId === 't-sus' && n.template === 'subscription_suspended' && n.channel === 'in_app'));
+    assert.deepEqual(audits, [
+      { action: 'billing.dunning', tenantId: 't-dun' },
+      { action: 'billing.dunning_suspend', tenantId: 't-sus' }
+    ]);
   });
 
   // ---- qa-08 (6.10): per-module unit specs (services against repository seams) ----

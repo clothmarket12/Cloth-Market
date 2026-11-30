@@ -50,6 +50,17 @@ describe('adm-20 contrast tokens', () => {
     ['light', LIGHT],
     ['dark', DARK_THEME]
   ] as const) {
+    // UX-008: secondary text (13px .muted, 12px table headers, timestamps)
+    // must stay AA on every neutral surface in BOTH themes.
+    it(`${themeName}: --muted is >= 4.5:1 on --bg, --surface and --surface-2`, () => {
+      for (const bg of ['--bg', '--surface', '--surface-2']) {
+        expect(theme['--muted'], `${themeName} missing --muted`).toBeTruthy();
+        expect(theme[bg], `${themeName} missing ${bg}`).toBeTruthy();
+        const r = ratio(theme['--muted'], theme[bg]);
+        expect(r, `${themeName} --muted on ${bg} = ${r.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
     it(`${themeName}: status tokens are >= 4.5:1 on softs, --bg and --surface`, () => {
       const pairs: Array<[string, string]> = [
         ['--success', '--success-soft'],

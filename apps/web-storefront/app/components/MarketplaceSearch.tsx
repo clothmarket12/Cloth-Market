@@ -1,6 +1,7 @@
 'use client';
 
 import LocaleLink from '@/app/components/LocaleLink';
+import Notice from '@/app/components/Notice';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, formatPaisa, isTimeoutError, timeoutSignal } from '@/lib/api';
@@ -115,8 +116,10 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
         className="search-row"
         onSubmit={(e) => {
           e.preventDefault();
-          setMaxPricePaisa(null);
-          void search(q, city, null);
+          // SYS-SF-005: the URL is authoritative. Pass the max_price parsed
+          // from the URL through (null when absent) instead of silently
+          // dropping the active cap on a manual search.
+          void search(q, city, maxPricePaisa);
         }}
       >
         <input
@@ -136,15 +139,22 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
         </button>
       </form>
       {error && (
-        <div className="notice warn" style={{ marginTop: 14, alignItems: 'center', justifyContent: 'space-between' }}>
+        <Notice
+          kind="warn"
+          role="alert"
+          style={{ marginTop: 14, alignItems: 'center', justifyContent: 'space-between' }}
+        >
           <span>{error}</span>
           <button type="button" className="btn small ghost" onClick={() => void search(q, city, maxPricePaisa)}>
             {t('common.retry')}
           </button>
-        </div>
+        </Notice>
       )}
       {searched && !error && (
-        <div className="grid" style={{ marginTop: 16 }}>
+        <>
+          {/* SYS-UX-010: give the result grid an h2 so card h3s do not skip a level. */}
+          <h2 style={{ margin: '18px 0 4px' }}>{t('search.results')}</h2>
+          <div className="grid" style={{ marginTop: 16 }}>
           {results.length === 0 && <p className="muted">{t('search.noResults')}</p>}
           {results.map((r) => {
             const imgKey = r.product_id + '-' + r.sku;
@@ -176,7 +186,8 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
               </div>
             );
           })}
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

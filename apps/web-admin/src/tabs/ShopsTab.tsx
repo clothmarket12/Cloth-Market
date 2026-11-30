@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import { API, boundedFetch, buildAdminHeaders } from '../lib/session';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
+import { SupportLinkNotice } from './SupportLinkNotice';
 import type {
   AdminShopDetail,
   AuditEntry,
@@ -9,9 +10,11 @@ import type {
   Plan,
   PlatformKpis,
   Shop,
+  SupportLink,
   Workspace
 } from '../types';
 
+/** ADM-007: live seconds until a one-time support link expires. */
 // Shops tab (ARCH-008): shop list + lifecycle actions + audit log, plus the
 // in-console shop workspace (adm-25). List/filter/workspace state stays in
 // the shell because refresh() and billing read the same shops/plans lists.
@@ -49,29 +52,25 @@ export default function ShopsTab(props: {
   setAuditActorInput: (value: string) => void;
   auditTenantInput: string;
   setAuditTenantInput: (value: string) => void;
-  auditFromInput: string;
-  setAuditFromInput: (value: string) => void;
-  auditToInput: string;
-  setAuditToInput: (value: string) => void;
-  applyAuditFilters: () => void;
-  clearAuditFilters: () => void;
-  loadMoreShops: () => Promise<void>;
-  loadMoreAudit: () => Promise<void>;
+  auditFromInput: string; setAuditFromInput: (value: string) => void;
+  auditToInput: string; setAuditToInput: (value: string) => void;
+  applyAuditFilters: () => void; clearAuditFilters: () => void;
+  loadMoreShops: () => Promise<void>; loadMoreAudit: () => Promise<void>;
   buildAuditPath: (cursor?: string | null, format?: 'json' | 'csv') => string;
   loadShopDetail: (id: string) => Promise<void>;
   act: (id: string, action: 'approve' | 'suspend' | 'reactivate', name: string) => Promise<void>;
   openWorkspace: (shop: Shop) => Promise<void>;
   closeWorkspace: () => void;
   openDashboardTab: (shop: Shop, tab: string) => Promise<void>;
+  supportLink: SupportLink | null;
+  clearSupportLink: () => void;
   setError: (message: string) => void;
 }) {
   const workspace = props.workspace;
-  // adm-12: subscribe-form modal state (opened from the workspace view).
-  const [subscribeModal, setSubscribeModal] = useState<{ shop: Shop } | null>(null);
-  // F-E16: authenticated blob download of the audit log CSV attachment.
+  const [subscribeModal, setSubscribeModal] = useState<{ shop: Shop } | null>(null); // F-E16: CSV via authenticated blob
   const exportAuditCsv = async () => {
-    props.setCsvBusy(true);
-    props.setError('');
+
+    props.setCsvBusy(true); props.setError('');
     try {
       // adm-15: the export honours the currently applied filters.
       const res = await boundedFetch(API + props.buildAuditPath(null, 'csv'), {
@@ -112,7 +111,8 @@ export default function ShopsTab(props: {
     <>
     <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
       <span className="small">
-        <b>Support session</b> for {workspace.shop.name} — reason: “{workspace.reason}” · read-only support access · every dashboard tab is a new audited session · sessions expire in 15 minutes
+        <b>Support session</b> for {workspace.shop.name} — reason: “{workspace.reason}” · read-only support access · every dashboard tab is a new audited session · each link's one-time code expires in{' '}
+        {Math.max(1, Math.round(workspace.session.expires_in / 60))} minute(s); dashboard access lasts 15 minutes
       </span>
       <button className="btn small" onClick={() => void props.openDashboardTab(workspace.shop, 'today')}>
         Open Shop Dashboard (Read-only)
@@ -172,9 +172,22 @@ export default function ShopsTab(props: {
         </button>
       ))}
     </div>
+    {props.supportLink && props.supportLink.shopId === workspace.shop.id && (
+      <SupportLinkNotice link={props.supportLink} onDismiss={props.clearSupportLink} />
+    )}
     </>
     )}
-    {!props.detailLoading && !props.shopDetail && <p className="error">Could not load shop detail — check the API and refresh.</p>}
+    {!props.detailLoading && !props.shopDetail && (
+      <p className="error" role="alert">
+        Could not load shop details.{' '}
+        <button
+          className="btn small ghost"
+          onClick={() => void props.loadShopDetail(workspace.shop.id)}
+        >
+          Retry
+        </button>
+      </p>
+    )}
     </>
     )}
     {!workspace && (

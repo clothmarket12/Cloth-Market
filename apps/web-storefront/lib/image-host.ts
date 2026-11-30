@@ -9,7 +9,51 @@ export const IMAGE_PROTOCOL =
     ? ('https' as const)
     : ('http' as const);
 
-const OPTIMIZABLE_IMAGE_HOSTS = [IMAGE_HOST, 'localhost'];
+export interface OptimizableOrigin {
+  protocol: 'http' | 'https';
+  hostname: string;
+}
+
+function parseOrigin(value: string | undefined): OptimizableOrigin | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return {
+      protocol: url.protocol === 'http:' ? 'http' : 'https',
+      hostname: url.hostname
+    };
+  } catch {
+    return null;
+  }
+}
+
+// SYS-PERF-010: when local media is enabled the API serves uploads from its
+// own origin (PUBLIC_MEDIA_BASE_URL or the request host), not the S3/CDN host.
+// Those URLs must also pass the optimizer or CardImage falls back to the
+// unoptimized original. The API origin is already known to the storefront via
+// NEXT_PUBLIC_API_BASE; NEXT_PUBLIC_MEDIA_BASE_URL covers a separate media host.
+const extraOrigins = [
+  parseOrigin(process.env.NEXT_PUBLIC_MEDIA_BASE_URL),
+  parseOrigin(process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:3000/api/v1')
+].filter((o): o is OptimizableOrigin => o !== null);
+
+const originKey = (o: OptimizableOrigin) => `${o.protocol}://${o.hostname}`;
+
+const allOrigins: OptimizableOrigin[] = [
+  { protocol: IMAGE_PROTOCOL, hostname: IMAGE_HOST },
+  { protocol: 'http', hostname: 'localhost' },
+  ...extraOrigins
+];
+
+/** Remote patterns for next.config images.remotePatterns (SYS-PERF-010). */
+export const OPTIMIZABLE_IMAGE_ORIGINS: OptimizableOrigin[] = allOrigins.filter(
+  (o, i, all) => all.findIndex((x) => originKey(x) === originKey(o)) === i
+);
+
+const OPTIMIZABLE_IMAGE_HOSTS = Array.from(
+  new Set(OPTIMIZABLE_IMAGE_ORIGINS.map((o) => o.hostname))
+);
 
 /** True when the URL's host can go through the Next image optimizer. */
 export function isOptimizableImageUrl(url: string): boolean {

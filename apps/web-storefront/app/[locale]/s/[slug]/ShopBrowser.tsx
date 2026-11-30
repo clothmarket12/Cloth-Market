@@ -1,6 +1,7 @@
 'use client';
 
 import LocaleLink from '@/app/components/LocaleLink';
+import Notice from '@/app/components/Notice';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../components/LangToggle';
 import CardImage from '../../../components/CardImage';
@@ -197,7 +198,10 @@ export default function ShopBrowser(props: {
         <nav className="links">
           <LocaleLink href="/">{t('nav.shops')}</LocaleLink>
           <LocaleLink href="/track">{t('nav.trackOrder')}</LocaleLink>
-          <LocaleLink href={'/s/' + encodeURIComponent(slug) + '/checkout'}>{t('nav.cart', { count: cartCount })}</LocaleLink>
+          <LocaleLink href={'/s/' + encodeURIComponent(slug) + '/checkout'}>
+            {/* SYS-UX-001: announce cart-count changes as items are added. */}
+            <span aria-live="polite" aria-atomic="true">{t('nav.cart', { count: cartCount })}</span>
+          </LocaleLink>
           <LangToggle />
         </nav>
       </header>
@@ -279,8 +283,8 @@ export default function ShopBrowser(props: {
         )}
       </section>
       {catalogError && (
-        <div
-          className="notice warn"
+        <Notice
+          kind="warn"
           role="alert"
           style={{ marginTop: 16, marginBottom: 16, justifyContent: 'space-between', alignItems: 'center' }}
         >
@@ -292,11 +296,13 @@ export default function ShopBrowser(props: {
           >
             {t('common.retry')}
           </button>
-        </div>
+        </Notice>
       )}
       {!catalogError && visibleProducts.length === 0 && !loadingProducts && (
         <p className="muted" style={{ marginBottom: 24 }}>{t('shop.noProducts')}</p>
       )}
+      {/* SYS-UX-010: give the product grid an h2 so card h3s do not skip a level. */}
+      <h2 className="products-heading">{t('shop.products')}</h2>
       <div className="grid">
         {visibleProducts.map((p) => {
           const variant = p.variants.find((v) => v.id === selected[p.id]) ?? p.variants[0];

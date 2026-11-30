@@ -77,6 +77,12 @@ export interface ShopInfo {
   tax_classes?: TaxClassConfig[];
   deliveryNote?: string;
   featured: Product[];
+  /** SYS-API-001: tenant loyalty economics (server-authoritative rate). */
+  loyalty?: {
+    enabled: boolean;
+    earnDivisorPaisa: number;
+    paisaPerPoint: number;
+  };
 }
 
 export interface ReturnItem {
@@ -229,13 +235,15 @@ export interface CartQuote {
 export async function getCartQuote(
   slug: string,
   items: { variantId: string; qty: number }[],
-  zoneId?: string
+  zoneId?: string,
+  // SYS-PERF-009: callers may supersede an in-flight quote (qty stepping).
+  signal?: AbortSignal
 ): Promise<CartQuote> {
   const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/cart/quote', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ items, zone_id: zoneId || undefined }),
-    signal: timeoutSignal()
+    signal: timeoutSignal(signal)
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));

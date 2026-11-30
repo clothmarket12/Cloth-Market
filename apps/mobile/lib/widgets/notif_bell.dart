@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../screens/notifications_screen.dart';
+import 'freshness.dart';
 
 /// Shared unread badge state so the per-tab bells stay in sync.
 /// Global on purpose (mob-16): HomeShell mounts every tab screen once via
@@ -12,14 +13,32 @@ class UnreadBadgeController {
   final ValueNotifier<int> count = ValueNotifier<int>(0);
 
   Future<void>? _inFlight;
+  DateTime? _lastLoadedAt;
 
   /// Best-effort unread badge count; keeps the previous value on failure.
   /// The in-flight guard collapses the five per-tab initState loads into one
   /// request (review fix: 5 duplicate GETs at startup).
-  Future<void> load() {
+  ///
+  /// SYS-PERF-007: a successful load is reused for [tabRefreshWindow] — tab
+  /// switches no longer fire an unread-count request on every tap. Pass
+  /// `force: true` for explicit refreshes (app resume, inbox return).
+  Future<void> load({bool force = false}) {
+    if (!force &&
+        _lastLoadedAt != null &&
+        DateTime.now().difference(_lastLoadedAt!) < tabRefreshWindow) {
+      return Future<void>.value();
+    }
     return _inFlight ??= _doLoad().whenComplete(() {
       _inFlight = null;
     });
+  }
+
+  /// Test hook: clears the freshness window so the next [load] always hits
+  /// the API (module state otherwise leaks across test cases).
+  void reset() {
+    _lastLoadedAt = null;
+    _inFlight = null;
+    count.value = 0;
   }
 
   Future<void> _doLoad() async {
@@ -28,6 +47,7 @@ class UnreadBadgeController {
       final next =
           body is Map && body['count'] is num ? (body['count'] as num).toInt() : 0;
       if (count.value != next) count.value = next;
+      _lastLoadedAt = DateTime.now();
     } catch (_) {
       // Network loss: badge simply stays as-is.
     }
@@ -77,7 +97,7 @@ class _NotifBellState extends State<NotifBell> {
         ),
       ),
     );
-    unreadBadge.load();
+    unreadBadge.load(force: true);
   }
 
   @override

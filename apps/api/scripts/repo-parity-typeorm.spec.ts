@@ -7,6 +7,7 @@
 //   pnpm test:repo-parity:typeorm
 //   (requires DATABASE_URL; the CI e2e job runs this after migrations.)
 
+import * as assert from 'node:assert/strict';
 import { config as loadEnv } from 'dotenv';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -97,6 +98,7 @@ async function cleanupScratchTenants(): Promise<void> {
       'payments',
       'invoices',
       'orders',
+      'customers',
       'variants',
       'products'
     ]) {
@@ -154,6 +156,101 @@ async function main(): Promise<void> {
       () => new TypeOrmCatalogRepository(dataSource, new NotificationService()),
       { ensureTenants }
     );
+    // ---- SYS-DB-002: voidInvoice's ALREADY_VOIDED check is atomic with the
+    // ---- transition (two concurrent voids => one success, one rejection).
+    await check('SYS-DB-002: concurrent voids of one invoice — exactly one wins', async () => {
+      const tenantId = randomUUID();
+      await ensureTenants([tenantId]);
+      const repo = new TypeOrmOrdersRepository(dataSource);
+      const order = await repo.addOrder({
+        id: randomUUID(),
+        tenantId,
+        number: await repo.nextNumber(tenantId, 'ORD'),
+        source: 'pos',
+        status: 'confirmed',
+        customerSnapshot: {},
+        subtotalPaisa: 1000,
+        discountPaisa: 0,
+        taxPaisa: 0,
+        shippingPaisa: 0,
+        totalPaisa: 1000,
+        paidPaisa: 1000,
+        codFlag: false,
+        payments: [],
+        items: [],
+        timeline: [{ status: 'confirmed', at: new Date().toISOString(), by: 'u' }],
+        createdAt: new Date().toISOString()
+      });
+      const invoice = await repo.addInvoice({
+        id: randomUUID(),
+        tenantId,
+        orderId: order.id,
+        type: 'sale',
+        number: await repo.nextNumber(tenantId, 'INV'),
+        totalPaisa: 1000,
+        taxBreakdown: [],
+        voided: false,
+        createdAt: new Date().toISOString()
+      });
+      const results = await Promise.allSettled([
+        repo.voidInvoice(tenantId, invoice.id, 'first'),
+        repo.voidInvoice(tenantId, invoice.id, 'second')
+      ]);
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      assert.equal(fulfilled.length, 1, 'exactly one void commits');
+      const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult | undefined;
+      const reason = rejected?.reason as { message?: string } | string | undefined;
+      assert.match(String(typeof reason === 'string' ? reason : reason?.message ?? reason), /ALREADY_VOIDED/, 'loser sees ALREADY_VOIDED');
+    });
+
+    // ---- SYS-DB-003: the normalized-phone uniqueness (migration 077) rejects
+    // ---- a second spelling of the same number.
+    await check('SYS-DB-003: normalized phone is unique per tenant', async () => {
+      const tenantId = randomUUID();
+      await ensureTenants([tenantId]);
+      await superQuery('INSERT INTO customers (tenant_id, name, phone) VALUES ($1, $2, $3)', [
+        tenantId,
+        'Canonical',
+        '03001234567'
+      ]);
+      await assert.rejects(
+        () =>
+          superQuery('INSERT INTO customers (tenant_id, name, phone) VALUES ($1, $2, $3)', [
+            tenantId,
+            'Variant',
+            '+923001234567'
+          ]),
+        (err: { code?: string }) => err?.code === '23505',
+        'variant spelling of the same normalized phone must be rejected'
+      );
+    });
+
+    // ---- SYS-DB-006: nextNumber() must set app.tenant_id itself. A second
+    // ---- pool guarantees the first statement of the call runs on a connection
+    // ---- that never saw the GUC set by an earlier call in this process; with
+    // ---- FORCE-RLS on tenant_sequences (migration 031) the INSERT inside
+    // ---- next_tenant_seq fails closed (42501) unless scope() ran first.
+    await check('SYS-DB-006: nextNumber sets the tenant GUC itself (works first in a fresh transaction)', async () => {
+      const tenantId = randomUUID();
+      await ensureTenants([tenantId]);
+      const fresh = new DataSource({
+        type: 'postgres',
+        url: DATABASE_URL,
+        entities: [ProductEntity, VariantEntity, StockMovementEntity, BarcodeEntity, OrderEntity, OrderItemEntity, InvoiceEntity, PaymentEntity],
+        namingStrategy: new SnakeNamingStrategy(),
+        synchronize: false,
+        logging: false
+      });
+      await fresh.initialize();
+      try {
+        const repo = new TypeOrmOrdersRepository(fresh);
+        const n = await repo.nextNumber(tenantId, 'ORD');
+        assert.match(n, /^ORD-\d{4}-\d{6}$/, 'sequence allocated on a fresh connection: ' + n);
+      } finally {
+        await fresh.destroy();
+      }
+    });
+
     // The DEV-002 boot gate is DB-independent; run it here too so the e2e job
     // covers it even when the unit job is not executed in isolation.
     await runBootGateCheck(check);

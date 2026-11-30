@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import { API, boundedFetch } from '../lib/session';
 import { api } from '../lib/api';
-import type { ApiHealth, OutboxData, PlatformKpis } from '../types';
+import { findShopByTenant } from '../lib/shopLabel';
+import type { ApiHealth, OutboxData, PlatformKpis, Shop } from '../types';
 
 // Compact number formatting for KPI cards: 999 → "999", 1200 → "1.2k", 3.4 L, 5.6 Cr.
 function compact(n: number): string {
@@ -19,6 +20,7 @@ function compact(n: number): string {
 export default function OpsTab(props: {
   kpis: PlatformKpis | null;
   setKpis: (value: PlatformKpis | null) => void;
+  shops: Shop[];
   outbox: OutboxData | null;
   setOutbox: (value: OutboxData | null) => void;
   outboxError: string;
@@ -104,10 +106,21 @@ export default function OpsTab(props: {
         <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Next attempt</th></tr>
       </thead>
       <tbody>
-        {props.outbox.recent.slice(0, 8).map((e) => (
+        {props.outbox.recent.slice(0, 8).map((e) => {
+          // UX-019: identify the shop by name/slug, not a truncated UUID.
+          const shop = findShopByTenant(props.shops, e.tenantId);
+          const shopName = e.tenantName ?? shop?.name ?? e.tenantSlug ?? shop?.slug;
+          return (
           <tr key={e.id}>
             <td>{e.kind}</td>
-            <td className="small">{e.tenantId ? e.tenantId.slice(0, 8) + '…' : '—'}</td>
+            <td className="small">
+              {shopName ? (
+                <>
+                  {shopName}
+                  {shop && <div className="muted">/{shop.slug}</div>}
+                </>
+              ) : e.tenantId ? e.tenantId.slice(0, 8) + '…' : '—'}
+            </td>
             <td>
               <span className={'badge ' + (e.status === 'done' ? 'ok' : e.status === 'failed' ? 'warn' : e.status === 'processing' ? 'info' : '')}>
                 {e.status}
@@ -117,7 +130,8 @@ export default function OpsTab(props: {
             <td className="small">{e.lastError ?? '—'}</td>
             <td className="small">{formatPktDateTime(e.nextAttemptAt)}</td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
     </div>

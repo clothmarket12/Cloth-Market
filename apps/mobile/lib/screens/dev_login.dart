@@ -60,6 +60,17 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
 
   void _setBase(String url) => setState(() => _base.text = url);
 
+  /// SYS-MOB-002: translate the platform's raw
+  /// "CLEARTEXT communication ... not permitted" exception into an actionable,
+  /// localized message instead of showing staff an opaque client exception.
+  String _errorMessage(Object error) {
+    final text = error.toString();
+    if (text.contains('CLEARTEXT') || text.toLowerCase().contains('cleartext')) {
+      return AppLocalizations.of(context)!.cleartextBlocked;
+    }
+    return text;
+  }
+
   /// E16: switches the app language and persists the choice immediately.
   Future<void> _changeLanguage(String languageCode) async {
     appLocale.value = Locale(languageCode);
@@ -96,7 +107,7 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
       setState(() =>
           _statusMessage = devCode != null ? l10n.otpSentDevCode(devCode) : l10n.otpSent);
     } catch (e) {
-      setState(() => _statusMessage = e.toString());
+      setState(() => _statusMessage = _errorMessage(e));
     } finally {
       setState(() => _busy = false);
     }
@@ -133,7 +144,7 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
         MaterialPageRoute<void>(builder: (_) => const HomeShell()),
       );
     } catch (e) {
-      setState(() => _statusMessage = e.toString());
+      setState(() => _statusMessage = _errorMessage(e));
     } finally {
       setState(() => _busy = false);
     }

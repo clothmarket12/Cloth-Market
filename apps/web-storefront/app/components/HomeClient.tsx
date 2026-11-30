@@ -44,17 +44,19 @@ export default function HomeClient(props: { shops: ShopDirectoryShop[] | null; c
       </section>
 
       <section className="bento">
-        <LocaleLink href="/?q=Eid" style={{ background: 'linear-gradient(135deg, #c73e57, #d65a71)' }}>
+        {/* SYS-UX-007: stops darkened so 12-13px white labels clear 4.5:1
+            (no opacity on .tag/.cta). Checked by lib/globals-css.test.ts. */}
+        <LocaleLink href="/?q=Eid" style={{ background: 'linear-gradient(135deg, #a82e45, #b6425a)' }}>
           <span className="tag">{t('home.bentoWeek')}</span>
           <strong>{t('home.bentoEid')}</strong>
           <span className="cta">{t('home.bentoCtaCollection')}</span>
         </LocaleLink>
-        <LocaleLink href="/?q=Khadi&city=Karachi" style={{ background: 'linear-gradient(135deg, #b87414, #d48d25)' }}>
+        <LocaleLink href="/?q=Khadi&city=Karachi" style={{ background: 'linear-gradient(135deg, #7a4c08, #94600f)' }}>
           <span className="tag">{t('home.bentoNew')}</span>
           <strong>{t('home.bentoKhadi')}</strong>
           <span className="cta">{t('home.bentoCtaExplore')}</span>
         </LocaleLink>
-        <LocaleLink href="/?city=Lahore#shops" style={{ background: 'linear-gradient(135deg, #0e6f66, #1d8f84)' }}>
+        <LocaleLink href="/?city=Lahore#shops" style={{ background: 'linear-gradient(135deg, #0a544e, #0c6058)' }}>
           <span className="tag">{t('home.bentoNear')}</span>
           <strong>{t('home.bentoLahore')}</strong>
           <span className="cta">{t('home.bentoCtaBrowse')}</span>

@@ -99,6 +99,10 @@ export interface Plan {
 export interface OutboxEventRow {
   id: string;
   tenantId: string;
+  // UX-019: optional joined labels — the console falls back to the loaded
+  // shops map when the API omits them.
+  tenantName?: string | null;
+  tenantSlug?: string | null;
   kind: string;
   status: string;
   attempts: number;
@@ -217,6 +221,15 @@ export interface Workspace {
   shop: Shop;
   reason: string;
   session: { expires_in: number };
+}
+
+// ADM-007: a freshly minted one-time support link kept in the console when a
+// popup blocker prevented the pre-opened dashboard tab from being navigated.
+export interface SupportLink {
+  shopId: string;
+  url: string;
+  expiresIn: number;
+  createdAt: number;
 }
 
 export interface DunningResult {

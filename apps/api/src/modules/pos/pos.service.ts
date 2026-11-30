@@ -7,6 +7,7 @@ import {
   normalizePhone,
   TaxClassConfig
 } from '@clothmarket/shared';
+import { assertSubscriptionActive } from '../../common/billing/subscription-gate';
 import {
   prorateLineRefundPaisa,
   RefundAccountingService
@@ -175,6 +176,34 @@ export class PosService {
         { code: 'CART_STORAGE_UNAVAILABLE', message: 'Cart storage is temporarily unavailable' },
         503
       );
+    }
+  }
+
+  /**
+   * SYS-DB-001: take the cart row's write lock and atomically claim the
+   * open->completed transition before any sale writes. The previous flow did a
+   * plain SELECT (loadCart) + an in-memory `status !== 'open'` check, so two
+   * concurrent checkouts of one cart (double-tap, key-less retry) both passed
+   * and both committed a full sale. The guarded UPDATE serializes them: the
+   * loser blocks until the winner commits, then matches zero rows and gets
+   * CART_COMPLETED/409. Runs inside the checkout UnitOfWork, so a later
+   * failure rolls the status back to 'open'.
+   */
+  private async claimCartForCheckout(tenantId: string, cartId: string): Promise<void> {
+    if (!this.dataSource?.isInitialized) return;
+    const raw: unknown = await withTx(this.dataSource, async (em) => {
+      await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+      return em.query(
+        `UPDATE pos_carts
+            SET status = 'completing', updated_at = now()
+          WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = 'open'
+          RETURNING id`,
+        [cartId, tenantId]
+      );
+    });
+    const rows = Array.isArray((raw as unknown[])?.[0]) ? ((raw as unknown[])[0] as unknown[]) : (raw as unknown[]);
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new HttpException('CART_COMPLETED', 409);
     }
   }
 
@@ -445,8 +474,14 @@ export class PosService {
       throw new HttpException('DISCOUNT_TOO_LARGE', 400);
     }
     const lines: CartLine[] = [];
+    // SYS-PERF-001: resolve the whole cart in ONE query (was one sequential
+    // findVariant per line, ~10 round trips for a 10-line sale).
+    const lookups = await this.catalog.findVariantsForCheckout(
+      tenantId,
+      items.map((i) => i.variantId)
+    );
     for (const item of items) {
-      const lookup = await this.catalog.findVariant(tenantId, item.variantId);
+      const lookup = lookups.get(String(item.variantId).toLowerCase());
       if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
       // F-22 / cs-13 (3.12): draft and archived products cannot be quoted
       // (same decision as addItem and storefront checkout).
@@ -507,7 +542,17 @@ export class PosService {
     customerPhone: string | undefined,
     idempotencyKey: string | undefined,
     userId: string,
-    redeemPoints = 0
+    redeemPoints = 0,
+    /** SYS-API-011: documented customer.name, persisted on the snapshot. */
+    customerName?: string,
+    /**
+     * SYS-API-003: the direct endpoint computes its own richer request hash
+     * (items/discount/customer/payments/redeem) and passes it here so the
+     * pre-check, the claim and completeCheckout all use the SAME hash. Without
+     * it, a same-payload retry of POST /pos/checkout compared the direct hash
+     * against the stored cart-path hash and always 409'd.
+     */
+    requestHashOverride?: string
   ): Promise<unknown> {
     // mob-03 / 0.19: exclude cartId from the hash. Clients rebuild the cart on
     // every retry (a new cartId per attempt), so a cart-scoped hash can never
@@ -516,15 +561,17 @@ export class PosService {
     // queue item id), so hashing the payment/customer payload is a sufficient
     // reuse guard - mirroring storefront.service.ts which hashes payload
     // fields only (no volatile server-issued id).
-    const requestHash = createHash('sha256')
-      .update(
-        JSON.stringify({
-          payments: payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa })),
-          customerPhone: customerPhone ? normalizePhone(customerPhone) : null,
-          redeemPoints
-        })
-      )
-      .digest('hex');
+    const requestHash =
+      requestHashOverride ??
+      createHash('sha256')
+        .update(
+          JSON.stringify({
+            payments: payments.map((p) => ({ method: p.method, amountPaisa: p.amountPaisa })),
+            customerPhone: customerPhone ? normalizePhone(customerPhone) : null,
+            redeemPoints
+          })
+        )
+        .digest('hex');
 
     if (idempotencyKey) {
       try {
@@ -540,6 +587,11 @@ export class PosService {
         throw err;
       }
     }
+    // SYS-DB-007: block new sales on an ended subscription. Placed after the
+    // idempotency replay so a retry of an already-committed sale still
+    // returns its receipt.
+    await assertSubscriptionActive(this.dataSource, tenantId);
+
     const cart = await this.loadCart(tenantId, cartId);
     if (cart.status !== 'open') throw new HttpException('CART_COMPLETED', 409);
     if (cart.lines.length === 0) throw new HttpException('CART_EMPTY', 400);
@@ -580,6 +632,8 @@ export class PosService {
         // loy-01: the redeemed paisa is persisted on the order so reversal
         // paths can credit the points back idempotently.
         let loyaltyRedeemedPaisa = 0;
+        // SYS-API-002: persist the exact point count, not just the paisa value.
+        let loyaltyRedeemedPoints = 0;
         if (redeemPoints > 0) {
           if (!loyaltyCfg.enabled) {
             throw new HttpException({ code: 'LOYALTY_DISABLED', message: 'Loyalty program is disabled for this shop' }, 400);
@@ -599,6 +653,7 @@ export class PosService {
           }
           const redeemedPaisa = Math.min(baseTotalPaisa, effectivePoints * loyaltyCfg.paisaPerPoint);
           loyaltyRedeemedPaisa = redeemedPaisa;
+          loyaltyRedeemedPoints = effectivePoints;
           orderDiscountPaisa = discountPaisa + redeemedPaisa;
           totalPaisa = Math.max(0, baseTotalPaisa - redeemedPaisa);
         }
@@ -611,13 +666,24 @@ export class PosService {
 
         const changeDuePaisa = tenderedPaisa - totalPaisa;
         // F-29 / F-005: Record net applied payment on the order/payment rows and omit 0-paisa rows
-        // so 100%-discounted or loyalty-covered checkouts do not violate payments_amount_paisa_check.
+        // so 100%-discounted or loyalty-covered checkouts still satisfy the DB
+        // per-row CHECK payments_amount_paisa_check (amount_paisa > 0,
+        // 001_initial_schema.sql) and the net recorded payments sum exactly to
+        // the order total. SYS-DB-005: the named constraint exists but only
+        // enforces the per-row amount > 0; the "sum equals order total" part is
+        // application-enforced (the tendered >= total check here plus
+        // allocateChange in pos/pricing.ts) — no DB trigger enforces the sum.
         // qa-08 (6.10): the allocation itself is the pure allocateChange in pos/pricing.ts.
         const netPayments: PaymentLine[] = allocateChange(payments, changeDuePaisa);
 
         // DB-009 (6.31): generate the order id BEFORE the stock write so the
         // ledger rows can reference the order they belong to.
         const orderId = randomUUID();
+        // SYS-DB-001: claim the cart's lifecycle transition under a row lock
+        // before touching stock/orders/loyalty, so a concurrent duplicate
+        // checkout cannot commit a second sale for the same cart.
+        await this.claimCartForCheckout(tenantId, cartId);
+
         // ARCH-011 (6.4): reservation through the catalog domain facade —
         // one batch validation SELECT + the guarded batch stock UPDATE
         // (PERF-004), with the F-22 active-product re-check. Stock locks
@@ -639,7 +705,7 @@ export class PosService {
           id: orderId,
           source: 'pos',
           status: 'confirmed',
-          customerSnapshot: { phone },
+          customerSnapshot: { phone, ...(customerName ? { name: customerName } : {}) },
           subtotalPaisa,
           discountPaisa: orderDiscountPaisa,
           taxPaisa,
@@ -663,11 +729,12 @@ export class PosService {
           createdBy: userId,
           createdAt: now,
           loyaltyRedeemedPaisa,
+          loyaltyRedeemedPoints,
           taxBreakdown
         });
 
         if (phone) {
-          await this.customers.upsertByPhone(tenantId, { phone });
+          await this.customers.upsertByPhone(tenantId, { phone, ...(customerName ? { name: customerName } : {}) });
           await this.customers.touchOnOrder(tenantId, phone, totalPaisa);
           const earned = loyaltyCfg.enabled ? Math.floor(totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
@@ -698,7 +765,13 @@ export class PosService {
           order,
           invoice,
           receipt_url: null,
-          change_due_paisa: changeDuePaisa
+          change_due_paisa: changeDuePaisa,
+          // SYS-MOB-001: the committed total on the receipt's top level so an
+          // offline replay can compare it against the cash collected at
+          // enqueue time (the nested order.totalPaisa remains the canonical
+          // copy). No pricing or payment behaviour changes.
+          total_paisa: order.totalPaisa,
+          order_number: order.number
         };
         if (idempotencyKey) {
           await this.ordersService.completeCheckout(tenantId, idempotencyKey, order.number, result, requestHash);
@@ -776,13 +849,29 @@ export class PosService {
       throw new HttpException('DISCOUNT_TOO_LARGE', 400);
     }
 
+    // SYS-PERF-001: resolve every line with at most two batched queries (ids
+    // and codes) instead of one sequential lookup per line. Behavior is
+    // identical to the per-line path (barcode/SKU semantics preserved).
+    const variantIds = dto.items.filter((i) => i.variantId).map((i) => i.variantId as string);
+    const codes = dto.items
+      .flatMap((i) => [i.barcode, i.sku])
+      .filter((c): c is string => typeof c === 'string' && c.length > 0);
+    const [byId, byCode] = await Promise.all([
+      variantIds.length > 0
+        ? this.catalog.findVariantsForCheckout(tenantId, variantIds)
+        : Promise.resolve(new Map<string, never>()),
+      codes.length > 0
+        ? this.catalog.findVariantsByCodes(tenantId, codes)
+        : Promise.resolve(new Map<string, never>())
+    ]);
+
     // Resolve and aggregate lines before opening the transaction
     const lineMap = new Map<string, CartLine>();
     for (const item of dto.items) {
-      let lookup;
-      if (item.variantId) lookup = await this.catalog.findVariant(tenantId, item.variantId);
-      else if (item.barcode) lookup = await this.catalog.findVariantByCode(tenantId, item.barcode);
-      else if (item.sku) lookup = await this.catalog.findVariantBySku(tenantId, item.sku);
+      let lookup: import('../catalog/catalog.repository').CheckoutVariantLookup | undefined;
+      if (item.variantId) lookup = byId.get(String(item.variantId).toLowerCase());
+      else if (item.barcode) lookup = byCode.get(item.barcode);
+      else if (item.sku) lookup = byCode.get(item.sku);
       if (!lookup) throw new HttpException('VARIANT_NOT_FOUND', 404);
       // F-22 / cs-13 (3.12): draft and archived products cannot be sold via
       // direct checkout (same decision as addItem and storefront checkout).
@@ -879,7 +968,9 @@ export class PosService {
       dto.customer?.phone,
       idempotencyKey,
       userId,
-      dto.redeem_points ?? 0
+      dto.redeem_points ?? 0,
+      dto.customer?.name,
+      requestHash
     );
   }
 
@@ -1068,7 +1159,8 @@ export class PosService {
         clawbackReason: 'pos_return',
         isFullReturn,
         customerPhone: order.customerSnapshot?.phone,
-        loyaltyRedeemedPaisa: order.loyaltyRedeemedPaisa ?? 0
+        loyaltyRedeemedPaisa: order.loyaltyRedeemedPaisa ?? 0,
+        loyaltyRedeemedPoints: order.loyaltyRedeemedPoints ?? null
       });
       const result = { credit_note: note, restored: true };
       if (nsKey) {

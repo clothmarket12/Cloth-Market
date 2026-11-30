@@ -39,6 +39,17 @@ describe('applyLoyaltyRedemption (mirror of PosService.checkout F-005 cap)', () 
     expect(applyLoyaltyRedemption(300000, 7.9).effectivePoints).toBe(7);
     expect(applyLoyaltyRedemption(300000, -5).effectivePoints).toBe(0);
   });
+  it('SYS-API-001: prices the redemption at the supplied per-tenant rate', () => {
+    // paisaPerPoint = 50: 5000 paisa covers 100 points; 10 points = 500 paisa.
+    expect(applyLoyaltyRedemption(5000, 10, 50)).toEqual({
+      maxNeededPoints: 100,
+      effectivePoints: 10,
+      redeemedPaisa: 500,
+      payableTotalPaisa: 4500
+    });
+    // An invalid rate falls back to the default constant.
+    expect(applyLoyaltyRedemption(1000, 5, 0).redeemedPaisa).toBe(500);
+  });
   it('matches the server branch order for a discounted order (baseTotal is post-discount total)', () => {
     // POS: maxNeededPoints = ceil(baseTotalPaisa / PAISA_PER_POINT) where
     // baseTotalPaisa already includes discount + tax.

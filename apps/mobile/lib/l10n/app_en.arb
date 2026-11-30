@@ -95,9 +95,16 @@
       "amount": {"type": "String"}
     }
   },
-  "taxGst": "Tax (17% GST): {amount}",
+  "taxGst": "Tax (GST): {amount}",
   "@taxGst": {
     "placeholders": {
+      "amount": {"type": "String"}
+    }
+  },
+  "taxGstRate": "Tax ({rate}% GST): {amount}",
+  "@taxGstRate": {
+    "placeholders": {
+      "rate": {"type": "String"},
       "amount": {"type": "String"}
     }
   },
@@ -729,5 +736,23 @@
   "conflictPinRequired": "Manager PIN required",
   "conflictProductUnavailable": "Product unavailable",
   "conflictServerError": "Server error",
-  "conflictUnknown": "Unknown conflict"
+  "conflictUnknown": "Unknown conflict",
+  "conflictPriceChanged": "Price changed",
+  "priceChangedExplanation": "The server committed this sale at a total different from the cash collected. Review the received amount and reconcile or discard this queue entry.",
+  "couldNotLoad": "Couldn't load this screen. Check your connection.",
+  "decreaseQuantity": "Decrease quantity",
+  "increaseQuantity": "Increase quantity",
+  "removeItem": "Remove item",
+  "clearSearch": "Clear search",
+  "retrySync": "Retry sync",
+  "pendingSalesLogoutTitle": "Unsynced sales for this shop",
+  "pendingSalesLogoutBody": "{count} offline sale(s) for this shop are not synced yet. They will NOT sync while signed in to another shop.",
+  "@pendingSalesLogoutBody": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "signOutAnyway": "Sign out anyway",
+  "secureStorageWarning": "Secure storage is unavailable on this device — your session is not saved and you may need to sign in again after a restart.",
+  "cleartextBlocked": "Plain-HTTP connection blocked. Use an https address, or a localhost / private LAN server address."
 }

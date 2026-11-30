@@ -57,11 +57,14 @@ export class TenantMiddleware implements NestMiddleware {
       if (payload.typ === 'totp_enroll' || payload.scope === 'totp_enroll') {
         throw new ForbiddenException('TOTP enrollment tokens are only valid on /auth/2fa endpoints');
       }
-      if (
-        (payload.role === 'admin' ||
-          (payload.is_platform_admin === true && path.startsWith('/api/v1/admin'))) &&
-        payload.sub
-      ) {
+      // SYS-ADM-006: the platform-admin lane is keyed ONLY on the DB-backed
+      // is_platform_admin claim (re-verified per request by enforceAdminStatus)
+      // AND the /admin surface. A bare role='admin' claim — the value the
+      // tenant role_name enum permits — now stays a TENANT request; otherwise
+      // one role_assignments row with 'admin' sent every request of that user
+      // into platform context and then 403 ADMIN_ACCESS_REVOKED (full lockout).
+      // enforceTenantStatus re-syncs the live role from role_assignments.
+      if (payload.is_platform_admin === true && path.startsWith('/api/v1/admin') && payload.sub) {
         ctx = {
           tenantId: '',
           userId: String(payload.sub),

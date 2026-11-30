@@ -3,6 +3,7 @@ import { formatPktDateTime } from '@clothmarket/shared';
 import { API, api, boundedFetch, formatPaisa, getAuthHeaders, isSessionValid, refreshAccessToken, type InvoiceLookup, type OrderDetail } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import { paymentMethodLabel, sourceLabel } from '../lib/labels';
 
 interface Props {
   orderId: string;
@@ -185,7 +186,7 @@ export default function OrderDetailDrawer({ orderId, statusLabel, onClose }: Pro
                     <span className="badge info">{statusLabel(detail.status)}</span>
                   </span>
                   <span className="k">{t('orders.detailSource')}</span>
-                  <span className="v">{detail.source}</span>
+                  <span className="v">{sourceLabel(t, detail.source)}</span>
                   <span className="k">{t('orders.detailCreated')}</span>
                   <span className="v">
                     <Ltr>{formatPktDateTime(detail.createdAt)}</Ltr>
@@ -261,7 +262,7 @@ export default function OrderDetailDrawer({ orderId, statusLabel, onClose }: Pro
                     <tbody>
                       {detail.payments.map((p, idx) => (
                         <tr key={idx}>
-                          <td>{p.method}{p.gatewayRef ? ' · ' + p.gatewayRef : ''}</td>
+                          <td>{paymentMethodLabel(t, p.method)}{p.gatewayRef ? ' · ' + p.gatewayRef : ''}</td>
                           <td><Ltr>{formatPaisa(p.amountPaisa)}</Ltr></td>
                         </tr>
                       ))}

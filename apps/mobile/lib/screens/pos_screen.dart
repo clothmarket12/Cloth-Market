@@ -7,11 +7,11 @@ import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../offline_queue.dart';
-import '../widgets/dead_letter_dialog.dart';
-import '../widgets/invoice_actions.dart';
+import '../tax.dart';
 import '../widgets/ltr_text.dart';
 import '../widgets/notif_bell.dart';
-import 'dev_login.dart';
+import '../widgets/invoice_actions.dart';
+import 'pos_charge_flow.dart';
 
 /// W1/W2 from docs/Wireframes.md: scan-first POS with cart, tax, PIN elevation,
 /// offline catalog fallback, and queued sales conflict resolution.
@@ -22,13 +22,36 @@ class PosScreen extends StatefulWidget {
   State<PosScreen> createState() => _PosScreenState();
 }
 
-class _PinEntry {
-  const _PinEntry(this.phone, this.code);
-  final String phone;
-  final String code;
-}
-
-class _PosScreenState extends State<PosScreen> {
+class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
+  // ---- PosChargeFlowMixin hooks (pos_charge_flow.dart) ----
+  @override
+  List<CartLine> get chargeCart => _cart;
+  @override
+  String get chargeCustomerPhone => _customer.text.trim();
+  @override
+  String get chargeDiscountType => _discountType;
+  @override
+  double get chargeDiscountValue => _discountValue;
+  @override
+  int get chargeNetTotal => _total;
+  @override
+  String? get chargeIdempotencyKey => _cartIdempotencyKey;
+  @override
+  set chargeIdempotencyKey(String? value) => _cartIdempotencyKey = value;
+  @override
+  void chargeSetState(VoidCallback fn) => setState(fn);
+  @override
+  void clearChargeState() {
+    setState(() {
+      _cart.clear();
+      _received.clear();
+      _customer.clear();
+      _discount.clear();
+      _discountValue = 0;
+      _cartIdempotencyKey = null;
+      _error = null;
+    });
+  }
   final TextEditingController _search = TextEditingController();
   final TextEditingController _customer = TextEditingController();
   final TextEditingController _received = TextEditingController();
@@ -52,6 +75,30 @@ class _PosScreenState extends State<PosScreen> {
   // resolves / offline).
   int get _taxPaisa => posNetTaxPaisa(_cart, _discountPaisa, api.taxClasses);
   int get _total => max(0, _subtotal - _discountPaisa + _taxPaisa);
+
+  /// SYS-UX-014: the single non-zero tax rate applied to the cart, or null
+  /// when the lines mix rates (or none is taxable). Drives the tax-line label
+  /// so it names the tenant's ACTUAL rate instead of a hardcoded 17%.
+  int? get _singleAppliedTaxRateBps {
+    final rates = <int>{};
+    for (final l in _cart) {
+      if (l.totalPaisa <= 0) continue;
+      final rate = resolveTaxRateBps(l.taxClass, api.taxClasses);
+      if (rate <= 0) continue;
+      rates.add(rate);
+      if (rates.length > 1) return null;
+    }
+    return rates.length == 1 ? rates.first : null;
+  }
+
+  /// 1700 bps -> "17", 1750 bps -> "17.5" (no trailing ".0").
+  String _formatRateBps(int bps) {
+    final value = bps / 100;
+    return value == value.roundToDouble()
+        ? value.toInt().toString()
+        : value.toString();
+  }
+
   // F-31: Parse decimal rupee amounts properly instead of rejecting fractional input.
   int get _receivedPaisa => ((double.tryParse(_received.text.trim()) ?? 0) * 100).round();
 
@@ -95,8 +142,12 @@ class _PosScreenState extends State<PosScreen> {
         _error = null;
       });
     } catch (e) {
-      // F-60: Fall back to locally cached catalog when offline.
-      final cached = await api.loadCachedCatalog(query: _search.text);
+      // F-60: Fall back to locally cached catalog when offline. SYS-MOB-004:
+      // only ACTIVE products are sellable (the server rejects draft/archived
+      // at replay), so never offer the draft/archived rows the Stock tab's
+      // unfiltered browse put in the shared cache.
+      final cached =
+          await api.loadCachedCatalog(query: _search.text, onlyActive: true);
       if (cached.isNotEmpty) {
         setState(() {
           _results = cached;
@@ -112,6 +163,10 @@ class _PosScreenState extends State<PosScreen> {
 
   void _add(Product product, Variant variant) {
     _invalidateIdempotencyKey();
+    // SYS-MOB-004: defense in depth — a draft/archived product is not sellable
+    // (the server would reject the replay with PRODUCT_UNAVAILABLE after the
+    // cash and goods already changed hands offline).
+    if (product.status != 'active') return;
     final existing = _cart.where((l) => l.variantId == variant.id).toList();
     if (existing.isNotEmpty) {
       if (existing.first.qty >= variant.stock) {
@@ -170,7 +225,8 @@ class _PosScreenState extends State<PosScreen> {
       final product = Product.fromJson(data['product'] as Map<String, dynamic>);
       _add(product, variant);
     } catch (_) {
-      final cached = await api.loadCachedCatalog(query: code);
+      // SYS-MOB-004: same active-only restriction for the barcode fallback.
+      final cached = await api.loadCachedCatalog(query: code, onlyActive: true);
       if (cached.isNotEmpty) {
         final product = cached.first;
         final variant = product.variants.firstWhere(
@@ -193,7 +249,7 @@ class _PosScreenState extends State<PosScreen> {
   Future<void> _charge() async {
     setState(() => _busy = true);
     // F-32: Reuse the same idempotency key across retries of the same cart.
-    final idem = _cartIdempotencyKey ??= _uuid();
+    final idem = _cartIdempotencyKey ??= newChargeUuid();
     final payments = [
       {
         'method': 'cash',
@@ -201,9 +257,14 @@ class _PosScreenState extends State<PosScreen> {
       }
     ];
     String? verifiedElevationToken;
+    // SYS-MOB-005: track the server-side cart so a failed charge that is
+    // queued for offline replay does not leave an abandoned 'open' pos_carts
+    // row behind (nothing on the mobile client ever resumes it).
+    String? serverCartId;
     try {
       final cartRes = await api.post('/pos/carts', {'device_id': 'flutter-pos'});
       final cartId = cartRes['id'] as String;
+      serverCartId = cartId;
       for (final line in _cart) {
         await api.post(
           '/pos/carts/$cartId/items',
@@ -229,7 +290,7 @@ class _PosScreenState extends State<PosScreen> {
             break;
           } on ApiException catch (e) {
             if (e.code != 'PIN_REQUIRED' || attempt >= 2) rethrow;
-            final pin = await _promptPin();
+            final pin = await promptPin();
             if (pin == null) rethrow;
             final v = await api.post('/auth/pin/verify', {
               'phone': pin.phone,
@@ -249,7 +310,7 @@ class _PosScreenState extends State<PosScreen> {
         {'payments': payments},
         extra: {'Idempotency-Key': idem},
       );
-      _showSaleComplete(co as Map<String, dynamic>);
+      showSaleComplete(co as Map<String, dynamic>);
     } catch (e) {
       if (!mounted) return;
       if (e is ApiException) {
@@ -260,7 +321,7 @@ class _PosScreenState extends State<PosScreen> {
           try {
             final probe = await api.probeCheckoutIdempotency(idem);
             if (probe.completed && probe.receipt != null) {
-              _showSaleComplete(probe.receipt!);
+              showSaleComplete(probe.receipt!);
               return;
             }
           } catch (_) {
@@ -271,7 +332,8 @@ class _PosScreenState extends State<PosScreen> {
         // not that the sale is invalid — queue it for offline replay exactly
         // like a network failure instead of leaving the cashier stuck.
         if (e.statusCode != null && e.statusCode! >= 500) {
-          await _enqueueOfflineSale(idem, payments, verifiedElevationToken);
+          await abandonServerCart(serverCartId);
+          await enqueueOfflineSale(idem, payments, verifiedElevationToken);
           return;
         }
         setState(() => _error = e.toString());
@@ -282,202 +344,18 @@ class _PosScreenState extends State<PosScreen> {
         try {
           final probe = await api.probeCheckoutIdempotency(idem);
           if (probe.completed && probe.receipt != null) {
-            _showSaleComplete(probe.receipt!);
+            showSaleComplete(probe.receipt!);
             return;
           }
         } catch (_) {
           // Probe failed: queue the sale for offline replay as before.
         }
-        await _enqueueOfflineSale(idem, payments, verifiedElevationToken);
+        await abandonServerCart(serverCartId);
+        await enqueueOfflineSale(idem, payments, verifiedElevationToken);
       }
     } finally {
       setState(() => _busy = false);
     }
-  }
-
-  /// mob-04: persist the pending cart as an offline sale (shared by the 5xx
-  /// and network-failure branches of _charge), then reset the cart and tell
-  /// the cashier the sale is queued.
-  Future<void> _enqueueOfflineSale(
-    String idem,
-    List<Map<String, dynamic>> payments,
-    String? verifiedElevationToken,
-  ) async {
-    // mob-10: record the NET applied amount (the sale total) before the cart
-    // is cleared — change = tendered - net was already handed back.
-    final netPaidPaisa = _total;
-    await pendingSales.enqueue(
-      id: idem,
-      netPaidPaisa: netPaidPaisa,
-      items: _cart
-          .map((l) => {
-                'productId': l.productId,
-                'variantId': l.variantId,
-                'qty': l.qty,
-                'unitPricePaisa': l.unitPricePaisa,
-                'name': l.name,
-                'sku': l.sku,
-                // AUD-C3-020: persist the line tax class so the dead-letter
-                // Modify Items estimate can mirror pos_screen._total offline.
-                'taxClass': l.taxClass,
-              })
-          .toList(),
-      payments: payments,
-      discount: _discountValue > 0
-          ? {
-              'type': _discountType,
-              'value': _discountType == 'percent'
-                  ? _discountValue.round()
-                  : (_discountValue * 100).round(),
-            }
-          : null,
-      customerPhone: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
-      elevationToken: verifiedElevationToken,
-    );
-    setState(() {
-      _cart.clear();
-      _received.clear();
-      _customer.clear();
-      _discountValue = 0;
-      _cartIdempotencyKey = null;
-      _error = null;
-    });
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(AppLocalizations.of(context)!.offlineSaleSaved),
-      ),
-    );
-  }
-
-  /// F-38 / NFR-013: reset the cart and show the receipt dialog for a checkout
-  /// result. Shared by the normal success path and the idempotency-recovery
-  /// path (a checkout that committed server-side but lost its response).
-  void _showSaleComplete(Map<String, dynamic> co) {
-    final order = co['order'] as Map<String, dynamic>;
-    final invoice = co['invoice'] as Map<String, dynamic>;
-    final change = (co['change_due_paisa'] as num?)?.toInt() ?? 0;
-    // Compute the fallback total BEFORE the cart is cleared below.
-    final totalPaid = (order['totalPaisa'] as num?)?.toInt() ?? _total;
-    if (!mounted) return;
-    setState(() {
-      _cart.clear();
-      _received.clear();
-      _customer.clear();
-      _discount.clear();
-      _discountValue = 0;
-      _cartIdempotencyKey = null;
-      _error = null;
-    });
-    final l10n = AppLocalizations.of(context)!;
-    final invoiceNumber = invoice['number'].toString();
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.saleComplete),
-        content: Text(
-          l10n.saleCompleteBody(
-            order['number'].toString(),
-            invoiceNumber,
-            formatPaisa(totalPaid),
-            formatPaisa(change),
-          ),
-        ),
-        actions: [
-          // mob-25: void the just-rung invoice (manager PIN elevation),
-          // mirroring the web POS void flow for mis-rung sales.
-          TextButton(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              await showVoidInvoiceDialog(context,
-                  initialInvoiceNumber: invoiceNumber);
-            },
-            child: Text(l10n.voidInvoiceAction),
-          ),
-          // mob-25: authenticated invoice PDF -> native share sheet
-          // (PDF viewers, nearby printers, WhatsApp, ...).
-          TextButton(
-            onPressed: () => shareInvoicePdf(ctx, invoiceNumber),
-            child: Text(l10n.receipt),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.newSale),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// F-17: Prompt for a 4-6 digit Manager PIN (or optional staff phone + OTP).
-  Future<_PinEntry?> _promptPin() async {
-    final phone = TextEditingController(text: api.userPhone ?? '+923001234567');
-    final code = TextEditingController();
-    final l10n = AppLocalizations.of(context)!;
-    final result = await showDialog<_PinEntry>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.managerPinRequired),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(l10n.managerPinRequiredBody),
-            const SizedBox(height: 12),
-            TextField(
-              controller: code,
-              keyboardType: TextInputType.number,
-              obscureText: true,
-              maxLength: 6,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                labelText: l10n.managerPinPromptLabel,
-                hintText: '1234',
-              ),
-            ),
-            TextField(
-              controller: phone,
-              keyboardType: TextInputType.phone,
-              textDirection: TextDirection.ltr,
-              decoration: InputDecoration(
-                labelText: l10n.managerPhone,
-                hintText: '+923001234567',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(l10n.cancel),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(ctx).pop(_PinEntry(phone.text.trim(), code.text.trim())),
-            child: Text(l10n.verify),
-          ),
-        ],
-      ),
-    );
-    phone.dispose();
-    code.dispose();
-    if (result == null || result.phone.isEmpty || result.code.isEmpty) return null;
-    return result;
-  }
-
-  void _showOfflineQueueDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => const DeadLetterResolutionDialog(),
-    );
-  }
-
-  String _uuid() {
-    final r = Random();
-    final bytes = List<int>.generate(16, (_) => r.nextInt(256));
-    bytes[6] = (bytes[6] & 0x0F) | 0x40;
-    bytes[8] = (bytes[8] & 0x3F) | 0x80;
-    final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
 
   @override
@@ -500,13 +378,7 @@ class _PosScreenState extends State<PosScreen> {
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: l10n.signOutSwitchShop,
-            onPressed: () async {
-              await api.logout();
-              if (!context.mounted) return;
-              Navigator.of(context).pushReplacement(
-                MaterialPageRoute<void>(builder: (_) => const DevLoginScreen()),
-              );
-            },
+            onPressed: signOutWithPendingGuard,
           ),
           const NotifBell(),
         ],
@@ -560,7 +432,7 @@ class _PosScreenState extends State<PosScreen> {
               return Card(
                 color: hasFailed ? const Color(0xFFFFEBEE) : const Color(0xFFFFF3E0),
                 child: InkWell(
-                  onTap: _showOfflineQueueDialog,
+                  onTap: showOfflineQueueDialog,
                   child: Padding(
                     padding: const EdgeInsets.all(12),
                     child: Row(
@@ -583,7 +455,7 @@ class _PosScreenState extends State<PosScreen> {
                           ),
                         ),
                         TextButton(
-                          onPressed: _showOfflineQueueDialog,
+                          onPressed: showOfflineQueueDialog,
                           child: Text(l10n.review),
                         ),
                       ],
@@ -651,11 +523,13 @@ class _PosScreenState extends State<PosScreen> {
                 subtitle: Row(children: [
                   IconButton(
                     icon: const Icon(Icons.remove_circle_outline),
+                    tooltip: l10n.decreaseQuantity,
                     onPressed: () => _setQty(l, l.qty - 1),
                   ),
                   Text(l.qty.toString()),
                   IconButton(
                     icon: const Icon(Icons.add_circle_outline),
+                    tooltip: l10n.increaseQuantity,
                     onPressed: () => _setQty(l, l.qty + 1),
                   ),
                 ]),
@@ -664,7 +538,13 @@ class _PosScreenState extends State<PosScreen> {
           Text(l10n.subtotal(formatPaisa(_subtotal)),
               style: Theme.of(context).textTheme.titleMedium),
           if (_taxPaisa > 0)
-            Text(l10n.taxGst(formatPaisa(_taxPaisa)),
+            Text(
+                // SYS-UX-014: name the applied class rate; mixed/zero rates
+                // fall back to the neutral, rate-agnostic "Tax (GST)" label.
+                _singleAppliedTaxRateBps != null
+                    ? l10n.taxGstRate(_formatRateBps(_singleAppliedTaxRateBps!),
+                        formatPaisa(_taxPaisa))
+                    : l10n.taxGst(formatPaisa(_taxPaisa)),
                 style: Theme.of(context).textTheme.bodyMedium),
           const SizedBox(height: 8),
           Row(children: [

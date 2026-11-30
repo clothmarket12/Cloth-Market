@@ -349,6 +349,22 @@ export async function runCatalogRepoContract(
     assert.equal(lookup?.product.status, 'active');
   });
 
+  await check('catalog parity: findVariantsByCodes resolves SKUs/barcodes in one lookup (SYS-PERF-001)', async () => {
+    // Fresh tenants per case (the TypeORM backend persists scratch tenants
+    // across cases, so shared ids would leak residue into the assertions).
+    const T1 = randomUUID();
+    await opts.ensureTenants?.([T1]);
+    const repo = makeRepo();
+    const variantId = await seedCatalog(repo, T1, 4);
+    const map = await repo.findVariantsByCodes(T1, ['PARITY-1', 'NOPE-404']);
+    const hit = map.get('PARITY-1');
+    assert.ok(hit, 'SKU resolves');
+    assert.equal(hit?.variant.id, variantId);
+    assert.equal(hit?.variant.stock, 4);
+    assert.equal(map.has('NOPE-404'), false, 'unknown code omitted');
+    assert.equal((await repo.findVariantsByCodes(randomUUID(), ['PARITY-1'])).size, 0, 'tenant-scoped');
+  });
+
   await check('catalog parity: low-stock counters surface the below-threshold variant (seed-tolerant)', async () => {
     // Fresh tenants per case (the TypeORM backend persists scratch tenants
     // across cases, so shared ids would leak residue into the assertions).

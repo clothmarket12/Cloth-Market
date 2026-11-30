@@ -51,15 +51,20 @@ paths:
                   type: string
                   enum: [login, reset, staff_invite, pos_sensitive, shop_register]
       responses:
-        "200":
+        "201":
           description: OTP sent
           content:
             application/json:
               schema:
                 type: object
+                description: |
+                  SYS-API-012: the implementation returns camelCase `expiresIn`
+                  (seconds until the OTP expires). `devCode` is present ONLY in
+                  development/test (never in production) and carries the OTP so
+                  local/mobile flows can complete without an SMS gateway.
                 properties:
-                  session_token: { type: string }
-                  expires_in: { type: integer, example: 300 }
+                  expiresIn: { type: integer, example: 300 }
+                  devCode: { type: string, description: Dev/test only; omitted in production }
   /auth/otp/verify:
     post:
       tags: [Auth]
@@ -79,7 +84,7 @@ paths:
                 totp: { type: string, description: "6-digit TOTP code when 2FA is enabled (FR-AUTH-007)" }
                 tenant_id: { type: string, format: uuid, description: "Optional tenant hint when the user belongs to multiple approved tenants; the minted token and user.memberships[0] are scoped to it (dash-21)" }
       responses:
-        "200":
+        "201":
           description: Authenticated
           content:
             application/json:
@@ -105,7 +110,7 @@ paths:
                 pin: { type: string }
                 purpose: { type: string, enum: [pos_sensitive] }
       responses:
-        "200":
+        "201":
           description: Elevation token issued (valid 2 minutes)
           content:
             application/json:
@@ -155,7 +160,7 @@ paths:
                 code: { type: string, description: "Current 6-digit TOTP code" }
                 phone: { type: string, description: "Dev builds only" }
       responses:
-        "200":
+        "201":
           description: Disabled
           content:
             application/json:
@@ -351,6 +356,7 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/ProductId" }
         - { $ref: "#/components/parameters/VariantId" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
         - { $ref: "#/components/parameters/PosElevation" }
       requestBody:
         required: true
@@ -374,7 +380,6 @@ paths:
                 properties:
                   variant_id: { type: string }
                   stock: { type: integer }
-                  movement_id: { type: string }
         "403":
           description: Staff PIN (X-Elevation-Token) required for the negative-stock override
   /barcodes/lookup:
@@ -441,7 +446,7 @@ paths:
                 variantId: { type: string, format: uuid }
                 qty: { type: integer, minimum: 1 }
       responses:
-        "200":
+        "201":
           description: Cart updated
           content:
             application/json:
@@ -470,7 +475,7 @@ paths:
                 value: { type: integer }
                 reason: { type: string }
       responses:
-        "200":
+        "201":
           description: Discount applied
           content:
             application/json:
@@ -496,7 +501,7 @@ paths:
               properties:
                 phone: { type: string }
       responses:
-        "200":
+        "201":
           description: Attached
           content:
             application/json:
@@ -521,7 +526,15 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/CheckoutResponse" }
         "409":
-          description: Stock or payment conflict
+          description: >-
+            STOCK_INSUFFICIENT, CART_EMPTY, CART_COMPLETED (cart already
+            checked out / concurrent duplicate), CHECKOUT_IN_PROGRESS,
+            IDEMPOTENCY_KEY_REUSED, INSUFFICIENT_POINTS, or INVALID_PAYMENT.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: PIN_REQUIRED or SUBSCRIPTION_INACTIVE (ended subscription)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -530,6 +543,7 @@ paths:
       tags: [POS]
       summary: Process a return with credit note (FR-POS-006; PIN-gated, BR-12)
       parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
         - { $ref: "#/components/parameters/PosElevation" }
       requestBody:
         required: true
@@ -576,6 +590,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ZReport" }
+        "403":
+          description: OWNER_REQUIRED — staff may read shop-wide totals or their own staff_id only (SYS-SEC-001)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /orders:
     get:
       tags: [Orders]
@@ -610,6 +629,7 @@ paths:
       summary: Transition order status (DIRECT transitions only; 'shipped' via /fulfill, 'delivered' via /cod-delivered)
       parameters:
         - { $ref: "#/components/parameters/OrderId" }
+        - { $ref: "#/components/parameters/PosElevation" }
       requestBody:
         required: true
         content:
@@ -627,6 +647,14 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Order" }
+        "403":
+          description: >-
+            PIN_REQUIRED — cancelling a PAID order is a refund/credit-note
+            mutation and requires owner/manager role or a PIN-elevation token
+            (SYS-API-010). Unpaid cancellations remain available to staff.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: Invalid transition
           content:
@@ -757,6 +785,7 @@ paths:
       summary: Void an invoice (PIN-gated, audited)
       parameters:
         - { $ref: "#/components/parameters/InvoiceId" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
         - { $ref: "#/components/parameters/PosElevation" }
       requestBody:
         required: true
@@ -849,17 +878,24 @@ paths:
   /customers:
     get:
       tags: [Customers]
-      summary: Shop customer list (deduped by phone)
+      summary: Shop customer list (deduped by phone; paged)
       parameters:
-        - { name: q, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: Case-insensitive match on name or phone }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: archived, in: query, schema: { type: string, enum: ["1"] }, description: 'archived=1 includes soft-archived customers' }
       responses:
         "200":
-          description: Customer list
+          description: "Paged envelope { data, meta: { page, page_size, total } }"
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: "#/components/schemas/Customer" }
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Customer" }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
     post:
       tags: [Customers]
       summary: Create a customer (FR-CRM-003 explicit quick-add; owner)
@@ -977,7 +1013,7 @@ paths:
                 keep_id: { type: string }
                 merge_id: { type: string }
       responses:
-        "200":
+        "201":
           description: Merged into keep_id
           content:
             application/json:
@@ -1001,7 +1037,15 @@ paths:
                   slug: { type: string }
                   description: { type: string }
                   categories: { type: array, items: { type: string } }
+                  tax_classes: { type: array, items: { type: object } }
                   featured: { type: array, items: { $ref: "#/components/schemas/Product" } }
+                  loyalty:
+                    type: object
+                    description: SYS-API-001 tenant loyalty economics (server-authoritative redemption rate)
+                    properties:
+                      enabled: { type: boolean }
+                      earnDivisorPaisa: { type: integer }
+                      paisaPerPoint: { type: integer }
   /s/{slug}/products:
     get:
       tags: [Storefront (public)]
@@ -1232,12 +1276,14 @@ paths:
           description: PENDING_EXISTS
     get:
       tags: [Returns]
-      summary: List return requests for the shop (staff/owner)
+      summary: List return requests for the shop (staff/owner; paged)
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [pending, approved, rejected] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
       responses:
         "200":
-          description: Requests
+          description: "Paged envelope { data, meta: { total, page, page_size } }"
           content:
             application/json:
               schema:
@@ -1246,10 +1292,7 @@ paths:
                   data:
                     type: array
                     items: { $ref: "#/components/schemas/ReturnRequest" }
-                  meta:
-                    type: object
-                    properties:
-                      total: { type: integer }
+                  meta: { $ref: "#/components/schemas/PageMeta" }
   /returns/{id}/approve:
     post:
       tags: [Returns]
@@ -1455,18 +1498,29 @@ paths:
   /reports/sales:
     get:
       tags: [Reports]
-      summary: Sales report (CSV or PDF)
+      summary: Sales report (JSON, CSV or PDF)
+      description: |
+        SYS-API-007: `from`/`to` are OPTIONAL — when omitted the report
+        defaults to the PKT "today" window; `format` defaults to `json`.
+        Pass `format=csv|pdf` for exports. All formats are row-capped
+        (REPORT_MAX_EXPORT_ROWS, default 20000) → 400 REPORT_TOO_LARGE.
       parameters:
-        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
-        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
-        - { name: format, in: query, schema: { type: string, enum: [csv, pdf], default: csv } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv, pdf], default: json } }
       responses:
         "200":
-          description: Report file
+          description: Sales report (JSON rows, or a CSV/PDF file when requested)
           content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object }
             text/csv:
               schema: { type: string }
-        "400": { description: VALIDATION_ERROR, INVALID_DATE_RANGE or REPORT_TOO_LARGE (export rows exceed REPORT_MAX_EXPORT_ROWS, default 20000) }
+            application/pdf:
+              schema: { type: string, format: binary }
+        "400": { description: VALIDATION_ERROR, INVALID_DATE_RANGE or REPORT_TOO_LARGE (rows exceed REPORT_MAX_EXPORT_ROWS, default 20000) }
   /admin/shops:
     get:
       tags: [Admin]
@@ -1549,6 +1603,11 @@ paths:
                   planName: { type: string }
                   subscriptionCycle: { type: string, nullable: true }
                   subscriptionStatus: { type: string, nullable: true }
+                  subscriptionPaymentRef:
+                    type: string
+                    nullable: true
+                    description: SYS-ADM-002 evidence for the Verify-payment action on a pending_payment request
+                  subscriptionRequestedAt: { type: string, format: date-time, nullable: true }
         "403":
           description: Not a platform admin
         "404":
@@ -1618,7 +1677,7 @@ paths:
       parameters:
         - { $ref: "#/components/parameters/ShopId" }
       responses:
-        "200":
+        "201":
           description: Approved
           content:
             application/json:
@@ -1637,7 +1696,7 @@ paths:
               properties:
                 reason: { type: string }
       responses:
-        "200":
+        "201":
           description: Suspended
           content:
             application/json:
@@ -1802,7 +1861,7 @@ paths:
                 refresh_token: { type: string }
                 tenant_id: { type: string, nullable: true }
       responses:
-        "200":
+        "201":
           description: New access + refresh token pair
           content:
             application/json:
@@ -1823,7 +1882,7 @@ paths:
               properties:
                 refresh_token: { type: string }
       responses:
-        "200":
+        "201":
           description: "{ logged_out: true }"
           content:
             application/json:
@@ -1847,7 +1906,7 @@ paths:
                 pin: { type: string }
                 phone: { type: string }
       responses:
-        "200":
+        "201":
           description: "{ updated: true, ok: true }"
           content:
             application/json:
@@ -1973,18 +2032,18 @@ paths:
       summary: Hold a cart
       parameters: [ { $ref: "#/components/parameters/CartId" } ]
       responses:
-        "200": { description: Held cart }
+        "201": { description: Held cart }
   /pos/carts/{cartId}/resume:
     post:
       tags: [POS]
       summary: Resume a held cart
       parameters: [ { $ref: "#/components/parameters/CartId" } ]
       responses:
-        "200": { description: Resumed cart }
+        "201": { description: Resumed cart }
   /pos/checkout:
     post:
       tags: [POS]
-      summary: Atomic single-call checkout (mobile dead-letter flow); Idempotency-Key required
+      summary: Atomic single-call checkout (mobile dead-letter flow); Idempotency-Key optional
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/PosElevation" } ]
       requestBody:
         required: true
@@ -2029,8 +2088,14 @@ paths:
                       method: { type: string, enum: [cash] }
                       amountPaisa: { type: integer, minimum: 0 }
       responses:
-        "201": { description: "Order + invoice + change (see /pos/carts/{cartId}/checkout response)" }
-        "409": { description: IDEMPOTENCY_KEY_REUSED or IDEMPOTENCY_CONFLICT }
+        "201":
+          description: >-
+            Order + invoice + change. Also returns top-level total_paisa and
+            order_number so an offline replay can compare the committed total
+            against the cash collected (SYS-MOB-001); the nested order.totalPaisa
+            stays canonical.
+        "409": { description: IDEMPOTENCY_KEY_REUSED (same key, different payload) or CHECKOUT_IN_PROGRESS (same key still committing) }
+        "403": { description: PIN_REQUIRED (discount above threshold) or SUBSCRIPTION_INACTIVE (ended subscription) }
   /pos/quote:
     post:
       tags: [POS]
@@ -2060,7 +2125,7 @@ paths:
                     value: { type: integer, minimum: 0 }
                     reason: { type: string }
       responses:
-        "200": { description: Totals preview (subtotal/discount/tax/total paisa) }
+        "201": { description: Totals preview (subtotal/discount/tax/total paisa) }
   /pos/checkout/idempotency/{key}:
     get:
       tags: [POS]
@@ -2275,21 +2340,39 @@ paths:
     get:
       tags: [Reports]
       summary: Sales trend series
+      description: |
+        SYS-API-006: the trend window is expressed as a trailing day count
+        (`days`, PKT day buckets), matching the implementation; `from`/`to`
+        are not accepted here (sibling reports use them for explicit windows).
       parameters:
-        - { name: from, in: query, schema: { type: string, format: date-time } }
-        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 90, default: 14 }, description: Trailing calendar days (PKT-aligned buckets) }
       responses:
-        "200": { description: Trend series }
+        "200": { description: "Trend series (one point per PKT day: date, salesPaisa, orders)" }
   /reports/statements:
     get:
       tags: [Reports]
-      summary: Financial statements
+      summary: Financial statements (JSON, CSV or PDF)
+      description: |
+        SYS-API-007: `from`/`to` are OPTIONAL (defaults to the PKT today
+        window) and `format` defaults to `json`; pass `format=csv|pdf` for
+        exports. All formats are row-capped → 400 REPORT_TOO_LARGE.
       parameters:
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv, pdf], default: json } }
       responses:
-        "200": { description: Statements }
-        "400": { description: VALIDATION_ERROR, INVALID_DATE_RANGE or REPORT_TOO_LARGE (export rows exceed REPORT_MAX_EXPORT_ROWS, default 20000) }
+        "200":
+          description: Statements (JSON rows, or a CSV/PDF file when requested)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: object }
+            text/csv:
+              schema: { type: string }
+            application/pdf:
+              schema: { type: string, format: binary }
+        "400": { description: VALIDATION_ERROR, INVALID_DATE_RANGE or REPORT_TOO_LARGE (rows exceed REPORT_MAX_EXPORT_ROWS, default 20000) }
   /reports/cod:
     get:
       tags: [Reports]
@@ -2367,7 +2450,7 @@ paths:
           application/json:
             schema: { type: object, properties: { reason: { type: string } } }
       responses:
-        "200": { description: Shop rejected }
+        "201": { description: Shop rejected }
   /admin/shops/{shopId}/delete:
     post:
       tags: [Admin]
@@ -2379,21 +2462,21 @@ paths:
           application/json:
             schema: { type: object, properties: { reason: { type: string } } }
       responses:
-        "200": { description: Shop deleted }
+        "201": { description: Shop deleted }
   /admin/shops/{shopId}/restore:
     post:
       tags: [Admin]
       summary: Restore a deleted shop
       parameters: [ { $ref: "#/components/parameters/ShopId" } ]
       responses:
-        "200": { description: Shop restored }
+        "201": { description: Shop restored }
   /admin/shops/{shopId}/reactivate:
     post:
       tags: [Admin]
       summary: Reactivate a suspended shop
       parameters: [ { $ref: "#/components/parameters/ShopId" } ]
       responses:
-        "200": { description: Shop reactivated }
+        "201": { description: Shop reactivated }
   /admin/shops/{shopId}/subscribe:
     post:
       tags: [Admin]
@@ -2414,7 +2497,7 @@ paths:
                   maxLength: 200
                   description: Recorded as the retired subscription's cancellation reason (admin-reassign) when an effective row is replaced.
       responses:
-        "200": { description: Active subscription }
+        "201": { description: Active subscription }
   /admin/shops/{shopId}/subscription/cancel:
     post:
       tags: [Admin]
@@ -2426,20 +2509,20 @@ paths:
           application/json:
             schema: { type: object, properties: { reason: { type: string } } }
       responses:
-        "200": { description: Cancelled subscription }
+        "201": { description: Cancelled subscription }
   /admin/shops/{shopId}/subscription/verify:
     post:
       tags: [Admin]
       summary: Verify a shop's captured payment and activate the pending plan (dash-08)
       parameters: [ { $ref: "#/components/parameters/ShopId" } ]
       responses:
-        "200": { description: Active subscription }
+        "201": { description: Active subscription }
   /admin/billing/run-dunning:
     post:
       tags: [Admin]
       summary: Run a dunning pass
       responses:
-        "200": { description: Dunning results }
+        "201": { description: Dunning results }
   /admin/outbox:
     get:
       tags: [Admin]
@@ -2452,7 +2535,7 @@ paths:
       summary: Reset a failed/dead/stuck outbox event to pending
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
       responses:
-        "200": { description: Event reset }
+        "201": { description: Event reset }
   /admin/platform/settings:
     get:
       tags: [Admin]
@@ -2507,7 +2590,7 @@ paths:
               properties:
                 status: { type: string, enum: [active, blocked] }
       responses:
-        "200": { description: Updated user }
+        "201": { description: Updated user }
   /admin/reports:
     get:
       tags: [Admin]
@@ -2536,7 +2619,7 @@ paths:
                 ruling: { type: string, enum: [ruled_buyer, ruled_shop] }
                 resolution: { type: string, maxLength: 1000 }
       responses:
-        "200": { description: Resolved report }
+        "201": { description: Resolved report }
   /admin/reports/{id}:
     get:
       tags: [Admin]
@@ -2561,7 +2644,7 @@ paths:
                 amount_paisa: { type: integer, minimum: 1 }
                 note: { type: string, maxLength: 1000 }
       responses:
-        "200": { description: Remedy applied }
+        "201": { description: Remedy applied }
   /admin/reports/{id}/moderate:
     post:
       tags: [Admin]
@@ -2578,7 +2661,7 @@ paths:
                 action: { type: string, enum: [approve, remove, ban] }
                 note: { type: string, maxLength: 1000 }
       responses:
-        "200": { description: Moderated }
+        "201": { description: Moderated }
   /admin/reports/bulk:
     post:
       tags: [Admin]
@@ -2599,7 +2682,7 @@ paths:
                 action: { type: string, enum: [resolve, dismiss, approve, remove, ban] }
                 resolution: { type: string, maxLength: 1000 }
       responses:
-        "200": { description: Bulk results }
+        "201": { description: Bulk results }
 
   # ============ Shops (public) & Shop (owner) ============
   /shops/register:
@@ -2694,7 +2777,7 @@ paths:
                 cycle: { type: string, enum: [monthly, yearly] }
                 payment_ref: { type: string }
       responses:
-        "200": { description: Subscription }
+        "201": { description: Subscription }
         "404": { description: PLAN_NOT_FOUND }
   /subscriptions/cancel:
     post:
@@ -2706,7 +2789,7 @@ paths:
           application/json:
             schema: { type: object, properties: { reason: { type: string } } }
       responses:
-        "200": { description: Cancelled subscription }
+        "201": { description: Cancelled subscription }
         "404": { description: NO_SUBSCRIPTION }
         "409": { description: ALREADY_CANCELLED }
 
@@ -2787,14 +2870,14 @@ paths:
       tags: [Notifications]
       summary: Mark all notifications read
       responses:
-        "200": { description: Marked }
+        "201": { description: Marked }
   /notifications/{id}/read:
     post:
       tags: [Notifications]
       summary: Mark one notification read (idempotent)
       parameters: [ { name: id, in: path, required: true, schema: { type: string, format: uuid } } ]
       responses:
-        "200": { description: Notification }
+        "201": { description: Notification }
         "404": { description: NOTIFICATION_NOT_FOUND }
 
   # ============ Loyalty ============
@@ -2922,9 +3005,13 @@ components:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      required: true
+      required: false
       schema: { type: string, format: uuid }
-      description: "Required on checkout and refund endpoints (NFR-013)"
+      description: |
+        Optional replay-protection key. When supplied on a money path
+        (checkout / returns / void / stock-adjust) a retried request with the
+        same key replays the original response instead of re-executing; a
+        reused key with a different payload is rejected 409 IDEMPOTENCY_KEY_REUSED.
     PosElevation:
       name: X-Pos-Elevation
       in: header
@@ -2941,7 +3028,7 @@ components:
         detail: { type: string }
         code:
           type: string
-          enum: [TENANT_SCOPE_VIOLATION, VALIDATION_ERROR, NOT_FOUND, PERMISSION_DENIED, PIN_REQUIRED, PIN_INVALID, IDEMPOTENCY_CONFLICT, STOCK_INSUFFICIENT, LIMIT_REACHED, GATEWAY_ERROR, SHOP_SUSPENDED, SLUG_TAKEN, INVALID_TRANSITION, ORDER_NOT_FOUND, PENDING_EXISTS, QTY_EXCEEDS, ITEM_NOT_IN_ORDER, RETURN_NOT_FOUND, ALREADY_RESOLVED, AUTH_REQUIRED, REFRESH_INVALID, TOTP_REQUIRED, TOTP_INVALID, TOTP_REPLAYED, API_KEY_REQUIRED, API_KEY_INVALID, API_KEY_SCOPE_FORBIDDEN, TENANT_UNAVAILABLE, TENANT_CHECK_UNAVAILABLE, MEMBERSHIP_REVOKED, USER_BLOCKED, RATE_LIMITED, INVOICE_NOT_FOUND, ALREADY_VOIDED, CANNOT_VOID_CREDIT_NOTE, IDEMPOTENCY_KEY_REUSED, LABEL_UNKNOWN_CODE, LABEL_BATCH_TOO_LARGE, NOTIFICATION_NOT_FOUND, OWNER_REQUIRED, PLAN_NOT_FOUND, NO_SUBSCRIPTION, ALREADY_CANCELLED, PAYMENT_REQUIRED]
+          enum: [TENANT_SCOPE_VIOLATION, VALIDATION_ERROR, NOT_FOUND, PERMISSION_DENIED, PIN_REQUIRED, PIN_INVALID, STOCK_INSUFFICIENT, LIMIT_REACHED, GATEWAY_ERROR, SHOP_SUSPENDED, SLUG_TAKEN, INVALID_TRANSITION, ORDER_NOT_FOUND, PENDING_EXISTS, QTY_EXCEEDS, ITEM_NOT_IN_ORDER, RETURN_NOT_FOUND, ALREADY_RESOLVED, AUTH_REQUIRED, REFRESH_INVALID, TOTP_REQUIRED, TOTP_INVALID, TOTP_REPLAYED, API_KEY_REQUIRED, API_KEY_INVALID, API_KEY_SCOPE_FORBIDDEN, TENANT_UNAVAILABLE, TENANT_CHECK_UNAVAILABLE, MEMBERSHIP_REVOKED, USER_BLOCKED, RATE_LIMITED, INVOICE_NOT_FOUND, ALREADY_VOIDED, CANNOT_VOID_CREDIT_NOTE, IDEMPOTENCY_KEY_REUSED, LABEL_UNKNOWN_CODE, LABEL_BATCH_TOO_LARGE, NOTIFICATION_NOT_FOUND, OWNER_REQUIRED, PLAN_NOT_FOUND, NO_SUBSCRIPTION, ALREADY_CANCELLED, PAYMENT_REQUIRED, SUBSCRIPTION_INACTIVE, SUBSCRIPTION_CHECK_UNAVAILABLE, CART_COMPLETED]
         field: { type: string, nullable: true }
     ReturnRequest:
       type: object

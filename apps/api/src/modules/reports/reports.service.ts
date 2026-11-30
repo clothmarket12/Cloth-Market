@@ -63,11 +63,11 @@ export class ReportsService {
     return { fromDate, toDate };
   }
 
-  // PERF-003: exports are hard-bounded BEFORE any row materialization — the
-  // count query is index-bounded, and rows are only fetched under the cap.
-  // The COD CSV path checks rows.length after the (366-day-bounded) row
-  // query; the JSON row lists stay uncapped (pagination parity is a
-  // separate finding).
+  // PERF-003/PERF-002: every report path (JSON, CSV, PDF) is hard-bounded
+  // BEFORE any row materialization — the count query is index-bounded, and
+  // rows are only fetched under the cap, so a busy shop's 366-day JSON request
+  // answers 400 REPORT_TOO_LARGE instead of materializing tens of thousands of
+  // rows in one response.
   private async assertWithinExportCap(tenantId: string, fromDate: Date, toDate: Date): Promise<void> {
     const count = await this.orders.countSalesOrders(tenantId, fromDate, toDate);
     const cap = exportRowCap();
@@ -133,8 +133,8 @@ export class ReportsService {
     from?: string,
     to?: string
   ): Promise<{ rows: SalesReportRow[]; fromDate: Date; toDate: Date }> {
-    const { fromDate, toDate } = this.window(from, to);
-    await this.assertWithinExportCap(tenantId, fromDate, toDate);
+    // salesData applies the row cap itself (PERF-002), so the cap is not
+    // double-counted here.
     return this.salesData(tenantId, from, to);
   }
 
@@ -175,8 +175,7 @@ export class ReportsService {
     from?: string,
     to?: string
   ): Promise<{ rows: StatementRow[]; fromDate: Date; toDate: Date }> {
-    const { fromDate, toDate } = this.window(from, to);
-    await this.assertWithinExportCap(tenantId, fromDate, toDate);
+    // statementsData applies the row cap itself (PERF-002).
     return this.statementsData(tenantId, from, to);
   }
 
@@ -213,7 +212,10 @@ export class ReportsService {
     to?: string
   ): Promise<{ rows: StatementRow[]; fromDate: Date; toDate: Date }> {
     const { fromDate, toDate } = this.window(from, to);
-    const { orders, creditNotes } = await this.orders.report(tenantId, fromDate, toDate);
+    // PERF-002: cap the JSON row list like the exporters. PERF-003: reportSummary
+    // projects scalars in SQL (no items/payments hydration).
+    await this.assertWithinExportCap(tenantId, fromDate, toDate);
+    const { orders, creditNotes } = await this.orders.reportSummary(tenantId, fromDate, toDate);
     const refundsByOrder = new Map<string, number>();
     for (const cn of creditNotes) {
       if (!cn.orderId) continue;
@@ -232,7 +234,7 @@ export class ReportsService {
           // COD orders carry no payment rows until cash is collected on
           // delivery (codDelivered records that as method 'cash'); report
           // 'cod' as the method while the order is still unpaid.
-          payment_method: o.payments[0]?.method ?? (o.codFlag ? 'cod' : ''),
+          payment_method: o.paymentMethod ?? (o.codFlag ? 'cod' : ''),
           gross_paisa: gross,
           refunds_paisa: refunds,
           commission_paisa: commission,
@@ -249,7 +251,10 @@ export class ReportsService {
     to?: string
   ): Promise<{ rows: SalesReportRow[]; fromDate: Date; toDate: Date }> {
     const { fromDate, toDate } = this.window(from, to);
-    const { orders } = await this.orders.report(tenantId, fromDate, toDate);
+    // PERF-002: cap the JSON row list like the exporters. PERF-003: reportSummary
+    // projects scalars in SQL (no items/payments hydration).
+    await this.assertWithinExportCap(tenantId, fromDate, toDate);
+    const { orders } = await this.orders.reportSummary(tenantId, fromDate, toDate);
     return {
       fromDate,
       toDate,
@@ -304,8 +309,7 @@ export class ReportsService {
   // E8 / FR-SHP-004: COD reconciliation — delivered COD orders vs collected cash.
   // PERF-003: rows + totals come from SQL aggregates (shipments collected
   // subquery, per-row GREATEST for refunds/outstanding) — no order/payment
-  // materialization. The JSON path is uncapped; only the CSV export checks
-  // the row cap (see codCsvStream).
+  // materialization. PERF-002: the JSON and CSV paths are both row-capped.
   async codReport(
     tenantId: string,
     from?: string,
@@ -335,6 +339,8 @@ export class ReportsService {
     totals: { orders: number; totalPaisa: number; collectedPaisa: number; refundsPaisa: number; outstandingPaisa: number };
   }> {
     const { fromDate, toDate } = this.window(from, to);
+    // PERF-002: the JSON COD path is now bounded like the CSV export.
+    await this.assertWithinExportCap(tenantId, fromDate, toDate);
     const { rows: cod, totals } = await this.orders.codRows(tenantId, fromDate, toDate);
     const data = cod
       .map((o) => {
@@ -357,9 +363,9 @@ export class ReportsService {
     return { data, totals };
   }
 
-  // PERF-003/PERF-020: COD CSV stream — the JSON row list stays uncapped; the
-  // CSV export checks the row cap (rows are 366-day-bounded, so the check is
-  // post-query here, unlike the pre-count gate on sales/statements).
+  // PERF-003/PERF-020: COD CSV stream. PERF-002: codData already applies the
+  // pre-query row cap (shared with the JSON path); the post-query length check
+  // below stays as a defensive backstop.
   async codCsvStream(
     tenantId: string,
     from?: string,

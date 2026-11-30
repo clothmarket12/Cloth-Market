@@ -38,7 +38,11 @@ export function selectApplicableDiscount(
  * F-29 / F-005: allocate the change due across the cash tenders (in list
  * order) and drop any 0-paisa remainder so the net recorded payments sum
  * exactly to the order total — 100%-discounted or loyalty-covered checkouts
- * never violate payments_amount_paisa_check.
+ * keep every payment row above the DB per-row CHECK
+ * payments_amount_paisa_check (amount_paisa > 0). SYS-DB-005: that named
+ * constraint (verified live, 001_initial_schema.sql) enforces only the per-row
+ * amount > 0; the "sum equals order total" invariant is application-enforced
+ * by the checkout service's tendered >= total check plus this allocator.
  */
 export function allocateChange(payments: PaymentLine[], changeDuePaisa: number): PaymentLine[] {
   let remaining = changeDuePaisa;

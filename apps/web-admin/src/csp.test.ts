@@ -1,0 +1,46 @@
+// SEC-002 guard: the admin index.html must ship a Content-Security-Policy
+// meta (vite.config.ts tightens/relaxes it per mode and also sends a header).
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const candidates = [
+  resolve(process.cwd(), 'index.html'),
+  resolve(process.cwd(), 'apps/web-admin/index.html')
+];
+const htmlPath = candidates.find((p) => existsSync(p));
+if (!htmlPath) throw new Error('index.html not found from ' + process.cwd());
+const html = readFileSync(htmlPath, 'utf-8');
+
+describe('SEC-002 admin CSP', () => {
+  it('index.html declares a Content-Security-Policy meta tag', () => {
+    const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html);
+    expect(meta, 'missing CSP meta tag').toBeTruthy();
+    const policy = meta![1];
+    for (const directive of [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
+      'connect-src',
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'"
+    ]) {
+      expect(policy, `missing ${directive}`).toContain(directive);
+    }
+    expect(policy).not.toContain("script-src 'self' 'unsafe-inline'");
+  });
+
+  it('vite.config.ts derives connect-src from the API origin and denies framing', () => {
+    const configCandidates = [
+      resolve(process.cwd(), 'vite.config.ts'),
+      resolve(process.cwd(), 'apps/web-admin/vite.config.ts')
+    ];
+    const configPath = configCandidates.find((p) => existsSync(p));
+    expect(configPath, 'vite.config.ts not found').toBeTruthy();
+    const config = readFileSync(configPath!, 'utf-8');
+    expect(config).toContain('VITE_API_URL');
+    expect(config).toContain("frame-ancestors 'none'");
+    expect(config).toContain('Content-Security-Policy');
+  });
+});

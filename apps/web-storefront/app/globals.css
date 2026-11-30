@@ -182,11 +182,14 @@ a { color: var(--primary); text-decoration: none; }
   transition: transform .15s ease, box-shadow .15s ease;
 }
 .bento a:hover { transform: translateY(-3px); box-shadow: var(--shadow-md); }
-.bento .tag { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; opacity: .85; }
+.bento .tag { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
 .bento strong { font-family: var(--font-display); font-size: 20px; line-height: 1.2; }
-.bento span.cta { font-size: 13px; font-weight: 700; opacity: .9; }
+/* SYS-UX-007: no opacity — dimmed white text fell below 4.5:1 on the stops. */
+.bento span.cta { font-size: 13px; font-weight: 700; }
 
 /* ---------- Grid & cards ---------- */
+/* SYS-UX-010: visible h2 above the product grid. */
+.products-heading { margin: 20px 0 12px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
 
 .card {
@@ -333,6 +336,14 @@ a { color: var(--primary); text-decoration: none; }
 .notice.warn { background: var(--warn-soft); color: #7a4d06; }
 .notice.info { background: var(--info-soft); color: #1c4f80; }
 .notice.ok { background: var(--success-soft); color: var(--success); }
+/* SYS-UX-001: error notice kind (role="alert") */
+.notice.err { background: var(--danger-soft); color: var(--danger); }
+
+/* SYS-UX-001: visually hidden live-region text (announced, not shown) */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 
 /* ---------- Account ---------- */
 .account { margin-top: 8px; }

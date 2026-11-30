@@ -12,7 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:clothmarket_mobile/api.dart';
 import 'package:clothmarket_mobile/models.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
+import 'package:clothmarket_mobile/screens/dev_login.dart';
 import 'package:clothmarket_mobile/screens/pos_screen.dart';
+import 'package:clothmarket_mobile/tax.dart';
 
 import 'localized_app.dart';
 
@@ -109,6 +111,7 @@ void main() {
     api.userId = '00000000-0000-4000-8000-000000000002';
     api.accessToken = null;
     api.refreshToken = null;
+    api.taxClasses = defaultTaxClasses;
   });
 
   Future<void> searchAndAdd(WidgetTester tester) async {
@@ -181,6 +184,181 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Sale complete'), findsOneWidget);
+  });
+
+  testWidgets('SYS-MOB-004: offline POS fallback never offers draft/archived cache rows',
+      (WidgetTester tester) async {
+    const active = {
+      'id': 'prod-active',
+      'name': 'Active Kurta',
+      'taxClass': 'zero',
+      'status': 'active',
+      'variants': [
+        {'id': 'var-a', 'sku': 'ACT-1', 'pricePaisa': 100000, 'stock': 3}
+      ],
+    };
+    const draft = {
+      'id': 'prod-draft',
+      'name': 'Draft Kurta',
+      'taxClass': 'zero',
+      'status': 'draft',
+      'variants': [
+        {'id': 'var-d', 'sku': 'DRAFT-1', 'pricePaisa': 100000, 'stock': 3}
+      ],
+    };
+    await api.cacheCatalog([
+      Product.fromJson(Map<String, dynamic>.from(active)),
+      Product.fromJson(Map<String, dynamic>.from(draft)),
+    ]);
+
+    api.client = MockClient((request) async {
+      // Everything online fails -> the POS serves the offline catalog.
+      return http.Response('{"message":"offline"}', 500,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await tester.pumpWidget(localizedApp(const PosScreen()));
+    await tester.enterText(find.byType(TextField).first, 'Kurta');
+    await tester.tap(find.widgetWithText(FilledButton, 'Search'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Active Kurta'), findsOneWidget);
+    expect(find.text('Draft Kurta'), findsNothing);
+  });
+
+  testWidgets('SYS-MOB-005: a queued sale releases the abandoned server cart (hold)',
+      (WidgetTester tester) async {
+    final log = <String>[];
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' && path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode({
+            'data': [productJson],
+            'meta': {'total': 1},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/carts')) {
+        return http.Response(jsonEncode({'id': 'cart-1'}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/items')) {
+        return http.Response(jsonEncode({'totalPaisa': 150000}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/hold')) {
+        log.add('HOLD');
+        return http.Response(jsonEncode({'id': 'cart-1', 'status': 'held'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/checkout')) {
+        return http.Response('{"message":"down"}', 500,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"not found"}', 404,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await searchAndAdd(tester);
+    await tester.ensureVisible(find.text('Exact'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exact'));
+    await tester.pumpAndSettle();
+    final charge = chargeButton();
+    await tester.ensureVisible(charge);
+    await tester.pumpAndSettle();
+    await tester.tap(charge);
+    await tester.pumpAndSettle();
+
+    expect(log, ['HOLD']);
+    expect(pendingSales.items, hasLength(1));
+  });
+
+  testWidgets('SYS-MOB-006: signing out with unsynced sales warns and can be cancelled',
+      (WidgetTester tester) async {
+    api.client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/auth/logout')) {
+        return http.Response('{}', 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'GET' &&
+          request.url.path.endsWith('/notifications/unread-count')) {
+        return http.Response(jsonEncode({'count': 0}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{}', 200);
+    });
+    await pendingSales.enqueue(
+      id: 'logout-pending',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 100000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+    );
+
+    await tester.pumpWidget(localizedApp(const PosScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.logout));
+    await tester.pumpAndSettle();
+    expect(find.text('Unsynced sales for this shop'), findsOneWidget);
+    expect(find.textContaining('will NOT sync'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unsynced sales for this shop'), findsNothing);
+    expect(find.byType(PosScreen), findsOneWidget);
+
+    // Confirming proceeds to the login screen.
+    await tester.tap(find.byIcon(Icons.logout));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign out anyway'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DevLoginScreen), findsOneWidget);
+  });
+
+  testWidgets('SYS-UX-014: the tax line names the applied class rate, not a hardcoded 17%',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1000, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const stdProduct = {
+      'id': 'prod-std',
+      'name': 'Standard Kurta',
+      'taxClass': 'std',
+      'status': 'active',
+      'variants': [
+        {'id': 'var-std', 'sku': 'STD-1', 'pricePaisa': 100000, 'stock': 5}
+      ],
+    };
+    api.taxClasses = [const TaxClassConfig(code: 'std', rateBps: 500)];
+    api.client = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/products')) {
+        return http.Response(
+            jsonEncode({'data': [stdProduct], 'meta': {'total': 1}}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{}', 200,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await tester.pumpWidget(localizedApp(const PosScreen()));
+    await tester.enterText(find.byType(TextField).first, 'STD-1');
+    await tester.tap(find.widgetWithText(FilledButton, 'Search'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    // 5% (the tenant class rate), not the old hardcoded "17% GST".
+    expect(find.textContaining('Tax (5% GST)'), findsOneWidget);
+    expect(find.textContaining('17% GST'), findsNothing);
   });
 
   testWidgets('POS checkout 409 surfaces the conflict message instead of crashing', (WidgetTester tester) async {

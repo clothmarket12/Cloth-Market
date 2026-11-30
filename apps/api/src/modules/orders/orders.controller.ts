@@ -1,8 +1,10 @@
-import { Body, Controller, Get, HttpCode, HttpException, Inject, Optional, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpException, Inject, Optional, Param, Post, Query } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
 import { AuditService } from '../../common/audit/audit.service';
+import { assertMoneyPathAuthorized } from '../../common/tenant/money-path-auth';
 import { requireTenant } from '../../common/tenant/tenant-context';
+import { PinService } from '../auth/pin.service';
 import { WebhooksService } from '../integrations/webhooks.service';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrdersListQueryDto, OrderStatusDto } from './dto/orders.dto';
@@ -17,7 +19,9 @@ export class OrdersController {
     private readonly audit: AuditService,
     private readonly notifications: NotificationService,
     private readonly webhooks: WebhooksService,
-    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
+    // SYS-API-010: PIN elevation for paid-order cancellation.
+    @Optional() private readonly pin?: PinService
   ) {}
 
   private async resolveShopName(tenantId: string): Promise<string> {
@@ -93,7 +97,11 @@ export class OrdersController {
   @Post(':orderId/status')
   // APIDB-013: openapi.yaml documents 200; Nest's POST default of 201 breaks strict clients.
   @HttpCode(200)
-  async status(@Param('orderId') orderId: string, @Body() body: OrderStatusDto) {
+  async status(
+    @Param('orderId') orderId: string,
+    @Body() body: OrderStatusDto,
+    @Headers('x-elevation-token') elevationToken?: string
+  ) {
     const ctx = requireTenant();
     const current = await this.orders.findOrder(ctx.tenantId, orderId);
     if (!current) throw new HttpException('Order not found', 404);
@@ -111,6 +119,20 @@ export class OrdersController {
             ? 'Use POST /orders/:id/cod-delivered to record delivery'
             : 'Cannot transition ' + current.status + ' -> ' + body.to + ' via POST /orders/:id/status';
       throw new HttpException({ code: 'INVALID_TRANSITION', message }, 409);
+    }
+    // SYS-API-010 policy decision: cancelling an order that has collected
+    // money is a refund/credit-note mutation and follows the BR-12 money-path
+    // model applied to returns/voids — owner/manager (or admin) OR a
+    // single-use PIN elevation. Cancelling an UNPAID order (e.g. an unpaid COD
+    // pending order) only restores stock and stays available to staff, which
+    // is the workflow the generic status endpoint was designed for. PIN is
+    // required on a paid cancel: a plain staff/cashier token must not be able
+    // to issue a refund.
+    if (body.to === 'cancelled' && Math.max(0, current.paidPaisa ?? 0) > 0) {
+      await assertMoneyPathAuthorized(this.pin, ctx, elevationToken, {
+        field: 'pin',
+        action: 'cancel a paid order (refund/credit note)'
+      });
     }
     try {
       // Cancellations restore stock atomically (OrdersService); other
@@ -152,7 +174,12 @@ export class OrdersController {
           payload: { order: order.number, tracking: order.trackingNo ?? '—', shop: shopName }
         });
       }
-      if (notifyMap[order.status]) {
+      // SYS-API-004: 'cancelled' is dispatched by OrdersService.cancel inside
+      // the unit of work (AUD-C3-011). Re-dispatching here emitted a second
+      // order.cancelled event with a different delivery id, so webhook
+      // consumers saw one cancellation twice. The SMS above still applies;
+      // the service owns the cancelled event.
+      if (notifyMap[order.status] && order.status !== 'cancelled') {
         await this.webhooks.dispatch(ctx.tenantId, 'order.' + order.status, {
           order: order.number,
           tracking_no: order.trackingNo ?? null

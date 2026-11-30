@@ -6,6 +6,7 @@ import type { Order } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { toHundredths } from '../lib/decimal';
 import { useI18n } from '../lib/i18n';
+import { sourceLabel } from '../lib/labels';
 import { getSessionRole } from '../lib/role';
 import { usePrompts } from '../lib/usePrompts';
 import { useRequest } from '../lib/useRequest';
@@ -49,6 +50,9 @@ export default function OrdersScreen() {
     const qs = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     if (statusFilter) qs.set('status', statusFilter);
     if (filters.q) qs.set('q', filters.q);
+    // UX-004: date inputs are deliberately sent as bare YYYY-MM-DD — the API
+    // owns the Asia/Karachi (PKT) day-boundary expansion (getPktDayRange).
+    // Converting them here with UTC parsing would shift the window by +5h.
     if (filters.from) qs.set('from', filters.from);
     if (filters.to) qs.set('to', filters.to);
     run(() => api<{ data: Order[]; meta?: { total: number } }>('/orders?' + qs.toString())).then((r) => {
@@ -230,7 +234,7 @@ export default function OrdersScreen() {
           {orders.map((o) => (
             <tr key={o.id}>
               <td><Ltr>{o.number}</Ltr></td>
-              <td>{o.source}</td>
+              <td>{sourceLabel(t, o.source)}</td>
               <td><span className="badge info">{statusLabel(o.status)}</span></td>
               <td><Ltr>{formatPaisa(o.totalPaisa)}</Ltr></td>
               <td><Ltr>{formatPaisa(o.paidPaisa)}</Ltr></td>

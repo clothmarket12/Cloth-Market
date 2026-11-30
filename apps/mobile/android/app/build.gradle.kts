@@ -1,7 +1,21 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// SYS-MOB-003: release signing. The upload keystore and its passwords live
+// OUTSIDE version control in android/key.properties (gitignored); the keystore
+// file itself lives at android/app/clothmarket-release.jks (also gitignored).
+// Generate/restore it per apps/mobile/README.md. CI supplies the same values
+// from repository secrets.
+val keystorePropertiesFile = rootProject.file("key.properties")
+val keystoreProperties = Properties()
+val hasReleaseKeystore = keystorePropertiesFile.exists()
+if (hasReleaseKeystore) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
 }
 
 android {
@@ -29,12 +43,50 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                keyAlias = keystoreProperties["keyAlias"] as String
+                keyPassword = keystoreProperties["keyPassword"] as String
+                storeFile = file(keystoreProperties["storeFile"] as String)
+                storePassword = keystoreProperties["storePassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // SYS-MOB-003: never fall back to the debug keystore. Without
+            // key.properties the release config is null AND the task-graph
+            // guard below fails the build loudly.
+            signingConfig =
+                if (hasReleaseKeystore) signingConfigs.getByName("release") else null
+            // SYS-MOB-003: enable R8 minify + resource shrinking for release.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
+    }
+}
+
+// SYS-MOB-003: a release build without a configured keystore must FAIL, not
+// silently ship debug-signed (attack-replaceable) or unsigned. Checked at the
+// task graph so ordinary debug/profile builds keep working on machines that
+// have no keystore.
+gradle.taskGraph.whenReady {
+    val releaseRequested = allTasks.any {
+        it.project == project && it.name.contains("Release")
+    }
+    if (releaseRequested && !hasReleaseKeystore) {
+        throw GradleException(
+            "Release build requires android/key.properties " +
+                "(storeFile, storePassword, keyAlias, keyPassword). " +
+                "See apps/mobile/README.md §Release signing (SYS-MOB-003). " +
+                "Refusing to build a release without a real signing key."
+        )
     }
 }
 

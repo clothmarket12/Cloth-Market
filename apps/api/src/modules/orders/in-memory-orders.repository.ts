@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { toPktDateKey } from '@clothmarket/shared';
+import { getPktDayRange, toPktDateKey } from '@clothmarket/shared';
 import {
   CreditNoteRecord,
   InvoiceRecord,
   OrderRecord,
+  OrderSummaryRow,
   OrdersRepository,
   TRANSITIONS
 } from './orders.repository';
@@ -59,14 +60,22 @@ export class InMemoryOrdersRepository extends OrdersRepository {
           o.items.some((i) => i.sku.toLowerCase().includes(q))
       );
     }
-    // dash-10: UTC-anchored inclusive day filters (mirrors the TypeORM
-    // repository; the controller validates the YYYY-MM-DD shape).
+    // SYS-UX-004: PKT-anchored inclusive day filters (mirrors the TypeORM
+    // repository; the controller validates the YYYY-MM-DD shape). The
+    // dashboard sends bare YYYY-MM-DD, so expand it with getPktDayRange
+    // (UTC+5 boundaries) to match ReportsService.window and the Today KPIs.
     if (filters.from) {
-      const fromMs = new Date(filters.from + 'T00:00:00.000Z').getTime();
+      const m = /^\d{4}-\d{2}-\d{2}$/.test(filters.from.trim());
+      const fromMs = m
+        ? getPktDayRange(filters.from, filters.from).fromDate.getTime()
+        : new Date(filters.from).getTime();
       if (!Number.isNaN(fromMs)) list = list.filter((o) => new Date(o.createdAt).getTime() >= fromMs);
     }
     if (filters.to) {
-      const toMs = new Date(filters.to + 'T23:59:59.999Z').getTime();
+      const m = /^\d{4}-\d{2}-\d{2}$/.test(filters.to.trim());
+      const toMs = m
+        ? getPktDayRange(filters.to, filters.to).toDate.getTime()
+        : new Date(filters.to).getTime();
       if (!Number.isNaN(toMs)) list = list.filter((o) => new Date(o.createdAt).getTime() <= toMs);
     }
     list = [...list].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -274,6 +283,31 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     };
   }
 
+  // PERF-003 parity: same scalars the TypeORM reportSummary projects, derived
+  // from the rich in-memory records (the in-memory store has no row cost).
+  async reportSummary(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): Promise<{ orders: OrderSummaryRow[]; creditNotes: CreditNoteRecord[] }> {
+    const { orders, creditNotes } = await this.report(tenantId, from, to);
+    return {
+      orders: orders.map((o) => ({
+        id: o.id,
+        number: o.number,
+        source: o.source,
+        status: o.status,
+        totalPaisa: o.totalPaisa,
+        paidPaisa: o.paidPaisa,
+        commissionPaisa: o.commissionPaisa ?? 0,
+        codFlag: o.codFlag,
+        paymentMethod: o.payments[0]?.method,
+        createdAt: o.createdAt
+      })),
+      creditNotes
+    };
+  }
+
   // PERF-003 parity: the in-memory implementations reproduce the OLD JS
   // algorithm run over report() output, pinning the parity contract for the
   // SQL implementations (unit.spec.ts asserts both agree).
@@ -459,6 +493,11 @@ export class InMemoryOrdersRepository extends OrdersRepository {
   async setLoyaltyRedeemedPaisa(tenantId: string, orderId: string, paisa: number): Promise<void> {
     const o = this.orders.find((x) => x.id === orderId && x.tenantId === tenantId);
     if (o) (o as unknown as { loyaltyRedeemedPaisa?: number }).loyaltyRedeemedPaisa = Math.max(0, Math.floor(paisa));
+  }
+
+  async setLoyaltyRedeemedPoints(tenantId: string, orderId: string, points: number): Promise<void> {
+    const o = this.orders.find((x) => x.id === orderId && x.tenantId === tenantId);
+    if (o) o.loyaltyRedeemedPoints = Math.max(0, Math.floor(points));
   }
 
   async setPaidPaisa(tenantId: string, orderId: string, paidPaisa: number): Promise<OrderRecord | undefined> {

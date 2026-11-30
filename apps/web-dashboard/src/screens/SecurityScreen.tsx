@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { api } from '../lib/api';
+import { api, getStoredUserPhone } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { getSessionRole } from '../lib/role';
@@ -25,7 +25,12 @@ export default function SecurityScreen() {
   const isOwner = role === 'owner' || role === 'admin';
   const canSetPin = (role === 'owner' || role === 'manager' || role === 'admin') && !scoped;
   const canMutate = isOwner && !scoped;
-  const [phone, setPhone] = useState('03007778888');
+  // UX-005: the account phone comes from the signed-in session (the server
+  // resolves it from the Bearer JWT). Never seed a demo number; in a tokenless
+  // dev shell the field stays editable as the dev identity fallback.
+  const [phone, setPhone] = useState(() => getStoredUserPhone());
+  const sessionPhone = getStoredUserPhone();
+  const phoneLocked = sessionPhone !== '';
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [statusErr, setStatusErr] = useState('');
 
@@ -276,9 +281,18 @@ export default function SecurityScreen() {
       <div className="card" style={{ marginBottom: 14 }}>
         <strong>{t('security.accountPhone')}</strong>
         <div className="search-row" style={{ marginTop: 8 }}>
-          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={t('security.phonePlaceholder')} />
+          <input
+            value={phone}
+            aria-label={t('security.accountPhone')}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder={t('security.phonePlaceholder')}
+            readOnly={phoneLocked}
+          />
           <button className="btn" onClick={() => void loadStatus()}>{t('security.checkStatus')}</button>
         </div>
+        {phoneLocked && (
+          <p className="muted" style={{ marginTop: 8 }}>{t('security.sessionPhoneNote')}</p>
+        )}
         <p className="muted" style={{ marginTop: 8 }}>
           {t('security.status', { status: enabled === null ? (statusErr || '…') : enabled ? t('security.twoFaOn') : t('security.twoFaOff') })}
         </p>

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
+import '../widgets/async_states.dart';
+import '../widgets/freshness.dart';
 import '../widgets/notif_bell.dart';
 
 // F-12 / F-50: Direct status transitions exclude 'delivered' because delivery
@@ -50,6 +52,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
   int _total = 0;
   late Future<List<Order>> _future = _load();
 
+  /// SYS-PERF-007: tab switches within this window reuse the loaded page.
+  DateTime? _lastLoadedAt;
+  bool get _isFresh =>
+      _lastLoadedAt != null &&
+      DateTime.now().difference(_lastLoadedAt!) < tabRefreshWindow;
+
   @override
   void initState() {
     super.initState();
@@ -66,11 +74,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   void _onTabChanged() {
-    if (widget.refreshSignal?.value == widget.tabIndex) {
-      setState(() {
-        _future = _load();
-      });
-    }
+    if (widget.refreshSignal?.value != widget.tabIndex) return;
+    if (_isFresh) return;
+    setState(() {
+      _future = _load();
+    });
   }
 
   /// mob-24 review fix: the deep link must ALSO clear a stale status filter —
@@ -100,9 +108,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
     // FutureBuilder, so the total must be published through a parent
     // rebuild — mob-17 regression fix.
     if (mounted && total != _total) setState(() => _total = total);
-    return (data['data'] as List<dynamic>)
+    final orders = (data['data'] as List<dynamic>)
         .map((o) => Order.fromJson(o as Map<String, dynamic>))
         .toList();
+    _lastLoadedAt = DateTime.now();
+    return orders;
   }
 
   Future<void> _act(Order order, String to) async {
@@ -215,8 +225,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
     int collectedPaisa = 0;
     if (order.codFlag) {
       final l10n = AppLocalizations.of(context)!;
+      // SYS-UX-013: prefill with the exact total to two decimals — whole-rupee
+      // rounding silently over/under-recorded up to 50 paisa per delivery.
       final amountCtrl = TextEditingController(
-        text: (order.totalPaisa / 100).toStringAsFixed(0),
+        text: (order.totalPaisa / 100).toStringAsFixed(2),
       );
       final confirmed = await showDialog<bool>(
         context: context,
@@ -228,7 +240,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             textDirection: TextDirection.ltr,
             decoration: InputDecoration(
               labelText: l10n.cashCollectedLabel(
-                  (order.totalPaisa / 100).toStringAsFixed(0)),
+                  (order.totalPaisa / 100).toStringAsFixed(2)),
             ),
           ),
           actions: [
@@ -241,10 +253,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ],
         ),
       );
-      final parsed = double.tryParse(amountCtrl.text.trim());
+      // SYS-UX-013: exact decimal-string parse (no binary-double rounding).
+      final parsed = parsePaisaFromDecimalString(amountCtrl.text);
       amountCtrl.dispose();
       if (confirmed != true || parsed == null) return;
-      collectedPaisa = (parsed * 100).round();
+      collectedPaisa = parsed;
     }
     try {
       await api.post('/orders/${order.id}/cod-delivered', {
@@ -391,14 +404,28 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 future: _future,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
-                    return Center(child: Text(snapshot.error.toString()));
+                    // SYS-UX-006: scrollable + Retry (pull-to-refresh works).
+                    return errorRetryView(
+                      context,
+                      error: snapshot.error!,
+                      onRetry: () => setState(() {
+                        _page = 1;
+                        _future = _load();
+                      }),
+                    );
                   }
                   if (!snapshot.hasData) {
                     return const Center(child: CircularProgressIndicator());
                   }
                   final orders = snapshot.data!;
                   if (orders.isEmpty) {
-                    return Center(child: Text(l10n.noOrders));
+                    // SYS-UX-006: scrollable empty state so a new order can be
+                    // pulled into view.
+                    return emptyStateView(
+                      context,
+                      message: l10n.noOrders,
+                      icon: Icons.receipt_long_outlined,
+                    );
                   }
                   return ListView.separated(
                     itemCount: orders.length,

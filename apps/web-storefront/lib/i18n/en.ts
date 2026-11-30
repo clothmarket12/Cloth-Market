@@ -67,6 +67,7 @@ export const en: Messages = {
   'search.unavailable': 'Marketplace search is temporarily unavailable.',
   'search.failed': 'Could not complete search. Please try again.',
   'search.noResults': 'No items found across shops.',
+  'search.results': 'Search results',
   'search.viewOn': 'View on {name}',
 
   // Shop directory
@@ -138,6 +139,7 @@ export const en: Messages = {
   'account.phonePh': '03XXXXXXXXX',
   'account.sending': 'Sending…',
   'account.sendCode': 'Send code',
+  'account.codeSent': 'Verification code sent — enter the 6-digit code below.',
   'account.verificationCode': 'Verification code',
   'account.codePlaceholder': '6-digit code',
   'account.devCode': 'Dev code (SMS is logged server-side): {code}',
@@ -163,6 +165,7 @@ export const en: Messages = {
   'shop.clear': 'Clear',
   'shop.all': 'All',
   'shop.noProducts': 'No matching products found in this shop.',
+  'shop.products': 'Products',
   'shop.selectVariant': 'Select variant for {name}',
   'shop.inStock': '{count} in stock',
   'shop.outOfStock': 'Out of stock',
@@ -194,6 +197,7 @@ export const en: Messages = {
   'checkout.quoteFailed': 'Could not verify cart prices. Please retry before placing your order.',
   'checkout.zonesFailed': 'Could not load delivery zones',
   'checkout.zonesRetry': 'Unable to load delivery zones. Please retry before placing your order.',
+  'checkout.dataRetry': 'Unable to load checkout details. Please retry before placing your order.',
   'checkout.deliveryDetails': 'Delivery details',
   'checkout.name': 'Name',
   'checkout.phone': 'Phone',

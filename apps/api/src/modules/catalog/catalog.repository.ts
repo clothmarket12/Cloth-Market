@@ -181,6 +181,14 @@ export abstract class CatalogRepository {
     tenantId: string,
     variantIds: string[]
   ): Promise<Map<string, CheckoutVariantLookup>>;
+  // SYS-PERF-001: batch barcode/SKU lookup for the single-call POS checkout.
+  // One SELECT resolves every scanned/typed code to a variant; the result is
+  // keyed by both the matched barcode code and the SKU (case preserved) so the
+  // caller can resolve each cart line without a per-line round trip.
+  abstract findVariantsByCodes(
+    tenantId: string,
+    codes: string[]
+  ): Promise<Map<string, CheckoutVariantLookup>>;
   // PERF-004 (4.4): batch stock adjustments — one guarded UPDATE plus one
   // multi-row movements INSERT, atomically (all-or-nothing per call).
   abstract adjustStocks(

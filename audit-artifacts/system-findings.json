@@ -14,7 +14,8 @@
         "rootCause": "The offline replay was designed to let the server win price/tax resolution (correct fail-closed direction), but the collected-cash side (netPaidPaisa) was never reconciled against the committed totals on the success path, and INVALID_PAYMENT was never mapped to a price-change-aware conflict type.",
         "recommendation": "In syncNow after a successful directCheckout, compare the returned order.totalPaisa against sale.netPaidOrTendered; when they differ, surface a 'price changed' conflict entry (quote-based, like the Modify dialog) instead of silently dropping the sale, and in ConflictType.fromError map INVALID_PAYMENT to a new priceChanged conflict with a localized explanation. Add a widget test: enqueue a sale, change the server price, sync, assert the mismatch surfaces.",
         "fixComplexity": "M",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-MOB-002",
@@ -29,7 +30,8 @@
         "rootCause": "Platform hardening (cleartext off, good default) was applied without aligning the app's connection onboarding or adding a scoped network security config; no https base URL exists to point release builds at.",
         "recommendation": "Add android:networkSecurityConfig res/xml/network_security_config.xml permitting cleartext only to private LAN ranges (192.168/16, 10/8, 172.16/12, localhost) — or, if release must be https-only, compile a production https base URL via --dart-define, remove/replace the http chips in release, and translate cleartext-blocked errors into a localized message on the login screen.",
         "fixComplexity": "S",
-        "reportSection": "Broken/Dead/Wrong Workflows"
+        "reportSection": "Broken/Dead/Wrong Workflows",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-MOB-003",
@@ -44,7 +46,8 @@
         "rootCause": "Flutter template default left unconfigured; the app has never been through a release-distribution pass.",
         "recommendation": "Generate a dedicated upload keystore, add signingConfigs.release wired to it via key.properties (keystore itself stored in secrets, not the repo), and enable minify/shrink for release. Document the keystore backup in the owner checklist.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-MOB-004",
@@ -59,7 +62,8 @@
         "rootCause": "One shared catalog cache serves two consumers with different status semantics (Stock tab: all statuses; POS: active only), and the seeding rule keys on fetch filters rather than the consumer's needs.",
         "recommendation": "Filter to status == 'active' when serving POS offline consumers (either in loadCachedCatalog via an onlyActive flag, or at the two POS call sites), or scope the cache per consumer. Add a widget test: seed cache with a draft product, go offline, assert POS search does not offer it.",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-MOB-005",
@@ -74,7 +78,8 @@
         "rootCause": "The pruner was built (PERF-014) but left opt-in, and the production env example kept it off with no migration of the deploy runbook to enable it.",
         "recommendation": "Set CART_PRUNE_ENABLED=true in the production environment (and validate in the deploy checklist), or have the mobile client delete/complete the abandoned cart in its failure handler before enqueueing. Verify with a read-only query of pos_carts WHERE status='open' on the prod DB.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-MOB-006",
@@ -89,7 +94,8 @@
         "rootCause": "Queue visibility and sync are tenant-scoped for multi-tenant safety, but no lifecycle handling exists for the tenant switch itself (no logout warning, no cross-tenant surfacing, no reassignment path).",
         "recommendation": "At minimum, warn on logout when pendingSales has queued/failed sales for the current tenant ('N sales not yet synced — they will not sync under another shop') and block/confirm the switch; ideally add a per-tenant queue view in the dead-letter dialog or auto-sync remaining sales before logout completes.",
         "fixComplexity": "S",
-        "reportSection": "Offline/Sync/Lifecycle"
+        "reportSection": "Offline/Sync/Lifecycle",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-MOB-007",
@@ -104,7 +110,8 @@
         "rootCause": "Transient-vs-business classification was inverted (status-first) instead of code-first; only the one known 403 code at the time (PIN_REQUIRED) was special-cased.",
         "recommendation": "Classify by error code: keep 401/429 and 5xx transient; treat 403 codes other than PIN_REQUIRED (e.g. TENANT_UNAVAILABLE, FORBIDDEN) as 'failed' so the dead-letter dialog surfaces the message, and show lastError for pending sales in the dialog's pending list.",
         "fixComplexity": "S",
-        "reportSection": "Offline/Sync/Lifecycle"
+        "reportSection": "Offline/Sync/Lifecycle",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -274,7 +281,8 @@
         "rootCause": "Next.js inlines NEXT_PUBLIC_* variables into client bundles at build time; the release workflow builds without production values, and the runbook wrongly assumes `next start`-time env reaches browser code.",
         "recommendation": "Either (a) build the release artifact with production NEXT_PUBLIC_API_BASE/NEXT_PUBLIC_SITE_URL/NEXT_PUBLIC_S3_ENDPOINT injected in release.yml, or (b) preferred: make lib/api.ts use a same-origin relative base ('' or '/api/v1') and have the deploy host reverse-proxy /api/v1 to the API — this removes the baked-URL and CORS_ORIGINS configuration entirely. Update Deployment-Runbook.md to state that NEXT_PUBLIC_* are build-time values.",
         "fixComplexity": "M",
-        "reportSection": "Broken/Dead/Wrong Workflows"
+        "reportSection": "Broken/Dead/Wrong Workflows",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SF-002",
@@ -289,7 +297,8 @@
         "rootCause": "alternatesFor produces relative languages URLs while Next requires absolute URLs for alternates.languages; the canonical path (relative accepted and resolved via metadataBase) masked the mistake because canonical renders fine.",
         "recommendation": "Prefix SITE_URL in alternatesFor's languages map (keep canonical relative or make it absolute too): `languages: { en: SITE_URL + '/en' + path, ur: SITE_URL + '/ur' + path, 'x-default': SITE_URL + '/en' + path }`. Add a tier4 assertion that a prerendered page HTML contains hreflang=\"ur\" and hreflang=\"x-default\" links.",
         "fixComplexity": "S",
-        "reportSection": "SEO/Web"
+        "reportSection": "SEO/Web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SF-003",
@@ -304,7 +313,8 @@
         "rootCause": "The UI gate (phone required) is stricter than the API contract (session OR phone identity) — the token-mode dispute was never wired to the BFF session path.",
         "recommendation": "In tokenMode, call createDispute({ order_number, reason, slug }) without a phone (cookie session via the BFF); only fall back to the phone prompt if the BFF responds 400 'phone or session is required' (guest token link). Hide the dispute button only when both the session is absent and no phone was collected.",
         "fixComplexity": "S",
-        "reportSection": "Broken/Dead/Wrong Workflows"
+        "reportSection": "Broken/Dead/Wrong Workflows",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SF-004",
@@ -319,7 +329,8 @@
         "rootCause": "The sitemap only consumes the /marketplace/shops projection (approved tenant slugs) and never enumerates each shop's products.",
         "recommendation": "Extend sitemap.ts to fetch page 1 (page_size capped, e.g. 100) of /s/:slug/products per shop inside the existing fail-closed try/catch and emit /en/s/<slug>/p/<id> entries with en/ur alternates; skip shops whose catalog fetch fails rather than failing the whole sitemap.",
         "fixComplexity": "M",
-        "reportSection": "SEO/Web"
+        "reportSection": "SEO/Web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SF-005",
@@ -334,7 +345,8 @@
         "rootCause": "The manual submit path bypasses the URL-authoritative pipeline (parseMarketplaceParams → searchParams effect) instead of writing the new parameters back to the URL.",
         "recommendation": "Make submit update the URL (router.replace with q/city/max_price params, preserving the locale prefix) and let the existing searchParams effect drive the search, keeping the URL the single source of truth; or at minimum pass the current maxPricePaisa through on submit.",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SF-006",
@@ -349,7 +361,8 @@
         "rootCause": "The UI renders a parallel computation instead of the server quote's numbers, and the checkout tolerates a missing tax config by silently substituting defaults.",
         "recommendation": "Render the summary lines from the quote (quote.subtotalPaisa/taxPaisa/shippingPaisa/totalPaisa and the quote lines' unit prices) whenever the quote exists — the quote is already fetched before submit is enabled — and keep calculateOrderTotals only for the pre-quote skeleton; also treat a failed getShop at checkout load as a retryable error alongside zonesError instead of silently dropping taxClasses.",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SF-007",
@@ -364,7 +377,8 @@
         "rootCause": "The quote retry state was never wired: the error notice and the re-quote effect have no retry trigger, unlike the parallel zones error handling.",
         "recommendation": "Add a `quoteReload` counter state, include it in the quote effect deps, and put a `common.retry` button in the quoteError notice (mirroring the zonesError pattern).",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -584,7 +598,8 @@
         "rootCause": "The dunning pass was implemented as a SQL-only state transition (migration 033) and the scheduler added later only wrapped it in an aggregate audit record; per-tenant notification/audit wiring was never part of the implementation.",
         "recommendation": "In runDunning, capture the affected tenant ids (change the SQL function to RETURN the affected rows, or select them before/after) and (a) send an in_app notification per shop (template e.g. 'subscription_overdue' / 'subscription_suspended' with localized SMS to the owner phone like notifyShopDecision in admin.controller.ts:253-278) and (b) audit.record one event per affected shop (billing.dunning / billing.dunning_suspend with the tenant id) so the console audit log and CSV export carry per-shop evidence.",
         "fixComplexity": "M",
-        "reportSection": "Missing Features & Workflow Gaps"
+        "reportSection": "Missing Features & Workflow Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-ADM-002",
@@ -599,7 +614,8 @@
         "rootCause": "Phase 2.3 of the payment-capture feature (admin-side payment detail display) was explicitly deferred and never implemented; the verify endpoint shipped without its read counterpart.",
         "recommendation": "Include paymentRef (and cycle/requested-at) in AdminShopDetail and/or the shops list for rows with subscriptionStatus 'pending_payment', render them next to the Verify payment button, and require a confirm dialog on verify that names the ref. Implementation: extend platform_list_shops / getShopDetail to select the pending row's payment_ref (migration 048 columns) and add the field to Shop/AdminShopDetail types.",
         "fixComplexity": "M",
-        "reportSection": "Missing Features & Workflow Gaps"
+        "reportSection": "Missing Features & Workflow Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-ADM-003",
@@ -614,7 +630,8 @@
         "rootCause": "The console was built around a three-button status model (approve/suspend/reactivate) while the API evolved a six-endpoint lifecycle (approve/reject/suspend/reactivate/delete/restore); the two never reconciled, and the DB function never enforced transitions.",
         "recommendation": "Wire the missing UI: for pending shops offer Reject (or map Suspend-on-pending to the /reject endpoint); for deleted shops offer Restore instead of Approve; optionally add Delete to the workspace. Additionally add a transition guard in admin_set_shop_status (e.g. deleted rows may only transition to approved via restore semantics) so mislabeled calls fail server-side. Keep the six audit actions as the source of truth for the audit-log UI.",
         "fixComplexity": "M",
-        "reportSection": "Dead Code/Features/Routes/Links"
+        "reportSection": "Dead Code/Features/Routes/Links",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-ADM-004",
@@ -629,7 +646,8 @@
         "rootCause": "The date inputs were converted to UTC ISO instants without applying the platform's PKT offset; the server trusts the instant and has no knowledge that a calendar day was intended.",
         "recommendation": "Convert the date inputs to PKT day boundaries before sending (from = date + 'T00:00:00+05:00', to = date + 'T23:59:59.999+05:00' — or compute 19:00Z previous day / 18:59:59.999Z day-of), or send the date-only value and resolve boundaries server-side in PKT. Add a unit test in App.test.tsx asserting the emitted from/to for a fixed PKT date.",
         "fixComplexity": "S",
-        "reportSection": "Broken/Dead/Wrong Workflows"
+        "reportSection": "Broken/Dead/Wrong Workflows",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-ADM-005",
@@ -644,7 +662,8 @@
         "rootCause": "The retry SQL was written for the failed/dead case and never guarded against the in-flight state the console UI later chose to expose Retry for.",
         "recommendation": "Either restrict the console's Retry button to failed/dead statuses, or make outbox_retry skip (or reject) rows with locked_at IS NOT NULL and preserve the attempts count when re-queuing (mirror outbox_mark_retry, which increments attempts). Small SQL change plus one-line status filter in OutboxTab.",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-ADM-006",
@@ -659,7 +678,8 @@
         "rootCause": "The tenant role enum and the platform-admin role share the string 'admin'; the middleware discriminates the platform lane by the claim instead of exclusively by is_platform_admin, while the dashboard role helper independently re-interprets 'admin' as owner-level.",
         "recommendation": "Make the middleware's admin branch require payload.is_platform_admin === true for the /admin path and treat a bare role='admin' + tenant_id JWT as a tenant request (relying on enforceTenantStatus active-role sync), or drop 'admin' from role_name and rename the platform role claim to 'platform_admin'. Add a regression test asserting a tenant 'admin'-role assignment never yields platform context.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-ADM-007",
@@ -674,7 +694,8 @@
         "rootCause": "The deep-link flow was built for an unthrottled same-origin dev setup; popup-blocker behavior and the two different TTLs (code 120s vs token 15m) were never reconciled in the UI copy or a fallback path.",
         "recommendation": "Open the tab synchronously (window.open before the await, then navigate the opener's location), or render a 'Copy support link' fallback next to the buttons showing the workspace.session.expires_in countdown. At minimum, surface the code TTL in the banner text so operators know the minted link must be used within 2 minutes.",
         "fixComplexity": "S",
-        "reportSection": "Broken/Dead/Wrong Workflows"
+        "reportSection": "Broken/Dead/Wrong Workflows",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-ADM-008",
@@ -689,7 +710,8 @@
         "rootCause": "The e2e tier grew feature-by-feature with the earliest admin features (sign-in, lifecycle, ops) and was never extended when the reports, billing, users, settings and support-session flows landed in cycles 1-5.",
         "recommendation": "Add tier3 specs for: (1) a dispute remedy refund end-to-end (order paid_paisa decreases + audit entry), (2) content ban suspending the shop and blocking the storefront within the revalidate window, (3) user block then a blocked-login attempt, (4) plan create/deactivate visible on GET /plans, (5) dunning run + support deep link opening the dashboard read-only view. Reuse the harness builders in tests/e2e/harness.",
         "fixComplexity": "M",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -1155,7 +1177,8 @@
         "rootCause": "The cart lifecycle state guard is not pushed to the database: the locking discipline that protects stock (DB-007) and the tenant sequence (DB-020) was never extended to the cart entity itself, and the idempotency-key header remained optional at the API contract level.",
         "recommendation": "At the start of the checkout UnitOfWork, transition the cart with a guarded statement, e.g. `UPDATE pos_carts SET status='completing' WHERE id=$1 AND tenant_id=$2 AND status='open' RETURNING id`, failing with CART_COMPLETED/409 on zero rows (or SELECT ... FOR UPDATE + re-check). Additionally require the idempotency-key header on POST /pos/carts/:cartId/checkout and POST /pos/checkout.",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DB-002",
@@ -1170,7 +1193,8 @@
         "rootCause": "The state guard lives in the hydrated entity read, not in the UPDATE predicate or a row lock; the repository trusts the pre-read instead of making the write conditional.",
         "recommendation": "Make the repo void atomic: `UPDATE invoices SET voided=true, void_reason=$3 WHERE id=$1 AND tenant_id=$2 AND voided=false RETURNING id` and raise ALREADY_VOIDED on zero rows (or SELECT ... FOR UPDATE before the flag check). Also consider requiring the Idempotency-Key header on the void endpoint.",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DB-003",
@@ -1185,7 +1209,8 @@
         "rootCause": "Uniqueness enforced on the raw phone column instead of the normalized key; counter maintenance uses broad multi-match UPDATEs; the normalization dedupe assumes at most one variant row exists.",
         "recommendation": "Dedupe existing twins (merge flow), then add a UNIQUE INDEX on (tenant_id, normalize_pk_phone(phone)); make normalizePhoneVariant merge-safe (lock rows, coalesce counters onto the canonical row, archive the variant); restrict counter UPDATEs to a single canonical row; populate user_id on storefront account creation to give the lifecycle a durable key.",
         "fixComplexity": "M",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DB-004",
@@ -1200,7 +1225,8 @@
         "rootCause": "Pruning functions were written without a scheduled or admin-triggerable caller, and every background scheduler in the platform defaults to disabled, so nothing converges on the default configuration.",
         "recommendation": "Add prune_expired_auth_tokens() and prune_rate_limit_buckets() to RetentionSchedulerService.runOnce() (or invoke prune_expired_auth_tokens opportunistically on login/refresh), and make the retention scheduler on-by-default in production configs with the runbook documenting the interval.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DB-005",
@@ -1215,7 +1241,8 @@
         "rootCause": "The comments were written against a planned (or renamed) constraint that was never added to any migration; enforcement remained application-only.",
         "recommendation": "Validate on the live DB (SELECT conname FROM pg_constraint WHERE conrelid='payments'::regclass) - if absent, either add the constraint/trigger (e.g. per-order sum of payments <= order total) or correct the comments to name the real app-level guard.",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DB-006",
@@ -1230,7 +1257,8 @@
         "rootCause": "The sequence helper predates the RLS fail-closed hardening (031) of its table; the GUC dependency was never made explicit in the repository method.",
         "recommendation": "Call scope(em, tenantId) at the top of nextNumber() (one cheap set_config, transaction-local), making the method self-contained for both fresh and ambient transactions; add a unit test that runs nextNumber in a fresh transaction.",
         "fixComplexity": "S",
-        "reportSection": "Architecture & Technical Debt"
+        "reportSection": "Architecture & Technical Debt",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DB-007",
@@ -1245,7 +1273,8 @@
         "rootCause": "The billing lifecycle was designed as an opt-in background job with no request-time gate and no renew path; subscription status and tenant status are not linked.",
         "recommendation": "Add a request-time gate (middleware or checkout guard rejecting usage when current_period_end < now() and no future-end cancelled subscription), translate suspended subscriptions into tenant suspension or check the subscription in enforceTenantStatus, add a renewal path (payment capture already exists via 048/dash-08), and enable the dunning scheduler by default in production configs.",
         "fixComplexity": "M",
-        "reportSection": "Missing Features & Workflow Gaps"
+        "reportSection": "Missing Features & Workflow Gaps",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -1455,7 +1484,8 @@
         "rootCause": "The endpoint was implemented with the default requireTenant() (any authenticated role) while the rest of the authorization model gates money/revenue-sensitive reads and writes to owner/manager roles or PIN elevation. No controller-level role assertion was added for this route.",
         "recommendation": "Add a role check in zReport: allow owner/manager/admin unconditionally; allow staff only when staff_id is absent or equals ctx.userId (self-only), otherwise return 403 OWNER_REQUIRED; record an audit event (action 'pos.z_report', actor ctx.userId) for accountability.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SEC-002",
@@ -1470,7 +1500,8 @@
         "rootCause": "CSP hardening was applied to the API (helmet) and storefront (security-headers.ts / next.config headers) but not carried over to the Vite-built dashboards; Vite preview/static hosting adds no default CSP.",
         "recommendation": "Serve a CSP with the dashboards' index.html (response header or meta): default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' <API_ORIGIN>; frame-ancestors 'none'; base-uri 'self'. Ship as Report-Only first if any inline script remains, then enforce.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-SEC-003",
@@ -1485,7 +1516,8 @@
         "rootCause": "A single catch-all fallback serves both legitimate non-mobile environments (tests, desktop) and failure modes on real mobile devices; the platform context is never consulted before downgrading the token storage class.",
         "recommendation": "Gate the fallback by platform: keep the prefs fallback only for kIsWeb, desktop, or test builds; on Android/iOS release builds, if secure storage throws, keep tokens in memory only and surface a warning to the user instead of persisting plaintext.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -1602,7 +1634,8 @@
         "rootCause": "PERF-004 batching was applied to the storefront pricing path but the POS quote/checkoutDirect paths were never migrated; checkoutDirect also needs a by-code batch form that does not yet exist.",
         "recommendation": "Use findVariantsForCheckout in quote(); add a batch variant lookup by code/SKU (WHERE barcode/sku = ANY(...) with one query) for checkoutDirect, then merge lines after a single round trip.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-002",
@@ -1617,7 +1650,8 @@
         "rootCause": "The export cap gate was added to the streaming exporters only; the JSON contract was deliberately left uncapped (documented in code) and the cap never extended to it.",
         "recommendation": "Apply the same pre-query count gate (400 REPORT_TOO_LARGE) or page/page_size params to the JSON endpoints, mirroring the exporter behavior.",
         "fixComplexity": "M",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-003",
@@ -1632,7 +1666,8 @@
         "rootCause": "report() was written to serve order-level records and was never slimmed after exporters moved to streaming SQL aggregates (PERF-003).",
         "recommendation": "Replace report() with a scalar SQL projection (SELECT number, source, status, totals, created_at, first payment method) for the sales/statements JSON and export paths; keep the rich fetch only for consumers that need line items.",
         "fixComplexity": "M",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-004",
@@ -1647,7 +1682,8 @@
         "rootCause": "PERF-007 introduced withRead for the hottest read paths (catalog/orders lists) but the remaining repositories were never migrated; withTx is the codebase default.",
         "recommendation": "Convert the read-only methods (listCustomers, findCustomer, findByPhone, loyalty getConfig/balance, shipping listZones and other read-only methods, findInvoice/findInvoiceByOrder) to withRead with the same tenant GUC scoping.",
         "fixComplexity": "M",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-005",
@@ -1662,7 +1698,8 @@
         "rootCause": "The low-stock view is computed on read; the schema has no maintained low-stock marker the planner could use.",
         "recommendation": "Add a partial index or a trigger-maintained flag (e.g. generated/denormalized is_low_stock column with index), or add a short TTL cache for the KPI response (the rest of the KPI payload is already cheap SQL aggregates).",
         "fixComplexity": "M",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-006",
@@ -1677,7 +1714,8 @@
         "rootCause": "The sort column predates the index work in later migrations; customer volume was small when those landed.",
         "recommendation": "Add CREATE INDEX CONCURRENTLY customers (tenant_id, total_spent_paisa DESC).",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-007",
@@ -1692,7 +1730,8 @@
         "rootCause": "Staleness-after-sale correctness was solved by always refetching on activation; no TTL or dedup layer was added.",
         "recommendation": "Add a short freshness window (e.g. 30-60s: skip refetch if the last successful load is newer), or invalidate explicitly after queue sync/mutations; apply the same to unreadBadge.load().",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-008",
@@ -1707,7 +1746,8 @@
         "rootCause": "Simple switch-based routing with eager unmount; deliberate simplicity, but no data caching layer compensates.",
         "recommendation": "Keep screens mounted (hidden panes) or add a per-screen data TTL so revisits within a window skip the fetch.",
         "fixComplexity": "M",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-009",
@@ -1722,7 +1762,8 @@
         "rootCause": "Quote-on-change was added without the debounce/abort infrastructure the marketplace search got (PERF-022 abort-supersede).",
         "recommendation": "Debounce ~300ms and/or abort the previous request via AbortController, mirroring MarketplaceSearch.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-010",
@@ -1737,7 +1778,8 @@
         "rootCause": "Static-serving config predates the CDN/optimizer story; the optimizer allowlist assumed S3-only hosting while the API added a documented local-media fallback.",
         "recommendation": "Add maxAge immutable caching headers to the /uploads setHeaders (files are storageKey-addressed and immutable), and when LOCAL_MEDIA_UPLOAD_ENABLED is set, include the PUBLIC_MEDIA_BASE_URL host in remotePatterns/OPTIMIZABLE_IMAGE_HOSTS.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-011",
@@ -1752,7 +1794,8 @@
         "rootCause": "The cache write is coupled to page fetch rather than diffed against the existing cache contents.",
         "recommendation": "Write only when the union actually changed (compare lengths/ids first), and consider a file-based cache (path_provider) instead of SharedPreferences for the catalog blob.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-PERF-012",
@@ -1767,7 +1810,8 @@
         "rootCause": "Fixed-interval polling chosen for simplicity; no LISTEN/NOTIFY or empty-queue backoff was implemented.",
         "recommendation": "Add exponential backoff when a claim returns empty (reset on enqueue kick()), or switch wake-ups to pg LISTEN/NOTIFY.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -1826,7 +1870,8 @@
         "rootCause": "The release workflow was designed as a build/package pipeline (DEV-015) without a gate dependency; the CI trigger filter omits tags, and tag creation itself is unguarded by branch protection.",
         "recommendation": "Add `tags: ['v*']` to ci.yml's push trigger (so tagging runs the full gate battery), or add a release.yml gate step that queries `gh api repos/${{ github.repository }}/commits/<sha>/check-runs` and aborts the publish unless the full CI suite is green on the tagged commit.",
         "fixComplexity": "S",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-002",
@@ -1841,7 +1886,8 @@
         "rootCause": "The ratchet was designed around module directories only (ARCH-015), and the baseline generator registers only src/modules subdirectories; non-module source areas were never given floor patterns.",
         "recommendation": "Extend the baseline with patterns for src/common/<area>/, src/database/, and the root files (main.ts, app.module.ts, health.controller.ts, runtime-env.ts, load-env.ts), auto-register new areas in --update mode the same way module dirs are, and regenerate floors so money/security code in common/refunds, common/tenant and common/audit is ratcheted.",
         "fixComplexity": "S",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-003",
@@ -1856,7 +1902,8 @@
         "rootCause": "Coverage is only collected from the in-memory unit suite; the decision to run live-DB suites without c8 was never compensated with floors or instrumentation for the TypeORM layer.",
         "recommendation": "Run one e2e shard (or the repo-parity:typeorm suite) under c8 (`c8 node -r ts-node/register scripts/repo-parity-typeorm.spec.ts`) and ratchet the typeorm-*.repository.ts files separately from the in-memory-derived module floors; alternatively add repository unit tests against the live Postgres in the e2e job and fold their coverage into the baseline.",
         "fixComplexity": "M",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-004",
@@ -1871,7 +1918,8 @@
         "rootCause": "The harness chose dev servers for speed (hot reload of shared source) and added a prod smoke only for the storefront where ISR/SSR made it necessary; dashboard/admin prod parity was never added.",
         "recommendation": "Add a dashboard/admin prod-smoke: build the Vite apps, serve dist/ with `vite preview` (strictPort), and assert boot + login render + one API roundtrip against the ephemeral prod-mode API, mirroring storefront-prod-smoke.ts.",
         "fixComplexity": "M",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-005",
@@ -1886,7 +1934,8 @@
         "rootCause": "retries: 0 was chosen for determinism on shared-server suites, but no serial retry was added for CI; job-level timeouts were never applied when the suites grew.",
         "recommendation": "Set `retries: process.env.CI ? 1 : 0` (serial retries keep shared-server safety) and add `timeout-minutes: 45` to the browser-e2e job and `timeout-minutes: 60` to the e2e job (plus a global deadline inside scripts/e2e.ts) so hangs fail fast.",
         "fixComplexity": "S",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-006",
@@ -1901,7 +1950,8 @@
         "rootCause": "Sentry integration (DEV-014) was added after the redaction principle (6.24/AUD-C1-056) and reuses json-log's redaction only for stdout; the captureError seam has no scrub step.",
         "recommendation": "Apply the same redactValue scrub to `fields` and to `err.message`/stack excerpts (regex-mask emails and phone shapes) inside captureError, or register a Sentry `beforeSend` hook in initSentry that scrubs exception messages and extra keys with the shared SENSITIVE_KEY_RE; add a unit check asserting captureException receives no raw phone/email.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-007",
@@ -1916,7 +1966,8 @@
         "rootCause": "The redaction design chose key-based masking for structured fields and consciously left value strings unscrubbed.",
         "recommendation": "Add a value-level scrub in redactValue: run string values through a masking regex for emails and phone-like digit runs (e.g. \\d{10,}) before emission, and add a unit check asserting a stack string containing a phone number comes out masked; keep it cheap to avoid hot-path cost.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-008",
@@ -1931,7 +1982,8 @@
         "rootCause": "DEV-011 scoped metrics to cheap zero-dependency counters and deferred richer telemetry to an OTel/Sentry adoption that has not happened.",
         "recommendation": "Add a per-route duration histogram (e.g. clothmarket_http_request_duration_seconds with log-scale buckets) accumulated in requestFinished using the existing normalizeRoutePath label capping (already bounded to 1000 series) and expose it in renderMetrics; durations are cheap to record per request.",
         "fixComplexity": "S",
-        "reportSection": "Performance & Scalability"
+        "reportSection": "Performance & Scalability",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-009",
@@ -1946,7 +1998,8 @@
         "rootCause": "Unit coverage of observability components was treated as sufficient; no suite boots the API with the observability flags enabled.",
         "recommendation": "Add one step (or a tier1 spec) that boots the ephemeral API with METRICS_ENABLED=true and asserts GET /api/v1/metrics returns 200, contains clothmarket_http_requests_total, and increments after a request; optionally boot one run with a throwaway SENTRY_DSN pointing at a local sink to prove the init path executes.",
         "fixComplexity": "S",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-010",
@@ -1961,7 +2014,8 @@
         "rootCause": "Stryker was added as a developer tool without a CI schedule; full-repo mutation on every push is too slow, so it was left unautomated.",
         "recommendation": "Add a weekly scheduled workflow (like restore-drill) running `stryker run` scoped to modules/billing, modules/orders, modules/returns and common/refunds with a committed kill-rate threshold (informational first, hard floor later).",
         "fixComplexity": "M",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-011",
@@ -1976,7 +2030,8 @@
         "rootCause": "Mobile has no integration-test harness wired to the ephemeral API used by the e2e job, and no fixture-sharing mechanism pins the serialized payload contract.",
         "recommendation": "Validate the drift risk, then close it: emit a golden JSON fixture from the Dart PendingSale.toJson() serializer into a committed file, and add an API-side check (repo-parity or a small ts-node suite) that POSTs that exact fixture to a live ephemeral API asserting 201 + receipt shape; alternatively add a Dart integration test hitting the e2e harness API.",
         "fixComplexity": "M",
-        "reportSection": "Mobile-Website-Admin-API Conflicts"
+        "reportSection": "Mobile-Website-Admin-API Conflicts",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-TST-012",
@@ -1991,7 +2046,8 @@
         "rootCause": "tier3 was sized to fix the qa-06 zero-test gap (auth/approval/outbox) and was never extended to the billing surface.",
         "recommendation": "Add one tier3 spec: admin opens BillingTab, changes a shop's plan (or views subscription status) against the ephemeral API, and asserts the API state change — mirroring the existing tier2/tier3 harness patterns (seedAdminSession, ephemeral DB).",
         "fixComplexity": "S",
-        "reportSection": "Testing Gaps"
+        "reportSection": "Testing Gaps",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -2180,7 +2236,8 @@
         "rootCause": "Build-time env parameters (NEXT_PUBLIC_*/VITE_*) are not part of the release build contract: the release workflow never injects them, the code defaults to localhost, and the runbook treats a build-time variable as runtime configuration.",
         "recommendation": "Parameterize the release build: add env inputs/repository vars to release.yml for NEXT_PUBLIC_API_BASE, NEXT_PUBLIC_SITE_URL, VITE_API_URL, VITE_DASHBOARD_URL (or have deploy-release.sh rebuild web payloads on the host against the deploy env), and correct runbook §5 to remove the ineffective runtime assignment. A durable alternative is a relative default ('/api/v1') so same-origin reverse proxying works without baking a host. Add a release-gate assertion that the built .next/dist do not contain the localhost fallback (grep the bundle for 'localhost:3000/api/v1').",
         "fixComplexity": "M",
-        "reportSection": "Broken/Dead/Wrong Workflows"
+        "reportSection": "Broken/Dead/Wrong Workflows",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DEP-002",
@@ -2195,7 +2252,8 @@
         "rootCause": "Immutable release directories depend on one mutable, shared checkout for node_modules; dependency immutability was traded for install-time savings without re-provisioning on rollback.",
         "recommendation": "Make each release self-contained: install dependencies INTO the release dir with a per-release store (pnpm install --frozen-lockfile with --store-dir under RELEASE_DIR, or per-tag git worktrees), and have rollback-release.sh re-provision node_modules from the rollback target's own lockfile before restarting. Alternatively switch to `next build` standalone output and `pnpm deploy`-style pruned payloads so tarballs carry their own runtime deps.",
         "fixComplexity": "M",
-        "reportSection": "Broken/Dead/Wrong Workflows"
+        "reportSection": "Broken/Dead/Wrong Workflows",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DEP-003",
@@ -2210,7 +2268,8 @@
         "rootCause": "The five-cycle program gated mobile source quality (analyze/test) but never extended the release pipeline (artifact, build gate, SBOM, runbook) to the mobile app.",
         "recommendation": "Add a `flutter build apk --release` (and optionally `flutter gen-l10n` + lockfile-unchanged assert) job to ci.yml or as a release.yml step, produce a mobile artifact (apk/aab + sha256) on v* tags, document the signing/Play App Signing story in runbook §9 (key.properties outside the repo, CI secrets), and add a pubspec.lock-based SBOM input (or generate a pub lock SPDX with a small script) so the mobile graph joins the supply-chain record.",
         "fixComplexity": "M",
-        "reportSection": "Missing Features & Workflow Gaps"
+        "reportSection": "Missing Features & Workflow Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DEP-004",
@@ -2225,7 +2284,8 @@
         "rootCause": "The version contract lives only in CI YAML and the lockfile, not in the packages (engines) or the runbook that operators follow.",
         "recommendation": "Add \"engines\": { \"node\": \">=22.18.0\" } (matching tests/e2e's pin and CI's Node 24) to every app/package, commit a .nvmrc (24), add one runbook line ('Node 24 LTS, pnpm 11.7.0 via corepack') to §3, and have deploy-release.sh assert `node --version`/`pnpm --version` before the backup/migrate steps.",
         "fixComplexity": "S",
-        "reportSection": "Missing Features & Workflow Gaps"
+        "reportSection": "Missing Features & Workflow Gaps",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-DEP-005",
@@ -2240,7 +2300,8 @@
         "rootCause": "The manifest was committed as a one-time snapshot without a verification/regeneration mechanism.",
         "recommendation": "Either wire it up (a workflow-lint-style CI step that recomputes hashes and fails on mismatch, or regenerate via a script) or delete the file and rely on git history; do not leave an unenforced integrity manifest in the artifact path.",
         "fixComplexity": "S",
-        "reportSection": "Dead Code/Features/Routes/Links"
+        "reportSection": "Dead Code/Features/Routes/Links",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -2319,7 +2380,8 @@
         "rootCause": "loy-02 made redemption rate per-tenant in the loyalty repository and the POS edge, but the storefront edge (and the shared client helper) were never migrated off the legacy constant; the openapi description also still documents ceil(total / PAISA_PER_POINT).",
         "recommendation": "In StorefrontService.checkout, load cfg = await this.loyalty.getConfig(shop.tenantId), reject with 400 LOYALTY_DISABLED when !cfg.enabled, compute maxNeededPoints = ceil(totalPaisa / cfg.paisaPerPoint) and redeemedPaisa = effectivePoints * cfg.paisaPerPoint, and persist the redeemed POINT count on the order so reversals are exact. Update the shared helper/UI to accept the config, and add an e2e that redeems storefront points under a non-default paisaPerPoint (50 and 200).",
         "fixComplexity": "S",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-002",
@@ -2334,7 +2396,8 @@
         "rootCause": "Reversals were implemented against a paisa-only field using the mutable current rate; the authoritative redemption unit (points) was never persisted on the order.",
         "recommendation": "Add orders.loyalty_redeemed_points (set at checkout from effectivePoints) and reverse exactly that count in cancel/void/returns/dispute paths; keep loyalty_redeemed_paisa for reporting only. Backfill legacy rows is unnecessary (use paisa/rate as a fallback only when the new column is NULL).",
         "fixComplexity": "M",
-        "reportSection": "Data Integrity & State Management"
+        "reportSection": "Data Integrity & State Management",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-003",
@@ -2349,7 +2412,8 @@
         "rootCause": "Two hash definitions for one key were introduced when the direct endpoint was layered on top of the cart-path checkout; the inner checkout owns the stored hash so the outer check can never match it. openapi also names a non-existent 409 code IDEMPOTENCY_CONFLICT.",
         "recommendation": "Compute the request hash once in checkoutDirect (or pass it into checkout as an explicit parameter) so the same hash is used for the pre-check, the claim and completeCheckout; alternatively make the outer pre-check hash-agnostic like getCheckoutStatus. Update the openapi 409 description and add a concurrency test that re-fires POST /pos/checkout with the same key and asserts a byte-identical receipt.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-004",
@@ -2364,7 +2428,8 @@
         "rootCause": "AUD-C3-011 added the service-level event without removing the older controller-level generic dispatch.",
         "recommendation": "Drop 'cancelled' from the controller notifyMap (keep only the notification SMS there) or remove the controller webhook dispatch for statuses the service already emits; add a test that asserts exactly one order.cancelled event per cancellation.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-005",
@@ -2379,7 +2444,8 @@
         "rootCause": "Customers pagination (and soft-archive filtering) was added to the implementation without updating the published schema, and the coverage gate does not include this route.",
         "recommendation": "Update openapi GET /customers to the paged envelope (reuse PageMeta), document page/page_size/archived, and add GET /customers to QUERY_DTO_BY_ROUTE (with a query DTO) so both directions are enforced in CI.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-006",
@@ -2394,7 +2460,8 @@
         "rootCause": "The endpoint's window parameterization diverged from the spec and is outside the query-DTO coverage gate.",
         "recommendation": "Accept from/to on the trend endpoint (preferred, matching the sibling reports) or document days in openapi and reject/ignore-warn on from/to; add the route to the query-coverage gate.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-007",
@@ -2409,7 +2476,8 @@
         "rootCause": "The JSON-by-default behavior was introduced for UI previews (E13) without amending the export schemas.",
         "recommendation": "Either document json as the default and from/to as optional on both endpoints, or enforce from/to and default csv; keep the two directions spec-tested.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-008",
@@ -2424,7 +2492,8 @@
         "rootCause": "openapi documents intended 200 for idempotent-style POSTs; the API relies on Nest defaults and the coverage gate checks only route existence and request bodies, not success codes.",
         "recommendation": "Either add @HttpCode(200) to the action-style POSTs (approve/suspend/reject/subscribe/otp/read-all/merge/quote/etc.) or update openapi to 201; add a CI layer that asserts each operation's documented success code against the controller's effective code.",
         "fixComplexity": "M",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-009",
@@ -2439,7 +2508,8 @@
         "rootCause": "The namespaced idempotency work (APIDB-003, AUD-C2-023, AUD-C4-013) was added to controllers and comments but not to openapi, and the coverage gate does not diff header parameters.",
         "recommendation": "Document Idempotency-Key on /pos/returns, /invoices/{invoiceId}/void and the stock-adjust endpoint (optional, format uuid), make it optional on /pos/checkout, remove movement_id from the adjust response schema (or return it), and extend the coverage gate to compare declared header parameters.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-010",
@@ -2454,7 +2524,8 @@
         "rootCause": "The generic status endpoint was designed for order workflow transitions and later reused for cancel-with-refund (AUD-C2-010) without adopting the money-path authorization model.",
         "recommendation": "Require owner/manager role or a PIN-elevated token (same assertReturnAuthorized helper) when the target status is cancelled on a paid order (or always), or split a dedicated POST /orders/:id/cancel money endpoint with PIN; document the permission in openapi. Confirm the intended role policy with the requirements owner before enforcing.",
         "fixComplexity": "S",
-        "reportSection": "Authentication/RBAC/Security"
+        "reportSection": "Authentication/RBAC/Security",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-011",
@@ -2469,7 +2540,8 @@
         "rootCause": "The passthrough customer object predates the typed customer DTOs and was never given nested validation; tests were adapted to strip it rather than fix it.",
         "recommendation": "Replace the inline object with a validated class (phone @Matches(PHONE_PATTERN), optional name @IsString) and add @ValidateNested/@Type on both DTOs; either persist name in customerSnapshot or remove it from the openapi request schema. Add a negative test that a numeric phone or extra nested key is rejected under FORBID_NON_WHITELISTED.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-012",
@@ -2484,7 +2556,8 @@
         "rootCause": "The OTP service return shape was never matched to openapi; response shapes are outside the contract gate (which validates request bodies only).",
         "recommendation": "Document the actual {expiresIn, devCode?} on /auth/otp/request (and note devCode is dev-only), or add an expires_in/session_token adapter if a stable public field name is preferred; consider a response-schema check in the contract suite.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-API-013",
@@ -2499,7 +2572,8 @@
         "rootCause": "Pagination was added (APIDB-015) without amending openapi and without a query DTO.",
         "recommendation": "Document page/page_size and the full meta, and add a ReturnsListQueryDto to the coverage gate.",
         "fixComplexity": "S",
-        "reportSection": "API & Database"
+        "reportSection": "API & Database",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {
@@ -2783,7 +2857,8 @@
         "rootCause": "Feedback was built as visual-only parity with the mockups; there is no shared Notice/Alert component with live-region semantics, and the single role='alert' was added ad hoc to the catalog error path (AUD-C1-020).",
         "recommendation": "Add a shared <Notice role='alert'|'status'> component and use it for every async outcome; add aria-invalid plus aria-describedby linking each input to its error; add an aria-live='polite' region for OTP-sent/quote-updated/cart-count. Assert the roles in the existing vitest suite.",
         "fixComplexity": "M",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-002",
@@ -2798,7 +2873,8 @@
         "rootCause": "Retry affordances were added to zones and catalog errors but not to the quote error; quote state has no reload counter.",
         "recommendation": "Add a Retry button (or a productsReload-style counter) to the quoteError block that clears quoteError and re-runs the quote effect, keeping the existing idempotency-key semantics; cover it with a vitest case.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-003",
@@ -2813,7 +2889,8 @@
         "rootCause": "Token mode was bolted onto the number+phone form; the form's required phone field was never adapted to token mode.",
         "recommendation": "Render a Retry control in token mode calling trackByToken(), and hide or relax the number+phone form (or enable Track when a token is present).",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-004",
@@ -2828,7 +2905,8 @@
         "rootCause": "Date-only strings were converted with JavaScript's UTC parsing instead of the shared PKT helpers used by reports; the admin client re-implemented the conversion locally.",
         "recommendation": "Convert from/to with getPktDayRange()/toPktDateKey() on the API (as reports already does) and have the admin client send date-only values or PKT boundaries; add a unit case around midnight PKT.",
         "fixComplexity": "S",
-        "reportSection": "Mobile-Website-Admin-API Conflicts"
+        "reportSection": "Mobile-Website-Admin-API Conflicts",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-005",
@@ -2843,7 +2921,8 @@
         "rootCause": "Development demo identities were embedded as defaults and never replaced with session data once the session started carrying user.phone (SessionUser.phone exists in lib/api.ts).",
         "recommendation": "Read getStoredUser()?.phone (fallback empty, not a demo number) for PIN prompts and the 2FA field; render the 2FA phone read-only from the session or remove the field. Align with mobile.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-006",
@@ -2858,7 +2937,8 @@
         "rootCause": "Today/Orders were not updated when the retry + scrollable empty-state pattern was introduced on Stock/Returns/Notifications.",
         "recommendation": "Extract the stock/notifications error widget (icon, localized message, Retry, AlwaysScrollableScrollPhysics ListView) and use it on Today and Orders, including empty states.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-007",
@@ -2873,7 +2953,8 @@
         "rootCause": "Decorative gradient palettes were chosen for brand, with small white text and opacity layered on top; no contrast assertion covers the bento block.",
         "recommendation": "Darken the gradient stops or remove the opacity on .tag/.cta, and add a bento-palette contrast assertion to lib/globals-css.test.ts.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-008",
@@ -2888,7 +2969,8 @@
         "rootCause": "The AUD-C1-022 remediation was scoped to the storefront stylesheet; the consoles' duplicated token and their contrast tests were not updated.",
         "recommendation": "Set --muted to #616a76 in both consoles (dark value #93a2b3 already passes) and extend each contrast.test.ts to assert --muted on --bg/--surface/--surface-2 in both themes.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-009",
@@ -2903,7 +2985,8 @@
         "rootCause": "Only AppBar/major actions got tooltips; repeated list-row controls were added without them.",
         "recommendation": "Add localized tooltips (or Semantics labels) for increment/decrement/remove/clear/sync, reusing existing l10n strings where possible.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-010",
@@ -2918,7 +3001,8 @@
         "rootCause": "Visual styling used h3 for section titles without a corresponding document outline.",
         "recommendation": "Add a visually styled h1 (e.g. the checkout title) and demote section titles to h2; make product card titles h2 or wrap the grid under an h2 heading.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-011",
@@ -2933,7 +3017,8 @@
         "rootCause": "Input attributes were not specified when the forms were built; the helper purpose hints were never applied.",
         "recommendation": "Add autocomplete='name', 'tel', 'street-address', 'email', 'one-time-code' as appropriate and assert them in the existing form tests.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-012",
@@ -2948,7 +3033,8 @@
         "rootCause": "Enum display did not get the statusLabel-style helper used for statuses.",
         "recommendation": "Add status.*-style dictionary keys for source, payment method and role, and render them through a small label helper.",
         "fixComplexity": "S",
-        "reportSection": "Mobile-Website-Admin-API Conflicts"
+        "reportSection": "Mobile-Website-Admin-API Conflicts",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-013",
@@ -2963,7 +3049,8 @@
         "rootCause": "The dialog reuses a whole-rupee edit convention from earlier demo code instead of the paisa-exact formatting used elsewhere.",
         "recommendation": "Prefill with two decimals (or a formatPaisa-derived numeric string) and convert with exact decimal-string parsing; show the exact total in the label.",
         "fixComplexity": "S",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-014",
@@ -2978,7 +3065,8 @@
         "rootCause": "Display strings were written before tenant tax classes were configurable and were never parameterized.",
         "recommendation": "Render the tax line from the applied class codes/rates (or use a neutral 'Tax (GST)' label) and pass the rate in as an l10n variable.",
         "fixComplexity": "S",
-        "reportSection": "Mobile-Website-Admin-API Conflicts"
+        "reportSection": "Mobile-Website-Admin-API Conflicts",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-015",
@@ -2993,7 +3081,8 @@
         "rootCause": "The release notes were written for an earlier cycle and later sections were appended without reconciling the release-stance and verification blocks.",
         "recommendation": "Rewrite the release stance and verification table from the Phase 6 baselines, remove the duplicated DNS-pinning-deferred claim, and drop or replace the stale commit list.",
         "fixComplexity": "S",
-        "reportSection": "Mobile-Website-Admin-API Conflicts"
+        "reportSection": "Mobile-Website-Admin-API Conflicts",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-016",
@@ -3008,7 +3097,8 @@
         "rootCause": "The migration range is prose copied at each migration milestone; only one of the three copies was corrected in the Cycle-2 remediation.",
         "recommendation": "Make the range version-agnostic ('all pending migrations') in both docs, or update to 001-074 and add a check that scans docs for a stale NNN-NNN range.",
         "fixComplexity": "S",
-        "reportSection": "Mobile-Website-Admin-API Conflicts"
+        "reportSection": "Mobile-Website-Admin-API Conflicts",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-017",
@@ -3023,7 +3113,8 @@
         "rootCause": "The endpoint kept the DELETE verb for compatibility while the behavior became archival; the spec text was never updated.",
         "recommendation": "Update API-Spec and openapi to 'soft-archive (status=archived)' with a 200 {archived:true} response schema, or add a dedicated archive endpoint; align names across docs/UI.",
         "fixComplexity": "S",
-        "reportSection": "Mobile-Website-Admin-API Conflicts"
+        "reportSection": "Mobile-Website-Admin-API Conflicts",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-018",
@@ -3038,7 +3129,8 @@
         "rootCause": "The sitemap was written for shop-level SSR (cms-004) and was not extended when product pages were added (cms-007).",
         "recommendation": "Emit product URLs per shop (bounded page size, or a sitemap index for large catalogs), keeping the existing fail-closed behavior and PKT lastModified.",
         "fixComplexity": "M",
-        "reportSection": "SEO/Web"
+        "reportSection": "SEO/Web",
+        "cycleStatus": "Fixed"
       },
       {
         "id": "SYS-UX-019",
@@ -3053,7 +3145,8 @@
         "rootCause": "Outbox/ops rows expose raw tenant ids only; the global banner was written as a developer aid and never replaced with the per-tab error pattern.",
         "recommendation": "Include tenant name/slug in outbox/ops payloads (or join from the shops map) and show a shop label; replace the API-error banner and shop-detail copy with a localized 'Could not load - Retry' pattern.",
         "fixComplexity": "M",
-        "reportSection": "UX/UI & Accessibility"
+        "reportSection": "UX/UI & Accessibility",
+        "cycleStatus": "Fixed"
       }
     ],
     "matrix": {

@@ -375,6 +375,7 @@ const urStrings = {
 
   /* ---------- Security ---------- */
   'security.accountPhone': 'اکاؤنٹ فون',
+  'security.sessionPhoneNote': 'صرف پڑھنے کے لیے — آپ کے سائن اِن سیشن سے لیا گیا ہے۔',
   'security.phonePlaceholder': 'فون (ڈیو شناخت)',
   'security.checkStatus': 'اسٹیٹس چیک کریں',
   'security.status': 'اسٹیٹس: {status}',
@@ -495,6 +496,21 @@ const urStrings = {
   'status.inactive': 'غیر فعال',
   'status.refund': 'رقم واپسی',
   'status.replace': 'تبدیلی',
+
+  /* ---------- Display labels for API enums (UX-012) ---------- */
+  'source.pos': 'POS',
+  'source.storefront': 'آن لائن اسٹور',
+  'source.marketplace': 'مارکیٹ پلیس',
+  'paymethod.cash': 'نقد',
+  'paymethod.card': 'کارڈ',
+  'paymethod.jazzcash': 'جاز کیش',
+  'paymethod.easypaisa': 'ایزی پیسہ',
+  'paymethod.cod': 'ڈیلیوری پر نقد',
+  'role.owner': 'مالک',
+  'role.manager': 'مینیجر',
+  'role.staff': 'اسٹاف',
+  'role.admin': 'ایڈمن',
+  'role.customer': 'گاہک',
 
   /* ---------- Notifications (bell + in-app center) ---------- */
   'notif.bell': 'اطلاعات',

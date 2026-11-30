@@ -139,8 +139,11 @@ describe('web-admin App', () => {
       if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
       throw new Error('unexpected fetch: ' + url + ' ' + method);
     });
-    // adm-06: deep links are window.open buttons — jsdom has no window.open.
-    const openMock = vi.fn();
+    // adm-06/ADM-007: the tab is pre-opened synchronously (before the mint
+    // POST) and navigated once the one-time code arrives. jsdom has no
+    // window.open, so return a minimal window stub.
+    const opened = { location: { href: '' }, close: vi.fn(), opener: {} as unknown };
+    const openMock = vi.fn((..._args: unknown[]) => opened);
     vi.stubGlobal('open', openMock);
 
     const view = render(<App />);
@@ -168,15 +171,83 @@ describe('web-admin App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Orders & invoices →' }));
     await waitFor(() => expect(supportMints).toBe(2));
     expect(openMock).toHaveBeenCalledTimes(1);
-    const openUrl = String(openMock.mock.calls[0][0]);
-    expect(openUrl).toContain('support_code=' + supportCode);
-    expect(openUrl).toContain('shop=demo-shop');
-    expect(openUrl).toContain('tab=orders');
-    expect(openUrl).not.toContain('support_token');
+    // ADM-007: the open happens inside the click gesture (about:blank), and
+    // the minted link is navigated into it after the await.
+    expect(openMock.mock.calls[0][0]).toBe('about:blank');
+    expect(openMock.mock.calls[0][1]).toBe('_blank');
+    await waitFor(() => expect(opened.location.href).toContain('support_code=' + supportCode));
+    expect(opened.location.href).toContain('shop=demo-shop');
+    expect(opened.location.href).toContain('tab=orders');
+    expect(opened.location.href).not.toContain('support_token');
 
     // Back returns to the shops table.
     fireEvent.click(await screen.findByText('← Back to shops'));
     expect(await screen.findByText('Open workspace')).toBeTruthy();
+  });
+
+  it('ADM-007: a blocked popup keeps a copyable one-time support link with its code TTL', async () => {
+    const shop = {
+      id: 'shop-1',
+      slug: 'demo-shop',
+      name: 'Demo Clothing Store',
+      city: 'Lahore',
+      status: 'approved',
+      planName: 'Pro',
+      suspendedReason: null,
+      createdAt: '2026-11-01T00:00:00Z'
+    };
+    const detail = {
+      ...shop,
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      planId: null,
+      owner: { name: 'Ayesha Owner', phone: '+923001112222', email: null },
+      counts: { products: 2, orders: 3, invoices: 3, customers: 1 },
+      settings: { city: 'Lahore', phone: '', address: '', tax_classes: [], invoice_prefix: 'INV' }
+    };
+    const supportCode = '9f3c2a1b8d7e6f5041322110aabbccdd';
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/admin/shops/shop-1/support-session') && method === 'POST') {
+        return jsonResponse(201, { code: supportCode, expires_in: 120 });
+      }
+      if (url.includes('/admin/shops/shop-1') && method === 'GET') return jsonResponse(200, detail);
+      if (url.includes('/admin/shops') && method === 'GET') return jsonResponse(200, pageOf([shop]));
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + method);
+    });
+    // A stricter popup blocker returns null even for the synchronous open.
+    const openMock = vi.fn(() => null);
+    vi.stubGlobal('open', openMock);
+    const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+
+    try {
+      render(<App />);
+      fireEvent.click(await screen.findByText('Open workspace'));
+      fireEvent.change(await screen.findByRole('textbox', { name: 'Input value' }), {
+        target: { value: 'Dispute investigation' }
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+      expect(await screen.findByText(/Dispute investigation/)).toBeTruthy();
+      // The banner surfaces the real code TTL (120s), not the old 15-minute copy.
+      expect(screen.getByText(/expires in 2 minute/)).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Today / KPIs →' }));
+      const copyBtn = await screen.findByRole('button', { name: 'Copy support link' });
+      expect(screen.getByText(/blocked the dashboard tab/i)).toBeTruthy();
+      fireEvent.click(copyBtn);
+      await waitFor(() => expect(clipboard.writeText).toHaveBeenCalledTimes(1));
+      const copied = String(clipboard.writeText.mock.calls[0][0]);
+      expect(copied).toContain('support_code=' + supportCode);
+      expect(copied).toContain('shop=demo-shop');
+      expect(copied).toContain('tab=today');
+      expect(await screen.findByText('Link copied.')).toBeTruthy();
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
   });
 
   it('blocks a user through the in-app confirm modal (no native dialogs)', async () => {
@@ -888,6 +959,197 @@ describe('adm-13/14/21 UX + a11y', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(outboxGets().length).toBeGreaterThan(before));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  it('ADM-004: audit date filters are sent as PKT (UTC+05:00) day boundaries', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 0, approved_shops: 0, pending_shops: 0, suspended_shops: 0, deleted_shops: 0,
+          active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    await screen.findByRole('heading', { level: 2, name: 'Shops' });
+    fireEvent.change(screen.getByLabelText('Audit from date'), { target: { value: '2026-11-30' } });
+    fireEvent.change(screen.getByLabelText('Audit to date'), { target: { value: '2026-11-30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => {
+      const urls = fetchMock.mock.calls
+        .map((c) => new URL(String(c[0])))
+        .filter((u) => u.pathname.includes('/admin/audit-log') && u.searchParams.has('from'));
+      expect(urls.length).toBeGreaterThan(0);
+      const last = urls[urls.length - 1];
+      // PKT midnight 30 Nov = 29 Nov 19:00Z; PKT end of day = 18:59:59.999Z.
+      expect(last.searchParams.get('from')).toBe('2026-11-29T19:00:00.000Z');
+      expect(last.searchParams.get('to')).toBe('2026-11-30T18:59:59.999Z');
+    });
+  });
+
+  it('ADM-005: Retry is disabled for processing outbox events and enabled for failed/dead', async () => {
+    const outbox = {
+      stats: [
+        { status: 'failed', n: 1 },
+        { status: 'processing', n: 1 }
+      ],
+      stuck: 1,
+      recent: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          tenantId: '22222222-2222-4222-8222-222222222222',
+          kind: 'sms',
+          status: 'processing',
+          attempts: 1,
+          lastError: null,
+          nextAttemptAt: '2026-11-30T10:00:00Z',
+          createdAt: '2026-11-30T09:58:00Z'
+        },
+        {
+          id: '33333333-3333-4333-8333-333333333333',
+          tenantId: '22222222-2222-4222-8222-222222222222',
+          kind: 'webhook',
+          status: 'failed',
+          attempts: 3,
+          lastError: 'HTTP 500',
+          nextAttemptAt: '2026-11-30T10:05:00Z',
+          createdAt: '2026-11-30T09:50:00Z'
+        }
+      ]
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/outbox/') && url.includes('/retry')) return jsonResponse(200, { ok: true });
+      if (url.includes('/admin/outbox')) return jsonResponse(200, outbox);
+      if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('📤 Outbox'));
+    const processingRow = (await screen.findByText('sms')).closest('tr')!;
+    const failedRow = screen.getByText('webhook').closest('tr')!;
+    const processingRetry = within(processingRow).getByRole('button', { name: 'Retry' }) as HTMLButtonElement;
+    const failedRetry = within(failedRow).getByRole('button', { name: 'Retry' }) as HTMLButtonElement;
+    expect(processingRetry.disabled).toBe(true);
+    expect(failedRetry.disabled).toBe(false);
+    fireEvent.click(processingRetry);
+    // The guard also holds at the handler level — no retry POST is fired.
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/retry'))).toBe(false);
+    fireEvent.click(failedRetry);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/admin/outbox/33333333-3333-4333-8333-333333333333/retry'))).toBe(true)
+    );
+  });
+
+  it('UX-019: outbox/ops rows identify the shop by name and slug from the shops map', async () => {
+    const shop = {
+      id: '22222222-2222-4222-8222-222222222222',
+      slug: 'demo-shop',
+      name: 'Demo Clothing Store',
+      city: 'Lahore',
+      status: 'approved',
+      planName: 'Pro',
+      suspendedReason: null,
+      createdAt: '2026-11-01T00:00:00Z'
+    };
+    const outbox = {
+      stats: [],
+      stuck: 0,
+      recent: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          tenantId: shop.id,
+          kind: 'sms',
+          status: 'failed',
+          attempts: 1,
+          lastError: null,
+          nextAttemptAt: '2026-11-30T10:00:00Z',
+          createdAt: '2026-11-30T09:58:00Z'
+        }
+      ]
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/outbox')) return jsonResponse(200, outbox);
+      if (url.includes('/admin/shops')) return jsonResponse(200, pageOf([shop]));
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 1, approved_shops: 1, pending_shops: 0, suspended_shops: 0, deleted_shops: 0,
+          active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      if (url.includes('/health')) return jsonResponse(200, { status: 'ok', db: 'ok' });
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+    await screen.findByRole('heading', { level: 2, name: 'Shops' });
+    fireEvent.click(await screen.findByText('📤 Outbox'));
+    expect(await screen.findAllByText('Demo Clothing Store')).toBeTruthy();
+    expect(screen.getAllByText('/demo-shop').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/22222222…/)).toBeNull();
+
+    fireEvent.click(screen.getByText('📈 Ops'));
+    // Ops renders the same labelled row (plus its own health panel).
+    expect(await screen.findByText('API health')).toBeTruthy();
+    expect(screen.getAllByText('Demo Clothing Store').length).toBeGreaterThan(0);
+  });
+
+  it('UX-019: a failed workspace detail load shows an inline Retry that refetches', async () => {
+    const shop = {
+      id: 'shop-1',
+      slug: 'demo-shop',
+      name: 'Demo Clothing Store',
+      city: 'Lahore',
+      status: 'approved',
+      planName: 'Pro',
+      suspendedReason: null,
+      createdAt: '2026-11-01T00:00:00Z'
+    };
+    const detail = {
+      ...shop,
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      planId: null,
+      owner: { name: 'Ayesha Owner', phone: '+923001112222', email: null },
+      counts: { products: 2, orders: 3, invoices: 3, customers: 1 },
+      settings: { city: 'Lahore', phone: '', address: '', tax_classes: [], invoice_prefix: 'INV' }
+    };
+    let detailAttempts = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/admin/shops/shop-1/support-session') && method === 'POST') {
+        return jsonResponse(201, { code: 'aabbccddeeff00112233445566778899', expires_in: 120 });
+      }
+      if (url.includes('/admin/shops/shop-1') && method === 'GET') {
+        detailAttempts += 1;
+        if (detailAttempts === 1) return jsonResponse(500, { message: 'detail boom' });
+        return jsonResponse(200, detail);
+      }
+      if (url.includes('/admin/shops') && method === 'GET') return jsonResponse(200, pageOf([shop]));
+      if (url.includes('/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + method);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('Open workspace'));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Input value' }), {
+      target: { value: 'Dispute investigation' }
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    const detailAlert = (await screen.findByText('Could not load shop details.')).closest('p')!;
+    fireEvent.click(within(detailAlert).getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText(/Ayesha Owner · \+923001112222/)).toBeTruthy();
   });
 
   it('adm-13: the shops tab shows "No shops yet." only after loading settles', async () => {

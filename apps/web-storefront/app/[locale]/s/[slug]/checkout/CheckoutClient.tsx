@@ -1,6 +1,7 @@
 'use client';
 
 import LocaleLink from '@/app/components/LocaleLink';
+import Notice from '@/app/components/Notice';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../components/LangToggle';
@@ -57,6 +58,8 @@ export default function CheckoutClient() {
   const [loyaltyError, setLoyaltyError] = useState('');
   const [loyaltyToken, setLoyaltyToken] = useState<string | null>(null);
   const [loyaltyBalance, setLoyaltyBalance] = useState<number | null>(null);
+  // SYS-API-001: per-tenant redemption rate from GET /s/:slug (default Rs 1).
+  const [loyaltyPaisaPerPoint, setLoyaltyPaisaPerPoint] = useState(PAISA_PER_POINT);
   const [redeemPoints, setRedeemPoints] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -65,6 +68,8 @@ export default function CheckoutClient() {
   // disabled until a fresh quote exists.
   const [quote, setQuote] = useState<CartQuote | null>(null);
   const [quoteError, setQuoteError] = useState('');
+  // SYS-UX-002: bumping this re-runs the quote effect after a retryable error.
+  const [quoteReload, setQuoteReload] = useState(0);
 
   const loadCheckoutData = useCallback(async () => {
     if (!slug) return;
@@ -74,11 +79,13 @@ export default function CheckoutClient() {
     setZonesLoading(true);
     setZonesError('');
     try {
+      // SYS-SF-006: a failed shop-metadata fetch must surface as a retryable
+      // error instead of silently dropping tax_classes and rendering defaults.
       const [zonesRes, shopInfo] = await Promise.all([
         fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/zones', {
           signal: timeoutSignal()
         }),
-        getShop(slug).catch(() => null)
+        getShop(slug)
       ]);
       if (!zonesRes.ok) {
         throw new Error(t('checkout.zonesFailed'));
@@ -92,8 +99,11 @@ export default function CheckoutClient() {
       if (shopInfo?.tax_classes) {
         setTaxClasses(shopInfo.tax_classes);
       }
+      if (shopInfo?.loyalty?.paisaPerPoint) {
+        setLoyaltyPaisaPerPoint(shopInfo.loyalty.paisaPerPoint);
+      }
     } catch {
-      setZonesError(t('checkout.zonesRetry'));
+      setZonesError(t('checkout.dataRetry'));
     } finally {
       setZonesLoading(false);
     }
@@ -111,30 +121,40 @@ export default function CheckoutClient() {
     // Review fix: clear the stale quote while the re-quote is in flight so
     // submit cannot send a previous expected_total_paisa.
     setQuote(null);
+    setQuoteError('');
     let cancelled = false;
-    void (async () => {
-      try {
-        const q = await getCartQuote(slug, cart.map((l) => ({ variantId: l.variantId, qty: l.qty })), zoneId || undefined);
-        if (cancelled) return;
-        setQuote(q);
-        setQuoteError('');
-        const refreshed = cart.map((line) => {
-          const live = q.lines.find((l) => l.variantId === line.variantId);
-          if (!live) return line;
-          return { ...line, unitPricePaisa: live.unitPricePaisa, taxClass: live.taxClass ?? 'std', maxStock: live.stock };
-        });
-        if (refreshed.some((l, i) => l.unitPricePaisa !== cart[i].unitPricePaisa || (l.taxClass ?? 'std') !== (cart[i].taxClass ?? 'std'))) {
-          saveCart(refreshed, slug);
-          setCart(refreshed);
-          setPriceNotice(t('checkout.priceUpdated'));
-        }
-      } catch (e) {
-        // Review fix (MEDIUM): surface the server's own message (e.g.
-        // "X is not available for purchase" on PRODUCT_UNAVAILABLE) so the
-        // customer learns which line is un-quotable instead of a dead form.
-        if (!cancelled) {
-          // AUD-C1-019: a stalled quote resolves as a retryable error instead
-          // of leaving submit disabled forever.
+    // SYS-PERF-009: debounce rapid qty stepping and abort the superseded
+    // request so +/- clicks no longer stack concurrent server quotes.
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const q = await getCartQuote(
+            slug,
+            cart.map((l) => ({ variantId: l.variantId, qty: l.qty })),
+            zoneId || undefined,
+            controller.signal
+          );
+          if (cancelled) return;
+          setQuote(q);
+          setQuoteError('');
+          const refreshed = cart.map((line) => {
+            const live = q.lines.find((l) => l.variantId === line.variantId);
+            if (!live) return line;
+            return { ...line, unitPricePaisa: live.unitPricePaisa, taxClass: live.taxClass ?? 'std', maxStock: live.stock };
+          });
+          if (refreshed.some((l, i) => l.unitPricePaisa !== cart[i].unitPricePaisa || (l.taxClass ?? 'std') !== (cart[i].taxClass ?? 'std'))) {
+            saveCart(refreshed, slug);
+            setCart(refreshed);
+            setPriceNotice(t('checkout.priceUpdated'));
+          }
+        } catch (e) {
+          // A superseded request (cleanup abort) is not a failure.
+          if (cancelled || (e as { name?: string })?.name === 'AbortError') return;
+          // Review fix (MEDIUM): surface the server's own message (e.g.
+          // "X is not available for purchase" on PRODUCT_UNAVAILABLE) so the
+          // customer learns which line is un-quotable instead of a dead form.
+          // AUD-C1-019: a stalled quote resolves as a retryable error.
           setQuoteError(
             isTimeoutError(e)
               ? t('checkout.quoteFailed')
@@ -143,13 +163,19 @@ export default function CheckoutClient() {
                 : t('checkout.quoteFailed')
           );
         }
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [slug, cart, zoneId, zonesLoading, t]);
+      })();
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [slug, cart, zoneId, zonesLoading, t, quoteReload]);
 
-  // F-020: Use unified calculateOrderTotals from @clothmarket/shared with tenant tax_classes.
-  const totals = calculateOrderTotals(
+  // F-020: pre-quote skeleton only. SYS-SF-006: whenever the server quote
+  // exists it is the displayed summary — a client mirror (with DEFAULT_TAX_CLASSES
+  // when shop metadata is missing) must never disagree with the charged amount.
+  const clientTotals = calculateOrderTotals(
     cart.map((l) => ({
       variantId: l.variantId,
       qty: l.qty,
@@ -159,14 +185,22 @@ export default function CheckoutClient() {
     taxClasses,
     null
   );
-  const total = totals.subtotalPaisa;
-  const taxPaisa = totals.taxPaisa;
   const zone = zones.find((z) => z.id === zoneId);
-  const shippingPaisa = zone ? (zone.freeAbovePaisa && total >= zone.freeAbovePaisa ? 0 : zone.chargePaisa) : 0;
-  const grandTotalPaisa = total + taxPaisa + shippingPaisa;
+  const clientShippingPaisa = zone
+    ? zone.freeAbovePaisa && clientTotals.subtotalPaisa >= zone.freeAbovePaisa
+      ? 0
+      : zone.chargePaisa
+    : 0;
+  const total = quote?.subtotalPaisa ?? clientTotals.subtotalPaisa;
+  const taxPaisa = quote?.taxPaisa ?? clientTotals.taxPaisa;
+  const shippingPaisa = quote?.shippingPaisa ?? clientShippingPaisa;
+  const grandTotalPaisa = quote?.totalPaisa ?? total + taxPaisa + shippingPaisa;
+  // SYS-SF-006: summary line unit prices come from the quote too.
+  const quoteUnitPrice = (variantId: string) =>
+    quote?.lines.find((l) => l.variantId === variantId)?.unitPricePaisa;
   // loy-04: client mirror of the server cap (StorefrontService.checkout).
   // The server recomputes authoritatively; this drives the displayed total.
-  const loyalty = applyLoyaltyRedemption(grandTotalPaisa, Number(redeemPoints) || 0);
+  const loyalty = applyLoyaltyRedemption(grandTotalPaisa, Number(redeemPoints) || 0, loyaltyPaisaPerPoint);
   const payableTotalPaisa = loyalty.payableTotalPaisa;
 
   const changeQty = (variantId: string, qty: number) => {
@@ -365,12 +399,15 @@ export default function CheckoutClient() {
   return (
     <main className="container">
       <header className="header">
-        <span className="brand"><span className="mark">C</span> {t('checkout.title')}</span>
+        <span className="brand"><span className="mark">C</span> ClothMarket</span>
         <nav className="links">
           <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.shopLink')}</LocaleLink>
           <LangToggle />
         </nav>
       </header>
+
+      {/* SYS-UX-010: the form state needs a real h1; section titles below are h2. */}
+      <h1 style={{ fontSize: 24, margin: '14px 0 4px' }}>{t('checkout.title')}</h1>
 
       <div className="steps">
         <span className="s on"><span className="n">1</span> {t('checkout.stepDelivery')}</span>
@@ -381,24 +418,43 @@ export default function CheckoutClient() {
       </div>
 
       {priceNotice && (
-        <div className="notice info" style={{ marginBottom: 16 }}>
+        <Notice kind="info" role="status" style={{ marginBottom: 16 }}>
           <span>{priceNotice}</span>
-        </div>
+        </Notice>
       )}
 
       {zonesError && (
-        <div className="notice warn" style={{ marginBottom: 16, justifyContent: 'space-between', alignItems: 'center' }}>
+        <Notice
+          kind="warn"
+          role="alert"
+          style={{ marginBottom: 16, justifyContent: 'space-between', alignItems: 'center' }}
+        >
           <span>{zonesError}</span>
           <button type="button" className="btn small ghost" onClick={() => void loadCheckoutData()}>
             {t('common.retry')}
           </button>
-        </div>
+        </Notice>
       )}
 
       {quoteError && (
-        <div className="notice warn" style={{ marginBottom: 16 }}>
+        <Notice
+          kind="warn"
+          role="alert"
+          style={{ marginBottom: 16, justifyContent: 'space-between', alignItems: 'center' }}
+        >
           <span>{quoteError}</span>
-        </div>
+          {/* SYS-UX-002: recover from a transient quote failure without reloading. */}
+          <button
+            type="button"
+            className="btn small ghost"
+            onClick={() => {
+              setQuoteError('');
+              setQuoteReload((n) => n + 1);
+            }}
+          >
+            {t('common.retry')}
+          </button>
+        </Notice>
       )}
 
       <form
@@ -410,10 +466,17 @@ export default function CheckoutClient() {
       >
         <div>
           <div className="form" style={{ maxWidth: 'none' }}>
-            <h3 style={{ marginBottom: 4 }}>{t('checkout.deliveryDetails')}</h3>
+            <h2 style={{ fontSize: 16, marginBottom: 4 }}>{t('checkout.deliveryDetails')}</h2>
             <label>
               {t('checkout.name')}
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('checkout.namePh')} required />
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={t('checkout.namePh')}
+                autoComplete="name"
+                aria-describedby={error ? 'checkout-error' : undefined}
+                required
+              />
             </label>
             <label>
               {t('checkout.phone')}
@@ -425,6 +488,9 @@ export default function CheckoutClient() {
                 }}
                 placeholder={t('checkout.phonePh')}
                 inputMode="tel"
+                autoComplete="tel"
+                aria-invalid={phone.trim().length > 0 && !isPhoneValid}
+                aria-describedby={error ? 'checkout-error' : undefined}
                 required
               />
             </label>
@@ -434,6 +500,8 @@ export default function CheckoutClient() {
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder={t('account.addressPlaceholder')}
+                autoComplete="street-address"
+                aria-describedby={error ? 'checkout-error' : undefined}
                 required
               />
             </label>
@@ -459,11 +527,15 @@ export default function CheckoutClient() {
                 ))}
               </select>
             </label>
-            {error && <p className="error">{error}</p>}
+            {error && (
+              <Notice kind="err" role="alert" id="checkout-error" style={{ marginTop: 8 }}>
+                {error}
+              </Notice>
+            )}
           </div>
 
           <div className="form" style={{ maxWidth: 'none', marginTop: 16 }}>
-            <h3 style={{ marginBottom: 4 }}>{t('checkout.loyaltyTitle')}</h3>
+            <h2 style={{ fontSize: 16, marginBottom: 4 }}>{t('checkout.loyaltyTitle')}</h2>
             {!loyaltyToken && (
               <>
                 <button
@@ -477,7 +549,9 @@ export default function CheckoutClient() {
                 {!isPhoneValid && <p className="muted">{t('checkout.loyaltyNeedPhone')}</p>}
                 {otpSent && (
                   <>
-                    <p className="muted">{t('checkout.loyaltyOtpSent')}</p>
+                    <Notice kind="info" role="status" style={{ marginTop: 4 }}>
+                      <span>{t('checkout.loyaltyOtpSent')}</span>
+                    </Notice>
                     {devCode && <p className="muted">{t('checkout.loyaltyDevCode', { code: devCode })}</p>}
                     <div className="row" style={{ gap: 8, alignItems: 'center' }}>
                       <input
@@ -485,6 +559,7 @@ export default function CheckoutClient() {
                         onChange={(e) => setOtpCode(e.target.value)}
                         placeholder="------"
                         inputMode="numeric"
+                        autoComplete="one-time-code"
                         maxLength={6}
                         style={{ width: 140 }}
                       />
@@ -506,7 +581,7 @@ export default function CheckoutClient() {
                 <p className="ok">
                   {t('checkout.loyaltyBalance', {
                     points: String(loyaltyBalance ?? 0),
-                    amount: formatPaisa((loyaltyBalance ?? 0) * PAISA_PER_POINT)
+                    amount: formatPaisa((loyaltyBalance ?? 0) * loyaltyPaisaPerPoint)
                   })}
                 </p>
                 <label>
@@ -527,11 +602,15 @@ export default function CheckoutClient() {
                 </button>
               </>
             )}
-            {loyaltyError && <p className="error">{loyaltyError}</p>}
+            {loyaltyError && (
+              <Notice kind="err" role="alert" style={{ marginTop: 8 }}>
+                {loyaltyError}
+              </Notice>
+            )}
           </div>
 
           <div className="form" style={{ maxWidth: 'none', marginTop: 16 }}>
-            <h3 style={{ marginBottom: 4 }}>{t('checkout.stepPayment')}</h3>
+            <h2 style={{ fontSize: 16, marginBottom: 4 }}>{t('checkout.stepPayment')}</h2>
             <div className="pay-opt sel">
               <span className="ic">{t('checkout.cod')}</span>
               <span>
@@ -543,7 +622,7 @@ export default function CheckoutClient() {
         </div>
 
         <aside className="card summary">
-          <h3>{t('checkout.summary')}</h3>
+          <h2 style={{ fontSize: 16 }}>{t('checkout.summary')}</h2>
           <div className="lines">
             {cart.map((l) => (
               <div className="line" key={l.variantId} style={{ border: 'none', background: 'transparent', padding: '8px 0' }}>
@@ -572,7 +651,7 @@ export default function CheckoutClient() {
                     +
                   </button>
                   <strong>
-                    <Ltr>{formatPaisa(l.unitPricePaisa * l.qty)}</Ltr>
+                    <Ltr>{formatPaisa((quoteUnitPrice(l.variantId) ?? l.unitPricePaisa) * l.qty)}</Ltr>
                   </strong>
                 </span>
               </div>

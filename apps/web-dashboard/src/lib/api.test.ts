@@ -259,3 +259,21 @@ describe('cross-tab refresh serialization (AUD-C4-026)', () => {
     }
   });
 });
+
+describe('getStoredUserPhone (UX-005)', () => {
+  it('returns the signed-in user phone', async () => {
+    vi.resetModules();
+    const { getStoredUserPhone } = await import('./api');
+    localStorage.setItem(
+      'cm-dashboard-user',
+      JSON.stringify({ id: 'u-1', phone: '03001234567', memberships: [] })
+    );
+    expect(getStoredUserPhone()).toBe('03001234567');
+  });
+
+  it('returns empty — never a demo number — when no session user is stored', async () => {
+    vi.resetModules();
+    const { getStoredUserPhone } = await import('./api');
+    expect(getStoredUserPhone()).toBe('');
+  });
+});

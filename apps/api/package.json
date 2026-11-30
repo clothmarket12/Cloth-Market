@@ -2,6 +2,9 @@
   "name": "@clothmarket/api",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "build": "nest build",
     "start": "node dist/main.js",
@@ -27,6 +30,7 @@
     "test:concurrency": "ts-node scripts/concurrency.spec.ts",
     "test:coverage": "c8 --reporter=text --reporter=json-summary --reports-dir=coverage node -r ts-node/register scripts/unit.spec.ts && ts-node scripts/coverage-ratchet.ts",
     "test:coverage:update": "c8 --reporter=json-summary --reports-dir=coverage node -r ts-node/register scripts/unit.spec.ts && ts-node scripts/coverage-ratchet.ts --update",
+    "test:coverage:typeorm": "c8 --reporter=json-summary --reports-dir=coverage-typeorm node -r ts-node/register scripts/repo-parity-typeorm.spec.ts && ts-node scripts/typeorm-coverage-ratchet.ts",
     "test:mutation": "stryker run --inPlace"
   },
   "dependencies": {

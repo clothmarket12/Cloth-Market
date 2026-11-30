@@ -54,12 +54,46 @@ templates and what the code actually reads. Critical ones:
 | `RETENTION_SCHEDULER_INTERVAL_HOURS` | Hours between retention passes (default `24`, max `168`; invalid values warn and fall back to `24`) |
 | `REPORT_MAX_EXPORT_ROWS` | Row cap for CSV/PDF report exports and the COD CSV export (default `20000`); exceeding returns 400 `REPORT_TOO_LARGE` |
 
+`NEXT_PUBLIC_*` / `VITE_*` are documented in both templates but are
+**build-time** inputs, not runtime configuration — see §3.
+
 ## 3. Build
 
+Runtime contract (SYS-DEP-004): **Node 24 LTS and pnpm 11.7.0**. The root
+`packageManager` field pins `pnpm@11.7.0`, every workspace package declares
+`engines.node >= 22.18.0`, and `.nvmrc` pins `24` — the same versions CI uses.
+Activate the pinned package manager with `corepack enable` (or
+`corepack prepare pnpm@11.7.0 --activate`). `scripts/deploy-release.sh`
+refuses to run on an older Node/pnpm, so the deploy host and CI share one
+contract.
+
 ```bash
+corepack enable
 pnpm install --frozen-lockfile
 pnpm -r build                 # API (nest build), web apps (tsc + vite/next)
 ```
+
+Client-facing URLs are **build-time** inputs (SYS-SF-001 / SYS-DEP-001):
+Next.js and Vite inline `NEXT_PUBLIC_*` / `VITE_*` values into the client
+bundles during `pnpm -r build`. Setting them at `next start` or `vite preview`
+does **not** change browser code. Build with the real origins:
+
+```bash
+NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 \
+NEXT_PUBLIC_SITE_URL=https://shop.example.com \
+NEXT_PUBLIC_S3_ENDPOINT=cdn.example.com \
+VITE_API_URL=https://api.example.com/api/v1 \
+VITE_DASHBOARD_URL=https://admin.example.com \
+  pnpm -r build
+```
+
+For a same-origin reverse proxy, build the apps with relative bases
+(`NEXT_PUBLIC_API_BASE=/api/v1`, `VITE_API_URL=/api/v1`) and proxy `/api/v1`
+to the API — then no absolute origin is baked in and `CORS_ORIGINS` need not
+list the web origins. The release workflow reads the five variables above from
+**repository variables** of the same names; a production tag build fails the
+release gate (SYS-DEP-001) when a bundle given a production API origin still
+contains the `http://localhost:3000/api/v1` fallback.
 
 ## 4. Database migration
 
@@ -100,19 +134,16 @@ NODE_ENV=production pnpm migrate:super   # applies all pending migrations (ledge
 cd apps/api && NODE_ENV=production node dist/main.js
 
 # Storefront (SSR requires a Node runtime — not a pure static host).
-# NEXT_PUBLIC_API_BASE must be reachable FROM THE SERVER as well as from
-# browsers: use an internal URL (e.g. http://api:3000/api/v1) in production.
-cd apps/web-storefront && NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 pnpm start
+# NEXT_PUBLIC_API_BASE was BAKED INTO the client bundle by `next build` (§3);
+# setting it here at start time does NOT reach browser code. The server-side
+# render also reads it, so the baked value must be reachable from the server
+# as well as from browsers.
+cd apps/web-storefront && pnpm start
 
-# Dashboard / Admin (build with VITE_API_URL set, then serve dist/ statically)
-#
-# web-admin additionally reads VITE_DASHBOARD_URL (default http://localhost:3003,
-# the dashboard dev origin). The shop workspace uses it for the "Open Shop
-# Dashboard" support deep link, so point it at the deployed dashboard origin:
-#
-#   cd apps/web-admin && VITE_API_URL=https://api.example.com/api/v1 \
-#     VITE_DASHBOARD_URL=https://shop.example.com pnpm build
-#   cd apps/web-dashboard && VITE_API_URL=https://api.example.com/api/v1 pnpm build
+# Dashboard / Admin are STATIC builds: VITE_API_URL (and VITE_DASHBOARD_URL for
+# web-admin's "Open Shop Dashboard" deep link) were baked in at build time
+# (§3 / the release workflow). Serve dist/ as-is:
+#   nginx -> <release>/app/dashboard/dist and <release>/app/admin/dist
 ```
 
 Storefront release payload (AUD-C3-005): the release tarball ships `.next`,
@@ -213,6 +244,16 @@ Workflows run on push/PR (security also weekly):
 A failed health wait, test suite, browser tier, audit finding, secret finding,
 CodeQL upload, workflow lint, or restore drill fails the pipeline.
 
+CI also runs on `v*` tag pushes (SYS-TST-001): tagging a release runs the full
+gate battery on the tagged commit, so a published artifact always corresponds
+to a SHA that passed lint/test/e2e/browser/security gates — not to an
+unverified tag commit.
+
+The `build` job verifies the repository-root `SHA256SUMS.txt` integrity
+manifest over `.github/agents`, `.github/skills` and the repository metadata
+files (SYS-DEP-005). After editing any covered file, regenerate and re-verify
+it with `bash scripts/update-sha256sums.sh`; an un-regenerated edit fails CI.
+
 All `uses:` refs are pinned to commit SHAs with a trailing `# vX.Y.Z` comment;
 Dependabot proposes updates (`.github/dependabot.yml`). Keep the comment on
 every pin or Dependabot cannot resolve the human-readable version.
@@ -281,20 +322,37 @@ Release artifacts are reproducible and attached to a GitHub Release:
    dashboard `dist`), generates an SPDX SBOM with pinned syft, writes
    `SHA256SUMS.txt`, uploads artifacts, and creates the Release.
    A manual `workflow_dispatch` run builds artifacts without publishing.
-3. Deploy (on the target host, from a repo checkout):
+
+   **Production repository variables** (Settings > Secrets and variables >
+   Actions > Variables; set them BEFORE the first production tag):
+   `NEXT_PUBLIC_API_BASE`, `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_S3_ENDPOINT`,
+   `VITE_API_URL`, `VITE_DASHBOARD_URL`.
+   They are consumed by the release build only: Next/Vite inline them into the
+   client bundles, so they cannot be supplied later on the deploy host. When
+   unset, the build falls back to localhost dev values (a `workflow_dispatch`
+   smoke build) and the release gate requires the fallback to be absent only
+   when a production origin was supplied.
+3. Deploy (on the target host, from a repo checkout on the tag):
    `bash scripts/deploy-release.sh v1.2.3` — downloads the Release, verifies
-   checksums, **provisions runtime dependencies**, takes a backup, runs
+   checksums, enforces the Node/pnpm version contract (Node >= 22.18.0, pnpm
+   >= 11.7.0), **provisions runtime dependencies**, takes a backup, runs
    `migrate:super`, swaps the `current` symlink, restarts the API unit,
    restarts the storefront unit when `STOREFRONT_SERVICE_NAME` is set
    (AUD-C3-005 — the Next.js SSR process must be restarted to pick up a new
    `.next/` build; the tarball also ships `lib/` so `next.config.ts` resolves
-   at boot), and requires `GET /api/v1/health`. Provisioning (AUD-C2-003) runs
-   `pnpm install --frozen-lockfile` in the checkout — which must be checked
-   out at the same tag — then symlinks the checkout's app `node_modules` into
-   the release dir; it runs BEFORE the backup/migrate steps and with
-   `NODE_ENV` explicitly unset (AUD-C4-005), because `migrate:super` runs via
-   ts-node (a devDependency) and deploy hosts commonly export
+   at boot), and requires `GET /api/v1/health`.
+   Provisioning (AUD-C2-003 / SYS-DEP-002) is **release-private**: the script
+   materializes the tagged tree (`git archive <tag>`) into
+   `releases/<tag>/deps`, installs with `pnpm install --frozen-lockfile
+   --store-dir releases/<tag>/.pnpm-store`, and links each app's
+   `node_modules` inside the same release. The shared checkout is never
+   modified, so the running release and every older release keep their own
+   dependency set (the old shared-checkout symlink made rollback run old code
+   against newer dependencies). It runs BEFORE the backup/migrate steps and
+   with `NODE_ENV` explicitly unset (AUD-C4-005), because `migrate:super` runs
+   via ts-node (a devDependency) and deploy hosts commonly export
    `NODE_ENV=production`, which would make pnpm skip devDependencies.
+   Migrations run from `releases/<tag>/deps/apps/api`.
    The dashboard/admin payloads are static builds: serve them with any static
    server (nginx, or `pnpm exec serve`) pointed at
    `releases/<tag>/app/{dashboard,admin}/dist`.
@@ -303,7 +361,10 @@ Release artifacts are reproducible and attached to a GitHub Release:
 4. Rollback: `bash scripts/rollback-release.sh <previous-tag>` (code only), or
    add `--with-db-restore --backup <dump>` with `CONFIRM_ROLLBACK=yes` to
    restore into a scratch database and switch over manually. Migrations are
-   forward-only — prefer the DB-restore path if a migration was applied. Set
+   forward-only — prefer the DB-restore path if a migration was applied. The
+   rollback re-provisions the target release's dependencies from its own
+   `deps/pnpm-lock.yaml` if they are missing or dangling (SYS-DEP-002), so it
+   never boots old code against another tag's dependency tree. Set
    `STOREFRONT_SERVICE_NAME` on the host so the rollback restarts the
    storefront unit too (AUD-C4-006) — otherwise the SSR process keeps serving
    the newer build against the rolled-back API.

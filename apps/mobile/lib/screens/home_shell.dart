@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../offline_queue.dart';
 import '../widgets/notif_bell.dart';
@@ -56,7 +57,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     // buffer — including cold starts that booted to the login screen first.
     // Drain anything buffered before this shell mounted, then the listener
     // keeps handling running-app links.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _onNavTarget());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _onNavTarget();
+      // SYS-SEC-003: secure storage failed on this device, so tokens are kept
+      // in memory only (never written to plaintext prefs on mobile release).
+      // Tell the staff the session will not survive a restart.
+      if (secureStorageUnavailable && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.secureStorageWarning)),
+        );
+      }
+    });
   }
 
   /// A sale was queued (or the last one cleared): re-arm the one-shot timer
@@ -109,7 +120,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _paused = false;
       _consecutiveOffline = 0;
       _armSync(immediately: true);
-      unreadBadge.load();
+      unreadBadge.load(force: true);
     } else {
       _paused = true;
       _syncTimer?.cancel();

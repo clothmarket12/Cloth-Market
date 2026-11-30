@@ -64,6 +64,110 @@ void main() {
     expect(find.text('Previous'), findsOneWidget);
   });
 
+  testWidgets('SYS-UX-013: COD dialog prefills the exact total and posts exact paisa',
+      (WidgetTester tester) async {
+    Map<String, dynamic>? posted;
+    api.client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/cod-delivered')) {
+        posted = jsonDecode(request.body) as Map<String, dynamic>;
+        return http.Response(jsonEncode({'ok': true}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/orders')) {
+        return http.Response(
+          jsonEncode({
+            'data': [
+              order(
+                id: 'o-cod',
+                number: 'ORD-2026-00001',
+                status: 'shipped',
+                totalPaisa: 150050,
+              ),
+            ],
+            'meta': {'total': 1},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const OrdersScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mark Delivered'));
+    await tester.pumpAndSettle();
+
+    // Prefill is two-decimal, not the rounded whole rupee (1500 or 1501).
+    final field = tester.widget<TextField>(
+      find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)),
+    );
+    expect(field.controller?.text, '1500.50');
+    expect(find.text('Cash collected (Rs, max 1500.50)'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+    await tester.pumpAndSettle();
+    expect(posted?['cod_amount_paisa'], 150050);
+  });
+
+  testWidgets('SYS-UX-006: Orders error state shows the shared Retry and recovers; empty is scrollable',
+      (WidgetTester tester) async {
+    var calls = 0;
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/orders')) {
+        calls += 1;
+        if (calls == 1) {
+          return http.Response('{"message":"down"}', 500,
+              headers: {'content-type': 'application/json'});
+        }
+        return http.Response(
+            jsonEncode({'data': [], 'meta': {'total': 0}}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(localizedApp(const OrdersScreen()));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+
+    // Empty state is inside a scrollable ListView so pull-to-refresh works.
+    expect(find.text('No orders yet'), findsOneWidget);
+    expect(find.byType(ListView), findsWidgets);
+  });
+
+  testWidgets('SYS-PERF-007: Orders does not refetch on a tab re-activation within the window',
+      (WidgetTester tester) async {
+    var calls = 0;
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/orders')) {
+        calls += 1;
+        return http.Response(
+            jsonEncode({'data': [], 'meta': {'total': 0}}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{}', 200);
+    });
+
+    final signal = ValueNotifier<int>(2);
+    await tester.pumpWidget(localizedApp(
+      OrdersScreen(refreshSignal: signal, tabIndex: 2),
+    ));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+
+    signal.value = 0;
+    await tester.pumpAndSettle();
+    signal.value = 2;
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+  });
+
   testWidgets('mob-21: Urdu renders localized status and source tokens (no raw English)',
       (WidgetTester tester) async {
     api.client = MockClient((request) async {

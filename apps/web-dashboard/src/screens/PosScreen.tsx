@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { applyLoyaltyRedemption, PAISA_PER_POINT, type TaxClassConfig } from '@clothmarket/shared';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
-import { API, api, boundedFetch, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
+import { API, api, boundedFetch, formatPaisa, getActiveTenantId, getAuthHeaders, getStoredUserPhone } from '../lib/api';
 import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { toHundredths } from '../lib/decimal';
@@ -79,6 +79,8 @@ export default function PosScreen() {
   // total only. loyaltyBalance is null until the cashier checks it.
   const [redeemPoints, setRedeemPoints] = useState('');
   const [loyaltyBalance, setLoyaltyBalance] = useState<number | null>(null);
+  // SYS-API-001: tenant rate from GET /loyalty (config.paisaPerPoint).
+  const [loyaltyPaisaPerPoint, setLoyaltyPaisaPerPoint] = useState(PAISA_PER_POINT);
   const [loyaltyBusy, setLoyaltyBusy] = useState(false);
   // cs-01: tenant tax classes for display totals; null until the mount fetch
   // resolves (resolveTaxRateBps then falls back to the shared defaults).
@@ -166,7 +168,7 @@ export default function PosScreen() {
   };
 
   const obtainElevationToken = async (): Promise<string> => {
-    const phone = await prompt(t('common.managerPhonePrompt'), '03007778888');
+    const phone = await prompt(t('common.managerPhonePrompt'), getStoredUserPhone());
     if (!phone) throw new Error(t('common.managerPinRequired'));
     const pin = await prompt(t('common.managerPinPrompt'), '');
     if (!pin) throw new Error(t('common.managerPinRequired'));
@@ -312,7 +314,7 @@ export default function PosScreen() {
   // loy-04: client mirror of the server cap in PosService.checkout
   // (loyalty.repository PAISA_PER_POINT = 100). The server recomputes
   // authoritatively — this only drives the displayed total/change/tendered.
-  const loyalty = applyLoyaltyRedemption(total, Number(redeemPoints) || 0);
+  const loyalty = applyLoyaltyRedemption(total, Number(redeemPoints) || 0, loyaltyPaisaPerPoint);
   const payableTotal = loyalty.payableTotalPaisa;
   // AUD-C3-025 / F-31: parse the tendered rupee text straight to integer paisa
   // so a three-decimal input rounds half-up instead of drifting a paisa low.
@@ -335,8 +337,12 @@ export default function PosScreen() {
     setError('');
     setLoyaltyBusy(true);
     try {
-      const res = await api<{ balance: number }>('/loyalty?phone=' + encodeURIComponent(customer.trim()));
+      const res = await api<{
+        balance: number;
+        config?: { paisaPerPoint?: number };
+      }>('/loyalty?phone=' + encodeURIComponent(customer.trim()));
       setLoyaltyBalance(typeof res.balance === 'number' ? res.balance : 0);
+      if (res.config?.paisaPerPoint) setLoyaltyPaisaPerPoint(res.config.paisaPerPoint);
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -412,7 +418,7 @@ export default function PosScreen() {
           // Same /auth/pin/verify contract as obtainElevationToken, but this
           // loop must rethrow the ORIGINAL error on cancel/attempts-exhausted.
           if (err.code === 'PIN_REQUIRED' && attempt < 2) {
-            const phone = await prompt(t('common.managerPhonePrompt'), '03007778888');
+            const phone = await prompt(t('common.managerPhonePrompt'), getStoredUserPhone());
             if (!phone) throw e;
             const pin = await prompt(t('common.managerPinPrompt'), '');
             if (!pin) throw e;
@@ -661,7 +667,7 @@ export default function PosScreen() {
           <p>
             {t('pos.loyaltyBalance', {
               points: String(loyaltyBalance),
-              amount: formatPaisa(loyaltyBalance * PAISA_PER_POINT)
+              amount: formatPaisa(loyaltyBalance * loyaltyPaisaPerPoint)
             })}
           </p>
         )}

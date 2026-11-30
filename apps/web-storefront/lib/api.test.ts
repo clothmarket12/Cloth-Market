@@ -125,6 +125,27 @@ describe('storefront api client contracts (cms-019)', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ items: [{ variantId: 'v1', qty: 1 }] });
   });
 
+  it('getCartQuote forwards a supersede signal composed with the timeout (SYS-PERF-009)', async () => {
+    const { getCartQuote } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      okJson({
+        lines: [],
+        subtotalPaisa: 0,
+        taxPaisa: 0,
+        shippingPaisa: 0,
+        totalPaisa: 0,
+        taxBreakdown: []
+      })
+    );
+    const controller = new AbortController();
+
+    await getCartQuote('s', [{ variantId: 'v1', qty: 1 }], undefined, controller.signal);
+
+    const [, init] = lastCall();
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(init?.signal?.aborted).toBe(false);
+  });
+
   it('throws the server message on non-ok responses (requestReturnByToken)', async () => {
     const { requestReturnByToken } = await import('./api');
     fetchMock.mockResolvedValueOnce(

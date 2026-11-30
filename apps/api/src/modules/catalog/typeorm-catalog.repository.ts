@@ -227,6 +227,62 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     });
   }
 
+  // SYS-PERF-001: one SELECT resolves every scanned/typed code (active barcode
+  // or SKU) in a cart. Archived products are excluded to match
+  // findVariantByCode's contract (a retired product yields VARIANT_NOT_FOUND).
+  // The map is keyed by the SKU and by each matched active barcode code.
+  async findVariantsByCodes(
+    tenantId: string,
+    codes: string[]
+  ): Promise<Map<string, CheckoutVariantLookup>> {
+    const wanted = [...new Set(codes.map((c) => (c ?? '').trim()).filter((c) => c.length > 0))];
+    const map = new Map<string, CheckoutVariantLookup>();
+    if (wanted.length === 0) return map;
+    return withRead(this.dataSource, tenantId, async (em) => {
+      const rows: {
+        id: string;
+        sku: string;
+        stock: number;
+        low_stock_threshold: number;
+        price_paisa: string;
+        product_name: string;
+        product_status: string;
+        tax_class: string;
+        matched_codes: string[] | null;
+      }[] = await em.query(
+        `SELECT v.id::text AS id, v.sku, v.stock, v.low_stock_threshold, v.price_paisa::text AS price_paisa,
+                p.name AS product_name, p.status AS product_status, p.tax_class,
+                (SELECT array_agg(b.code) FROM barcodes b
+                  WHERE b.variant_id = v.id AND b.tenant_id = $1 AND b.is_active = true
+                    AND b.code = ANY($2::text[])) AS matched_codes
+           FROM variants v JOIN products p ON p.id = v.product_id
+          WHERE v.tenant_id = $1 AND p.status <> 'archived'
+            AND (v.sku = ANY($2::text[])
+                 OR EXISTS (SELECT 1 FROM barcodes b2
+                             WHERE b2.variant_id = v.id AND b2.tenant_id = $1
+                               AND b2.is_active = true AND b2.code = ANY($2::text[])))`,
+        [tenantId, wanted]
+      );
+      for (const r of rows) {
+        const lookup: CheckoutVariantLookup = {
+          product: { name: r.product_name, status: r.product_status as ProductRecord['status'], taxClass: r.tax_class },
+          variant: {
+            id: r.id,
+            sku: r.sku,
+            stock: r.stock,
+            lowStockThreshold: r.low_stock_threshold,
+            pricePaisa: Number(r.price_paisa)
+          }
+        };
+        if (wanted.includes(r.sku)) map.set(r.sku, lookup);
+        for (const code of r.matched_codes ?? []) {
+          if (wanted.includes(code)) map.set(code, lookup);
+        }
+      }
+      return map;
+    });
+  }
+
   async createProduct(tenantId: string, input: CreateProductRecord): Promise<ProductRecord> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);

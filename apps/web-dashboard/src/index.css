@@ -37,7 +37,11 @@
   --accent-dark: #0a5952;
   --ink: #161f2b;
   --ink-2: #3c4757;
-  --muted: #6b7280;
+  /* UX-008 (AUD-C1-022): darkened from #6b7280 (4.40:1 on --bg) to reach
+     WCAG AA for .muted, table headers and timestamps. Ratios: 4.98 on --bg,
+     5.39 on --surface, 4.64 on --surface-2. Do not lighten without
+     re-checking lib/contrast.test.ts. */
+  --muted: #616a76;
   --line: #e5e1d6;
   --bg: #f6f4ef;
   --surface: #fffdf9;

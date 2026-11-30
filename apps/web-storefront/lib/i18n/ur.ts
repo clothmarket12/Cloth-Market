@@ -68,6 +68,7 @@ export const ur: Messages = {
   'search.unavailable': 'مارکیٹ پلیس تلاش عارضی طور پر دستیاب نہیں ہے۔',
   'search.failed': 'تلاش مکمل نہیں ہو سکی۔ براہ کرم دوبارہ کوشش کریں۔',
   'search.noResults': 'کسی بھی دکان میں کوئی آئٹم نہیں ملا۔',
+  'search.results': 'تلاش کے نتائج',
   'search.viewOn': '{name} پر دیکھیں',
 
   // Shop directory
@@ -139,6 +140,7 @@ export const ur: Messages = {
   'account.phonePh': '03XXXXXXXXX',
   'account.sending': 'بھیجا جا رہا ہے…',
   'account.sendCode': 'کوڈ بھیجیں',
+  'account.codeSent': 'تصدیقی کوڈ بھیج دیا گیا — نیچے 6 ہندسوں کا کوڈ درج کریں۔',
   'account.verificationCode': 'تصدیقی کوڈ',
   'account.codePlaceholder': '6 ہندسوں کا کوڈ',
   'account.devCode': 'ڈیو کوڈ (SMS سرور پر لاگ ہوتا ہے): {code}',
@@ -164,6 +166,7 @@ export const ur: Messages = {
   'shop.clear': 'صاف کریں',
   'shop.all': 'تمام',
   'shop.noProducts': 'اس دکان میں کوئی مماثل پروڈکٹ نہیں ملا۔',
+  'shop.products': 'مصنوعات',
   'shop.selectVariant': '{name} کے لیے ویرینٹ منتخب کریں',
   'shop.inStock': 'اسٹاک میں {count}',
   'shop.outOfStock': 'اسٹاک ختم',
@@ -195,6 +198,7 @@ export const ur: Messages = {
   'checkout.quoteFailed': 'کارٹ کی قیمتوں کی تصدیق نہیں ہو سکی۔ آرڈر دینے سے پہلے دوبارہ کوشش کریں۔',
   'checkout.zonesFailed': 'ڈیلیوری زونز لوڈ نہیں ہو سکے',
   'checkout.zonesRetry': 'ڈیلیوری زونز لوڈ نہیں ہو سکے۔ آرڈر دینے سے پہلے دوبارہ کوشش کریں۔',
+  'checkout.dataRetry': 'چیک آؤٹ کی تفصیلات لوڈ نہیں ہو سکیں۔ آرڈر دینے سے پہلے دوبارہ کوشش کریں۔',
   'checkout.deliveryDetails': 'ڈیلیوری کی تفصیلات',
   'checkout.name': 'نام',
   'checkout.phone': 'فون',

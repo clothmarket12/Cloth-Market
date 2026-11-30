@@ -1,5 +1,6 @@
 'use client';
 
+import Notice from '@/app/components/Notice';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Ltr, useI18n } from '@/lib/i18n';
@@ -26,7 +27,9 @@ export default function TrackForm() {
   const [result, setResult] = useState<TrackResult | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [tokenMode, setTokenMode] = useState(false);
+  // SYS-UX-003: a ?t= link is token mode from the first render, so the
+  // number+phone form never flashes before the auto-track effect runs.
+  const [tokenMode, setTokenMode] = useState(() => (search.get('t') ?? '').trim() !== '');
 
   // FR-ORD-008: inline return request per line item.
   const [returnFor, setReturnFor] = useState<string | null>(null);
@@ -42,6 +45,10 @@ export default function TrackForm() {
   const [disputeError, setDisputeError] = useState('');
   const [disputeMsg, setDisputeMsg] = useState('');
   const [disputeBusy, setDisputeBusy] = useState(false);
+  // SYS-SF-003: token links identify via the session cookie. If the BFF says
+  // neither a session nor a phone is present (guest token link), reveal the
+  // phone field rather than leaving a dead button.
+  const [disputeNeedsPhone, setDisputeNeedsPhone] = useState(false);
 
   const track = async () => {
     const cleanNumber = number.trim();
@@ -162,13 +169,15 @@ export default function TrackForm() {
     }
   };
 
-  // E14 (CM-076): order-level dispute. Identity: the phone typed on this page.
-  // (A signed-in account session is carried by the httpOnly cookie via the BFF
-  // when present; the guest path sends the phone.)
+  // E14 (CM-076): order-level dispute. SYS-SF-003: the token flow never
+  // collects a phone (cms-002), so in token mode the BFF's httpOnly session
+  // cookie is the identity. Only the guest path sends the typed phone; if the
+  // BFF reports no session either, reveal the phone field and retry.
   const submitDispute = async () => {
     if (!result) return;
     const normPhone = phone.trim() ? normalizePhone(phone) : '';
-    if (!normPhone) {
+    const usePhone = !tokenMode || disputeNeedsPhone;
+    if (usePhone && !normPhone) {
       setDisputeError(t('track.disputePhoneRequired'));
       return;
     }
@@ -179,16 +188,22 @@ export default function TrackForm() {
       await createDispute({
         order_number: result.number,
         reason: disputeReason.trim(),
-        phone: normPhone,
+        ...(normPhone && usePhone ? { phone: normPhone } : {}),
         ...(slug.trim() ? { slug: slug.trim() } : {})
       });
       setDisputeMsg(t('track.disputeSubmitted'));
       setDisputeOpen(false);
       setDisputeReason('');
+      setDisputeNeedsPhone(false);
     } catch (e) {
-      setDisputeError(
-        isTimeoutError(e) ? t('track.unreachable') : e instanceof Error ? e.message : String(e)
-      );
+      const msg = isTimeoutError(e) ? t('track.unreachable') : e instanceof Error ? e.message : String(e);
+      // A guest token link with no session: ask for the phone used at checkout.
+      if (tokenMode && !normPhone && /(session|phone|identity)/i.test(msg)) {
+        setDisputeNeedsPhone(true);
+        setDisputeError(t('track.disputePhoneRequired'));
+      } else {
+        setDisputeError(msg);
+      }
     } finally {
       setDisputeBusy(false);
     }
@@ -200,26 +215,56 @@ export default function TrackForm() {
       {tokenMode && (
         <p className="muted" style={{ marginBottom: 8 }}>{t('track.tokenMode')}</p>
       )}
-      <form
-        className="form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void track();
-        }}
-      >
-        <label>
-          {t('track.orderNumber')}
-          <input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={t('track.orderPh')} required />
-        </label>
-        <label>
-          {t('track.phoneUsed')}
-          <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder={t('track.phonePh')} inputMode="tel" required />
-        </label>
-        {error && <p className="error">{error}</p>}
-        <button type="submit" className="btn" disabled={busy || !number.trim() || !phone.trim()}>
-          {busy ? t('track.tracking') : t('track.track')}
-        </button>
-      </form>
+      {tokenMode ? (
+        // SYS-UX-003: token mode has no phone form — give it an explicit refresh
+        // control instead of the permanently-disabled number+phone submit.
+        <div className="row" style={{ marginBottom: 8 }}>
+          <button type="button" className="btn" disabled={busy} onClick={() => void trackByToken()}>
+            {busy ? t('track.tracking') : t('common.retry')}
+          </button>
+        </div>
+      ) : (
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void track();
+          }}
+        >
+          <label>
+            {t('track.orderNumber')}
+            <input
+              value={number}
+              onChange={(e) => setNumber(e.target.value)}
+              placeholder={t('track.orderPh')}
+              aria-invalid={!!error}
+              aria-describedby={error ? 'track-error' : undefined}
+              required
+            />
+          </label>
+          <label>
+            {t('track.phoneUsed')}
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder={t('track.phonePh')}
+              inputMode="tel"
+              autoComplete="tel"
+              aria-invalid={!!error}
+              aria-describedby={error ? 'track-error' : undefined}
+              required
+            />
+          </label>
+          <button type="submit" className="btn" disabled={busy || !number.trim() || !phone.trim()}>
+            {busy ? t('track.tracking') : t('track.track')}
+          </button>
+        </form>
+      )}
+      {error && (
+        <Notice kind="warn" role="alert" id="track-error" style={{ marginTop: 12 }}>
+          <span>{error}</span>
+        </Notice>
+      )}
       {result && (
         <div style={{ marginTop: 24 }}>
           <p>
@@ -251,6 +296,7 @@ export default function TrackForm() {
               onClick={() => {
                 setDisputeOpen(true);
                 setDisputeError('');
+                setDisputeNeedsPhone(false);
               }}
             >
               {t('track.reportProblem')}
@@ -267,7 +313,26 @@ export default function TrackForm() {
                   maxLength={1000}
                 />
               </label>
-              {disputeError && <p className="error">{disputeError}</p>}
+              {/* SYS-SF-003: guest token links (no session) fall back to the
+                  checkout phone only after the BFF asks for it. */}
+              {tokenMode && disputeNeedsPhone && (
+                <label>
+                  {t('track.phoneUsed')}
+                  <input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder={t('track.phonePh')}
+                    inputMode="tel"
+                    autoComplete="tel"
+                    aria-invalid={!!disputeError}
+                  />
+                </label>
+              )}
+              {disputeError && (
+                <Notice kind="err" role="alert" style={{ marginTop: 8 }}>
+                  {disputeError}
+                </Notice>
+              )}
               <div className="row">
                 <button
                   type="button"
@@ -284,15 +349,15 @@ export default function TrackForm() {
             </div>
           )}
           {disputeMsg && (
-            <div className="notice ok" style={{ marginTop: 16 }}>
+            <Notice kind="ok" role="status" style={{ marginTop: 16 }}>
               <span>{disputeMsg}</span>
-            </div>
+            </Notice>
           )}
           {/* F-030: Render return submission confirmation outside the collapsible form so it remains visible after closing. */}
           {returnMsg && (
-            <div className="notice ok" style={{ marginTop: 16 }}>
+            <Notice kind="ok" role="status" style={{ marginTop: 16 }}>
               <span>{returnMsg}</span>
-            </div>
+            </Notice>
           )}
           {result.status === 'delivered' && result.returnEligible === false && (
             <div className="notice warn" style={{ marginTop: 16 }}>
@@ -375,7 +440,11 @@ export default function TrackForm() {
                             placeholder={t('track.reasonPlaceholder')}
                           />
                         </label>
-                        {returnError && <p className="error">{returnError}</p>}
+                        {returnError && (
+                          <Notice kind="err" role="alert" style={{ marginTop: 8 }}>
+                            {returnError}
+                          </Notice>
+                        )}
                         <div className="row">
                           <button
                             type="button"

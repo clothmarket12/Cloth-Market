@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
+import '../widgets/async_states.dart';
+import '../widgets/freshness.dart';
 import '../widgets/ltr_text.dart';
 import '../widgets/manager_pin_dialog.dart';
 import '../widgets/notif_bell.dart';
@@ -42,6 +44,12 @@ class _StockScreenState extends State<StockScreen> {
   bool _usingCache = false;
   DateTime? _cacheSavedAt;
 
+  /// SYS-PERF-007: tab switches within this window reuse the loaded page.
+  DateTime? _lastLoadedAt;
+  bool get _isFresh =>
+      _lastLoadedAt != null &&
+      DateTime.now().difference(_lastLoadedAt!) < tabRefreshWindow;
+
   @override
   void initState() {
     super.initState();
@@ -58,9 +66,9 @@ class _StockScreenState extends State<StockScreen> {
   }
 
   void _onTabChanged() {
-    if (widget.refreshSignal?.value == widget.tabIndex) {
-      _refresh();
-    }
+    if (widget.refreshSignal?.value != widget.tabIndex) return;
+    if (_isFresh) return;
+    _refresh();
   }
 
   /// mob-24 review fix: the deep link must ALSO clear a stale status filter —
@@ -111,6 +119,7 @@ class _StockScreenState extends State<StockScreen> {
           _usingCache = false;
         });
       }
+      _lastLoadedAt = DateTime.now();
       return page.items;
     } catch (e) {
       // Fallback to local cached catalog if offline (filter applied client-side)
@@ -128,6 +137,7 @@ class _StockScreenState extends State<StockScreen> {
         _usingCache = true;
         _cacheSavedAt = savedAt;
       });
+      _lastLoadedAt = DateTime.now();
       return items;
     }
   }
@@ -180,6 +190,7 @@ class _StockScreenState extends State<StockScreen> {
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear),
+                            tooltip: l10n.clearSearch,
                             onPressed: () {
                               setState(() {
                                 _searchCtrl.clear();
@@ -317,23 +328,11 @@ class _StockScreenState extends State<StockScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                            const SizedBox(height: 8),
-                            Text(snapshot.error.toString(), textAlign: TextAlign.center),
-                            const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: _refresh,
-                              child: Text(l10n.retry),
-                            ),
-                          ],
-                        ),
-                      ),
+                    // SYS-UX-006: shared scrollable error + Retry widget.
+                    return errorRetryView(
+                      context,
+                      error: snapshot.error!,
+                      onRetry: _refresh,
                     );
                   }
 
@@ -344,10 +343,11 @@ class _StockScreenState extends State<StockScreen> {
                   }).toList();
 
                   if (filteredProducts.isEmpty) {
-                    return Center(
-                      child: Text(
-                        _lowStockOnly ? l10n.noLowStock : l10n.noProducts,
-                      ),
+                    return emptyStateView(
+                      context,
+                      message:
+                          _lowStockOnly ? l10n.noLowStock : l10n.noProducts,
+                      icon: Icons.inventory_2_outlined,
                     );
                   }
 

@@ -14,6 +14,9 @@ import { CatalogListQueryDto } from '../src/modules/catalog/dto/catalog.dto';
 import { OrdersListQueryDto } from '../src/modules/orders/dto/orders.dto';
 import { MarketplaceSearchQueryDto, StorefrontProductsQueryDto } from '../src/modules/storefront/dto/storefront.dto';
 import { AuditLogQueryDto, ListShopsQueryDto } from '../src/modules/admin/dto/admin-query.dto';
+import { CustomersListQueryDto } from '../src/modules/customers/dto/customers.dto';
+import { ReturnsListQueryDto } from '../src/modules/returns/dto/returns-query.dto';
+import { ReportsExportQueryDto, SalesTrendQueryDto } from '../src/modules/reports/dto/reports.dto';
 import { recordFailure } from './lib/failure-dump';
 
 const API_SRC = join(__dirname, '..', 'src');
@@ -45,6 +48,8 @@ function check(name: string, cond: boolean, detail?: unknown): void {
 interface AppRoute {
   key: string; // METHOD|/api/v1/path  (Express :param normalized to {param})
   where: string; // file:line
+  method: string; // lower-case HTTP verb
+  statusCode: string; // effective success code (@HttpCode or the Nest default)
 }
 
 // --- Layer A input: every controller-decorated route, with completeness guards ---
@@ -90,7 +95,18 @@ function scanControllers(): AppRoute[] {
       const full = ('/' + (controller ? controller + '/' : '') + arg).replace(/\/+/g, '/').replace(/\/$/, '');
       if (full === '/') return; // ignore the root route
       const normalized = full.replace(/:(\w+)/g, '{$1}');
-      routes.push({ key: method + '|' + PREFIX + normalized, where: file + ':' + lineno });
+      // SYS-API-008: the effective success code is @HttpCode(N) when present,
+      // else the Nest default (201 for POST, 200 otherwise).
+      let statusCode = method === 'POST' ? '201' : '200';
+      for (let look = idx + 1; look < Math.min(idx + 6, lines.length); look++) {
+        if (/^\s*@(Get|Post|Patch|Put|Delete|Head|Options|All)\s*\(/.test(lines[look])) break;
+        const hc = lines[look].match(/@HttpCode\(\s*(\d{3})\s*\)/);
+        if (hc) {
+          statusCode = hc[1];
+          break;
+        }
+      }
+      routes.push({ key: method + '|' + PREFIX + normalized, where: file + ':' + lineno, method: method.toLowerCase(), statusCode });
     });
   }
   check('scan: every @Controller and method decorator could be parsed', parseFailures.length === 0, parseFailures);
@@ -248,7 +264,14 @@ const QUERY_DTO_BY_ROUTE: Record<string, new () => object> = {
   ['GET|' + PREFIX + '/products']: CatalogListQueryDto,
   ['GET|' + PREFIX + '/marketplace/search']: MarketplaceSearchQueryDto,
   ['GET|' + PREFIX + '/admin/shops']: ListShopsQueryDto,
-  ['GET|' + PREFIX + '/admin/audit-log']: AuditLogQueryDto
+  ['GET|' + PREFIX + '/admin/audit-log']: AuditLogQueryDto,
+  // SYS-API-005 / SYS-API-006 / SYS-API-007 / SYS-API-013.
+  ['GET|' + PREFIX + '/customers']: CustomersListQueryDto,
+  ['GET|' + PREFIX + '/returns']: ReturnsListQueryDto,
+  ['GET|' + PREFIX + '/reports/sales']: ReportsExportQueryDto,
+  ['GET|' + PREFIX + '/reports/statements']: ReportsExportQueryDto,
+  ['GET|' + PREFIX + '/reports/cod']: ReportsExportQueryDto,
+  ['GET|' + PREFIX + '/reports/sales/trend']: SalesTrendQueryDto
 };
 
 function layerDQueryWhitelists(): void {
@@ -281,6 +304,86 @@ function layerDQueryWhitelists(): void {
   }
 }
 
+// --- Layer E: controller success code <-> documented 2xx (SYS-API-008) ---
+
+function layerEStatusCodes(appRoutes: AppRoute[]): void {
+  console.log('--- Layer E: controller success code <-> openapi 2xx (SYS-API-008) ---');
+  const doc: any = load(fs.readFileSync(OPENAPI_PATH, 'utf8'));
+  const paths: Record<string, any> = doc.paths ?? {};
+  let bad = 0;
+  for (const r of appRoutes) {
+    const specPath = r.key.slice(r.key.indexOf(PREFIX) + PREFIX.length);
+    const op = paths[specPath]?.[r.method];
+    if (!op) continue; // Layer A already reports undocumented routes
+    const documented = Object.keys(op.responses ?? {}).filter((c) => /^2\d\d$/.test(c));
+    if (!documented.includes(r.statusCode)) {
+      bad += 1;
+      check(
+        'status: ' + r.key.replace('|', ' ') + ' documents its effective ' + r.statusCode,
+        false,
+        { documented, controller: r.where }
+      );
+    }
+  }
+  check('status: every controller success code is documented in openapi.yaml', bad === 0, bad + ' mismatch(es)');
+}
+
+// --- Layer F: Idempotency-Key headers declared and consistently optional
+//     (SYS-API-009) ---
+
+const IDEMPOTENCY_ROUTES: Record<string, true> = {
+  ['POST|' + PREFIX + '/pos/returns']: true,
+  ['POST|' + PREFIX + '/invoices/{invoiceId}/void']: true,
+  ['POST|' + PREFIX + '/products/{productId}/variants/{variantId}/stock/adjust']: true,
+  ['POST|' + PREFIX + '/pos/checkout']: true,
+  ['POST|' + PREFIX + '/pos/carts/{cartId}/checkout']: true,
+  ['POST|' + PREFIX + '/s/{slug}/checkout']: true
+};
+
+function headerParameters(op: any, doc: any): any[] {
+  const out: any[] = [];
+  for (const p of op?.parameters ?? []) {
+    if (p?.$ref) {
+      const name = String(p.$ref).split('/').pop() ?? '';
+      const def = doc.components?.parameters?.[name];
+      if (def && def.in === 'header') out.push(def);
+    } else if (p?.in === 'header') {
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+function layerFIdempotencyHeaders(): void {
+  console.log('--- Layer F: Idempotency-Key headers (SYS-API-009) ---');
+  const doc: any = load(fs.readFileSync(OPENAPI_PATH, 'utf8'));
+  const paths: Record<string, any> = doc.paths ?? {};
+  const specKeys = new Set<string>();
+  for (const [specPath, methods] of Object.entries(paths) as [string, any][]) {
+    for (const m of HTTP_METHODS) specKeys.add(m.toUpperCase() + '|' + PREFIX + specPath);
+  }
+  for (const routeKey of Object.keys(IDEMPOTENCY_ROUTES)) {
+    if (!specKeys.has(routeKey)) continue; // route not implemented: Layer A owns that
+    const specPath = routeKey.slice(routeKey.indexOf(PREFIX) + PREFIX.length);
+    const verb = routeKey.slice(0, routeKey.indexOf('|')).toLowerCase();
+    const op = paths[specPath]?.[verb];
+    const headers = headerParameters(op, doc).filter((h) => /^idempotency-key$/i.test(h.name ?? ''));
+    check('idempotency: ' + routeKey.replace('|', ' ') + ' documents an Idempotency-Key header', headers.length === 1, headers);
+    if (headers[0]) {
+      check('idempotency: ' + routeKey.replace('|', ' ') + ' Idempotency-Key is optional (controller treats it optional)', headers[0].required === false, headers[0].required);
+    }
+  }
+  // SYS-API-009: the stock-adjust response must not advertise movement_id
+  // (the handler never returns it).
+  const adjust = paths['/products/{productId}/variants/{variantId}/stock/adjust']?.post;
+  const schema = adjust?.responses?.['201']?.content?.['application/json']?.schema;
+  check(
+    'idempotency: stock-adjust response does not document movement_id',
+    !schema || !schema.properties || !('movement_id' in schema.properties),
+    schema?.properties
+  );
+}
+
 // --- Main ---
 
 function main(): void {
@@ -298,6 +401,8 @@ function main(): void {
   layerBApiSpecRows(specOps);
   layerCSecurityAnnotations();
   layerDQueryWhitelists();
+  layerEStatusCodes(appRoutes);
+  layerFIdempotencyHeaders();
 
   console.log('\n' + appRoutes.length + ' controller routes vs ' + specOps.size + ' openapi operations');
   console.log(passed + ' passed, ' + failed + ' failed');

@@ -72,7 +72,8 @@ export class PosController {
       dto.customer?.phone,
       idempotencyKey,
       ctx.userId,
-      dto.redeem_points ?? 0
+      dto.redeem_points ?? 0,
+      dto.customer?.name
     );
     this.audit.record({
       actor: ctx.userId,
@@ -160,8 +161,28 @@ export class PosController {
   }
 
   @Get('z-report')
-  zReport(@Query('from') from?: string, @Query('to') to?: string, @Query('staff_id') staffId?: string) {
+  async zReport(@Query('from') from?: string, @Query('to') to?: string, @Query('staff_id') staffId?: string) {
     const ctx = requireTenant();
-    return this.pos.zReport(ctx.tenantId, from, to, staffId);
+    // SYS-SEC-001: revenue aggregates are a money-sensitive read. Owner,
+    // manager and platform admin may query shop-wide or any staff member;
+    // staff may only query shop-wide (no staff_id) or their OWN id — a staff
+    // member must not read another person's per-staff totals.
+    if (ctx.role !== 'owner' && ctx.role !== 'manager' && ctx.role !== 'admin') {
+      if (staffId && staffId !== ctx.userId) {
+        throw new HttpException(
+          { code: 'OWNER_REQUIRED', message: 'Owner or manager role required to read another staff member\'s Z-report' },
+          403
+        );
+      }
+    }
+    const result = await this.pos.zReport(ctx.tenantId, from, to, staffId);
+    this.audit.record({
+      actor: ctx.userId,
+      tenantId: ctx.tenantId,
+      action: 'pos.z_report',
+      resource: 'pos/z-report',
+      after: { from: from ?? null, to: to ?? null, staff_id: staffId ?? null }
+    });
+    return result;
   }
 }

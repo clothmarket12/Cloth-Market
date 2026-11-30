@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { logoutAdminSession, setSessionExpiredHandler } from './lib/session';
 import { api } from './lib/api';
+import { openSupportDashboardTab } from './lib/support-session';
+import { dateInputToPktIso } from './lib/dates';
 import { safeStorageGet, safeStorageSet } from './lib/safeStorage';
 import LoginCard from './components/LoginCard';
 import ShopsTab from './tabs/ShopsTab';
@@ -27,21 +29,11 @@ import type {
   PromptRequest,
   Shop,
   ShopListResponse,
+  SupportLink,
   Tab
 } from './types';
 
-const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-const DASHBOARD_URL = (metaEnv.VITE_DASHBOARD_URL ?? 'http://localhost:3003').replace(/\/$/, '');
-
-// adm-15: date inputs are `YYYY-MM-DD`; convert to an inclusive ISO timestamp.
-function dateInputToIso(raw: string, endOfDay: boolean): string | null {
-  const v = raw.trim();
-  if (!v) return null;
-  const iso = /^\d{4}-\d{2}-\d{2}$/.test(v) ? v + (endOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z') : v;
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-
+// ADM-004 / UX-004: date filters are PKT calendar days — see lib/dates.ts.
 export default function App() {
   const [tab, setTab] = useState<Tab>('shops');
   const [shops, setShops] = useState<Shop[]>([]);
@@ -73,6 +65,10 @@ export default function App() {
     reason: string;
     session: { expires_in: number };
   } | null>(null);
+  // ADM-007: when a popup blocker swallows the pre-opened tab, the minted
+  // one-time link is kept here so the operator can copy/open it manually
+  // (the code lives for workspace.session.expires_in seconds).
+  const [supportLink, setSupportLink] = useState<SupportLink | null>(null);
   // adm-13: outbox load failures get their own inline error + Retry instead
   // of silently pretending the tab is still loading.
   const [outboxError, setOutboxError] = useState('');
@@ -166,8 +162,8 @@ export default function App() {
       if (auditFilters.action.trim()) p.set('action', auditFilters.action.trim());
       if (auditFilters.actor.trim()) p.set('actor', auditFilters.actor.trim());
       if (auditFilters.tenant.trim()) p.set('tenant_id', auditFilters.tenant.trim());
-      const from = dateInputToIso(auditFilters.from, false);
-      const to = dateInputToIso(auditFilters.to, true);
+      const from = dateInputToPktIso(auditFilters.from, false);
+      const to = dateInputToPktIso(auditFilters.to, true);
       if (from) p.set('from', from);
       if (to) p.set('to', to);
       if (format) p.set('format', format);
@@ -356,6 +352,7 @@ export default function App() {
         expires_in: number;
       };
       setWorkspace({ shop, reason, session: { expires_in: res.expires_in } });
+      setSupportLink(null);
       setShopDetail(null);
       void loadShopDetail(shop.id);
       await refresh();
@@ -367,30 +364,25 @@ export default function App() {
   const closeWorkspace = () => {
     setWorkspace(null);
     setShopDetail(null);
+    setSupportLink(null);
   };
 
   // adm-06: every dashboard deep link re-mints (re-audits) a fresh
   // single-use support code; the scoped token never enters the console DOM.
+  // ADM-007: window.open MUST happen synchronously inside the click gesture —
+  // after an awaited POST the gesture context is gone and popup blockers may
+  // silently drop the tab (while the mint was already audited). Pre-open a
+  // blank tab, then navigate it once the code arrives. If the browser blocks
+  // even that, keep the link in console as a copyable fallback.
   const openDashboardTab = async (shop: Shop, tab: string) => {
-    try {
-      const res = (await api('/admin/shops/' + shop.id + '/support-session', 'POST', { reason: workspace?.reason ?? 'support access' })) as {
-        code: string;
-        expires_in: number;
-      };
-      window.open(
-        DASHBOARD_URL +
-          '/?support_code=' +
-          encodeURIComponent(res.code) +
-          '&shop=' +
-          encodeURIComponent(shop.slug) +
-          '&tab=' +
-          tab,
-        '_blank',
-        'noopener,noreferrer'
-      );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    await openSupportDashboardTab({
+      shop,
+      tab,
+      workspaceReason: workspace?.reason,
+      clearSupportLink: () => setSupportLink(null),
+      setSupportLink,
+      setError
+    });
   };
 
   // adm-12: the subscribe flow runs through a form modal (plan select of
@@ -475,52 +467,51 @@ export default function App() {
           <h2>{tab === 'shops' ? (workspace ? 'Shop workspace — ' + workspace.shop.name : 'Shops') : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : tab === 'reports' ? 'Reports' : tab === 'ops' ? 'Ops' : 'Settings'}</h2>
           <button className="btn ghost" onClick={() => { void refresh(); if (workspace) void loadShopDetail(workspace.shop.id); reloadRef.current?.(); }}>Refresh</button>
         </div>
-        {error && <p className="error" role="alert">API error: {error}</p>}
+        {/* UX-019: no developer-facing "API error:" prefix — the message is
+            accompanied by the same Retry action used by the per-tab errors. */}
+        {error && (
+          <p className="error" role="alert">
+            {error}{' '}
+            <button
+              className="btn small ghost"
+              onClick={() => {
+                void refresh();
+                if (workspace) void loadShopDetail(workspace.shop.id);
+                reloadRef.current?.();
+              }}
+            >
+              Retry
+            </button>
+          </p>
+        )}
         {showLogin && <LoginCard setError={setError} setHasToken={setHasToken} setShowLogin={setShowLogin} refresh={refresh} />}
         {tab === 'shops' && (
           <ShopsTab
-            shops={shops}
-            plans={plans}
-            kpis={kpis}
-            audit={audit}
-            listLoading={listLoading}
-            shopBusy={shopBusy}
-            shopDetail={shopDetail}
-            detailLoading={detailLoading}
-            workspace={workspace}
-            shopsLoadingMore={shopsLoadingMore}
-            shopMeta={shopMeta}
-            auditMeta={auditMeta}
-            auditLoadingMore={auditLoadingMore}
-            csvBusy={csvBusy}
-            setCsvBusy={setCsvBusy}
-            saveSubscribe={saveSubscribe}
-            shopSearch={shopSearch}
-            setShopSearch={setShopSearch}
-            shopStatus={shopStatus}
-            setShopStatus={setShopStatus}
-            shopPlan={shopPlan}
-            setShopPlan={setShopPlan}
-            auditActionInput={auditActionInput}
-            setAuditActionInput={setAuditActionInput}
-            auditActorInput={auditActorInput}
-            setAuditActorInput={setAuditActorInput}
-            auditTenantInput={auditTenantInput}
-            setAuditTenantInput={setAuditTenantInput}
-            auditFromInput={auditFromInput}
-            setAuditFromInput={setAuditFromInput}
-            auditToInput={auditToInput}
-            setAuditToInput={setAuditToInput}
-            applyAuditFilters={applyAuditFilters}
-            clearAuditFilters={clearAuditFilters}
-            loadMoreShops={loadMoreShops}
-            loadMoreAudit={loadMoreAudit}
+            shops={shops} plans={plans}
+            kpis={kpis} audit={audit}
+            listLoading={listLoading} shopBusy={shopBusy}
+            shopDetail={shopDetail} detailLoading={detailLoading}
+            workspace={workspace} shopsLoadingMore={shopsLoadingMore}
+            shopMeta={shopMeta} auditMeta={auditMeta}
+            auditLoadingMore={auditLoadingMore} csvBusy={csvBusy}
+            setCsvBusy={setCsvBusy} saveSubscribe={saveSubscribe}
+            shopSearch={shopSearch} setShopSearch={setShopSearch}
+            shopStatus={shopStatus} setShopStatus={setShopStatus}
+            shopPlan={shopPlan} setShopPlan={setShopPlan}
+            auditActionInput={auditActionInput} setAuditActionInput={setAuditActionInput}
+            auditActorInput={auditActorInput} setAuditActorInput={setAuditActorInput}
+            auditTenantInput={auditTenantInput} setAuditTenantInput={setAuditTenantInput}
+            auditFromInput={auditFromInput} setAuditFromInput={setAuditFromInput}
+            auditToInput={auditToInput} setAuditToInput={setAuditToInput}
+            applyAuditFilters={applyAuditFilters} clearAuditFilters={clearAuditFilters}
+            loadMoreShops={loadMoreShops} loadMoreAudit={loadMoreAudit}
             buildAuditPath={buildAuditPath}
             loadShopDetail={loadShopDetail}
             act={act}
             openWorkspace={openWorkspace}
             closeWorkspace={closeWorkspace}
             openDashboardTab={openDashboardTab}
+            supportLink={supportLink} clearSupportLink={() => setSupportLink(null)}
             setError={setError}
           />
         )}
@@ -539,7 +530,14 @@ export default function App() {
           />
         )}
         {tab === 'outbox' && (
-          <OutboxTab outbox={outbox} outboxError={outboxError} setOutboxError={setOutboxError} refresh={refresh} setError={setError} />
+          <OutboxTab
+            outbox={outbox}
+            shops={shops}
+            outboxError={outboxError}
+            setOutboxError={setOutboxError}
+            refresh={refresh}
+            setError={setError}
+          />
         )}
         {tab === 'users' && <UsersTab setError={setError} askConfirm={askConfirm} registerReload={registerReload} />}
         {tab === 'reports' && (
@@ -549,6 +547,7 @@ export default function App() {
           <OpsTab
             kpis={kpis}
             setKpis={setKpis}
+            shops={shops}
             outbox={outbox}
             setOutbox={setOutbox}
             outboxError={outboxError}

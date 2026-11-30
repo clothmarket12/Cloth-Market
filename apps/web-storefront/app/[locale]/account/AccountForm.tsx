@@ -1,6 +1,7 @@
 'use client';
 
 import LocaleLink from '@/app/components/LocaleLink';
+import Notice from '@/app/components/Notice';
 import { useCallback, useEffect, useState } from 'react';
 import { PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 import { Ltr, useI18n } from '@/lib/i18n';
@@ -349,7 +350,11 @@ export default function AccountForm() {
                       maxLength={1000}
                     />
                   </label>
-                  {disputeError && <p className="error">{disputeError}</p>}
+                  {disputeError && (
+                    <Notice kind="err" role="alert" style={{ marginTop: 8 }}>
+                      {disputeError}
+                    </Notice>
+                  )}
                   <div className="row">
                     <button
                       type="button"
@@ -368,9 +373,9 @@ export default function AccountForm() {
             </div>
           ))}
           {disputeMsg && (
-            <div className="notice ok" style={{ marginTop: 12 }}>
+            <Notice kind="ok" role="status" style={{ marginTop: 12 }}>
               <span>{disputeMsg}</span>
-            </div>
+            </Notice>
           )}
         </div>
 
@@ -411,6 +416,7 @@ export default function AccountForm() {
               placeholder={t('account.addressPlaceholder')}
               value={newAddress}
               onChange={(e) => setNewAddress(e.target.value)}
+              autoComplete="street-address"
               style={{ flex: 1 }}
               disabled={addresses.length >= 20}
             />
@@ -426,7 +432,11 @@ export default function AccountForm() {
             <button type="button" className="btn" disabled={savingAddresses} onClick={() => void persistAddresses(addresses)}>
               {savingAddresses ? t('account.saving') : t('account.saveAddresses')}
             </button>
-            {addressMsg && <span className="muted">{addressMsg}</span>}
+            {addressMsg && (
+              <Notice kind="ok" role="status" style={{ marginTop: 8 }}>
+                <span>{addressMsg}</span>
+              </Notice>
+            )}
           </div>
         </div>
 
@@ -446,6 +456,7 @@ export default function AccountForm() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder={t('account.emailPh')}
+                autoComplete="email"
                 maxLength={254}
                 style={{ minWidth: 240 }}
               />
@@ -456,6 +467,7 @@ export default function AccountForm() {
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder={t('account.cityPh')}
+                autoComplete="address-level2"
                 maxLength={100}
                 style={{ minWidth: 160 }}
               />
@@ -464,7 +476,11 @@ export default function AccountForm() {
               {savingContact ? t('account.saving') : t('account.saveContact')}
             </button>
           </form>
-          {contactMsg && <p className="muted">{contactMsg}</p>}
+          {contactMsg && (
+            <Notice kind="ok" role="status" style={{ marginTop: 8 }}>
+              <span>{contactMsg}</span>
+            </Notice>
+          )}
         </div>
 
         <div className="items">
@@ -531,6 +547,9 @@ export default function AccountForm() {
             onChange={(e) => setPhone(e.target.value)}
             placeholder={t('account.phonePh')}
             inputMode="tel"
+            autoComplete="tel"
+            aria-invalid={!!error && step === 'request'}
+            aria-describedby={error ? 'account-error' : undefined}
           />
         </label>
         {step === 'request' ? (
@@ -539,6 +558,10 @@ export default function AccountForm() {
           </button>
         ) : (
           <>
+            {/* SYS-UX-001: OTP-sent is announced politely. */}
+            <Notice kind="info" role="status" style={{ marginTop: 4 }}>
+              <span>{t('account.codeSent')}</span>
+            </Notice>
             <label className="field">
               {t('account.verificationCode')}
               <input
@@ -546,6 +569,9 @@ export default function AccountForm() {
                 onChange={(e) => setCode(e.target.value)}
                 placeholder={t('account.codePlaceholder')}
                 inputMode="numeric"
+                autoComplete="one-time-code"
+                aria-invalid={!!error}
+                aria-describedby={error ? 'account-error' : undefined}
               />
             </label>
             {devCode && <p className="muted">{t('account.devCode', { code: devCode })}</p>}
@@ -576,7 +602,11 @@ export default function AccountForm() {
             </div>
           </>
         )}
-        {error && <p className="err">{error}</p>}
+        {error && (
+          <Notice kind="err" role="alert" id="account-error" style={{ marginTop: 8 }}>
+            {error}
+          </Notice>
+        )}
       </form>
     </section>
   );

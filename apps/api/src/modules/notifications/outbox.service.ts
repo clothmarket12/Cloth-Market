@@ -13,6 +13,11 @@ export interface OutboxEvent {
 export type OutboxHandler = (event: OutboxEvent) => Promise<void>;
 
 const POLL_MS = 1500;
+// SYS-PERF-012: an idle queue backs off exponentially instead of opening a
+// claim transaction every POLL_MS forever. Empty polls double the interval up
+// to MAX_IDLE_MS; an enqueue/settle kick() resets it to the base and polls
+// immediately, so latency for real traffic is unchanged.
+const MAX_IDLE_MS = 30_000;
 const BATCH_SIZE = 25;
 // PERF-005: hard cap on in-flight deliveries per instance. A webhook
 // handler can block ~10s (fetch timeout) plus DNS; unbounded, the 1.5s
@@ -60,6 +65,11 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
   private readonly handlers = new Map<string, OutboxHandler>();
   private timer: NodeJS.Timeout | undefined;
   private running = false;
+  // SYS-PERF-012: consecutive empty claims and the earliest time the next
+  // claim may run (setInterval keeps ticking, but pollOnce returns before
+  // touching the DB until nextClaimAt elapses).
+  private idlePolls = 0;
+  private nextClaimAt = 0;
 
   constructor(@Optional() @Inject(DataSource) private readonly dataSource?: DataSource) {}
 
@@ -92,12 +102,22 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
    */
   kick(): void {
     if (this.stopped) return;
+    // SYS-PERF-012: a kick (new enqueue or a settled batch) means there is
+    // likely work — reset the idle backoff so the immediate poll proceeds.
+    this.idlePolls = 0;
+    this.nextClaimAt = 0;
     void runWithoutTx(() => this.pollOnce());
   }
 
   onApplicationBootstrap(): void {
     this.kick();
-    this.timer = setInterval(() => this.kick(), POLL_MS);
+    // SYS-PERF-012: the fixed tick must NOT go through kick() (which resets the
+    // idle backoff and would poll every POLL_MS regardless). It calls pollOnce
+    // directly, which returns early while nextClaimAt is in the future; only an
+    // enqueue/settle kick() resets the backoff.
+    this.timer = setInterval(() => {
+      void runWithoutTx(() => this.pollOnce());
+    }, POLL_MS);
   }
 
   // PERF-018: in-flight batches are tracked so shutdown can await them
@@ -128,6 +148,9 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
 
   private async pollOnce(): Promise<void> {
     if (!this.dataSource || this.running || this.stopped) return;
+    // SYS-PERF-012: idle backoff — skip the whole claim transaction while the
+    // queue has been empty; kick() resets this.
+    if (Date.now() < this.nextClaimAt) return;
     this.running = true;
     try {
       // PERF-005: claim only the free part of the delivery budget.
@@ -137,6 +160,17 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
       // against STALE_AFTER_SECONDS=300 — so do not "fix" it to run anyway.
       if (free === 0) return;
       const batch = await this.claim(Math.min(BATCH_SIZE, free));
+      if (batch.length === 0) {
+        // SYS-PERF-012: no work — back off (2x per empty poll, capped). The
+        // setInterval tick is still cheap, but no DB transaction runs until
+        // nextClaimAt, so an idle queue no longer wakes the database 40x/min
+        // per replica.
+        this.idlePolls += 1;
+        this.nextClaimAt = Date.now() + Math.min(MAX_IDLE_MS, POLL_MS * 2 ** this.idlePolls);
+      } else {
+        this.idlePolls = 0;
+        this.nextClaimAt = 0;
+      }
       if (batch.length > 0) {
         // Process detached: the poll loop must keep ticking every POLL_MS so
         // the queue keeps draining while slow handlers (webhook fetches) are

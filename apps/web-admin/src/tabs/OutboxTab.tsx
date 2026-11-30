@@ -1,19 +1,26 @@
 import { formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
-import type { OutboxData } from '../types';
+import { findShopByTenant } from '../lib/shopLabel';
+import type { OutboxData, OutboxEventRow, Shop } from '../types';
 
 // Outbox tab (ARCH-008): delivery-queue stats + recent events with retry.
 // Outbox state stays in the shell (shared with the Ops tab + refresh()).
 export default function OutboxTab(props: {
   outbox: OutboxData | null;
+  shops: Shop[];
   outboxError: string;
   setOutboxError: (value: string) => void;
   refresh: () => Promise<void>;
   setError: (message: string) => void;
 }) {
-  const retryOutbox = async (id: string) => {
+  const retryOutbox = async (event: OutboxEventRow) => {
+    // ADM-005: an in-flight 'processing' delivery may still complete; the
+    // retry SQL resets the row to pending and re-queues it, so clicking Retry
+    // here can double-deliver the same SMS/webhook. The UI disables it; keep
+    // the handler guarded too.
+    if (event.status === 'processing') return;
     try {
-      await api('/admin/outbox/' + id + '/retry', 'POST');
+      await api('/admin/outbox/' + event.id + '/retry', 'POST');
       await props.refresh();
     } catch (e) {
       props.setError(e instanceof Error ? e.message : String(e));
@@ -27,6 +34,8 @@ export default function OutboxTab(props: {
         <span>⚠</span>
         <span className="small">
           {props.outbox.stuck} event(s) stuck in <b>processing</b> for over 5 minutes — the worker may be down.
+          {' '}Processing rows cannot be retried until the worker releases them (retrying an in-flight
+          delivery could send it twice).
         </span>
       </div>
     )}
@@ -56,10 +65,21 @@ export default function OutboxTab(props: {
         <tr><th>Kind</th><th>Tenant</th><th>Status</th><th>Attempts</th><th>Last error</th><th>Created</th><th>Action</th></tr>
       </thead>
       <tbody>
-        {props.outbox.recent.map((e) => (
+        {props.outbox.recent.map((e) => {
+          // UX-019: identify the shop by name/slug, not a truncated UUID.
+          const shop = findShopByTenant(props.shops, e.tenantId);
+          const shopName = e.tenantName ?? shop?.name ?? e.tenantSlug ?? shop?.slug;
+          return (
           <tr key={e.id}>
             <td>{e.kind}</td>
-            <td className="small">{e.tenantId ? e.tenantId.slice(0, 8) + '…' : '—'}</td>
+            <td className="small">
+              {shopName ? (
+                <>
+                  {shopName}
+                  {shop && <div className="muted">/{shop.slug}</div>}
+                </>
+              ) : e.tenantId ? e.tenantId.slice(0, 8) + '…' : '—'}
+            </td>
             <td>
               <span className={'badge ' + (e.status === 'done' ? 'ok' : e.status === 'failed' ? 'warn' : e.status === 'processing' ? 'info' : '')}>
                 {e.status}
@@ -69,12 +89,26 @@ export default function OutboxTab(props: {
             <td className="small">{e.lastError ?? '—'}</td>
             <td className="small">{formatPktDateTime(e.createdAt)}</td>
             <td>
-              {(e.status === 'failed' || e.status === 'dead' || e.status === 'processing') && (
-                <button className="btn small" onClick={() => void retryOutbox(e.id)}>Retry</button>
+              {/* ADM-005: Retry only for terminal failures. A processing row
+                  may still be delivered by a live worker — retrying resets
+                  status/attempts and can duplicate the delivery. */}
+              {e.status === 'failed' || e.status === 'dead' ? (
+                <button className="btn small" onClick={() => void retryOutbox(e)}>Retry</button>
+              ) : e.status === 'processing' ? (
+                <button
+                  className="btn small"
+                  disabled
+                  title="In flight — retry is disabled until the worker releases this event."
+                >
+                  Retry
+                </button>
+              ) : (
+                '—'
               )}
             </td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
     </div>

@@ -1,0 +1,43 @@
+name: Mutation testing
+# SYS-TST-010: Stryker was a devDependency with a `test:mutation` script and no
+# CI caller, so the mutation score of the money-path modules (paisa math, tax
+# proration, refund ratios, loyalty) was never computed. Full-repo mutation is
+# too slow for push CI, so this runs on a weekly schedule (and on demand) and is
+# scoped by apps/api/stryker.conf.json to the money modules.
+#
+# Informational first: stryker.conf.json thresholds.break is null, so a low
+# score is reported but does not fail the job. Set `break` to a committed
+# minimum once a stable baseline exists (the clear-text report prints the
+# score); a broken Stryker run or a failing unit suite still fails the job.
+on:
+  schedule:
+    # Sundays 04:00 UTC (an hour after the restore drill).
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mutation:
+    name: Stryker (money modules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Action refs are SHA-pinned (see .github/workflows/ci.yml header).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - name: Run mutation testing (money-path modules)
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-jwt-secret-0123456789abcdef0123456789abcdef
+        run: pnpm test:mutation

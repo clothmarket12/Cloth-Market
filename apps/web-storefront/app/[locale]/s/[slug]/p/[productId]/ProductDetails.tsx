@@ -1,6 +1,7 @@
 'use client';
 
 import LocaleLink from '@/app/components/LocaleLink';
+import Notice from '@/app/components/Notice';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../../components/LangToggle';
 import CardImage from '../../../../../components/CardImage';
@@ -89,14 +90,15 @@ export default function ProductDetails(props: {
           <LocaleLink href="/">{t('nav.shops')}</LocaleLink>
           <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</LocaleLink>
           <LocaleLink href={'/s/' + encodeURIComponent(slug) + '/checkout'}>
-            {t('nav.cart', { count: cartCount })}
+            {/* SYS-UX-001: announce cart-count changes on add-to-cart. */}
+            <span aria-live="polite" aria-atomic="true">{t('nav.cart', { count: cartCount })}</span>
           </LocaleLink>
           <LangToggle />
         </nav>
       </header>
 
       {error && !product && (
-        <div className="notice warn" style={{ marginTop: 24, justifyContent: 'space-between' }}>
+        <Notice kind="warn" role="alert" style={{ marginTop: 24, justifyContent: 'space-between' }}>
           <span>{error}</span>
           <div className="row">
             {/* A not-found product has nothing to retry; only outages do. */}
@@ -109,7 +111,7 @@ export default function ProductDetails(props: {
               {t('checkout.backToShop')}
             </LocaleLink>
           </div>
-        </div>
+        </Notice>
       )}
 
       {!product && !error && (

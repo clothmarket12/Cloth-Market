@@ -157,7 +157,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String taxGst(String amount) {
-    return 'Tax (17% GST): $amount';
+    return 'Tax (GST): $amount';
+  }
+
+  @override
+  String taxGstRate(String rate, String amount) {
+    return 'Tax ($rate% GST): $amount';
   }
 
   @override
@@ -1055,4 +1060,49 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get conflictUnknown => 'Unknown conflict';
+
+  @override
+  String get conflictPriceChanged => 'Price changed';
+
+  @override
+  String get priceChangedExplanation =>
+      'The server committed this sale at a total different from the cash collected. Review the received amount and reconcile or discard this queue entry.';
+
+  @override
+  String get couldNotLoad =>
+      'Couldn\'t load this screen. Check your connection.';
+
+  @override
+  String get decreaseQuantity => 'Decrease quantity';
+
+  @override
+  String get increaseQuantity => 'Increase quantity';
+
+  @override
+  String get removeItem => 'Remove item';
+
+  @override
+  String get clearSearch => 'Clear search';
+
+  @override
+  String get retrySync => 'Retry sync';
+
+  @override
+  String get pendingSalesLogoutTitle => 'Unsynced sales for this shop';
+
+  @override
+  String pendingSalesLogoutBody(int count) {
+    return '$count offline sale(s) for this shop are not synced yet. They will NOT sync while signed in to another shop.';
+  }
+
+  @override
+  String get signOutAnyway => 'Sign out anyway';
+
+  @override
+  String get secureStorageWarning =>
+      'Secure storage is unavailable on this device — your session is not saved and you may need to sign in again after a restart.';
+
+  @override
+  String get cleartextBlocked =>
+      'Plain-HTTP connection blocked. Use an https address, or a localhost / private LAN server address.';
 }

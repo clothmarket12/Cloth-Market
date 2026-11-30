@@ -223,7 +223,8 @@ export class ReturnsService {
             clawbackReason: 'return_refund',
             isFullReturn: Number(remRows[0]?.remaining ?? 1) <= 0,
             customerPhone: req.customer_phone,
-            loyaltyRedeemedPaisa: order?.loyaltyRedeemedPaisa ?? 0
+            loyaltyRedeemedPaisa: order?.loyaltyRedeemedPaisa ?? 0,
+            loyaltyRedeemedPoints: order?.loyaltyRedeemedPoints ?? null
           });
           await this.orders.setPaidPaisa(tenantId, req.order_id, Math.max(0, paid - refundAmountPaisa));
         }

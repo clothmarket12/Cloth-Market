@@ -6,6 +6,16 @@ name: Release
 # DEFERRED — needs infra access: container image build/push, registry, image
 # signing, and provider-side deployment automation. See docs/Deployment-Runbook.md
 # "Release, deploy & rollback".
+#
+# SYS-SF-001 / SYS-DEP-001: NEXT_PUBLIC_* and VITE_* are BUILD-TIME values that
+# Next/Vite inline into the client bundles — setting them at `next start` has
+# no effect on browser code. The build step below therefore reads repository
+# variables (NEXT_PUBLIC_API_BASE, NEXT_PUBLIC_SITE_URL, NEXT_PUBLIC_S3_ENDPOINT,
+# VITE_API_URL, VITE_DASHBOARD_URL). PRODUCTION TAGS MUST SET THESE REPO
+# VARIABLES; unset variables fall back to the localhost/dev values so a
+# workflow_dispatch build stays runnable for smoke-testing. A release gate
+# fails the tag build if a bundle that was given a production API origin still
+# contains the localhost fallback.
 on:
   push:
     tags:
@@ -43,7 +53,50 @@ jobs:
           # cache-poisoning). Compiled deps are install-time anyway.
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
+
+      - name: Build all apps with production client origins
+        # SYS-SF-001 / SYS-DEP-001: inject the build-time values before
+        # `next build` / `vite build` run. They are inlined into client
+        # bundles, so the deploy host cannot override them at runtime.
+        # PRODUCTION TAGS MUST SET THE REPOSITORY VARIABLES; the `||` fallback
+        # only keeps dispatch builds (and PR-style smoke tests) runnable.
+        env:
+          NEXT_PUBLIC_API_BASE: ${{ vars.NEXT_PUBLIC_API_BASE || 'http://localhost:3000/api/v1' }}
+          NEXT_PUBLIC_SITE_URL: ${{ vars.NEXT_PUBLIC_SITE_URL || 'https://clothmarket.pk' }}
+          NEXT_PUBLIC_S3_ENDPOINT: ${{ vars.NEXT_PUBLIC_S3_ENDPOINT || 'storage.clothmarket.pk' }}
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'http://localhost:3000/api/v1' }}
+          VITE_DASHBOARD_URL: ${{ vars.VITE_DASHBOARD_URL || 'http://localhost:3003' }}
+        run: pnpm -r build
+
+      - name: "Release gate: no localhost API fallback in production client bundles"
+        # SYS-DEP-001: when a production origin was supplied for an app, its
+        # shipped client bundle must not still contain the localhost default
+        # (that would mean the value was not threaded through the build).
+        env:
+          PROD_NEXT_API_BASE: ${{ vars.NEXT_PUBLIC_API_BASE }}
+          PROD_VITE_API_URL: ${{ vars.VITE_API_URL }}
+        run: |
+          set -euo pipefail
+          check_bundle() {
+            local label=$1 dir=$2
+            if [ ! -d "$dir" ]; then
+              echo "ERROR: expected build output missing: $dir" >&2
+              exit 1
+            fi
+            if grep -rq 'http://localhost:3000/api/v1' "$dir"; then
+              echo "ERROR: $label still contains the localhost API fallback after a production build:" >&2
+              grep -rl 'http://localhost:3000/api/v1' "$dir" >&2 || true
+              exit 1
+            fi
+          }
+          if [ -n "$PROD_NEXT_API_BASE" ]; then
+            check_bundle storefront apps/web-storefront/.next/static/chunks
+          fi
+          if [ -n "$PROD_VITE_API_URL" ]; then
+            check_bundle dashboard apps/web-dashboard/dist
+            check_bundle admin apps/web-admin/dist
+          fi
+          echo "release gate: no localhost API fallback in client bundles that had a production origin"
 
       - name: Package per-app payloads
         run: |

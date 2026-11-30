@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { calculateOrderTotals, normalizePhone, TaxClassConfig } from '@clothmarket/shared';
+import { assertSubscriptionActive } from '../../common/billing/subscription-gate';
 import { getTxEntityManager, withRead, withTx } from '../../database/tx-context';
 import { UnitOfWork } from '../../database/unit-of-work';
 import { OtpService } from '../auth/otp.service';
@@ -10,7 +11,7 @@ import { CatalogRepository } from '../catalog/catalog.repository';
 import { CatalogService } from '../catalog/catalog.service';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
-import { LoyaltyRepository, PAISA_PER_POINT } from '../loyalty/loyalty.repository';
+import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { OrderLineRecord, OrdersRepository } from '../orders/orders.repository';
 import { OrdersService } from '../orders/orders.service';
@@ -129,11 +130,20 @@ export class StorefrontService {
       this.catalog.listCategories(tenantId).catch(() => [])
     ]);
     const featured = featuredRes.data.slice(0, 6);
+    // SYS-API-001: expose the tenant's loyalty economics so the storefront
+    // redemption preview mirrors the server rate instead of the legacy
+    // constant (same config GET /loyalty returns to the POS).
+    const loyalty = await this.loyalty.getConfig(tenantId).catch(() => DEFAULT_LOYALTY_CONFIG);
     return {
       ...publicShop,
       tax_classes: taxClasses ?? [],
       category_items: dbCategories,
-      featured
+      featured,
+      loyalty: {
+        enabled: loyalty.enabled,
+        earnDivisorPaisa: loyalty.earnDivisorPaisa,
+        paisaPerPoint: loyalty.paisaPerPoint
+      }
     };
   }
 
@@ -309,6 +319,11 @@ export class StorefrontService {
       }
     }
 
+    // SYS-DB-007: storefront sales are blocked once the shop's paid period
+    // ends (a future-end cancelled subscription still counts as paid-through).
+    // After the idempotency replay so committed orders always replay.
+    await assertSubscriptionActive(this.dataSource, shop.tenantId);
+
     // cms-012 (4.24) + PERF-004: pricing via the shared quote path (one batch
     // variant lookup), then stock enforcement, then the order line mapping.
     const priced = await this.priceLines(
@@ -438,6 +453,8 @@ export class StorefrontService {
         // phone, so a guest cannot spend another customer's points.
         let finalTotalPaisa = totalPaisa;
         let loyaltyRedeemedPaisa = 0;
+        // SYS-API-002: exact points spent, persisted for rate-change-safe reversals.
+        let loyaltyRedeemedPoints = 0;
         const redeemPoints = Math.max(0, Math.floor(input.redeemPoints ?? 0));
         if (redeemPoints > 0) {
           // Review fix (#8): redemption requires the verified customer
@@ -451,6 +468,16 @@ export class StorefrontService {
               401
             );
           }
+          // SYS-API-001: per-tenant economics — mirror PosService.checkout.
+          // A disabled program is rejected as 400 LOYALTY_DISABLED BEFORE any
+          // balance lookup, exactly like the POS edge.
+          const loyaltyCfg = await this.loyalty.getConfig(shop.tenantId);
+          if (!loyaltyCfg.enabled) {
+            throw new HttpException(
+              { code: 'LOYALTY_DISABLED', message: 'Loyalty program is disabled for this shop' },
+              400
+            );
+          }
           try {
             const currentPoints = await this.loyalty.balance(shop.tenantId, normalizedPhone);
             if (currentPoints < redeemPoints) {
@@ -460,20 +487,27 @@ export class StorefrontService {
               );
             }
             // F-005: cap at the order total so excess points are never burned.
-            const maxNeededPoints = Math.ceil(totalPaisa / PAISA_PER_POINT);
+            const maxNeededPoints = Math.ceil(totalPaisa / loyaltyCfg.paisaPerPoint);
             const effectivePoints = Math.min(redeemPoints, maxNeededPoints);
             if (effectivePoints > 0) {
               await this.loyalty.redeem(shop.tenantId, normalizedPhone, effectivePoints, 'redeem_order', orderId);
             }
-            loyaltyRedeemedPaisa = Math.min(totalPaisa, effectivePoints * PAISA_PER_POINT);
+            loyaltyRedeemedPaisa = Math.min(totalPaisa, effectivePoints * loyaltyCfg.paisaPerPoint);
+            loyaltyRedeemedPoints = effectivePoints;
             finalTotalPaisa = Math.max(0, totalPaisa - loyaltyRedeemedPaisa);
           } catch (err) {
             // Review fix (#10): the repository-level guard raises plain errors
             // (e.g. loyalty disabled / insufficient balance at the ledger) —
-            // map them to 409 instead of an unhandled 500.
+            // map them to the documented status codes instead of a 500.
             if (err instanceof HttpException) throw err;
             const message = err instanceof Error ? err.message : String(err);
-            if (message.includes('INSUFFICIENT_POINTS') || message.includes('LOYALTY_DISABLED')) {
+            if (message.includes('LOYALTY_DISABLED')) {
+              throw new HttpException(
+                { code: 'LOYALTY_DISABLED', message: 'Loyalty program is disabled for this shop' },
+                400
+              );
+            }
+            if (message.includes('INSUFFICIENT_POINTS')) {
               throw new HttpException(
                 { code: 'INSUFFICIENT_POINTS', message: 'Not enough loyalty points to redeem ' + redeemPoints },
                 409
@@ -519,6 +553,7 @@ export class StorefrontService {
           timeline: [{ status: 'pending', at: now, by: 'customer' }],
           createdAt: now,
           loyaltyRedeemedPaisa,
+          loyaltyRedeemedPoints,
           taxBreakdown
         });
         // cs-11: COD orders have no payment lines, so there is nothing to

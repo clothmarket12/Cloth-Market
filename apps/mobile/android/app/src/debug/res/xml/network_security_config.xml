@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SYS-MOB-002 debug overlay: this resource replaces the main
+  res/xml/network_security_config.xml for debug builds only, permitting
+  cleartext to any host so `flutter run` can reach a dev/LAN server from a
+  physical device with an arbitrary IP. Release builds keep the strict main
+  config (cleartext blocked except loopback/emulator host aliases).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

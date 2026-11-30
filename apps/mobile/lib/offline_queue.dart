@@ -9,6 +9,7 @@ enum ConflictType {
   stockInsufficient,
   pinRequired,
   productUnavailable,
+  priceChanged,
   serverError,
   unknown;
 
@@ -29,8 +30,47 @@ enum ConflictType {
         error.contains('ARCHIVED')) {
       return ConflictType.productUnavailable;
     }
+    // SYS-MOB-001 / SYS-MOB-007: a server-side price/tax change between queue
+    // time and replay. INVALID_PAYMENT (tendered < new total) and the explicit
+    // PRICE_CHANGED mismatch marker both map here so the cashier gets a
+    // price-change diagnosis instead of a generic "server error".
+    if (error.contains('PRICE_CHANGED') ||
+        error.contains('INVALID_PAYMENT') ||
+        error.toLowerCase().contains('price changed')) {
+      return ConflictType.priceChanged;
+    }
     return ConflictType.serverError;
   }
+}
+
+/// SYS-TST-011: the exact POST /pos/checkout replay payload the API's
+/// SingleCheckoutDto expects. Extracted so the golden contract test
+/// (test/offline_checkout_payload_golden_test.dart) pins the serialized shape
+/// on the mobile side. The server deliberately re-resolves price/tax/stock
+/// from variantId+qty — unitPricePaisa must NOT be sent.
+Map<String, dynamic> buildCheckoutReplayPayload(PendingSale sale) => {
+      'device_id': sale.deviceId,
+      'items': sale.items
+          .map((i) => {'variantId': i['variantId'], 'qty': i['qty']})
+          .toList(),
+      if (sale.discount != null) 'discount': sale.discount,
+      if (sale.customerPhone != null && sale.customerPhone!.isNotEmpty)
+        'customer': {'phone': sale.customerPhone},
+      'payments': sale.payments,
+    };
+
+/// SYS-MOB-001: the committed total from a checkout response/receipt.
+/// Prefers the explicit top-level `total_paisa` the API adds for offline
+/// reconciliation, falling back to the canonical nested `order.totalPaisa`
+/// (older servers, stored cart-path receipts). Null when absent.
+int? committedCheckoutTotal(dynamic co) {
+  if (co is! Map) return null;
+  if (co['total_paisa'] is num) return (co['total_paisa'] as num).toInt();
+  final order = co['order'];
+  if (order is Map && order['totalPaisa'] is num) {
+    return (order['totalPaisa'] as num).toInt();
+  }
+  return null;
 }
 
 /// One offline POS sale waiting to be synced or reviewed after a conflict.
@@ -399,6 +439,28 @@ class PendingSalesStore extends ChangeNotifier {
     await syncNow();
   }
 
+  /// SYS-MOB-001: compare the total the server committed against the cash
+  /// actually collected. Returns true when the sale was flagged as a
+  /// priceChanged conflict (the caller must keep it in the queue for staff
+  /// reconciliation); false when the totals agree or no total was reported
+  /// (an older server).
+  bool _reconcileCommittedTotal(PendingSale sale, dynamic checkoutResult) {
+    // Legacy rows (queued before netPaidPaisa existed) only store the TENDERED
+    // sum, which includes change already handed back — comparing it would flag
+    // every normal change sale as a price change. Only reconcile sales whose
+    // true net applied amount was recorded at charge time.
+    final collected = sale.netPaidPaisa;
+    if (collected == null) return false;
+    final committed = committedCheckoutTotal(checkoutResult);
+    if (committed == null || committed == collected) return false;
+    sale.status = 'failed';
+    sale.lastError =
+        'PRICE_CHANGED: committed $committed paisa vs collected $collected paisa';
+    sale.attempts += 1;
+    sale.elevationToken = null;
+    return true;
+  }
+
   /// Replay queued sales that are in `pending` state for the active tenant.
   /// F-04: On `ApiException`, mark the sale as `failed` and record `lastError`
   /// instead of deleting the sale from storage!
@@ -411,9 +473,15 @@ class PendingSalesStore extends ChangeNotifier {
       // mob-04: 'Sync All' also retries business-failed sales — the idempotency
       // probe above makes retries safe (a committed sale is confirmed, never
       // double-submitted).
+      // SYS-MOB-001: a priceChanged entry was already COMMITTED server-side at
+      // a total different from the cash collected. Replaying it would either
+      // re-submit a committed key (the probe would silently drop it) or price
+      // it again; it must stay visible for staff reconciliation/discard, so it
+      // is excluded from the automatic sync candidates.
       final candidates = _items
           .where((s) =>
               (s.status == 'pending' || s.status == 'failed') &&
+              s.conflictType != ConflictType.priceChanged &&
               (s.tenantId == null || s.tenantId == api.tenantId))
           .toList();
       for (final sale in candidates) {
@@ -431,7 +499,10 @@ class PendingSalesStore extends ChangeNotifier {
           try {
             final probe = await api.probeCheckoutIdempotency(sale.id, extra: extraAuth);
             if (probe.completed && probe.receipt != null) {
-              // Already recorded server-side; confirm locally and drop.
+              // Already recorded server-side; reconcile the committed total
+              // before confirming (SYS-MOB-001) — a response-lost checkout is
+              // held to the same price-drift rule as a fresh replay.
+              if (_reconcileCommittedTotal(sale, probe.receipt)) continue;
               _items.removeWhere((s) => s.id == sale.id);
               continue;
             }
@@ -455,17 +526,8 @@ class PendingSalesStore extends ChangeNotifier {
           // IDEMPOTENCY_KEY_REUSED (the direct checkout hash differs from
           // the legacy cart-path hash), so the probe above and the fallback
           // below remain the committed-sale guarantee.
-          await api.directCheckout(
-            payload: {
-              'device_id': sale.deviceId,
-              'items': sale.items
-                  .map((i) => {'variantId': i['variantId'], 'qty': i['qty']})
-                  .toList(),
-              if (sale.discount != null) 'discount': sale.discount,
-              if (sale.customerPhone != null && sale.customerPhone!.isNotEmpty)
-                'customer': {'phone': sale.customerPhone},
-              'payments': sale.payments,
-            },
+          final co = await api.directCheckout(
+            payload: buildCheckoutReplayPayload(sale),
             idempotencyKey: sale.id,
             extra: {
               ...extraAuth,
@@ -473,6 +535,14 @@ class PendingSalesStore extends ChangeNotifier {
                 'X-Elevation-Token': sale.elevationToken!,
             },
           );
+          // SYS-MOB-001: reconcile the cash actually applied against the total
+          // the server COMMITTED. The server re-prices from current data, so a
+          // price/tax change during the offline window can commit at a
+          // different total: a price drop silently books the difference as
+          // change the customer never received, and a price rise is rejected
+          // earlier with INVALID_PAYMENT. Never drop such a sale silently —
+          // flag it for staff reconciliation instead.
+          if (_reconcileCommittedTotal(sale, co)) continue;
           _items.removeWhere((s) => s.id == sale.id);
         } on ApiException catch (e) {
           if (e.code == 'IDEMPOTENCY_KEY_REUSED') {
@@ -482,6 +552,7 @@ class PendingSalesStore extends ChangeNotifier {
             try {
               final probe = await api.probeCheckoutIdempotency(sale.id, extra: extraAuth);
               if (probe.completed && probe.receipt != null) {
+                if (_reconcileCommittedTotal(sale, probe.receipt)) continue;
                 _items.removeWhere((s) => s.id == sale.id);
                 continue;
               }
@@ -489,21 +560,17 @@ class PendingSalesStore extends ChangeNotifier {
               // Probe failed: fall through and mark failed as before.
             }
           }
-          // mob-04: transient server-side failures (5xx, auth, throttling)
-          // keep the sale pending so the next sync cycle retries it; only
-          // business 4xx conflicts become a permanent 'failed' sale for the
-          // dead-letter resolution UI.
-          // AUD-C4-022: PIN_REQUIRED is NOT transient. The elevation token the
-          // sale carries was consumed by the discount apply before checkout
-          // ran, so every replay fails the same 403 forever. Treat it as a
-          // business conflict so it surfaces in the dead-letter dialog and the
-          // cashier can re-verify the PIN.
-          final pinRequired = e.code == 'PIN_REQUIRED';
-          final transient = !pinRequired &&
-              e.statusCode != null &&
+          // mob-04 + SYS-MOB-007: classify by error semantics, not HTTP status
+          // alone. Only 5xx (degraded API), 401 (re-auth-able session) and 429
+          // (throttling) are transient and stay pending for the next cycle.
+          // A 403 is a PERMANENT business rejection: PIN_REQUIRED (the token
+          // was consumed before checkout), TENANT_UNAVAILABLE (tenant
+          // suspended/deleted), FORBIDDEN, ... Replaying it forever leaves the
+          // sale invisible as a generic queued row; marking it failed surfaces
+          // the reason and the resolution UI.
+          final transient = e.statusCode != null &&
               (e.statusCode! >= 500 ||
                   e.statusCode == 401 ||
-                  e.statusCode == 403 ||
                   e.statusCode == 429);
           if (transient) {
             sale.status = 'pending';

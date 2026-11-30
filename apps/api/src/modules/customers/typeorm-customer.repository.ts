@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
-import { withTx } from '../../database/tx-context';
+import { withRead, withTx } from '../../database/tx-context';
 import { CustomerEntity } from './entities/customer.entity';
 import {
   CustomerCreateInput,
@@ -89,15 +89,28 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     phone: string,
     rawPhone: string
   ): Promise<void> {
+    // SYS-DB-003: a single UPDATE whose WHERE matched every variant row
+    // rewrote them all to the same canonical phone and tripped UNIQUE
+    // (tenant_id, phone) with 23505 mid-transaction. Move exactly ONE row
+    // (oldest first) — migration 077 adds the normalized uniqueness the
+    // /customers/merge flow then no longer needs to repair.
     await em.query(
-      `UPDATE customers
-          SET phone = $1
-        WHERE tenant_id = $2
-          AND phone <> $1
-          AND (normalize_pk_phone(phone) = $1 OR phone = $3)
-          AND NOT EXISTS (
-                SELECT 1 FROM customers c2
-                 WHERE c2.tenant_id = $2 AND c2.phone = $1)`,
+      `WITH target AS (
+         SELECT id
+           FROM customers
+          WHERE tenant_id = $2
+            AND phone <> $1
+            AND (normalize_pk_phone(phone) = $1 OR phone = $3)
+            AND NOT EXISTS (
+                  SELECT 1 FROM customers c2
+                   WHERE c2.tenant_id = $2 AND c2.phone = $1)
+          ORDER BY created_at ASC, id ASC
+          LIMIT 1
+       )
+       UPDATE customers c
+          SET phone = $1, updated_at = now()
+         FROM target
+        WHERE c.id = target.id`,
       [phone, tenantId, rawPhone]
     );
   }
@@ -109,8 +122,8 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     pageSize?: number,
     includeArchived = false
   ): Promise<{ data: CustomerRecord[]; total: number }> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only list path uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rawSize = Number(pageSize);
       const size = Math.min(Math.max(Number.isFinite(rawSize) && rawSize > 0 ? Math.floor(rawSize) : 20, 1), 100);
       const rawPage = Number(page);
@@ -137,8 +150,8 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
   }
 
   async findCustomer(tenantId: string, id: string): Promise<CustomerRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only lookup uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const c = await em.getRepository(CustomerEntity).findOne({ where: { id, tenantId } });
       return c ? this.toRecord(c) : undefined;
     });
@@ -146,8 +159,8 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
 
   async findByPhone(tenantId: string, rawPhone: string): Promise<CustomerRecord | undefined> {
     const phone = normalizePhone(rawPhone);
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only lookup uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const c = await em
         .getRepository(CustomerEntity)
         .createQueryBuilder('c')
@@ -284,8 +297,8 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
   // cus-01: FR-CRM-002 detail. Contacts/addresses/notes ride on the row;
   // order history + invoices resolved phone-agnostically like /storefront/me.
   async findCustomerDetail(tenantId: string, id: string): Promise<CustomerDetailRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: bounded read-only detail path uses withRead (autocommit).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const c = await em.getRepository(CustomerEntity).findOne({ where: { id, tenantId } });
       if (!c) return undefined;
       const phone = c.phone;
@@ -359,8 +372,22 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     const phone = normalizePhone(rawPhone);
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
+      // SYS-DB-003: exactly one canonical row — a broad multi-match UPDATE
+      // double-counted legacy variant spellings.
       await em.query(
-        'UPDATE customers SET total_orders = total_orders + 1, total_spent_paisa = total_spent_paisa + $1, last_order_at = now(), updated_at = now() WHERE tenant_id = $2 AND (phone = $3 OR phone = $4 OR normalize_pk_phone(phone) = $3)',
+        `WITH target AS (
+           SELECT id FROM customers
+            WHERE tenant_id = $2 AND (phone = $3 OR phone = $4 OR normalize_pk_phone(phone) = $3)
+            ORDER BY (phone = $3) DESC, (phone = $4) DESC, created_at ASC
+            LIMIT 1
+         )
+         UPDATE customers c
+            SET total_orders = total_orders + 1,
+                total_spent_paisa = total_spent_paisa + $1,
+                last_order_at = now(),
+                updated_at = now()
+           FROM target
+          WHERE c.id = target.id`,
         [Math.max(0, totalPaisa), tenantId, phone, rawPhone]
       );
     });
@@ -373,7 +400,16 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       await em.query(
-        'UPDATE customers SET total_spent_paisa = total_spent_paisa + $1, updated_at = now() WHERE tenant_id = $2 AND (phone = $3 OR phone = $4 OR normalize_pk_phone(phone) = $3)',
+        `WITH target AS (
+           SELECT id FROM customers
+            WHERE tenant_id = $2 AND (phone = $3 OR phone = $4 OR normalize_pk_phone(phone) = $3)
+            ORDER BY (phone = $3) DESC, (phone = $4) DESC, created_at ASC
+            LIMIT 1
+         )
+         UPDATE customers c
+            SET total_spent_paisa = total_spent_paisa + $1, updated_at = now()
+           FROM target
+          WHERE c.id = target.id`,
         [amountPaisa, tenantId, phone, rawPhone]
       );
     });
@@ -391,12 +427,18 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       await em.query(
-        `UPDATE customers
+        `WITH target AS (
+           SELECT id FROM customers
+            WHERE tenant_id = $3 AND (phone = $4 OR phone = $5 OR normalize_pk_phone(phone) = $4)
+            ORDER BY (phone = $4) DESC, (phone = $5) DESC, created_at ASC
+            LIMIT 1
+         )
+         UPDATE customers c
             SET total_orders = GREATEST(0, total_orders - $1),
                 total_spent_paisa = GREATEST(0, total_spent_paisa - $2),
                 updated_at = now()
-          WHERE tenant_id = $3
-            AND (phone = $4 OR phone = $5 OR normalize_pk_phone(phone) = $4)`,
+           FROM target
+          WHERE c.id = target.id`,
         [orderDelta, Math.max(0, refundPaisa), tenantId, phone, rawPhone]
       );
     });

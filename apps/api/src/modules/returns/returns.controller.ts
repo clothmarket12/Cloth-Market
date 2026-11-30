@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Headers, HttpException, Param, Post, Query } from '@nestjs/common';
+import { assertMoneyPathAuthorized } from '../../common/tenant/money-path-auth';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { PinService } from '../auth/pin.service';
 import { ApproveReturnDto, RejectReturnDto } from './dto/returns.dto';
+import { ReturnsListQueryDto } from './dto/returns-query.dto';
 import { ReturnsService } from './returns.service';
 
 // FR-ORD-008 / P3-H06: tenant-scoped return management (owner/manager or PIN-elevated staff).
@@ -13,24 +15,18 @@ export class ReturnsController {
   ) {}
 
   private async assertReturnAuthorized(role: string, tenantId: string, elevationToken?: string): Promise<void> {
-    if (role === 'owner' || role === 'manager' || role === 'admin') {
-      return;
-    }
-    if (await this.pin.checkElevationAsync(elevationToken, 'pos_sensitive', tenantId, true)) {
-      return;
-    }
-    throw new HttpException(
-      { code: 'PIN_REQUIRED', message: 'Manager PIN or owner/manager role required to resolve returns', field: 'pin' },
-      403
+    // SYS-API-010: shared money-path gate (same helper the paid-cancel path uses).
+    await assertMoneyPathAuthorized(
+      this.pin,
+      { role: role as never, tenantId },
+      elevationToken,
+      { field: 'pin', action: 'resolve returns' }
     );
   }
 
   @Get()
-  async list(
-    @Query('status') status?: string,
-    @Query('page') page?: string,
-    @Query('page_size') pageSize?: string
-  ) {
+  async list(@Query() query: ReturnsListQueryDto) {
+    const { status, page, page_size: pageSize } = query;
     const ctx = requireTenant();
     if (status && !['pending', 'approved', 'rejected'].includes(status)) {
       throw new HttpException({ code: 'INVALID_STATUS', message: 'Invalid status filter' }, 400);

@@ -68,6 +68,14 @@ export class OrderEntity {
   @Column({ type: 'bigint', default: 0, transformer: bigintNumber })
   loyaltyRedeemedPaisa!: number;
 
+  /**
+   * SYS-API-002: exact number of points spent at checkout. NULL on legacy
+   * rows (reversal falls back to paisa / current rate); new checkouts always
+   * write it so reversals are rate-change-safe.
+   */
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
+  loyaltyRedeemedPoints!: number | null;
+
   @Column({ type: 'uuid', nullable: true })
   createdBy!: string | null;
 

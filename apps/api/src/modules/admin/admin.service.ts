@@ -109,6 +109,13 @@ export interface AdminShopDetail extends AdminShopRecord {
   planName: string;
   subscriptionCycle: 'monthly' | 'yearly' | null;
   subscriptionStatus: string | null;
+  /**
+   * SYS-ADM-002: evidence for the "Verify payment" action — the reference the
+   * shop submitted with a pending_payment request and when it was created.
+   * Previously the admin could only activate blind.
+   */
+  subscriptionPaymentRef: string | null;
+  subscriptionRequestedAt: string | null;
 }
 
 @Injectable()
@@ -464,7 +471,9 @@ export class AdminService {
       planId: sub?.planId ?? null,
       planName: sub?.planName ?? 'None',
       subscriptionCycle: sub?.cycle ?? null,
-      subscriptionStatus: sub?.status ?? null
+      subscriptionStatus: sub?.status ?? null,
+      subscriptionPaymentRef: sub?.paymentRef ?? null,
+      subscriptionRequestedAt: sub?.createdAt ?? null
     };
   }
 

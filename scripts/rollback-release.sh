@@ -48,6 +48,30 @@ die() { log "ERROR: $*"; exit 1; }
 RELEASE_DIR="$APP_DIR/releases/$TAG"
 [ -d "$RELEASE_DIR/app" ] || die "release $TAG is not present at $RELEASE_DIR (deploy it once, or restore from an artifact)"
 
+# SYS-DEP-002: a release provisioned by the current deploy-release.sh is
+# self-contained ($RELEASE_DIR/deps + a release-private store), so its
+# node_modules survives later deploys. Releases deployed by the OLD script
+# symlinked a shared checkout, which every subsequent deploy mutated. If a
+# target's dependencies are missing or dangling, re-install them from the
+# target's OWN lockfile before restarting — never run old code on another
+# tag's dependency versions.
+for app in api storefront; do
+  [ -d "$RELEASE_DIR/app/$app" ] || continue
+  if [ -e "$RELEASE_DIR/app/$app/node_modules" ]; then
+    continue
+  fi
+  if [ -f "$RELEASE_DIR/deps/pnpm-lock.yaml" ]; then
+    command -v pnpm >/dev/null 2>&1 || die "pnpm not found on PATH (needed to re-provision $TAG dependencies)"
+    log "re-provisioning $TAG dependencies from its own lockfile"
+    ( cd "$RELEASE_DIR/deps" && env -u NODE_ENV pnpm install --frozen-lockfile --store-dir "$RELEASE_DIR/.pnpm-store" ) \
+      || die "dependency re-provisioning failed for $TAG"
+    ln -sfn "$RELEASE_DIR/deps/apps/$app/node_modules" "$RELEASE_DIR/app/$app/node_modules"
+    [ -e "$RELEASE_DIR/app/$app/node_modules" ] || die "node_modules still missing for $app after re-provisioning"
+  else
+    die "release $TAG has no provisioned dependencies ($RELEASE_DIR/app/$app/node_modules) and no deps/pnpm-lock.yaml; redeploy it with the current deploy-release.sh before rolling back"
+  fi
+done
+
 if [ "$WITH_DB_RESTORE" = "1" ]; then
   [ -n "$BACKUP_FILE" ] || die "--backup FILE is required with --with-db-restore"
   [ -f "$BACKUP_FILE" ] || die "backup not found: $BACKUP_FILE"

@@ -353,8 +353,14 @@ abstract class AppLocalizations {
   /// No description provided for @taxGst.
   ///
   /// In en, this message translates to:
-  /// **'Tax (17% GST): {amount}'**
+  /// **'Tax (GST): {amount}'**
   String taxGst(String amount);
+
+  /// No description provided for @taxGstRate.
+  ///
+  /// In en, this message translates to:
+  /// **'Tax ({rate}% GST): {amount}'**
+  String taxGstRate(String rate, String amount);
 
   /// No description provided for @discount.
   ///
@@ -1818,6 +1824,84 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unknown conflict'**
   String get conflictUnknown;
+
+  /// No description provided for @conflictPriceChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'Price changed'**
+  String get conflictPriceChanged;
+
+  /// No description provided for @priceChangedExplanation.
+  ///
+  /// In en, this message translates to:
+  /// **'The server committed this sale at a total different from the cash collected. Review the received amount and reconcile or discard this queue entry.'**
+  String get priceChangedExplanation;
+
+  /// No description provided for @couldNotLoad.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load this screen. Check your connection.'**
+  String get couldNotLoad;
+
+  /// No description provided for @decreaseQuantity.
+  ///
+  /// In en, this message translates to:
+  /// **'Decrease quantity'**
+  String get decreaseQuantity;
+
+  /// No description provided for @increaseQuantity.
+  ///
+  /// In en, this message translates to:
+  /// **'Increase quantity'**
+  String get increaseQuantity;
+
+  /// No description provided for @removeItem.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove item'**
+  String get removeItem;
+
+  /// No description provided for @clearSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear search'**
+  String get clearSearch;
+
+  /// No description provided for @retrySync.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry sync'**
+  String get retrySync;
+
+  /// No description provided for @pendingSalesLogoutTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsynced sales for this shop'**
+  String get pendingSalesLogoutTitle;
+
+  /// No description provided for @pendingSalesLogoutBody.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} offline sale(s) for this shop are not synced yet. They will NOT sync while signed in to another shop.'**
+  String pendingSalesLogoutBody(int count);
+
+  /// No description provided for @signOutAnyway.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out anyway'**
+  String get signOutAnyway;
+
+  /// No description provided for @secureStorageWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Secure storage is unavailable on this device — your session is not saved and you may need to sign in again after a restart.'**
+  String get secureStorageWarning;
+
+  /// No description provided for @cleartextBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Plain-HTTP connection blocked. Use an https address, or a localhost / private LAN server address.'**
+  String get cleartextBlocked;
 }
 
 class _AppLocalizationsDelegate

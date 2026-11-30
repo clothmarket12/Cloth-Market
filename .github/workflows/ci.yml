@@ -4,6 +4,11 @@ on:
     # qa-21 (6.19): the default branch is `master`, so trigger CI there too —
     # direct pushes to the default branch previously bypassed every gate.
     branches: [main, master]
+    # SYS-TST-001: release tags previously ran ONLY release.yml (install,
+    # build, package, publish) with zero verification. Tag pushes now run the
+    # same full gate battery as branch pushes, so a released SHA has passed
+    # lint/test/e2e/browser/security gates on the tagged commit.
+    tags: ['v*']
   pull_request:
 # DEV-009 (6.22): least-privilege GITHUB_TOKEN — jobs that need write access
 # (none currently) override this per-job.
@@ -21,6 +26,12 @@ jobs:
         with:
           # No step pushes; keep the token out of the checkout credentials.
           persist-credentials: false
+      # SYS-DEP-005: the root SHA256SUMS.txt is an integrity manifest over the
+      # agent/skill instructions; an unenforced snapshot drifts silently. Fail
+      # the build when a covered file changes without regenerating it
+      # (maintainers run: bash scripts/update-sha256sums.sh).
+      - name: Verify repository SHA256SUMS manifest
+        run: sha256sum -c SHA256SUMS.txt
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.7.0
@@ -119,6 +130,10 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
+    # SYS-TST-005: no global deadline exists in the ts-node suites, so a hung
+    # run used to burn GitHub's 6-hour default. 60 minutes covers the full
+    # migrations + API + sharded e2e/contract/challenger/financial battery.
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16-alpine
@@ -259,6 +274,10 @@ jobs:
           # (same runners as the in-memory half in the unit job), each case
           # in its own scratch tenant against the live Postgres.
           pnpm test:repo-parity:typeorm
+          # SYS-TST-003: instrument that same suite with c8 and ratchet the
+          # typeorm-*.repository.ts files (the SQL layer the in-memory unit run
+          # cannot measure), so a wrong WHERE/tenant filter fails a gate.
+          pnpm test:coverage:typeorm
           # 6.16 (qa-16): true concurrency suite against the live API —
           # parallel checkout oversell, concurrent idempotency, webhook
           # retry/backoff timing (own '-conc' tenant namespace).
@@ -266,6 +285,37 @@ jobs:
           pnpm test:financial
           pnpm test:financial-selfcheck
           pnpm test:prod-auth
+          # SYS-TST-009: live-boot observability check. The main API above is
+          # booted without the observability flags, so boot a second instance
+          # with METRICS_ENABLED=true and a throwaway SENTRY_DSN and assert the
+          # observability surface is actually wired: /api/v1/metrics answers
+          # 200 with the request counter + latency p99 and increments after a
+          # request. A bootstrap regression (controller unregistered, Sentry
+          # init moved, middleware ordering changed) fails this step.
+          PORT=3100 METRICS_ENABLED=true SENTRY_DSN='http://public@sentry.invalid/1' node dist/main.js &
+          obs_pid=$!
+          obs_ok=0
+          for attempt in $(seq 1 30); do
+            if curl -sf http://localhost:3100/api/v1/health >/dev/null; then obs_ok=1; break; fi
+            sleep 1
+          done
+          if [ "$obs_ok" != "1" ]; then
+            echo "SYS-TST-009: observability instance failed to become healthy"
+            kill $obs_pid 2>/dev/null || true
+            exit 1
+          fi
+          metrics_before=$(curl -sf http://localhost:3100/api/v1/metrics || true)
+          echo "$metrics_before" | grep -q '^clothmarket_http_requests_total ' || { echo "SYS-TST-009: metrics counter missing (METRICS_ENABLED not wired)"; kill $obs_pid 2>/dev/null || true; exit 1; }
+          echo "$metrics_before" | grep -q '^clothmarket_http_request_duration_p99_seconds ' || { echo "SYS-TST-009: latency p99 metric missing (SYS-TST-008 regression)"; kill $obs_pid 2>/dev/null || true; exit 1; }
+          before_count=$(echo "$metrics_before" | awk '/^clothmarket_http_requests_total /{print $2}')
+          curl -sf http://localhost:3100/api/v1/health >/dev/null
+          after_count=$(curl -sf http://localhost:3100/api/v1/metrics | awk '/^clothmarket_http_requests_total /{print $2}')
+          if [ -z "$before_count" ] || [ -z "$after_count" ] || [ "$after_count" -le "$before_count" ]; then
+            echo "SYS-TST-009: metrics counter did not increment ($before_count -> $after_count)"
+            kill $obs_pid 2>/dev/null || true
+            exit 1
+          fi
+          kill $obs_pid 2>/dev/null || true
           kill $api_pid 2>/dev/null || true
       - name: Upload API-suite failure artifacts (AUD-C1-055)
         # Keep failed-check context for red runs; green runs upload nothing.
@@ -282,6 +332,9 @@ jobs:
     # 6.28: tests/e2e is part of the pnpm workspace, so the root install
     # covers it — no separate package install step is needed.
     runs-on: ubuntu-latest
+    # SYS-TST-005: bound the job — a hung dev-server boot has no global
+    # deadline, so without this it would run to GitHub's 6-hour default.
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16-alpine
@@ -376,7 +429,8 @@ jobs:
           retention-days: 7
 
   mobile:
-    # Cycle-4: Flutter analyze + tests as a release gate.
+    # Cycle-4: Flutter analyze + tests. SYS-DEP-003 adds the release-build
+    # gate (apk --release) below, which runs when the signing secrets exist.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -396,3 +450,28 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze
           flutter test
+      # SYS-DEP-003: release-build gate. `flutter build apk --release` is the
+      # only step that exercises the Android release path (R8/proguard,
+      # manifest, l10n generation, signing config). The keystore and passwords
+      # come from repository secrets; when they are absent (forks, fresh
+      # clones) the gate SKIPS with a warning instead of failing, so the job
+      # stays useful without leaking/requiring signing material. Configure:
+      #   ANDROID_KEYSTORE_BASE64  (base64 of android/app/clothmarket-release.jks)
+      #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+      - name: Flutter release build gate (apk)
+        working-directory: apps/mobile
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning title=Mobile release gate skipped::ANDROID_KEYSTORE_BASE64 is not configured; skipping 'flutter build apk --release'. Add the signing secrets to enable this gate (see apps/mobile/README.md)."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/clothmarket-release.jks
+          printf 'storeFile=clothmarket-release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" > android/key.properties
+          flutter build apk --release
+          sha256sum build/app/outputs/flutter-apk/app-release.apk | tee app-release.apk.sha256

@@ -1,0 +1,12 @@
+{
+  "device_id": "flutter-pos",
+  "items": [
+    { "variantId": "var-1", "qty": 2 },
+    { "variantId": "var-2", "qty": 1 }
+  ],
+  "discount": { "type": "percent", "value": 10 },
+  "customer": { "phone": "+923001234567" },
+  "payments": [
+    { "method": "cash", "amountPaisa": 450000 }
+  ]
+}

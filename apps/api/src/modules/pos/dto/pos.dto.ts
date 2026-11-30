@@ -10,6 +10,7 @@ import {
   IsString,
   IsUUID,
   Matches,
+  MaxLength,
   Min,
   ValidateNested
 } from 'class-validator';
@@ -51,6 +52,23 @@ export class DiscountDto {
   reason?: string;
 }
 
+// SYS-API-011: the checkout customer object is a validated DTO, not a
+// passthrough. Both checkout paths use it so a numeric/object/array phone or
+// an unknown nested key is rejected at the boundary under FORBID_NON_WHITELISTED,
+// matching CustomerDto's PHONE_PATTERN gate. `name` is documented and now
+// persisted into the customer snapshot.
+export class CheckoutCustomerDto {
+  @IsOptional()
+  @IsString()
+  @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+}
+
 export class CustomerDto {
   @IsString()
   @IsNotEmpty()
@@ -72,7 +90,9 @@ export class PaymentLineDto {
 
 export class CheckoutDto {
   @IsOptional()
-  customer?: { phone?: string };
+  @ValidateNested()
+  @Type(() => CheckoutCustomerDto)
+  customer?: CheckoutCustomerDto;
 
   // P2 loyalty: points redeemed as an order discount (FR-CRM-005).
   @IsOptional()
@@ -104,7 +124,9 @@ export class SingleCheckoutDto {
   discount?: DiscountDto;
 
   @IsOptional()
-  customer?: { phone?: string; name?: string };
+  @ValidateNested()
+  @Type(() => CheckoutCustomerDto)
+  customer?: CheckoutCustomerDto;
 
   @IsOptional()
   @IsInt()

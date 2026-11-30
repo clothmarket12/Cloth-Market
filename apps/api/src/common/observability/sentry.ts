@@ -10,6 +10,7 @@
 // a human (6.25 recommendedDecision).
 
 import type * as SentryModule from '@sentry/node';
+import { redactString, redactValue } from './json-log';
 
 export interface SentryInitResult {
   initialized: boolean;
@@ -50,14 +51,41 @@ export function initSentry(
 }
 
 /**
+ * SYS-TST-006: scrub an error before it crosses the Sentry boundary. A copy
+ * is returned so the caller's error object (later logged via logJson) keeps
+ * its original message; the message and stack are passed through the shared
+ * value-level redaction (emails / long digit runs) and any own enumerable
+ * properties are key/value redacted like json-log.
+ */
+export function redactErrorForTelemetry(err: unknown): unknown {
+  if (!(err instanceof Error)) return redactValue(err);
+  const copy = new Error(redactString(err.message));
+  copy.name = err.name;
+  if (err.stack) copy.stack = redactString(err.stack);
+  for (const key of Object.keys(err)) {
+    const value = (err as unknown as Record<string, unknown>)[key];
+    (copy as unknown as Record<string, unknown>)[key] =
+      /phone|recipient|token|secret|password|pin|otp|authorization|body|email/i.test(key)
+        ? '[REDACTED]'
+        : redactValue(value);
+  }
+  return copy;
+}
+
+/**
  * Ship an error to Sentry when the SDK is initialized; a silent no-op
  * otherwise (and if capture itself fails). Called from the ProblemFilter so
  * every 5xx the API answers is also reported. Never throws.
+ *
+ * SYS-TST-006: both the exception (message/stack) and the caller-supplied
+ * `extra` fields are scrubbed with the same redaction rules json-log applies,
+ * so PII interpolated into an error cannot exfiltrate to Sentry.
  */
 export function captureError(err: unknown, fields?: Record<string, unknown>): void {
   if (!activeModule) return;
   try {
-    activeModule.captureException(err, fields ? { extra: fields } : undefined);
+    const safeFields = fields ? (redactValue(fields) as Record<string, unknown>) : undefined;
+    activeModule.captureException(redactErrorForTelemetry(err), safeFields ? { extra: safeFields } : undefined);
   } catch {
     // Reporting must never disturb the response path.
   }

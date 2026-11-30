@@ -1583,7 +1583,7 @@ async function runChallengerVerification() {
     };
     return { res, captured };
   }
-  const adminToken = jwt.sign({ sub: ADMIN_SUB, role: 'admin', typ: 'access' });
+  const adminToken = jwt.sign({ sub: ADMIN_SUB, role: 'admin', is_platform_admin: true, typ: 'access' });
   const adminReq = (url: string) => ({ originalUrl: url, headers: { authorization: `Bearer ${adminToken}` } });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -1705,7 +1705,7 @@ async function runChallengerVerification() {
       }
     };
     const mw = new TenantMiddleware(jwt, fakeDs);
-    const devToken = jwt.sign({ sub: 'admin-1', role: 'admin', typ: 'access' });
+    const devToken = jwt.sign({ sub: 'admin-1', role: 'admin', is_platform_admin: true, typ: 'access' });
     const { res } = makeRes();
     let seenRole: string | undefined;
     mw.use(

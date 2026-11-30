@@ -91,4 +91,90 @@ export async function runCustomersSpecs(check: UnitCheck): Promise<void> {
     assert.equal(await repo.findCustomer(TENANT, drop.id), undefined, 'merged row removed');
     assert.ok(merged.notes?.includes('merged from 03003334444'));
   });
+
+  await check('customers: collection spend, refund reversal, detail and profile paths', async () => {
+    const repo = new InMemoryCustomerRepository();
+    const c = await repo.upsertByPhone(TENANT, { phone: '03001112222', name: 'Asma', address: 'Lahore' });
+    await repo.touchOnOrder(TENANT, '03001112222', 100000);
+    await repo.addSpendOnCollection(TENANT, '03001112222', 40000);
+    assert.equal((await repo.findByPhone(TENANT, '03001112222'))?.totalSpentPaisa, 140000);
+    await repo.reverseOnRefund(TENANT, '03001112222', 40000);
+    assert.equal((await repo.findByPhone(TENANT, '03001112222'))?.totalSpentPaisa, 100000, 'refund reversal subtracts spend');
+    const detail = await repo.findCustomerDetail(TENANT, c.id);
+    assert.equal(detail?.id, c.id);
+    const prof = await repo.updateProfile(TENANT, '03001112222', { email: 'a@b.co', city: 'Karachi' });
+    assert.equal(prof?.email, 'a@b.co');
+    assert.equal(prof?.city, 'Karachi');
+    await assert.rejects(() => repo.merge(TENANT, c.id, 'missing-id'), /CUSTOMER_NOT_FOUND/);
+  });
+
+  await check('SYS-DB-003: customer controller create/update/archive resolve tenant scope', async () => {
+    const { CustomersController } = await import('../src/modules/customers/customers.controller');
+    const { runWithTenant: run } = await import('../src/common/tenant/tenant-context');
+    const record = { id: 'c1', tenantId: TENANT, name: 'A', phone: '03001112222', addresses: [], totalOrders: 0, totalSpentPaisa: 0, createdAt: new Date().toISOString() };
+    const repo = {
+      createCustomer: async () => record,
+      updateCustomer: async (_t: string, id: string, patch: Record<string, unknown>) => ({ ...record, id, ...patch }),
+      archiveCustomer: async () => true
+    } as any;
+    const ctrl = new CustomersController(repo, { record: () => undefined } as any);
+    await run({ tenantId: TENANT, userId: 'u1', role: 'owner', scoped: false }, async () => {
+      assert.equal((await ctrl.create({ phone: '03001112222', name: 'A' } as any)).id, 'c1');
+      assert.equal((await ctrl.update('c1', { name: 'B' } as any)).name, 'B');
+      await assert.rejects(() => ctrl.update('c1', {} as any), (e: any) => e.getStatus() === 400);
+      assert.deepEqual(await ctrl.archive('c1'), { archived: true });
+    });
+  });
+
+  await check('SYS-DB-003: TypeORM counter UPDATEs target exactly one canonical row (LIMIT 1)', async () => {
+    const { TypeOrmCustomerRepository } = await import('../src/modules/customers/typeorm-customer.repository');
+    const sqls: string[] = [];
+    const em = {
+      query: async (sql: string) => {
+        sqls.push(sql);
+        return [];
+      }
+    };
+    const ds = {
+      isInitialized: true,
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb(em)
+    };
+    const repo = new TypeOrmCustomerRepository(ds as unknown as import('typeorm').DataSource);
+    await repo.touchOnOrder(TENANT, '03001112222', 1234);
+    await repo.addSpendOnCollection(TENANT, '03001112222', 500);
+    await repo.reverseOnRefund(TENANT, '03001112222', 500, true);
+    // normalizePhoneVariant (private) moved exactly one legacy variant row.
+    await (repo as unknown as {
+      normalizePhoneVariant: (m: unknown, t: string, p: string, raw: string) => Promise<void>;
+    }).normalizePhoneVariant(em, TENANT, '03001112222', '+923001112222');
+    const counterSqls = sqls.filter((s) => s.includes('WITH target AS'));
+    assert.equal(counterSqls.length, 4, 'all four paths use the single-target CTE');
+    for (const sql of counterSqls) {
+      assert.match(sql, /LIMIT 1/, 'target selection is limited to one row');
+      assert.match(sql, /UPDATE customers c[\s\S]*FROM target/, 'update joins the chosen row only');
+    }
+    const archiveDs = {
+      isInitialized: true,
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb({ query: async () => [{ id: 'c1' }] })
+    };
+    const archiveRepo = new TypeOrmCustomerRepository(archiveDs as unknown as import('typeorm').DataSource);
+    assert.equal(await archiveRepo.archiveCustomer(TENANT, 'c1'), true, 'archive returns true on a matched row');
+    const entity = {
+      id: 'c1', tenantId: TENANT, name: 'A', phone: '03001112222', email: null, city: null,
+      addresses: [], notes: null, totalOrders: 0, totalSpentPaisa: 0, lastOrderAt: null,
+      createdAt: new Date(), archivedAt: null
+    };
+    const entityRepo = {
+      findOne: async () => entity,
+      update: async (_where: unknown, patch: Record<string, unknown>) => { Object.assign(entity, patch); }
+    };
+    const updateDs = {
+      isInitialized: true,
+      transaction: async (cb: (m: unknown) => Promise<unknown>) => cb({ query: async () => [], getRepository: () => entityRepo })
+    };
+    const updateRepo = new TypeOrmCustomerRepository(updateDs as unknown as import('typeorm').DataSource);
+    const updated = await updateRepo.updateCustomer(TENANT, 'c1', { name: 'B', city: 'Lahore' });
+    assert.equal(updated?.id, 'c1');
+    assert.equal(entity.name, 'B');
+  });
 }

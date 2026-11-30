@@ -29,7 +29,7 @@ void main() {
     posRequestLog.clear();
     // mob-16/24: the shared globals are module state — reset them so no test
     // inherits another test's badge count or pending deep link.
-    unreadBadge.count.value = 0;
+    unreadBadge.reset();
     pendingNavTarget.value = null;
     // PERF-014 review fix (CRITICAL): HomeShell subscribes to the
     // connectivity stream in initState; without this mock the EventChannel's
@@ -109,7 +109,7 @@ void main() {
       const EventChannel('com.llfbandit.app_links/events'),
       null,
     );
-    unreadBadge.count.value = 0;
+    unreadBadge.reset();
     pendingNavTarget.value = null;
   });
 

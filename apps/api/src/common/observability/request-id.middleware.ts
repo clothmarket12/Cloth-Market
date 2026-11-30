@@ -33,11 +33,15 @@ export function requestIdMiddleware(req: any, res: any, next: () => void): void 
   const requestId = safeRequestId(req?.headers?.['x-request-id']) ?? randomUUID();
   res.setHeader('X-Request-Id', requestId);
   requestStarted();
+  const startedAt = process.hrtime.bigint();
   let recorded = false;
   const record = () => {
     if (recorded) return;
     recorded = true;
-    requestFinished(req?.method, req?.originalUrl ?? req?.url ?? '/', res?.statusCode ?? 0);
+    // SYS-TST-008: duration in ms for the latency histogram (high-resolution
+    // monotonic clock so sub-ms handlers are not rounded to zero).
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+    requestFinished(req?.method, req?.originalUrl ?? req?.url ?? '/', res?.statusCode ?? 0, durationMs);
   };
   // 'finish' fires when the response is sent; 'close' covers aborted
   // connections so the in-flight gauge can never leak.

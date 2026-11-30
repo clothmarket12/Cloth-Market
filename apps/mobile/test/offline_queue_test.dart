@@ -263,7 +263,7 @@ void main() {
     expect(pendingSales.failedCount, 1);
   });
 
-  test('syncNow still keeps a plain 403 transient (no PIN_REQUIRED code) pending',
+  test('SYS-MOB-007: a 403 other than PIN_REQUIRED fails instead of looping pending',
       () async {
     api.client = MockClient((request) async {
       final path = request.url.path;
@@ -283,8 +283,164 @@ void main() {
     await _enqueueSale('sale-403');
     await pendingSales.syncNow();
 
-    expect(pendingSales.items.single.status, 'pending');
-    expect(pendingSales.failedCount, 0);
+    // A permanent business rejection must surface in the dead-letter UI.
+    final sale = pendingSales.items.single;
+    expect(sale.status, 'failed');
+    expect(sale.lastError, contains('FORBIDDEN'));
+    expect(pendingSales.failedCount, 1);
+  });
+
+  test('SYS-MOB-007: TENANT_UNAVAILABLE 403 becomes a failed sale with the reason',
+      () async {
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' &&
+          path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(jsonEncode({'status': 'not_found'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
+        return http.Response(
+            jsonEncode({
+              'code': 'TENANT_UNAVAILABLE',
+              'message': 'Shop subscription is not active'
+            }),
+            403,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"unexpected"}', 500);
+    });
+
+    await _enqueueSale('sale-tenant');
+    await pendingSales.syncNow();
+
+    final sale = pendingSales.items.single;
+    expect(sale.status, 'failed');
+    expect(sale.lastError, contains('TENANT_UNAVAILABLE'));
+  });
+
+  test('SYS-MOB-007: 401 and 5xx stay transient (pending) for the next cycle',
+      () async {
+    for (final status in [401, 503]) {
+      await pendingSales.clear();
+      api.client = MockClient((request) async {
+        final path = request.url.path;
+        if (request.method == 'GET' &&
+            path.contains('/pos/checkout/idempotency/')) {
+          return http.Response(jsonEncode({'status': 'not_found'}), 200,
+              headers: {'content-type': 'application/json'});
+        }
+        if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
+          return http.Response(
+              jsonEncode({'code': 'UNAVAILABLE', 'message': 'retry later'}),
+              status,
+              headers: {'content-type': 'application/json'});
+        }
+        return http.Response('{"message":"unexpected"}', 500);
+      });
+      await _enqueueSale('sale-$status');
+      await pendingSales.syncNow();
+      expect(pendingSales.items.single.status, 'pending', reason: 'HTTP $status');
+      expect(pendingSales.failedCount, 0, reason: 'HTTP $status');
+    }
+  });
+
+  test('SYS-MOB-001: a committed total that differs from the cash collected is not dropped',
+      () async {
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' &&
+          path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(jsonEncode({'status': 'not_found'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
+        // Server re-priced the queued sale (e.g. a price increase) and
+        // committed at 160000 while 150000 was collected. The explicit
+        // top-level total_paisa (SYS-MOB-001 contract) is authoritative.
+        return http.Response(
+            jsonEncode({
+              'order': {'id': 'o-1', 'number': 'ORD-1', 'totalPaisa': 150000},
+              'invoice': {'id': 'i-1', 'number': 'INV-1', 'totalPaisa': 160000},
+              'change_due_paisa': 0,
+              'total_paisa': 160000,
+              'order_number': 'ORD-1',
+            }),
+            201,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"unexpected"}', 500);
+    });
+
+    await pendingSales.enqueue(
+      id: 'sale-price',
+      netPaidPaisa: 150000,
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+    );
+    await pendingSales.syncNow();
+
+    final sale = pendingSales.items.single;
+    expect(sale.status, 'failed');
+    expect(sale.conflictType, ConflictType.priceChanged);
+    expect(sale.lastError, contains('PRICE_CHANGED'));
+    expect(sale.lastError, contains('160000'));
+    expect(sale.lastError, contains('150000'));
+
+    // A second sync must NOT silently drop the committed mismatch.
+    final before = pendingSales.items.length;
+    await pendingSales.syncNow();
+    expect(pendingSales.items.length, before);
+  });
+
+  test('SYS-MOB-001: a legacy row (no netPaidPaisa) is not falsely flagged on change',
+      () async {
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' &&
+          path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(jsonEncode({'status': 'not_found'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
+        return http.Response(
+            jsonEncode({
+              'order': {'id': 'o-2', 'number': 'ORD-2', 'totalPaisa': 150000},
+              'invoice': {'id': 'i-2', 'number': 'INV-2', 'totalPaisa': 150000},
+              'change_due_paisa': 10000,
+              'total_paisa': 150000,
+            }),
+            201,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"unexpected"}', 500);
+    });
+
+    // Legacy sale: only the tendered sum (160000) is known; 10000 was change.
+    await pendingSales.enqueue(
+      id: 'sale-legacy',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 160000},
+      ],
+    );
+    await pendingSales.syncNow();
+
+    expect(pendingSales.items, isEmpty,
+        reason: 'no netPaidPaisa -> cannot reconcile, confirm normally');
+  });
+
+  test('SYS-MOB-001: INVALID_PAYMENT maps to the priceChanged conflict type', () {
+    expect(
+      ConflictType.fromError('INVALID_PAYMENT: tendered amount is less than total'),
+      ConflictType.priceChanged,
+    );
   });
 
   test('updateSaleItems/discardSaleWithAudit report whether the sale existed (AUD-C4-021)',

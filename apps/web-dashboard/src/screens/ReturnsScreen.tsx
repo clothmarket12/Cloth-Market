@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatPktDateTime } from '@clothmarket/shared';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
-import { api, getActiveTenantId } from '../lib/api';
+import { api, getActiveTenantId, getStoredUserPhone } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { getSessionRole } from '../lib/role';
 import { usePrompts } from '../lib/usePrompts';
@@ -103,7 +103,7 @@ export default function ReturnsScreen() {
         } catch (e) {
           const err = e as { code?: string };
           if (err.code !== 'PIN_REQUIRED' || attempt >= 2) throw e;
-          const phone = await prompt(t('common.managerPhonePrompt'), '03007778888');
+          const phone = await prompt(t('common.managerPhonePrompt'), getStoredUserPhone());
           if (!phone) throw e;
           const pin = await prompt(t('common.managerPinPrompt'), '');
           if (!pin) throw e;

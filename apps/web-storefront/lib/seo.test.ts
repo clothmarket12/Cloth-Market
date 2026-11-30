@@ -7,17 +7,31 @@ describe('lib/seo (cms-006 / cms-020)', () => {
     vi.resetModules();
   });
 
-  it('alternatesFor builds canonical + hreflang en/ur + x-default', () => {
+  it('alternatesFor builds canonical + absolute hreflang en/ur + x-default (SYS-SF-002)', () => {
     expect(alternatesFor('en', '/s/demo')).toEqual({
       canonical: '/en/s/demo',
-      languages: { en: '/en/s/demo', ur: '/ur/s/demo', 'x-default': '/en/s/demo' }
+      // Next drops relative alternates.languages entries; each must be absolute.
+      languages: {
+        en: `${SITE_URL}/en/s/demo`,
+        ur: `${SITE_URL}/ur/s/demo`,
+        'x-default': `${SITE_URL}/en/s/demo`
+      }
     });
   });
 
   it('alternatesFor handles the empty home path', () => {
     expect(alternatesFor('ur', '').canonical).toBe('/ur');
-    expect(alternatesFor('ur', '').languages.en).toBe('/en');
-    expect(alternatesFor('ur', '').languages['x-default']).toBe('/en');
+    expect(alternatesFor('ur', '').languages.en).toBe(`${SITE_URL}/en`);
+    expect(alternatesFor('ur', '').languages.ur).toBe(`${SITE_URL}/ur`);
+    expect(alternatesFor('ur', '').languages['x-default']).toBe(`${SITE_URL}/en`);
+  });
+
+  it('emits only absolute URLs in languages so Next renders the link tags', () => {
+    const { languages } = alternatesFor('en', '/track');
+    for (const href of Object.values(languages)) {
+      expect(() => new URL(href)).not.toThrow();
+      expect(href.startsWith(SITE_URL)).toBe(true);
+    }
   });
 
   it('t resolves the locale dict, then falls back to English, then the raw key', () => {

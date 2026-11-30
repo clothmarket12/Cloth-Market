@@ -49,6 +49,11 @@ export interface RefundAccountingInput {
   isFullReturn: boolean;
   customerPhone?: string;
   loyaltyRedeemedPaisa: number; // order.loyaltyRedeemedPaisa ?? 0
+  /**
+   * SYS-API-002: exact points spent at checkout (order.loyaltyRedeemedPoints).
+   * NULL/undefined on legacy rows → fall back to paisa / current rate.
+   */
+  loyaltyRedeemedPoints?: number | null;
 }
 
 @Injectable()
@@ -98,13 +103,21 @@ export class RefundAccountingService {
       // order is returned — kept items still carry the redemption discount.
       // (Previously POS credited on partial returns and skipped full returns
       // whose refund earned zero points.)
-      if (input.isFullReturn && input.loyaltyRedeemedPaisa > 0) {
-        await this.loyalty.redeemReversal(
-          input.tenantId,
-          input.customerPhone,
-          Math.floor(input.loyaltyRedeemedPaisa / cfg.paisaPerPoint),
-          input.orderId
-        );
+      if (input.isFullReturn && (input.loyaltyRedeemedPaisa > 0 || (input.loyaltyRedeemedPoints ?? 0) > 0)) {
+        // SYS-API-002: credit back the exact count debited at sale time; the
+        // paisa/rate reconstruction is only a legacy-row fallback.
+        const points =
+          typeof input.loyaltyRedeemedPoints === 'number' && Number.isFinite(input.loyaltyRedeemedPoints)
+            ? Math.max(0, Math.floor(input.loyaltyRedeemedPoints))
+            : Math.floor(input.loyaltyRedeemedPaisa / cfg.paisaPerPoint);
+        if (points > 0) {
+          await this.loyalty.redeemReversal(
+            input.tenantId,
+            input.customerPhone,
+            points,
+            input.orderId
+          );
+        }
       }
     }
 

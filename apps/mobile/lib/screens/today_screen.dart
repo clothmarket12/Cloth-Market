@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/async_states.dart';
+import '../widgets/freshness.dart';
 import '../widgets/ltr_text.dart';
 import '../widgets/notif_bell.dart';
 
@@ -27,6 +29,13 @@ class TodayScreen extends StatefulWidget {
 class _TodayScreenState extends State<TodayScreen> {
   late Future<Map<String, dynamic>> _future = _load();
 
+  /// SYS-PERF-007: timestamp of the last successful load (tab switches within
+  /// [tabRefreshWindow] reuse it instead of re-requesting the KPIs).
+  DateTime? _lastLoadedAt;
+  bool get _isFresh =>
+      _lastLoadedAt != null &&
+      DateTime.now().difference(_lastLoadedAt!) < tabRefreshWindow;
+
   @override
   void initState() {
     super.initState();
@@ -40,15 +49,17 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   void _onTabChanged() {
-    if (widget.refreshSignal?.value == widget.tabIndex) {
-      setState(() {
-        _future = _load();
-      });
-    }
+    if (widget.refreshSignal?.value != widget.tabIndex) return;
+    if (_isFresh) return;
+    setState(() {
+      _future = _load();
+    });
   }
 
-  static Future<Map<String, dynamic>> _load() async {
-    return (await api.get('/dashboard/kpis')) as Map<String, dynamic>;
+  Future<Map<String, dynamic>> _load() async {
+    final data = (await api.get('/dashboard/kpis')) as Map<String, dynamic>;
+    _lastLoadedAt = DateTime.now();
+    return data;
   }
 
   @override
@@ -69,7 +80,15 @@ class _TodayScreenState extends State<TodayScreen> {
           future: _future,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
-              return Center(child: Text(snapshot.error.toString()));
+              // SYS-UX-006: scrollable + Retry so the RefreshIndicator works
+              // and a transient first-load failure is recoverable in place.
+              return errorRetryView(
+                context,
+                error: snapshot.error!,
+                onRetry: () => setState(() {
+                  _future = _load();
+                }),
+              );
             }
             if (!snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());

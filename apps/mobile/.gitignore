@@ -46,3 +46,8 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# SYS-MOB-003: release signing material (never commit)
+android/key.properties
+android/app/*.jks
+android/app/*.keystore

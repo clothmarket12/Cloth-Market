@@ -2,6 +2,7 @@ import { Controller, Get, HttpException, Query, Res, StreamableFile } from '@nes
 import { Readable } from 'node:stream';
 import { toPktDateKey } from '@clothmarket/shared';
 import { requireTenant } from '../../common/tenant/tenant-context';
+import { ReportsExportQueryDto, SalesTrendQueryDto } from './dto/reports.dto';
 import { ReportsService } from './reports.service';
 import { buildSalesPdfOffloaded, buildStatementsPdfOffloaded } from './pdf-offload';
 
@@ -32,11 +33,10 @@ export class SalesReportController {
   // with a truncated CSV (headers already sent) — acceptable for an export.
   @Get('sales')
   async sales(
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('format') formatRaw?: string,
+    @Query() query: ReportsExportQueryDto,
     @Res({ passthrough: true }) res?: any
   ): Promise<unknown | StreamableFile> {
+    const { from, to, format: formatRaw } = query;
     const ctx = requireTenant();
     const format = formatRaw === undefined ? 'json' : formatRaw;
     if (typeof format !== 'string' || !['json', 'csv', 'pdf'].includes(format.trim())) {
@@ -70,20 +70,19 @@ export class SalesReportController {
   }
 
   @Get('sales/trend')
-  async trend(@Query('days') days?: string) {
+  async trend(@Query() query: SalesTrendQueryDto) {
     const ctx = requireTenant();
-    const parsed = Number(days);
+    const parsed = Number(query.days);
     return this.reports.trend(ctx.tenantId, Number.isFinite(parsed) && parsed > 0 && parsed <= 90 ? parsed : 14);
   }
 
   // FR-RPT-003 / E9: per-order payment statements — JSON by default, CSV/PDF via ?format=.
   @Get('statements')
   async statements(
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('format') formatRaw?: string,
+    @Query() query: ReportsExportQueryDto,
     @Res({ passthrough: true }) res?: any
   ): Promise<unknown | StreamableFile> {
+    const { from, to, format: formatRaw } = query;
     const ctx = requireTenant();
     const format = formatRaw === undefined ? 'json' : formatRaw;
     if (typeof format !== 'string' || !['json', 'csv', 'pdf'].includes(format.trim())) {
@@ -119,11 +118,10 @@ export class SalesReportController {
   // E8 / FR-SHP-004: COD reconciliation report — JSON by default, CSV via ?format=csv.
   @Get('cod')
   async cod(
-    @Query('from') from?: string,
-    @Query('to') to?: string,
-    @Query('format') formatRaw?: string,
+    @Query() query: ReportsExportQueryDto,
     @Res({ passthrough: true }) res?: any
   ): Promise<unknown | StreamableFile> {
+    const { from, to, format: formatRaw } = query;
     const ctx = requireTenant();
     const format = formatRaw === undefined ? 'json' : String(formatRaw).trim();
     if (!['json', 'csv'].includes(format)) {

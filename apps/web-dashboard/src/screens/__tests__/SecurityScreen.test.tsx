@@ -151,4 +151,40 @@ describe('SecurityScreen tax settings (dash-06)', () => {
     expect(screen.queryByRole('button', { name: /Save shop settings/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Save tax settings/i })).toBeNull();
   });
+
+  it('UX-005: the 2FA phone is the stored session phone, read-only, never the demo number', async () => {
+    localStorage.setItem(
+      'cm-dashboard-user',
+      JSON.stringify({
+        id: 'owner-1',
+        phone: '03001234567',
+        name: 'Owner',
+        email: null,
+        locale: 'en',
+        role: 'owner',
+        tenant_id: '11111111-1111-4111-8111-111111111111',
+        is_platform_admin: false,
+        memberships: []
+      })
+    );
+    settingsFetch({ name: 'Demo', tax_classes: [] });
+    renderSecurity();
+    const input = (await screen.findByLabelText('Account phone')) as HTMLInputElement;
+    expect(input.value).toBe('03001234567');
+    expect(input.readOnly).toBe(true);
+    expect(screen.queryByDisplayValue('03007778888')).toBeNull();
+    await waitFor(() => {
+      const status = fetchMock.mock.calls.find((c) => String(c[0]).includes('/auth/2fa/status'));
+      expect(status).toBeTruthy();
+      expect(String(status![0])).toContain('phone=03001234567');
+    });
+  });
+
+  it('UX-005: without a stored session the account phone is empty, not the demo number', async () => {
+    settingsFetch({ name: 'Demo', tax_classes: [] });
+    renderSecurity();
+    const input = (await screen.findByLabelText('Account phone')) as HTMLInputElement;
+    expect(input.value).toBe('');
+    expect(input.readOnly).toBe(false);
+  });
 });

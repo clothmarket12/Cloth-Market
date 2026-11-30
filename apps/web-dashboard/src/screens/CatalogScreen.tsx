@@ -1,5 +1,5 @@
 import { type ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
+import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders, getStoredUserPhone } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { toHundredths } from '../lib/decimal';
 import { useI18n } from '../lib/i18n';
@@ -258,7 +258,7 @@ export default function CatalogScreen() {
         } catch (e) {
           const err = e as { code?: string };
           if ((err.code !== 'PIN_REQUIRED' && err.code !== 'STOCK_INSUFFICIENT') || attempt >= 2) throw e;
-          const phone = await prompt(t('catalog.managerPhoneNegative'), '03007778888');
+          const phone = await prompt(t('catalog.managerPhoneNegative'), getStoredUserPhone());
           if (!phone) throw e;
           const pin = await prompt(t('common.managerPinPrompt'), '');
           if (!pin) throw e;

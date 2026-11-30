@@ -157,7 +157,12 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String taxGst(String amount) {
-    return 'ٹیکس (17% جی ایس ٹی): $amount';
+    return 'ٹیکس (جی ایس ٹی): $amount';
+  }
+
+  @override
+  String taxGstRate(String rate, String amount) {
+    return 'ٹیکس ($rate% جی ایس ٹی): $amount';
   }
 
   @override
@@ -1055,4 +1060,48 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get conflictUnknown => 'نامعلوم تنازع';
+
+  @override
+  String get conflictPriceChanged => 'قیمت تبدیل ہو گئی';
+
+  @override
+  String get priceChangedExplanation =>
+      'سرور نے یہ فروخت وصول شدہ نقد سے مختلف کل رقم پر ریکارڈ کی ہے۔ موصولہ رقم کا جائزہ لیں اور اس قطار کے اندراج کو مصالحت یا منسوخ کریں۔';
+
+  @override
+  String get couldNotLoad => 'یہ اسکرین لوڈ نہیں ہو سکی۔ اپنا کنکشن چیک کریں۔';
+
+  @override
+  String get decreaseQuantity => 'مقدار کم کریں';
+
+  @override
+  String get increaseQuantity => 'مقدار بڑھائیں';
+
+  @override
+  String get removeItem => 'آئٹم ہٹائیں';
+
+  @override
+  String get clearSearch => 'تلاش صاف کریں';
+
+  @override
+  String get retrySync => 'سنک دوبارہ کوشش کریں';
+
+  @override
+  String get pendingSalesLogoutTitle => 'اس دکان کی غیر سنک شدہ سیلز';
+
+  @override
+  String pendingSalesLogoutBody(int count) {
+    return 'اس دکان کی $count آف لائن سیلز ابھی سنک نہیں ہوئیں۔ کسی دوسری دکان میں سائن اِن ہونے پر یہ سنک نہیں ہوں گی۔';
+  }
+
+  @override
+  String get signOutAnyway => 'پھر بھی سائن آؤٹ کریں';
+
+  @override
+  String get secureStorageWarning =>
+      'اس ڈیوائس پر محفوظ اسٹوریج دستیاب نہیں — آپ کا سیشن محفوظ نہیں ہو رہا اور ری اسٹارٹ کے بعد دوبارہ سائن اِن کرنا پڑ سکتا ہے۔';
+
+  @override
+  String get cleartextBlocked =>
+      'سادہ ایچ ٹی ٹی پی کنکشن مسدود ہے۔ https پتہ، یا localhost / نجی لین سرور کا پتہ استعمال کریں۔';
 }

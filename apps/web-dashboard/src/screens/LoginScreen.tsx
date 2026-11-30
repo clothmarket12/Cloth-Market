@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, getStoredUser, saveSession, switchTenant, type SessionUser } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { roleLabel } from '../lib/labels';
 
 // dash-01: the real sign-in screen, rendered outside the owner shell.
 // OTP (+TOTP when 2FA is enrolled) is exchanged for an access+refresh pair via
@@ -122,7 +123,7 @@ export default function LoginScreen({ onAuthed, notice }: { onAuthed: () => void
                 />
                 <span>
                   <b>{m.tenantName ?? m.tenantSlug ?? m.tenantId}</b>
-                  <span className="small"> {m.role}</span>
+                  <span className="small"> {roleLabel(t, m.role)}</span>
                 </span>
               </label>
             ))}

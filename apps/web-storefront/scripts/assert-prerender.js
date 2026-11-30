@@ -14,3 +14,41 @@ console.log(
     ? 'cms-004 ok: /[locale]/s/* prerendered at build'
     : 'cms-004 ok: /[locale]/s/[slug] on-demand ISR (API down at build)'
 );
+
+// SYS-SF-002: alternatesFor now emits absolute language URLs, so Next must
+// render <link rel="alternate" hreflang="ur|x-default"> into the HTML. Prove it
+// from an actual prerendered static page (track/account always prerender).
+function findPrerenderedHtml() {
+  const candidates = [
+    path.join(__dirname, '..', '.next', 'server', 'app', 'en', 'track.html'),
+    path.join(__dirname, '..', '.next', 'server', 'app', 'en', 'account.html'),
+    path.join(__dirname, '..', '.next', 'server', 'app', 'en.html')
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+const htmlPath = findPrerenderedHtml();
+if (!htmlPath) {
+  console.error('SYS-SF-002: no prerendered static HTML found to verify alternates.languages');
+  process.exit(1);
+}
+const html = fs.readFileSync(htmlPath, 'utf8');
+for (const hreflang of ['ur', 'x-default']) {
+  // Next 16 serialises the attribute as hrefLang; HTML attribute names are
+  // case-insensitive, so match either spelling.
+  const tag = new RegExp(
+    `<link[^>]*rel="alternate"[^>]*hrefLang="${hreflang}"|<link[^>]*hrefLang="${hreflang}"[^>]*rel="alternate"`,
+    'i'
+  );
+  if (!tag.test(html)) {
+    console.error(
+      `SYS-SF-002: prerendered ${path.basename(htmlPath)} is missing rel="alternate" hreflang="${hreflang}"`
+    );
+    process.exit(1);
+  }
+}
+console.log(`SYS-SF-002 ok: ${path.basename(htmlPath)} carries alternate hreflang ur + x-default`);
+

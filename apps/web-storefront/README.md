@@ -19,6 +19,7 @@ This is a pnpm workspace package — run it from the repo root with
 | NEXT_PUBLIC_API_BASE | http://localhost:3000/api/v1 | API base baked into client and server bundles |
 | NEXT_PUBLIC_SITE_URL | https://clothmarket.pk | Canonical site URL for robots.txt / sitemap.xml |
 | NEXT_PUBLIC_S3_ENDPOINT | storage.clothmarket.pk | Image CDN host for product media |
+| NEXT_PUBLIC_MEDIA_BASE_URL | (unset) | Optional local-media origin; when set, its host is added to the image-optimizer allowlist (the API origin is always allowed) |
 
 ## Rendering & caching
 

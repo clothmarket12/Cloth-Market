@@ -148,6 +148,22 @@ describe('PosScreen atomic checkout (dash-09)', () => {
   });
 
   it('retries with an elevation token on PIN_REQUIRED and reuses the Idempotency-Key', async () => {
+    // UX-005: PIN prompts prefill the signed-in user's phone (never a demo
+    // number).
+    localStorage.setItem(
+      'cm-dashboard-user',
+      JSON.stringify({
+        id: 'owner-1',
+        phone: '03001234567',
+        name: 'Owner',
+        email: null,
+        locale: 'en',
+        role: 'owner',
+        tenant_id: 't-1',
+        is_platform_admin: false,
+        memberships: []
+      })
+    );
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/auth/pin/verify')) {
@@ -168,8 +184,11 @@ describe('PosScreen atomic checkout (dash-09)', () => {
     fireEvent.change(screen.getByPlaceholderText('Cash received (Rs)'), { target: { value: '500' } });
     fireEvent.click(screen.getByRole('button', { name: /Charge/ }));
     // AUD-C1-044: the PIN elevation now runs through PromptDialog (phone is
-    // pre-filled; the pin dialog follows once the phone is confirmed).
-    await screen.findByRole('textbox', { name: 'Manager phone for PIN verification:' });
+    // pre-filled from the session; the pin dialog follows once confirmed).
+    const phonePrompt = (await screen.findByRole('textbox', {
+      name: 'Manager phone for PIN verification:'
+    })) as HTMLInputElement;
+    expect(phonePrompt.value).toBe('03001234567');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     fireEvent.change(await screen.findByRole('textbox', { name: 'Enter 4–6 digit Manager PIN:' }), { target: { value: '1234' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -184,7 +203,7 @@ describe('PosScreen atomic checkout (dash-09)', () => {
     const pinCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/pin/verify'));
     expect(pinCalls.length).toBe(1);
     expect(JSON.parse(String((pinCalls[0][1] as RequestInit).body))).toMatchObject({
-      phone: '03007778888',
+      phone: '03001234567',
       pin: '1234',
       purpose: 'pos_sensitive'
     });

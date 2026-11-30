@@ -43,6 +43,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
         return l10n.conflictPinRequired;
       case ConflictType.productUnavailable:
         return l10n.conflictProductUnavailable;
+      case ConflictType.priceChanged:
+        return l10n.conflictPriceChanged;
       case ConflictType.serverError:
         return l10n.conflictServerError;
       case ConflictType.unknown:
@@ -346,6 +348,17 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                             sale.lastError ?? l10n.checkoutRejectedFallback,
                             style: const TextStyle(fontSize: 12, color: Colors.black87),
                           ),
+                          // SYS-MOB-001: a sale the server COMMITTED at a
+                          // total different from the cash collected needs a
+                          // human reconciliation; explain instead of offering
+                          // actions that re-price a committed sale.
+                          if (sale.conflictType == ConflictType.priceChanged) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              l10n.priceChangedExplanation,
+                              style: const TextStyle(fontSize: 12, color: Colors.black87),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -417,18 +430,21 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                     Text(l10n.resolutionActions,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                     const SizedBox(height: 6),
-                    // Action 1: Reconcile Stock & Sync
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF2E7D32),
-                        // mob-22: 48dp minimum touch target.
-                        minimumSize: const Size.fromHeight(48),
+                    // Action 1: Reconcile Stock & Sync. SYS-MOB-001: hidden for
+                    // a committed price-change entry — the stock is already
+                    // deducted server-side and there is nothing to re-sync.
+                    if (sale.conflictType != ConflictType.priceChanged)
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF2E7D32),
+                          // mob-22: 48dp minimum touch target.
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                        icon: const Icon(Icons.sync_alt, size: 16),
+                        label: Text(l10n.reconcileStockSync,
+                            style: const TextStyle(fontSize: 12.5)),
+                        onPressed: _busy ? null : () => _reconcileStockAndSync(sale),
                       ),
-                      icon: const Icon(Icons.sync_alt, size: 16),
-                      label: Text(l10n.reconcileStockSync,
-                          style: const TextStyle(fontSize: 12.5)),
-                      onPressed: _busy ? null : () => _reconcileStockAndSync(sale),
-                    ),
                     // AUD-C4-022: only a PIN_REQUIRED conflict can be fixed by
                     // re-elevating; the token the sale carried was single-use
                     // and already consumed, so retry with a fresh one.
@@ -449,19 +465,23 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                     const SizedBox(height: 6),
                     Row(
                       children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              // mob-22: 48dp minimum touch target.
-                              minimumSize: const Size(0, 48),
+                        if (sale.conflictType != ConflictType.priceChanged) ...[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                // mob-22: 48dp minimum touch target.
+                                minimumSize: const Size(0, 48),
+                              ),
+                              icon: const Icon(Icons.edit, size: 14),
+                              label: Text(l10n.modifyItems,
+                                  style: const TextStyle(fontSize: 12)),
+                              onPressed: _busy
+                                  ? null
+                                  : () => showDeadLetterModifyItemsDialog(context, sale),
                             ),
-                            icon: const Icon(Icons.edit, size: 14),
-                            label: Text(l10n.modifyItems, style: const TextStyle(fontSize: 12)),
-                            onPressed: _busy ? null : () =>
-                                showDeadLetterModifyItemsDialog(context, sale),
                           ),
-                        ),
-                        const SizedBox(width: 8),
+                          const SizedBox(width: 8),
+                        ],
                         Expanded(
                           child: OutlinedButton.icon(
                             style: OutlinedButton.styleFrom(
@@ -492,9 +512,18 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                           contentPadding: EdgeInsets.zero,
                           title: Text(l10n.pendingSaleLine(
                               s.items.length, formatPaisa(s.totalAmountPaisa))),
-                          subtitle: Text(l10n.queuedAt(formatPktDateTime(s.createdAt))),
+                          // SYS-MOB-007: surface the last transient error on
+                          // pending rows too (e.g. a 401/5xx still retrying)
+                          // so staff can see WHY the sale has not committed.
+                          subtitle: Text(
+                            s.lastError == null
+                                ? l10n.queuedAt(formatPktDateTime(s.createdAt))
+                                : '${l10n.queuedAt(formatPktDateTime(s.createdAt))}\n${s.lastError}',
+                          ),
+                          isThreeLine: s.lastError != null,
                           trailing: IconButton(
                             icon: const Icon(Icons.refresh),
+                            tooltip: l10n.retrySync,
                             onPressed: () => pendingSales.syncNow(),
                           ),
                         );

@@ -3,7 +3,10 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
+import { AuditService } from '../../common/audit/audit.service';
+import { logJson } from '../../common/observability/json-log';
 import { BillingRepository, type SubscriptionRecord } from '../billing/billing.repository';
+import { NotificationService, type NotificationLang } from '../notifications/notifications.service';
 import { AdminShopService } from './admin-shop.service';
 
 @Injectable()
@@ -11,7 +14,10 @@ export class AdminPlanService {
   constructor(
     private readonly shops: AdminShopService,
     private readonly billing: BillingRepository,
-    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
+    // SYS-ADM-001: per-shop notice + audit for dunning transitions.
+    @Optional() private readonly notifications?: NotificationService,
+    @Optional() private readonly audit?: AuditService
   ) {}
 
 async listAllPlans(): Promise<unknown[]> {
@@ -155,12 +161,110 @@ async verifyShopSubscription(shopId: string): Promise<unknown> {
 
 async runDunning(): Promise<{ dunning: number; suspended: number }> {
     if (!this.dataSource) return { dunning: 0, suspended: 0 };
-    const rows: { dunning: number; suspended: number }[] = await this.dataSource.query(
-      'SELECT * FROM platform_run_dunning()'
-    );
+    // SYS-ADM-001 (migration 076): the pass now returns the affected tenant
+    // ids so each shop can be told and audited individually — the old
+    // aggregate-only row could not answer "which shops did this pass hit".
+    const rows: {
+      dunning: number;
+      suspended: number;
+      dunning_tenants: string[] | null;
+      suspended_tenants: string[] | null;
+    }[] = await this.dataSource.query('SELECT * FROM platform_run_dunning()');
+    const dunningTenants = Array.isArray(rows?.[0]?.dunning_tenants) ? rows[0].dunning_tenants : [];
+    const suspendedTenants = Array.isArray(rows?.[0]?.suspended_tenants) ? rows[0].suspended_tenants : [];
+    for (const tenantId of dunningTenants) {
+      await this.announceDunning(tenantId, 'subscription_overdue', 'billing.dunning', 'dunning');
+    }
+    for (const tenantId of suspendedTenants) {
+      await this.announceDunning(tenantId, 'subscription_suspended', 'billing.dunning_suspend', 'suspended');
+    }
     return {
       dunning: Number(rows?.[0]?.dunning ?? 0),
       suspended: Number(rows?.[0]?.suspended ?? 0)
     };
+  }
+
+  /**
+   * SYS-ADM-001: tell one affected shop (in_app + owner SMS) and write a
+   * per-tenant audit row. A failure for one shop is logged and never aborts
+   * the rest of the pass (the state transition already committed).
+   */
+  private async announceDunning(
+    tenantId: string,
+    template: 'subscription_overdue' | 'subscription_suspended',
+    action: 'billing.dunning' | 'billing.dunning_suspend',
+    status: string
+  ): Promise<void> {
+    try {
+      const shop = await this.shops.findShopById(tenantId).catch(() => undefined);
+      const payload: Record<string, unknown> = { shop: shop?.name ?? 'your shop', status };
+      try {
+        const subRows: { plan: string; current_period_end: string }[] = await this.dataSource!.query(
+          `SELECT p.name AS plan, s.current_period_end
+             FROM subscriptions s JOIN plans p ON p.id = s.plan_id
+            WHERE s.tenant_id = $1
+            ORDER BY s.created_at DESC, s.id DESC
+            LIMIT 1`,
+          [tenantId]
+        );
+        if (subRows[0]) {
+          payload.plan = subRows[0].plan;
+          payload.until = new Date(subRows[0].current_period_end).toISOString().slice(0, 10);
+        }
+      } catch {
+        // Plan detail is decorative; the notice still goes out.
+      }
+      await this.notifications?.send({
+        tenantId,
+        channel: 'in_app',
+        template,
+        recipient: 'shop',
+        payload
+      });
+      const owner = await this.ownerContact(tenantId);
+      if (owner?.phone) {
+        const lang: NotificationLang = owner.locale === 'ur' ? 'ur' : 'en';
+        await this.notifications?.send({
+          tenantId,
+          channel: 'sms',
+          template,
+          recipient: owner.phone,
+          payload,
+          lang
+        });
+      }
+      this.audit?.record({
+        actor: 'system',
+        tenantId,
+        action,
+        resource: 'shop/' + tenantId,
+        after: { status }
+      });
+    } catch (err) {
+      logJson('warn', '[dunning] per-shop notice failed', {
+        tenantId,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+
+  private async ownerContact(tenantId: string): Promise<{ phone: string; locale: string } | undefined> {
+    try {
+      const rows: { user_id: string }[] = await this.dataSource!.query(
+        `SELECT user_id::text AS user_id
+           FROM platform_list_staff($1::uuid)
+          WHERE role = 'owner' AND COALESCE(invite_status, 'active') = 'active'
+          LIMIT 1`,
+        [tenantId]
+      );
+      if (!rows[0]?.user_id) return undefined;
+      const users: { phone: string; locale: string }[] = await this.dataSource!.query(
+        'SELECT phone, locale FROM users WHERE id = $1::uuid LIMIT 1',
+        [rows[0].user_id]
+      );
+      return users[0];
+    } catch {
+      return undefined;
+    }
   }
 }

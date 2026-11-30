@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
+import { getPktDayRange } from '@clothmarket/shared';
 import { withRead, withTx } from '../../database/tx-context';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -13,6 +14,7 @@ import {
   InvoiceRecord,
   OrderLineRecord,
   OrderRecord,
+  OrderSummaryRow,
   OrdersRepository,
   PaymentLineRecord,
   TRANSITIONS
@@ -55,6 +57,16 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     });
   }
 
+  async setLoyaltyRedeemedPoints(tenantId: string, orderId: string, points: number): Promise<void> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await em.query(
+        'UPDATE orders SET loyalty_redeemed_points = $1 WHERE id = $2::uuid AND tenant_id = $3',
+        [Math.max(0, Math.floor(points)), orderId, tenantId]
+      );
+    });
+  }
+
   private orderToRecord(o: OrderEntity, returned?: Map<string, number>): OrderRecord {
     return {
       id: o.id,
@@ -90,6 +102,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       trackingNo: o.trackingNo ?? undefined,
       commissionPaisa: o.commissionPaisa ?? undefined,
       loyaltyRedeemedPaisa: o.loyaltyRedeemedPaisa ?? 0,
+      loyaltyRedeemedPoints: o.loyaltyRedeemedPoints ?? null,
       createdBy: o.createdBy ?? undefined,
       createdAt: o.createdAt.toISOString()
     };
@@ -113,6 +126,12 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   async nextNumber(tenantId: string, prefix: string): Promise<string> {
     const kind = prefix === 'ORD' ? 'order' : prefix === 'INV' ? 'invoice' : 'credit_note';
     return withTx(this.dataSource, async (em) => {
+      // SYS-DB-006: next_tenant_seq INSERTs into the FORCE-RLS tenant_sequences
+      // table, which fails closed (42501) unless app.tenant_id is set. Set the
+      // GUC transaction-locally here so the method is self-contained for a
+      // fresh transaction as well as an ambient one (previously every caller
+      // relied on an earlier scope() in the same transaction).
+      await this.scope(em, tenantId);
       let effectivePrefix = prefix;
       if (prefix === 'INV') {
         // F-055: Respect configured tenant invoice_prefix when generating sale invoices.
@@ -297,16 +316,21 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       const searchClause =
         "(o.number ILIKE :q OR o.customer_snapshot->>'phone' ILIKE :q OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND oi.sku_snapshot ILIKE :q))";
 
+      // SYS-UX-004: the dashboard sends bare YYYY-MM-DD by contract; expand it
+      // to Asia/Karachi day boundaries (UTC+5) exactly like ReportsService.window
+      // so an Orders "today" filter reconciles with the PKT Today KPIs instead
+      // of the previous (UTC-midnight) 05:00-PKT-off window.
+      const fromDate = filters.from ? getPktDayRange(filters.from, filters.from).fromDate : undefined;
+      const toDate = filters.to ? getPktDayRange(filters.to, filters.to).toDate : undefined;
+
       const countQb = em.getRepository(OrderEntity).createQueryBuilder('o').where('o.tenantId = :tenantId', { tenantId });
       if (filters.status) countQb.andWhere('o.status = :status', { status: filters.status });
       if (filters.q) {
         countQb.andWhere(searchClause, { q: '%' + filters.q + '%' });
       }
-      // dash-10: UTC-anchored inclusive calendar-day boundaries (from 00:00Z,
-      // to 23:59:59.999Z — the controller validates the YYYY-MM-DD shape; no
-      // shop timezone exists, so the contract is explicitly UTC).
-      if (filters.from) countQb.andWhere('o.createdAt >= :fromDate', { fromDate: new Date(filters.from + 'T00:00:00.000Z') });
-      if (filters.to) countQb.andWhere('o.createdAt <= :toDate', { toDate: new Date(filters.to + 'T23:59:59.999Z') });
+      // SYS-UX-004: PKT-anchored inclusive calendar-day boundaries.
+      if (fromDate) countQb.andWhere('o.createdAt >= :fromDate', { fromDate });
+      if (toDate) countQb.andWhere('o.createdAt <= :toDate', { toDate });
       const total = await countQb.getCount();
 
       // F-49: Use EXISTS subquery for SKU filter instead of filtering the joined alias `i`,
@@ -324,8 +348,8 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       if (filters.q) {
         qb.andWhere(searchClause, { q: '%' + filters.q + '%' });
       }
-      if (filters.from) qb.andWhere('o.createdAt >= :fromDate', { fromDate: new Date(filters.from + 'T00:00:00.000Z') });
-      if (filters.to) qb.andWhere('o.createdAt <= :toDate', { toDate: new Date(filters.to + 'T23:59:59.999Z') });
+      if (fromDate) qb.andWhere('o.createdAt >= :fromDate', { fromDate });
+      if (toDate) qb.andWhere('o.createdAt <= :toDate', { toDate });
       const rows = await qb.getMany();
       const returned = await this.returnedQtyMap(em, rows.flatMap((o) => o.items ?? []));
       return { data: rows.map((o) => this.orderToRecord(o, returned)), total };
@@ -365,8 +389,8 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   }
 
   async findInvoice(tenantId: string, invoiceId: string): Promise<InvoiceRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only invoice lookup uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const trimmed = (invoiceId ?? '').trim();
       const where = UUID_RE.test(trimmed)
         ? { id: trimmed, tenantId }
@@ -377,8 +401,8 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   }
 
   async findInvoiceByOrder(tenantId: string, orderId: string): Promise<InvoiceRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only invoice lookup uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const i = await em.getRepository(InvoiceEntity).findOne({ where: { orderId, tenantId } });
       return i ? this.invoiceToRecord(i) : undefined;
     });
@@ -538,7 +562,21 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       if (!i) throw new Error('INVOICE_NOT_FOUND');
       if (i.type !== 'sale') throw new Error('CANNOT_VOID_CREDIT_NOTE');
       if (i.voided) throw new Error('ALREADY_VOIDED');
-      await em.update(InvoiceEntity, { id: i.id, tenantId }, { voided: true, voidReason: reason });
+      // SYS-DB-002: the void flag check MUST live in the UPDATE predicate (or
+      // a row lock), not only in the read above. Two concurrent voids both
+      // read voided=false; without this guard the second blocks on the row
+      // lock, then re-sets voided=true and returns success (duplicate
+      // invoice.voided webhook/audit). The UPDATE takes the row lock and
+      // matches zero rows once the winner committed.
+      const raw: unknown = await em.query(
+        `UPDATE invoices
+            SET voided = true, void_reason = $3
+          WHERE id = $1::uuid AND tenant_id = $2::uuid AND voided = false
+          RETURNING id`,
+        [i.id, tenantId, reason]
+      );
+      const updated = Array.isArray((raw as unknown[])?.[0]) ? ((raw as unknown[])[0] as unknown[]) : (raw as unknown[]);
+      if (!Array.isArray(updated) || updated.length === 0) throw new Error('ALREADY_VOIDED');
       i.voided = true;
       i.voidReason = reason;
       return this.invoiceToRecord(i);
@@ -778,6 +816,51 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     });
   }
 
+  // F-063: credit notes for a window with the original sale invoice number
+  // resolved. Shared by report() (rich rows) and reportSummary() (scalars) so
+  // the two projections cannot drift.
+  private async loadCreditNotes(
+    em: EntityManager,
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): Promise<CreditNoteRecord[]> {
+    const credits = await em
+      .getRepository(InvoiceEntity)
+      .createQueryBuilder('c')
+      .where('c.tenantId = :tenantId', { tenantId })
+      .andWhere("c.type = 'credit'")
+      .andWhere('c.voided = false')
+      .andWhere('c.createdAt BETWEEN :from AND :to', { from, to })
+      .orderBy('c.createdAt', 'ASC')
+      .getMany();
+    const creditOrderIds = [...new Set(credits.map((c) => c.orderId).filter((id): id is string => Boolean(id)))];
+    const saleInvoiceByOrder = new Map<string, string>();
+    if (creditOrderIds.length > 0) {
+      const saleInvs: { order_id: string; number: string }[] = await em.query(
+        "SELECT order_id::text AS order_id, number FROM invoices WHERE tenant_id = $1 AND type = 'sale' AND order_id = ANY($2::uuid[])",
+        [tenantId, creditOrderIds]
+      );
+      for (const row of saleInvs) {
+        saleInvoiceByOrder.set(row.order_id, row.number);
+      }
+    }
+    return credits.map((c) => {
+      const methodTag = (c.taxBreakdown ?? [])[0]?.taxClass ?? '';
+      const refundMethod: 'cash' | 'original' = methodTag === 'refund:original' ? 'original' : 'cash';
+      return {
+        id: c.id,
+        tenantId: c.tenantId,
+        orderId: c.orderId ?? undefined,
+        number: c.number,
+        invoiceNumber: (c.orderId ? saleInvoiceByOrder.get(c.orderId) : undefined) ?? c.number,
+        amountPaisa: c.totalPaisa,
+        refundMethod,
+        createdAt: c.createdAt.toISOString()
+      };
+    });
+  }
+
   async report(tenantId: string, from: Date, to: Date): Promise<{ orders: OrderRecord[]; creditNotes: CreditNoteRecord[] }> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -790,43 +873,62 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         .andWhere('o.createdAt BETWEEN :from AND :to', { from, to })
         .orderBy('o.createdAt', 'ASC')
         .getMany();
-      // F-063: Filter credit notes by date range in SQL and resolve original sale invoice numbers.
-      const credits = await em
-        .getRepository(InvoiceEntity)
-        .createQueryBuilder('c')
-        .where('c.tenantId = :tenantId', { tenantId })
-        .andWhere("c.type = 'credit'")
-        .andWhere('c.voided = false')
-        .andWhere('c.createdAt BETWEEN :from AND :to', { from, to })
-        .orderBy('c.createdAt', 'ASC')
-        .getMany();
-      const creditOrderIds = [...new Set(credits.map((c) => c.orderId).filter((id): id is string => Boolean(id)))];
-      const saleInvoiceByOrder = new Map<string, string>();
-      if (creditOrderIds.length > 0) {
-        const saleInvs: { order_id: string; number: string }[] = await em.query(
-          "SELECT order_id::text AS order_id, number FROM invoices WHERE tenant_id = $1 AND type = 'sale' AND order_id = ANY($2::uuid[])",
-          [tenantId, creditOrderIds]
-        );
-        for (const row of saleInvs) {
-          saleInvoiceByOrder.set(row.order_id, row.number);
-        }
-      }
-      const creditNotes: CreditNoteRecord[] = credits.map((c) => {
-        const methodTag = (c.taxBreakdown ?? [])[0]?.taxClass ?? '';
-        const refundMethod: 'cash' | 'original' = methodTag === 'refund:original' ? 'original' : 'cash';
-        return {
-          id: c.id,
-          tenantId: c.tenantId,
-          orderId: c.orderId ?? undefined,
-          number: c.number,
-          invoiceNumber: (c.orderId ? saleInvoiceByOrder.get(c.orderId) : undefined) ?? c.number,
-          amountPaisa: c.totalPaisa,
-          refundMethod,
-          createdAt: c.createdAt.toISOString()
-        };
-      });
+      const creditNotes = await this.loadCreditNotes(em, tenantId, from, to);
       const returned = await this.returnedQtyMap(em, orders.flatMap((o) => o.items ?? []));
       return { orders: orders.map((o) => this.orderToRecord(o, returned)), creditNotes };
+    });
+  }
+
+  // PERF-003: slim scalar projection for the sales/statements JSON paths. No
+  // items/payments entity hydration — the response needs six scalars per order
+  // and the first payment method, both resolved in SQL. Runs on withRead
+  // (autocommit) since it never writes.
+  async reportSummary(
+    tenantId: string,
+    from: Date,
+    to: Date
+  ): Promise<{ orders: OrderSummaryRow[]; creditNotes: CreditNoteRecord[] }> {
+    return withRead(this.dataSource, tenantId, async (em) => {
+      const rows: {
+        id: string;
+        number: string;
+        source: string;
+        status: string;
+        total_paisa: string;
+        paid_paisa: string;
+        commission_paisa: string | null;
+        cod_flag: boolean;
+        payment_method: string | null;
+        created_at: Date;
+      }[] = await em.query(
+        `SELECT o.id::text AS id, o.number, o.source::text AS source, o.status::text AS status,
+                o.total_paisa::text AS total_paisa, o.paid_paisa::text AS paid_paisa,
+                o.commission_paisa::text AS commission_paisa, o.cod_flag,
+                (SELECT p.method::text FROM payments p
+                  WHERE p.order_id = o.id AND p.tenant_id = o.tenant_id
+                  ORDER BY p.created_at ASC LIMIT 1) AS payment_method,
+                o.created_at
+           FROM orders o
+          WHERE o.tenant_id = $1 AND o.created_at BETWEEN $2 AND $3
+          ORDER BY o.created_at ASC`,
+        [tenantId, from, to]
+      );
+      const creditNotes = await this.loadCreditNotes(em, tenantId, from, to);
+      return {
+        orders: rows.map((r) => ({
+          id: r.id,
+          number: r.number,
+          source: r.source as OrderSummaryRow['source'],
+          status: r.status as OrderSummaryRow['status'],
+          totalPaisa: Number(r.total_paisa),
+          paidPaisa: Number(r.paid_paisa),
+          commissionPaisa: r.commission_paisa == null ? 0 : Number(r.commission_paisa),
+          codFlag: r.cod_flag,
+          paymentMethod: r.payment_method ?? undefined,
+          createdAt: new Date(r.created_at).toISOString()
+        })),
+        creditNotes
+      };
     });
   }
 

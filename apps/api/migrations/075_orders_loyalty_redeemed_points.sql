@@ -1,0 +1,14 @@
+-- 075_orders_loyalty_redeemed_points.sql
+-- SYS-API-001 / SYS-API-002: persist the authoritative redemption unit.
+--
+-- 040 stores loyalty_redeemed_paisa, the PAISA value credited at checkout, but
+-- reversal paths (cancel / void / full return / dispute refund) reconstructed
+-- the POINT count as floor(paisa / current paisaPerPoint). When a tenant
+-- changes paisaPerPoint between the sale and the reversal, that credits a
+-- different number of points than were debited. This column records the exact
+-- points spent; reversals use it and fall back to paisa/rate only for legacy
+-- rows where it is NULL.
+--
+-- Nullable on purpose: NULL means "written before this column existed", which
+-- is the signal for the legacy fallback. New checkouts always write it.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS loyalty_redeemed_points bigint;

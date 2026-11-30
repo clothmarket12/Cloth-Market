@@ -12,21 +12,27 @@ export interface LoyaltyRedemption {
   payableTotalPaisa: number;
 }
 
-// Client mirror of PosService.checkout's F-005 cap (apps/api/src/modules/pos/
-// pos.service.ts): never redeem more points than ceil(baseTotal / PAISA_PER_POINT)
-// and never discount more than the order total. Deliberately does NOT cap at the
-// balance — the server rejects redeem_points > balance with 409
-// INSUFFICIENT_POINTS, so UIs cap the input (max attribute) at the balance
-// instead of silently under-redeeming. The server recomputes authoritatively.
+// Client mirror of the checkout F-005 cap (PosService.checkout /
+// StorefrontService.checkout): never redeem more points than
+// ceil(baseTotal / paisaPerPoint) and never discount more than the order total.
+// SYS-API-001: the rate is per-tenant (tenants.loyalty_config.paisaPerPoint),
+// so callers pass it from the shop/loyalty config; PAISA_PER_POINT is only the
+// default. Deliberately does NOT cap at the balance — the server rejects
+// redeem_points > balance with 409 INSUFFICIENT_POINTS, so UIs cap the input
+// (max attribute) at the balance instead of silently under-redeeming. The
+// server recomputes authoritatively.
 export function applyLoyaltyRedemption(
   baseTotalPaisa: number,
-  requestedPoints: number
+  requestedPoints: number,
+  paisaPerPoint: number = PAISA_PER_POINT
 ): LoyaltyRedemption {
   const safeTotal = Math.max(0, baseTotalPaisa);
   const requested = Math.max(0, Math.floor(requestedPoints));
-  const maxNeededPoints = Math.ceil(safeTotal / PAISA_PER_POINT);
+  const rate =
+    Number.isInteger(paisaPerPoint) && paisaPerPoint > 0 ? paisaPerPoint : PAISA_PER_POINT;
+  const maxNeededPoints = Math.ceil(safeTotal / rate);
   const effectivePoints = Math.min(requested, maxNeededPoints);
-  const redeemedPaisa = Math.min(safeTotal, effectivePoints * PAISA_PER_POINT);
+  const redeemedPaisa = Math.min(safeTotal, effectivePoints * rate);
   return {
     maxNeededPoints,
     effectivePoints,

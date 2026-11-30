@@ -60,6 +60,19 @@ export default function App() {
   const { isOwner, canMutate } = getSessionRole();
   const effectiveTab = tab === 'settings' && !isOwner ? 'today' : tab;
 
+  // PERF-008: once a screen has been opened it stays mounted behind a hidden
+  // pane, so switching tabs preserves its state (filters, scroll, cart) and a
+  // revisit no longer refetches KPIs/trend/COD from scratch. The active pane is
+  // the only one in the a11y tree; hidden panes are display:none.
+  const [mountedTabs, setMountedTabs] = useState<DashboardTab[]>(() => [effectiveTab]);
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- PERF-008: remember the visited pane so it stays mounted
+    setMountedTabs((prev) => (prev.includes(effectiveTab) ? prev : [...prev, effectiveTab]));
+  }, [effectiveTab]);
+  const screensToRender = mountedTabs.includes(effectiveTab)
+    ? mountedTabs
+    : [...mountedTabs, effectiveTab];
+
   // dash-20 a11y: after a tab change, move focus into the content region so
   // keyboard/back-forward navigation lands on the new screen. Review fixes:
   // (a) never yank focus from a screen that manages its own initial focus
@@ -385,15 +398,19 @@ export default function App() {
           </div>
         )}
         <Suspense fallback={<div className="content-loading" role="status">{t('common.loading')}</div>}>
-          {effectiveTab === 'pos' && <PosScreen />}
-          {effectiveTab === 'catalog' && <CatalogScreen />}
-          {effectiveTab === 'customers' && <CustomersScreen />}
-          {effectiveTab === 'today' && <TodayScreen onNavigate={navigate} />}
-          {effectiveTab === 'orders' && <OrdersScreen />}
-          {effectiveTab === 'shipping' && <ShippingScreen />}
-          {effectiveTab === 'returns' && <ReturnsScreen />}
-          {effectiveTab === 'security' && <SecurityScreen />}
-          {effectiveTab === 'settings' && isOwner && <SettingsScreen canMutate={canMutate} />}
+          {screensToRender.map((screenTab) => (
+            <div key={screenTab} hidden={screenTab !== effectiveTab}>
+              {screenTab === 'pos' && <PosScreen />}
+              {screenTab === 'catalog' && <CatalogScreen />}
+              {screenTab === 'customers' && <CustomersScreen />}
+              {screenTab === 'today' && <TodayScreen onNavigate={navigate} />}
+              {screenTab === 'orders' && <OrdersScreen />}
+              {screenTab === 'shipping' && <ShippingScreen />}
+              {screenTab === 'returns' && <ReturnsScreen />}
+              {screenTab === 'security' && <SecurityScreen />}
+              {screenTab === 'settings' && isOwner && <SettingsScreen canMutate={canMutate} />}
+            </div>
+          ))}
         </Suspense>
       </main>
     </div>

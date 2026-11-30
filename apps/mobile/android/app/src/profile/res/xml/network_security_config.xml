@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SYS-MOB-002 profile overlay: mirrors the debug config so `flutter run
+  --profile` against a LAN dev server works. Profile builds are never
+  distributed; release keeps the strict main config.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

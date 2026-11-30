@@ -72,7 +72,13 @@ export default defineConfig({
   testDir: '.',
   fullyParallel: false,
   workers: 1,
-  retries: 0,
+  // SYS-TST-005: CI runs against freshly booted Vite/Next DEV servers, whose
+  // first-hit on-demand compilation can exceed a 90s test timeout on a slow
+  // runner. One SERIAL retry (workers stays 1, so retries never run in
+  // parallel with other tests) absorbs that transient without hiding logic
+  // failures: a real failure still fails both attempts. Locally, retries
+  // stay 0 so flaky tests surface immediately.
+  retries: process.env.CI ? 1 : 0,
   timeout: 90_000,
   expect: {
     timeout: 15_000

@@ -403,6 +403,46 @@ async function main(): Promise<void> {
       assert.equal(Number(keys[0]?.n ?? 0), 1, 'claim row survived the rejected reuse');
     });
 
+    // ------------------------------------- (b2) direct-endpoint idempotent replay
+    await check('SYS-API-003: POST /pos/checkout re-fire returns the byte-identical committed receipt', async () => {
+      const { variantId, pricePaisa } = await createVariant(5);
+      const key = randomUUID();
+      const body = { items: [{ variantId, qty: 1 }], payments: [{ method: 'cash', amountPaisa: pricePaisa }] };
+      const first = await api('/pos/checkout', 'POST', body, { 'Idempotency-Key': key });
+      assert.ok(first.status === 200 || first.status === 201, 'first direct checkout: ' + first.status + ' ' + JSON.stringify(first.json));
+      const receipt = first.json;
+      assert.equal(typeof receipt?.total_paisa, 'number', 'SYS-MOB-001: top-level committed total returned');
+      assert.equal(receipt?.total_paisa, receipt?.order?.totalPaisa, 'top-level total matches the order');
+      // Before SYS-API-003 the outer pre-check hashed the direct payload while
+      // checkout stored the cart-path hash, so EVERY same-payload retry 409'd.
+      const burst = await Promise.all(Array.from({ length: 3 }, () => api('/pos/checkout', 'POST', body, { 'Idempotency-Key': key })));
+      for (const r of burst) {
+        assert.ok(r.status === 200 || r.status === 201, 're-fire returns a receipt: ' + r.status + ' ' + JSON.stringify(r.json));
+        assert.deepEqual(r.json, receipt, 'byte-identical re-fire receipt');
+      }
+      const orders = await pgRows<{ n: number }>('SELECT count(*)::int AS n FROM orders WHERE tenant_id = $1::uuid AND number = $2', [TENANT, receipt?.order?.number]);
+      assert.equal(Number(orders[0]?.n ?? 0), 1, 'exactly one order row');
+      assert.equal(await variantStock(variantId), 4, 'stock deducted exactly once');
+    });
+
+    // ---------------------------------------- (b3) cart lifecycle row lock
+    await check('SYS-DB-001: concurrent key-less checkouts of one cart produce exactly one sale', async () => {
+      const { variantId, pricePaisa } = await createVariant(5);
+      const cart = await api('/pos/carts', 'POST', { device_id: 'conc-cartlock-device' });
+      const cartId = cart.json?.id ?? '';
+      await api('/pos/carts/' + cartId + '/items', 'POST', { variantId, qty: 1 });
+      const payload = { payments: [{ method: 'cash', amountPaisa: pricePaisa }] };
+      // No Idempotency-Key at all: the only guard is the cart row transition.
+      const burst = await Promise.all(Array.from({ length: 3 }, () => api('/pos/carts/' + cartId + '/checkout', 'POST', payload)));
+      const ok = burst.filter((r) => r.status === 200 || r.status === 201);
+      const losers = burst.filter((r) => r.status === 409 && r.json?.code === 'CART_COMPLETED');
+      assert.equal(ok.length, 1, 'exactly one checkout commits — got ' + burst.map((r) => r.status + '/' + (r.json?.code ?? '')).join(', '));
+      assert.equal(losers.length, 2, 'the other two get 409 CART_COMPLETED');
+      assert.equal(await variantStock(variantId), 4, 'stock deducted exactly once');
+      const cartRows = await pgRows<{ status: string }>('SELECT status FROM pos_carts WHERE id = $1::uuid AND tenant_id = $2::uuid', [cartId, TENANT]);
+      assert.equal(cartRows[0]?.status, 'completed', 'cart row ends completed');
+    });
+
     // ---------------------------------------------- (c) webhook retry/backoff
     await check('webhooks: 500-then-200 endpoint succeeds with failure-only attempts and growing backoff gaps', async () => {
       const sink = await startLocalWebhookSink(500);

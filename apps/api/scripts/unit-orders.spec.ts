@@ -110,6 +110,40 @@ export async function runOrdersSpecs(check: UnitCheck): Promise<void> {
     assert.equal(await loyalty.balance(TENANT, '03001112222'), 10, '4 redeemed points credited back');
   });
 
+  await check('SYS-API-002: cancel reverses the persisted POINT count, not paisa/current-rate', async () => {
+    const orders = new InMemoryOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const customers = new InMemoryCustomerRepository();
+    const loyalty = new InMemoryLoyaltyRepository();
+    const svc = new OrdersService(orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork, customers, loyalty);
+    await customers.upsertByPhone(TENANT, { phone: '03001112222' });
+    // Earn 12 points, then spend 4 at a rate of 100 paisa/point (400 paisa).
+    await loyalty.earn(TENANT, '03001112222', 12, 'earn_order');
+    await loyalty.redeem(TENANT, '03001112222', 4, 'redeem_order');
+    // The tenant later halves the rate. A paisa/current-rate reversal would
+    // credit floor(400 / 50) = 8 points; the persisted count says 4.
+    loyalty.setConfig(TENANT, { ...DEFAULT_LOYALTY_CONFIG, paisaPerPoint: 50 });
+    const order = await orders.addOrder(
+      baseOrder({ paidPaisa: 0, codFlag: true, loyaltyRedeemedPaisa: 400, loyaltyRedeemedPoints: 4 })
+    );
+    await svc.cancel(TENANT, order.id, 'customer request', 'u1');
+    assert.equal(await loyalty.balance(TENANT, '03001112222'), 12, 'exactly the 4 spent points are credited back');
+  });
+
+  await check('SYS-API-002: legacy order without loyalty_redeemed_points falls back to paisa/rate', async () => {
+    const orders = new InMemoryOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const customers = new InMemoryCustomerRepository();
+    const loyalty = new InMemoryLoyaltyRepository();
+    const svc = new OrdersService(orders, catalog, new NoopUnitOfWork() as unknown as UnitOfWork, customers, loyalty);
+    await customers.upsertByPhone(TENANT, { phone: '03001112222' });
+    await loyalty.earn(TENANT, '03001112222', 12, 'earn_order');
+    await loyalty.redeem(TENANT, '03001112222', 4, 'redeem_order');
+    const order = await orders.addOrder(baseOrder({ paidPaisa: 0, codFlag: true, loyaltyRedeemedPaisa: 400 }));
+    await svc.cancel(TENANT, order.id, 'customer request', 'u1');
+    assert.equal(await loyalty.balance(TENANT, '03001112222'), 12, 'legacy fallback at the unchanged default rate credits 4');
+  });
+
   await check('OrdersService.cancel on an already-cancelled order throws INVALID_TRANSITION (BR-11)', async () => {
     const orders = new InMemoryOrdersRepository();
     const catalog = new InMemoryCatalogRepository();

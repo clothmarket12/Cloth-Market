@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
-import { withTx } from '../../database/tx-context';
+import { withRead, withTx } from '../../database/tx-context';
 import { CourierProviderEntity } from './entities/courier-provider.entity';
 import { ShipmentEntity } from './entities/shipment.entity';
 import { ShippingZoneEntity } from './entities/shipping-zone.entity';
@@ -58,8 +58,8 @@ export class TypeOrmShippingRepository extends ShippingRepository {
   }
 
   async listZones(tenantId: string, onlyActive = true): Promise<ZoneRecord[]> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: public storefront GET path — withRead, no tx slot.
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rows = await em.getRepository(ShippingZoneEntity).find({
         where: onlyActive ? { tenantId, active: true } : { tenantId },
         order: { city: 'ASC' }
@@ -107,8 +107,8 @@ export class TypeOrmShippingRepository extends ShippingRepository {
   }
 
   async findZone(tenantId: string, zoneId: string): Promise<ZoneRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only lookup uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const z = await em.getRepository(ShippingZoneEntity).findOne({ where: { id: zoneId, tenantId } });
       return z ? this.zoneToRecord(z) : undefined;
     });
@@ -195,8 +195,8 @@ export class TypeOrmShippingRepository extends ShippingRepository {
   }
 
   async listCourierProviders(tenantId: string): Promise<CourierProviderRecord[]> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only list uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rows = await em.getRepository(CourierProviderEntity).find({
         where: { tenantId },
         order: { code: 'ASC' }
@@ -206,8 +206,8 @@ export class TypeOrmShippingRepository extends ShippingRepository {
   }
 
   async findCourierProvider(tenantId: string, code: string): Promise<CourierProviderRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only lookup uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const p = await em
         .getRepository(CourierProviderEntity)
         .createQueryBuilder('p')
@@ -284,8 +284,8 @@ export class TypeOrmShippingRepository extends ShippingRepository {
   }
 
   async findShipment(tenantId: string, orderId: string): Promise<ShipmentRecord | undefined> {
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only lookup uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const s = await em.getRepository(ShipmentEntity).findOne({
         where: { tenantId, orderId },
         order: { createdAt: 'DESC' }

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
-import { withTx } from '../../database/tx-context';
+import { withRead, withTx } from '../../database/tx-context';
 import {
   DEFAULT_LOYALTY_CONFIG,
   LoyaltyConfig,
@@ -47,7 +47,8 @@ export class TypeOrmLoyaltyRepository extends LoyaltyRepository {
   }
 
   async getConfig(tenantId: string): Promise<LoyaltyConfig> {
-    return withTx(this.dataSource, (em) => this.configOf(em, tenantId));
+    // PERF-004: read-only config fetch uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, (em) => this.configOf(em, tenantId));
   }
 
   // loy-02: materialize expired earn points as negative 'expiry' ledger rows
@@ -79,8 +80,8 @@ export class TypeOrmLoyaltyRepository extends LoyaltyRepository {
 
   async balance(tenantId: string, rawPhone: string): Promise<number> {
     const phone = normalizePhone(rawPhone);
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only balance query uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       // loy-02: live balance = SUM(delta) minus the unexpired remainder of
       // earn rows whose time is up (sweep materialization happens on writes).
       const rows: { balance: string | null }[] = await em.query(
@@ -224,8 +225,8 @@ export class TypeOrmLoyaltyRepository extends LoyaltyRepository {
 
   async history(tenantId: string, rawPhone: string): Promise<LoyaltyEntry[]> {
     const phone = normalizePhone(rawPhone);
-    return withTx(this.dataSource, async (em) => {
-      await this.scope(em, tenantId);
+    // PERF-004: read-only ledger history uses withRead (autocommit, no tx slot).
+    return withRead(this.dataSource, tenantId, async (em) => {
       const rows: {
         id: string; tenant_id: string; customer_phone: string; delta: number;
         reason: string; ref_id: string | null; balance_after: number; created_at: Date;

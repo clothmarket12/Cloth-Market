@@ -5,6 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
 import { CustomerRepository } from './customer.repository';
+import { CustomersListQueryDto } from './dto/customers.dto';
 
 export class MergeDto {
   @IsString()
@@ -85,12 +86,8 @@ export class CustomersController {
   constructor(private readonly customers: CustomerRepository, private readonly audit: AuditService) {}
 
   @Get()
-  async list(
-    @Query('q') q?: string,
-    @Query('page') page?: string,
-    @Query('page_size') pageSize?: string,
-    @Query('archived') archived?: string
-  ) {
+  async list(@Query() query: CustomersListQueryDto) {
+    const { q, page, page_size: pageSize, archived } = query;
     const ctx = requireTenant();
     const rawPage = Number(page);
     const p = Math.max(Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1, 1);

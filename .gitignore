@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+# SYS-TST-003: c8 output for the instrumented TypeORM repo-parity run.
+coverage-typeorm/
 # 6.27: local database dumps (never commit customer data)
 backups/
 apps/api/uploads/
@@ -15,3 +17,9 @@ apps/mobile/build/
 apps/mobile/android/build/
 .agents/
 .stryker-tmp/
+
+# SYS-MOB-003: Android release signing material — never commit the keystore or
+# its passwords (documented in apps/mobile/README.md).
+apps/mobile/android/key.properties
+apps/mobile/android/app/*.jks
+apps/mobile/android/app/*.keystore

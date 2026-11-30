@@ -37,6 +37,12 @@ export interface FulfillCheckoutInput {
   createdBy?: string;
   /** loy-01: paisa value of loyalty points redeemed at checkout (0 = none). */
   loyaltyRedeemedPaisa?: number;
+  /**
+   * SYS-API-002: exact point count spent at checkout. Persisted so reversal
+   * paths credit back exactly what was debited even if the tenant changes
+   * paisaPerPoint between the sale and the reversal.
+   */
+  loyaltyRedeemedPoints?: number;
   taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
 }
 
@@ -96,6 +102,10 @@ export class OrdersService {
     if (input.loyaltyRedeemedPaisa && input.loyaltyRedeemedPaisa > 0) {
       await this.orders.setLoyaltyRedeemedPaisa(tenantId, order.id, input.loyaltyRedeemedPaisa);
     }
+    if (input.loyaltyRedeemedPoints && input.loyaltyRedeemedPoints > 0) {
+      await this.orders.setLoyaltyRedeemedPoints(tenantId, order.id, input.loyaltyRedeemedPoints);
+      order.loyaltyRedeemedPoints = input.loyaltyRedeemedPoints;
+    }
     const invoice = await this.orders.addInvoice({
       id: randomUUID(),
       tenantId,
@@ -132,6 +142,24 @@ export class OrdersService {
 
   async releaseCheckout(tenantId: string, key: string): Promise<void> {
     await this.orders.releaseCheckout?.(tenantId, key);
+  }
+
+  /**
+   * SYS-API-002: points to credit back on a reversal. Prefer the exact count
+   * persisted at checkout; legacy rows (column NULL) fall back to the old
+   * paisa/current-rate reconstruction.
+   */
+  private async redemptionPoints(
+    tenantId: string,
+    order: { loyaltyRedeemedPaisa?: number; loyaltyRedeemedPoints?: number | null }
+  ): Promise<number> {
+    if (typeof order.loyaltyRedeemedPoints === 'number' && Number.isFinite(order.loyaltyRedeemedPoints)) {
+      return Math.max(0, Math.floor(order.loyaltyRedeemedPoints));
+    }
+    const paisa = Math.max(0, order.loyaltyRedeemedPaisa ?? 0);
+    if (paisa <= 0) return 0;
+    const cfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+    return Math.floor(paisa / cfg.paisaPerPoint);
   }
 
   // BR-05/BR-11 / F-25 / P4-H03: cancelling an order restores only the unreturned portion
@@ -227,9 +255,9 @@ export class OrdersService {
         // redeemed points were spent — reverse them on cancel regardless of
         // paidPaisa so redemption is never stranded on unpaid orders.
         const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
-        if (redeemedPaisa > 0) {
-          const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
-          await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
+        const redeemedPoints = await this.redemptionPoints(tenantId, order);
+        if (redeemedPaisa > 0 || redeemedPoints > 0) {
+          await this.loyalty?.redeemReversal(tenantId, phone, redeemedPoints, order.id);
         }
       }
       return { order, restoredItems };
@@ -317,8 +345,9 @@ export class OrdersService {
             // loy-04 review fix: redeemed points reverse on void regardless of
             // the paid amount (COD orders carry redeemed points too).
             const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0;
-            if (redeemedPaisa > 0) {
-              await this.loyalty?.redeemReversal(tenantId, phone, Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint), order.id);
+            const redeemedPoints = await this.redemptionPoints(tenantId, order);
+            if (redeemedPaisa > 0 || redeemedPoints > 0) {
+              await this.loyalty?.redeemReversal(tenantId, phone, redeemedPoints, order.id);
             }
           }
           const targetStatus = order.status === 'delivered' ? 'returned' : 'cancelled';

@@ -55,18 +55,29 @@ async outboxStuck(olderThanMinutes = 5): Promise<number> {
     return Number(rows?.[0]?.n ?? 0);
   }
 
-async runRetentionPass(): Promise<{ outbox: number; notifications: number; audit: number }> {
-    if (!this.dataSource) return { outbox: 0, notifications: 0, audit: 0 };
+async runRetentionPass(): Promise<{ outbox: number; notifications: number; audit: number; auth: number }> {
+    if (!this.dataSource) return { outbox: 0, notifications: 0, audit: 0, auth: 0 };
     const outbox = await this.dataSource.query('SELECT prune_outbox_events() AS n');
     const notifications = await this.dataSource.query('SELECT prune_read_notifications() AS n');
     // adm-19 (6.48): the audit window is a typed platform setting. The default
     // (730 days) preserves the BR-03 two-year rule from migration 058.
     const days = this.parseRetentionDays(await this.shops.getPlatformSettingValue('audit.retention_days'));
     const audit = await this.dataSource.query('SELECT prune_audit_log(make_interval(days => $1)) AS n', [days]);
+    // SYS-DB-004: refresh_sessions / elevation_tokens / otp_challenges /
+    // otp_rate_windows grew unbounded because their pruners had no production
+    // caller. Run them in the same retention pass (prune_expired_auth_tokens
+    // returns a per-table jsonb; prune_rate_limit_buckets removes stale
+    // rate-limit buckets that expire between windows).
+    const authRows: { n: unknown }[] = await this.dataSource.query('SELECT prune_expired_auth_tokens() AS n');
+    const bucketRows: { n: unknown }[] = await this.dataSource.query('SELECT prune_rate_limit_buckets() AS n');
+    const authResult = authRows?.[0]?.n;
+    const auth = Object.values((authResult && typeof authResult === 'object' ? authResult : {}) as Record<string, number>)
+      .reduce((sum, v) => sum + (Number(v) || 0), 0) + Number(bucketRows?.[0]?.n ?? 0);
     return {
       outbox: Number(outbox?.[0]?.n ?? 0),
       notifications: Number(notifications?.[0]?.n ?? 0),
-      audit: Number(audit?.[0]?.n ?? 0)
+      audit: Number(audit?.[0]?.n ?? 0),
+      auth
     };
   }
 

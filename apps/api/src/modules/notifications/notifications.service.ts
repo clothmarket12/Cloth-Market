@@ -86,6 +86,15 @@ const TEMPLATES: Record<string, { en: string; ur: string }> = {
     en: 'Your {plan} subscription was cancelled.',
     ur: 'آپ کی {plan} سبسکرپشن منسوخ کر دی گئی۔'
   },
+  // SYS-ADM-001: dunning lifecycle notices (scheduled/admin pass).
+  subscription_overdue: {
+    en: 'Your {plan} subscription for {shop} is overdue (period ended {until}). Renew to avoid suspension.',
+    ur: 'آپ کی دکان {shop} کی {plan} سبسکرپشن کی مدت {until} تک ختم ہو گئی ہے۔ معطلی سے بچنے کے لیے تجدید کریں۔'
+  },
+  subscription_suspended: {
+    en: 'Your {shop} subscription is suspended because the {plan} period ended {until}. Selling is blocked until you renew.',
+    ur: 'آپ کی دکان {shop} کی {plan} سبسکرپشن {until} کو ختم ہونے کے باعث معطل ہے۔ تجدید تک فروخت بند رہے گی۔'
+  },
   // dash-08: paid plan request captured; activation waits for verification.
   subscription_payment_pending: {
     en: 'We received your payment reference for {plan}. The platform will activate your plan once the payment is verified.',

@@ -145,6 +145,8 @@ Future<void> showDeadLetterModifyItemsDialog(
                           ),
                           IconButton(
                             icon: const Icon(Icons.remove_circle_outline, size: 20),
+                            // SYS-UX-009: localized label for screen readers.
+                            tooltip: l10n.decreaseQuantity,
                             // AUD-C4-020: editing is frozen while the save's
                             // quote is in flight, so the response can never
                             // price a different cart than the one being saved.
@@ -173,6 +175,8 @@ Future<void> showDeadLetterModifyItemsDialog(
                           ),
                           IconButton(
                             icon: const Icon(Icons.add_circle_outline, size: 20),
+                            // SYS-UX-009: localized label for screen readers.
+                            tooltip: l10n.increaseQuantity,
                             // Disabled once another unit would push the
                             // recorded total above the cash already paid, and
                             // while the save quote is in flight (AUD-C4-020).
@@ -191,6 +195,8 @@ Future<void> showDeadLetterModifyItemsDialog(
                           ),
                           IconButton(
                             icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
+                            // SYS-UX-009: localized label for screen readers.
+                            tooltip: l10n.removeItem,
                             // AUD-C4-020: frozen while the save quote is in
                             // flight (see the remove button).
                             onPressed: saving

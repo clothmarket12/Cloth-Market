@@ -131,13 +131,18 @@ describe('OrdersScreen (dash-10)', () => {
     mockFetchRoutes();
     renderScreen();
     expect(await screen.findByText('ORD-2026-000123')).toBeTruthy();
+    // UX-012: the raw API enum is shown through the localized label helper.
+    expect(screen.getByText('Online store')).toBeTruthy();
+    expect(screen.queryByText('storefront')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'View' }));
     expect(await screen.findByText('Ayesha')).toBeTruthy();
     expect(screen.getByText('03001234567')).toBeTruthy();
     expect(screen.getByText('House 12, Lahore')).toBeTruthy();
     expect(screen.getByText('Embroidered Kurta')).toBeTruthy();
     expect(screen.getByText('TCS-9876')).toBeTruthy();
-    expect(screen.getByText('cash')).toBeTruthy();
+    // Payment method 'cash' renders as its EN/UR label, not the raw code.
+    expect(screen.getByText('Cash')).toBeTruthy();
+    expect(screen.queryByText('cash')).toBeNull();
     // dash-10: scope to the drawer — the status-filter <select> behind it
     // also renders a 'Pending' <option>, so an unscoped query is ambiguous.
     expect(within(screen.getByRole('dialog')).getByText('Pending', { exact: false })).toBeTruthy(); // timeline

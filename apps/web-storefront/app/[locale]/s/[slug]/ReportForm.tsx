@@ -1,5 +1,6 @@
 'use client';
 
+import Notice from '@/app/components/Notice';
 import { useState } from 'react';
 import { createContentReport, CustomerAuthError } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
@@ -58,9 +59,9 @@ export default function ReportForm(props: {
 
   if (submitted) {
     return (
-      <span className="muted" style={{ fontSize: 12 }}>
-        {t('shop.reportThanks')}
-      </span>
+      <Notice kind="ok" role="status" style={{ padding: '8px 10px' }}>
+        <span style={{ fontSize: 12 }}>{t('shop.reportThanks')}</span>
+      </Notice>
     );
   }
   if (!open) {
@@ -88,7 +89,11 @@ export default function ReportForm(props: {
           maxLength={1000}
         />
       </label>
-      {error && <p className="error">{error}</p>}
+      {error && (
+        <Notice kind="err" role="alert" style={{ marginTop: 8 }}>
+          {error}
+        </Notice>
+      )}
       <div className="row">
         <button type="button" className="btn small" disabled={busy || !reason.trim()} onClick={() => void submit()}>
           {busy ? t('track.submitting') : t('track.submit')}

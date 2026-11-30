@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
+import '../widgets/async_states.dart';
+import '../widgets/freshness.dart';
 import '../widgets/manager_pin_dialog.dart';
 import '../widgets/notif_bell.dart';
 
@@ -93,6 +95,12 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   late Future<List<ReturnRequest>> _future = _load();
   bool _isProcessing = false;
 
+  /// SYS-PERF-007: tab switches within this window reuse the loaded page.
+  DateTime? _lastLoadedAt;
+  bool get _isFresh =>
+      _lastLoadedAt != null &&
+      DateTime.now().difference(_lastLoadedAt!) < tabRefreshWindow;
+
   @override
   void initState() {
     super.initState();
@@ -106,15 +114,17 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   }
 
   void _onTabChanged() {
-    if (widget.refreshSignal?.value == widget.tabIndex) {
-      _refresh();
-    }
+    if (widget.refreshSignal?.value != widget.tabIndex) return;
+    if (_isFresh) return;
+    _refresh();
   }
 
   Future<List<ReturnRequest>> _load() async {
-    return await api.getReturns(
+    final list = await api.getReturns(
       status: _statusFilter == 'all' ? null : _statusFilter,
     );
+    _lastLoadedAt = DateTime.now();
+    return list;
   }
 
   void _refresh() {
@@ -258,6 +268,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear),
+                            tooltip: l10n.clearSearch,
                             onPressed: () => setState(() => _searchQuery = ''),
                           )
                         : null,
@@ -296,23 +307,11 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                     return const Center(child: CircularProgressIndicator());
                   }
                   if (snapshot.hasError) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                            const SizedBox(height: 8),
-                            Text(snapshot.error.toString(), textAlign: TextAlign.center),
-                            const SizedBox(height: 12),
-                            FilledButton(
-                              onPressed: _refresh,
-                              child: Text(l10n.retry),
-                            ),
-                          ],
-                        ),
-                      ),
+                    // SYS-UX-006: shared scrollable error + Retry widget.
+                    return errorRetryView(
+                      context,
+                      error: snapshot.error!,
+                      onRetry: _refresh,
                     );
                   }
 
@@ -326,8 +325,10 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                   }).toList();
 
                   if (filtered.isEmpty) {
-                    return Center(
-                      child: Text(l10n.noReturnRequests),
+                    return emptyStateView(
+                      context,
+                      message: l10n.noReturnRequests,
+                      icon: Icons.assignment_return_outlined,
                     );
                   }
 

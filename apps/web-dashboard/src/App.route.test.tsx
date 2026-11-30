@@ -139,6 +139,26 @@ describe('App ?tab= routing (dash-20)', () => {
     expect(await screen.findByRole('heading', { name: 'Orders' })).toBeTruthy();
   });
 
+  it('PERF-008: revisiting a tab keeps the mounted screen and does not refetch its KPIs', async () => {
+    shellFetchMock();
+    setRoleToken('owner');
+    renderApp();
+    await screen.findByRole('heading', { name: 'Today' });
+    const kpiCalls = () =>
+      fetchMock.mock.calls.filter((c) => String(c[0]).includes('/dashboard/kpis')).length;
+    const before = kpiCalls();
+    expect(before).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: /Orders/ }));
+    await screen.findByRole('heading', { name: 'Orders' });
+    fireEvent.click(screen.getByRole('button', { name: /Today/ }));
+    await screen.findByRole('heading', { name: 'Today' });
+    // The Today pane stayed mounted (hidden) — no second KPI/trend fetch.
+    expect(kpiCalls()).toBe(before);
+    const trendCalls = () =>
+      fetchMock.mock.calls.filter((c) => String(c[0]).includes('/reports/sales/trend')).length;
+    expect(trendCalls()).toBe(1);
+  });
+
   it('canonicalizes Today with no ?tab=', async () => {
     shellFetchMock();
     setRoleToken('owner');

@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
-import { IMAGE_HOST, IMAGE_PROTOCOL } from './lib/image-host';
+import { OPTIMIZABLE_IMAGE_ORIGINS } from './lib/image-host';
 import { securityHeaders } from './lib/security-headers';
 
 const nextConfig: NextConfig = {
@@ -11,13 +11,15 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: path.resolve(__dirname, '../..')
   },
-  // cms-017: image-optimizer allowlist — the CDN host from env (default
-  // storage.clothmarket.pk) plus localhost for dev uploads.
+  // cms-017 + SYS-PERF-010: image-optimizer allowlist — the CDN host from env
+  // (default storage.clothmarket.pk), localhost for dev uploads, and the API /
+  // media origin used by local-media uploads.
   images: {
-    remotePatterns: [
-      { protocol: IMAGE_PROTOCOL, hostname: IMAGE_HOST, pathname: '/**' },
-      { protocol: 'http', hostname: 'localhost', pathname: '/**' }
-    ]
+    remotePatterns: OPTIMIZABLE_IMAGE_ORIGINS.map((o) => ({
+      protocol: o.protocol,
+      hostname: o.hostname,
+      pathname: '/**'
+    }))
   },
   // cms-011: baseline security headers on every route. CSP is Report-Only
   // first — a nonce would force dynamic rendering and break the ISR/static

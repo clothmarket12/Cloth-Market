@@ -34,6 +34,17 @@ interface FileBucket {
 const BASELINE_PATH = join(__dirname, 'coverage-baseline.json');
 const SUMMARY_PATH = join(__dirname, '..', 'coverage', 'coverage-summary.json');
 const MODULES_DIR = join(__dirname, '..', 'src', 'modules');
+const SRC_DIR = join(__dirname, '..', 'src');
+const COMMON_DIR = join(SRC_DIR, 'common');
+const DATABASE_DIR = join(SRC_DIR, 'database');
+
+// SYS-TST-002: the ratchet previously tracked ONLY src/modules/*/, leaving
+// src/common/** (observability, refunds, audit, tenant, security, pdf, media,
+// http), src/database/**, and the root bootstrap files with no floor — so
+// tenant-isolation, refund-accounting or audit code could drop to zero without
+// any gate noticing. These extra patterns close that hole; directory areas
+// auto-register in --update mode exactly like module directories.
+const ROOT_SOURCE_FILES = ['main.ts', 'app.module.ts', 'health.controller.ts', 'runtime-env.ts', 'load-env.ts'];
 
 // AUD-C3-033: a c8 run that silently matched almost nothing (wrong cwd/glob on
 // a different platform) would produce a tiny summary; refuse to ratchet or
@@ -62,6 +73,43 @@ export function missingModulePatterns(moduleNames: string[], patterns: string[])
   return moduleNames.filter((name) => !set.has(patternForModule(name)));
 }
 
+/** Directory names under src/common (each becomes a `common/<area>/` pattern). */
+export function commonAreaNames(commonDir: string = COMMON_DIR): string[] {
+  try {
+    return readdirSync(commonDir, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Non-module floor patterns: src/common/<area>/, src/database/, root files. */
+export function nonModulePatterns(
+  commonDir: string = COMMON_DIR
+): string[] {
+  const areas = commonAreaNames(commonDir).map((name) => `common/${name}/`);
+  return [...areas, 'database/', ...ROOT_SOURCE_FILES.map((f) => `src/${f}`)].sort();
+}
+
+/** every pattern the ratchet should track: module dirs + non-module areas. */
+export function expectedPatterns(
+  modulesDir: string = MODULES_DIR,
+  commonDir: string = COMMON_DIR
+): string[] {
+  return [
+    ...moduleDirectoryNames(modulesDir).map(patternForModule),
+    ...nonModulePatterns(commonDir)
+  ].sort();
+}
+
+/** Expected patterns absent from the committed baseline (either kind). */
+export function missingPatterns(expected: string[], patterns: string[]): string[] {
+  const set = new Set(patterns);
+  return expected.filter((p) => !set.has(p));
+}
+
 /** Number of (non-total) file entries in a c8 json-summary. */
 export function countSummaryFiles(summary: CoverageSummaryJson): number {
   return Object.keys(summary).filter((k) => k !== 'total').length;
@@ -80,11 +128,20 @@ function countSourceFiles(dir: string): number {
   return count;
 }
 
-/** True when the module backing `modules/<name>/` contains at least one .ts source. */
-export function patternHasSource(pattern: string, modulesDir: string = MODULES_DIR): boolean {
-  const match = /^modules\/([^/]+)\/$/.exec(pattern);
-  if (!match) return false;
-  return countSourceFiles(join(modulesDir, match[1])) > 0;
+/** True when the directory a pattern points at contains at least one .ts source. */
+export function patternHasSource(
+  pattern: string,
+  modulesDir: string = MODULES_DIR,
+  commonDir: string = COMMON_DIR
+): boolean {
+  const m = /^modules\/([^/]+)\/$/.exec(pattern);
+  if (m) return countSourceFiles(join(modulesDir, m[1])) > 0;
+  const c = /^common\/([^/]+)\/$/.exec(pattern);
+  if (c) return countSourceFiles(join(commonDir, c[1])) > 0;
+  if (pattern === 'database/') return countSourceFiles(DATABASE_DIR) > 0;
+  // Root bootstrap files (main.ts, app.module.ts, ...) legitimately sit at 0%
+  // in the unit run; a 0 floor is a conscious baseline, not glob drift.
+  return false;
 }
 
 export interface ZeroFloorContext {
@@ -176,14 +233,15 @@ function main(): void {
   const summary = JSON.parse(readFileSync(SUMMARY_PATH, 'utf8')) as CoverageSummaryJson;
   const baseline = readBaseline();
   const patterns = Object.keys(baseline.patterns);
-  const moduleNames = moduleDirectoryNames();
   const fileCount = countSummaryFiles(summary);
 
   if (process.argv.includes('--update')) {
-    // AUD-C3-033: auto-register any new module directory so it cannot ship
-    // with a green, uncovered ratchet. summarizeByPattern computes the union.
-    const missing = missingModulePatterns(moduleNames, patterns);
-    const targetPatterns = [...patterns, ...missing.map(patternForModule)];
+    // AUD-C3-033 + SYS-TST-002: auto-register any new module directory OR
+    // non-module area (src/common/<area>/, src/database/, root files) so it
+    // cannot ship with a green, uncovered ratchet. summarizeByPattern unions.
+    const expected = expectedPatterns();
+    const missing = missingPatterns(expected, patterns);
+    const targetPatterns = [...patterns, ...missing];
     const next = summarizeByPattern(summary, targetPatterns);
 
     // Cross-platform drift guard: a summary that matched (almost) nothing is a
@@ -228,12 +286,13 @@ function main(): void {
     return;
   }
 
-  // AUD-C3-033 (runs in CI's test:coverage): every src/modules/<name>/ must be
-  // represented in the baseline, else the ratchet silently excludes it.
-  const missing = missingModulePatterns(moduleNames, patterns);
+  // AUD-C3-033 + SYS-TST-002 (runs in CI's test:coverage): every module dir AND
+  // every non-module area must be represented in the baseline, else the
+  // ratchet silently excludes it and security/money code can regress unseen.
+  const missing = missingPatterns(expectedPatterns(), patterns);
   if (missing.length > 0) {
     for (const name of missing) {
-      console.error(`  RATCHET FAIL: module '${name}' has no baseline pattern (run pnpm test:coverage:update).`);
+      console.error(`  RATCHET FAIL: '${name}' has no baseline pattern (run pnpm test:coverage:update).`);
     }
     process.exitCode = 1;
   }

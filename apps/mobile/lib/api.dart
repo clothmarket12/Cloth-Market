@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -67,6 +67,22 @@ class ApiClient {
   String get _catalogCacheKey => 'cachedCatalogProducts_$tenantId';
   String get _catalogSavedAtKey => 'cachedCatalogSavedAt_$tenantId';
   String get _taxClassesCacheKey => 'cachedTaxClasses_$tenantId';
+
+  /// SYS-MOB-002: cleartext HTTP is allowed to loopback / RFC1918 / link-local
+  /// hosts only (mirrors the Android network security config policy). Plain
+  /// http to a public host is rejected before any request leaves the device;
+  /// production endpoints must use https.
+  void _assertCleartextAllowed() {
+    final uri = Uri.tryParse(baseUrl);
+    if (uri == null || uri.scheme.toLowerCase() != 'http') return;
+    if (!isPrivateLanHost(uri.host)) {
+      throw ApiException(
+        'CLEARTEXT_HOST_REJECTED: plain HTTP is only allowed to localhost or '
+        'private LAN addresses; use https for ${uri.host}',
+        code: 'CLEARTEXT_HOST_REJECTED',
+      );
+    }
+  }
 
   Map<String, String> headersFor({String? overrideTenantId, String? overrideUserId}) {
     final headers = <String, String>{
@@ -166,6 +182,7 @@ class ApiClient {
   }
 
   Future<dynamic> get(String path, {Map<String, String> extra = const {}}) async {
+    _assertCleartextAllowed();
     var res = await client
         .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
         .timeout(requestTimeout);
@@ -202,6 +219,7 @@ class ApiClient {
   /// server's parsed code/message on HTTP errors; returns the body bytes on
   /// 2xx.
   Future<Uint8List> getBytes(String path, {Map<String, String> extra = const {}}) async {
+    _assertCleartextAllowed();
     var res = await client
         .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
         .timeout(requestTimeout);
@@ -245,6 +263,7 @@ class ApiClient {
     Map<String, dynamic> payload, {
     Map<String, String> extra = const {},
   }) async {
+    _assertCleartextAllowed();
     var res = await client
         .post(
           Uri.parse(baseUrl + path),
@@ -525,12 +544,37 @@ class ApiClient {
       if (!hasSearch && !hasStatusFilter) {
         final cached = await loadCachedCatalog();
         final seen = cached.map((p) => p.id).toSet();
-        final union = [...cached, ...list.where((p) => !seen.contains(p.id))];
-        await cacheCatalog(
-          union.length > kMaxCachedCatalog
-              ? union.sublist(union.length - kMaxCachedCatalog)
-              : union,
-        );
+        final newOnes = list.where((p) => !seen.contains(p.id)).toList();
+        // PERF-011: only rewrite the persisted blob when the union actually
+        // changed. The old code re-decoded, re-encoded and re-wrote the whole
+        // cached catalog on every page fetch (~10 rewrites per screenful).
+        // Existing rows are compared in-memory (no JSON encoding) so a price,
+        // stock or status change still refreshes the cache.
+        var changed = newOnes.isNotEmpty;
+        if (!changed && list.isNotEmpty) {
+          final byId = {for (final p in cached) p.id: p};
+          for (final p in list) {
+            final old = byId[p.id];
+            if (old == null || old.toJson().toString() != p.toJson().toString()) {
+              changed = true;
+              break;
+            }
+          }
+        }
+        if (changed) {
+          // Replace cached rows with the fresher page version (price/stock/
+          // status may have moved) and append the newly seen products.
+          final pageById = {for (final p in list) p.id: p};
+          final union = <Product>[
+            for (final p in cached) pageById[p.id] ?? p,
+            ...newOnes,
+          ];
+          await cacheCatalog(
+            union.length > kMaxCachedCatalog
+                ? union.sublist(union.length - kMaxCachedCatalog)
+                : union,
+          );
+        }
       }
       return ProductPage(items: list, total: total);
     }
@@ -573,7 +617,15 @@ class ApiClient {
     }
   }
 
-  Future<List<Product>> loadCachedCatalog({String query = ''}) async {
+  /// SYS-MOB-004: the shared catalog cache is seeded by unfiltered Stock
+  /// browses (all statuses), but the POS may only sell ACTIVE products (the
+  /// server rejects draft/archived at replay with PRODUCT_UNAVAILABLE). POS
+  /// offline consumers therefore pass [onlyActive] so a draft/archived item
+  /// can never be offered and charged offline.
+  Future<List<Product>> loadCachedCatalog({
+    String query = '',
+    bool onlyActive = false,
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_catalogCacheKey);
@@ -582,8 +634,9 @@ class ApiClient {
           .map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
       final q = query.trim().toLowerCase();
-      if (q.isEmpty) return all;
       return all.where((p) {
+        if (onlyActive && p.status != 'active') return false;
+        if (q.isEmpty) return true;
         if (p.name.toLowerCase().contains(q)) return true;
         return p.variants.any(
           (v) =>
@@ -752,6 +805,44 @@ String uuidV4() {
   return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
 }
 
+/// SYS-MOB-002: true when [host] is a loopback / RFC1918 / link-local address
+/// (the only endpoints the app may speak plain HTTP to). Hostnames other than
+/// localhost are not verifiable here and therefore require https.
+bool isPrivateLanHost(String host) {
+  final h = host.trim().toLowerCase();
+  if (h == 'localhost' || h == '::1' || h == '[::1]') return true;
+  final parts = h.split('.');
+  if (parts.length != 4) return false;
+  final nums = <int>[];
+  for (final part in parts) {
+    final n = int.tryParse(part);
+    if (n == null || n < 0 || n > 255) return false;
+    nums.add(n);
+  }
+  final a = nums[0];
+  final b = nums[1];
+  if (a == 127) return true; // loopback
+  if (a == 10) return true; // 10.0.0.0/8
+  if (a == 192 && b == 168) return true; // 192.168.0.0/16
+  if (a == 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a == 169 && b == 254) return true; // link-local
+  return false;
+}
+
+/// SYS-UX-013: exact decimal-rupee -> paisa parsing. Avoids double math, so
+/// Rs 1,500.50 (150050 paisa) round-trips exactly instead of becoming 150100.
+/// Accepts an optional leading minus and at most two decimal digits; returns
+/// null for anything else (empty, malformed, >2 decimals).
+int? parsePaisaFromDecimalString(String input) {
+  final t = input.trim().replaceAll(',', '');
+  final match = RegExp(r'^(-)?(\d+)(?:\.(\d{1,2}))?$').firstMatch(t);
+  if (match == null) return null;
+  final sign = match.group(1) == '-' ? -1 : 1;
+  final whole = int.parse(match.group(2)!);
+  final frac = (match.group(3) ?? '').padRight(2, '0');
+  return sign * (whole * 100 + int.parse(frac));
+}
+
 /// Money is integer paisa everywhere; format for display only.
 /// cs-04: exact port of packages/shared/src/format.ts formatPaisa — integer
 /// math, JS-Math.round parity via (x + 0.5).floor(), sign before "Rs",
@@ -798,14 +889,43 @@ final ApiClient api = ApiClient();
 
 // Cycle-3 hardening: JWT access/refresh tokens live in the platform secure
 // storage (Keystore/Keychain) via flutter_secure_storage; non-secret settings
-// stay in SharedPreferences. Secure storage may be unavailable (tests,
-// desktop) — fall back to prefs so the app keeps working there.
+// stay in SharedPreferences. Secure storage may be unavailable in tests or on
+// desktop — the plaintext prefs fallback is allowed THERE ONLY.
+//
+// SYS-SEC-003: on a real Android/iOS RELEASE build the fallback is disabled.
+// If Keystore/Keychain is unavailable or corrupted we keep the token in
+// memory only (no plaintext JWT written to SharedPreferences, which is
+// extractable via rooted access / adb backup) and surface the degradation
+// through [api.secureStorageUnavailable] (the home shell shows a banner).
 const _secureStorage = FlutterSecureStorage();
+
+/// True when persisting a token to plaintext SharedPreferences is acceptable
+/// (web, desktop, debug/profile/test builds). False on mobile release builds
+/// where the token MUST live in Keystore/Keychain or nowhere.
+bool get _plaintextSecretFallbackAllowed {
+  if (kIsWeb || !kReleaseMode) return true;
+  return defaultTargetPlatform != TargetPlatform.android &&
+      defaultTargetPlatform != TargetPlatform.iOS;
+}
+
+/// Set once secure storage has failed on a mobile release build. Drives the
+/// one-time warning banner in HomeShell.
+bool secureStorageUnavailable = false;
+
+void _markSecureStorageUnavailable(String operation) {
+  secureStorageUnavailable = true;
+  debugPrint(
+    'SECURITY: secure storage $operation failed — token will NOT be persisted '
+    'to plaintext storage on this platform.',
+  );
+}
 
 Future<void> _writeSecret(String key, String value) async {
   try {
     await _secureStorage.write(key: key, value: value);
   } catch (_) {
+    _markSecureStorageUnavailable('write');
+    if (!_plaintextSecretFallbackAllowed) return; // memory only
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(key, value);
   }
@@ -816,8 +936,9 @@ Future<String?> _readSecret(String key) async {
     final v = await _secureStorage.read(key: key);
     if (v != null && v.isNotEmpty) return v;
   } catch (_) {
-    // fall through to prefs
+    _markSecureStorageUnavailable('read');
   }
+  if (!_plaintextSecretFallbackAllowed) return null;
   final prefs = await SharedPreferences.getInstance();
   return prefs.getString(key);
 }

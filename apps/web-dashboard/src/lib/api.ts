@@ -104,6 +104,15 @@ export function getStoredUser(): SessionUser | null {
   }
 }
 
+/**
+ * UX-005: the signed-in user's phone for security/PIN prompts. Returns an
+ * empty string when no session identity is stored — never a demo number, so
+ * a quick Confirm can never target an unrelated demo account.
+ */
+export function getStoredUserPhone(): string {
+  return getStoredUser()?.phone ?? '';
+}
+
 export function saveSession(
   accessToken: string,
   refreshToken: string | null,

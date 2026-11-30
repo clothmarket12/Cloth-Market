@@ -114,6 +114,11 @@ const ALLOW_UNKNOWN_READS: Record<string, string> = {
   GH_TOKEN: 'release/deploy workflow token passthrough',
   GITLEAKS_ENABLE_COMMENTS: 'security.yml gitleaks action option',
   GITLEAKS_ENABLE_SUMMARY: 'security.yml gitleaks action option',
+  // SYS-DEP-001/SYS-SF-001: release.yml release-gate step variables that
+  // mirror the NEXT_PUBLIC_API_BASE / VITE_API_URL repository variables (the
+  // real configuration keys are documented in the templates).
+  PROD_NEXT_API_BASE: 'release.yml step variable (repository variable)',
+  PROD_VITE_API_URL: 'release.yml step variable (repository variable)',
   SYFT_SHA256: 'release.yml pinned syft checksum',
   SYFT_VERSION: 'release.yml pinned syft version',
   TARGET_DB: 'restore-drill.yml step variable'

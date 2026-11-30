@@ -28,10 +28,18 @@ export function t(locale: Lang, key: string): string {
 
 // cms-006 + cms-020: canonical + hreflang en/ur + x-default. `path` is '' or
 // starts with '/'.
+// SYS-SF-002: Next only emits alternates.languages entries when the URL is
+// absolute — relative ones were silently dropped from every rendered page.
+// Canonical may stay relative (resolved via metadataBase), but each language
+// alternate must carry the SITE_URL prefix.
 export function alternatesFor(locale: Lang, path: string) {
   return {
     canonical: `/${locale}${path}`,
-    languages: { en: `/en${path}`, ur: `/ur${path}`, 'x-default': `/en${path}` }
+    languages: {
+      en: `${SITE_URL}/en${path}`,
+      ur: `${SITE_URL}/ur${path}`,
+      'x-default': `${SITE_URL}/en${path}`
+    }
   };
 }
 

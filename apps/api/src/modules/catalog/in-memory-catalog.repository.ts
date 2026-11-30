@@ -358,6 +358,23 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     return m;
   }
 
+  // SYS-PERF-001 parity: mirror the TypeORM batch-by-code lookup (matching
+  // findVariantByCode's active-barcode-or-SKU semantics). Linear here because
+  // the in-memory store has no round-trip cost.
+  async findVariantsByCodes(
+    tenantId: string,
+    codes: string[]
+  ): Promise<Map<string, CheckoutVariantLookup>> {
+    const m = new Map<string, CheckoutVariantLookup>();
+    for (const raw of codes) {
+      const code = (raw ?? '').trim();
+      if (code.length === 0 || m.has(code)) continue;
+      const f = await this.findVariantByCode(tenantId, code);
+      if (f) m.set(code, f);
+    }
+    return m;
+  }
+
   // PERF-004 (4.4): validate the merged delta set first (atomic pre-check —
   // a failure leaves ALL stocks untouched), then apply the merged changes and
   // append one movement per original delta (same ledger shape as typeorm).
