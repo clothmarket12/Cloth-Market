@@ -20,6 +20,10 @@ jobs:
       # Required to upload the SARIF results to the code-scanning dashboard.
       security-events: write
       contents: read
+      # AUD-C3-003: the analyze action's post-processing reads the run's
+      # status and waits for SARIF processing — without actions:read it dies
+      # with 'Resource not accessible by integration'.
+      actions: read
     strategy:
       fail-fast: false
       matrix:

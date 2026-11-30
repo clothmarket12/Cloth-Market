@@ -115,7 +115,7 @@ jobs:
           # product list must return a non-empty page, or the drill is red.
           tenant_read=''
           if [ "$healthy" = "1" ]; then
-            tenant_read=$(curl -sf -H 'X-Dev-Tenant-Id: 11111111-1111-4111-8111-111111111111' \
+            tenant_read=$(curl -sf -H 'X-Dev-Tenant-Id: 11111111-1111-4111-8111-111111111111' -H 'X-Dev-User-Id: drill-owner' \
               'http://localhost:3000/api/v1/products?page_size=1' || true)
           fi
           kill $api_pid 2>/dev/null || true

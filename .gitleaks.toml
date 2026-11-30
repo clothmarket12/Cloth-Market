@@ -8,9 +8,13 @@ useDefault = true
 
 [[allowlists]]
 description = "Public CI/test fixtures: CI test JWT, e2e global handle key, RFC 6238 TOTP test vector"
-regexTarget = "match"
+# AUD-C3-004: regexTarget must be "line" — gitleaks compares match-target
+# regexes against the BARE secret value, so assignment-prefixed patterns
+# never matched and the six known fixtures tripped the weekly scan.
+regexTarget = "line"
 regexes = [
   '''JWT_SECRET:\s*ci-test-jwt-secret-[0-9a-f]{32}''',
+  '''E2E_TEST_JWT_SECRET\s*=\s*['"]e2e-test-jwt-secret-key-at-least-32-chars-long['"]''',
   '''GLOBAL_HANDLES_KEY\s*=\s*['"]__clothmarketE2eHandles['"]''',
   '''RFC_SECRET_BASE32\s*=\s*['"]GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ['"]''',
 ]

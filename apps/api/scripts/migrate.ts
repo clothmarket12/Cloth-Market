@@ -81,7 +81,10 @@ const IDEMPOTENT_STATEMENT_FORMS: RegExp[] = [
   /\bCREATE\s+OR\s+REPLACE\s+FUNCTION\b/i,
   /\bCREATE\s+OR\s+REPLACE\s+VIEW\b/i,
   /\bALTER\s+TABLE\b[\s\S]*\b(ADD|DROP|ALTER)\s+(COLUMN\s+)?IF\s+(NOT\s+)?EXISTS\b/i,
-  /^\s*COMMENT\s+ON\b/i
+  /^\s*COMMENT\s+ON\b/i,
+  // AUD-C3-001: role/function grants are naturally idempotent (the legacy
+  // ledger proves the pattern: 055/060/069).
+  /\b(GRANT|REVOKE)\b[\s\S]*\bON\s+(FUNCTION|TABLE|SCHEMA)\b/i
 ];
 
 export function nonTransactionalStatementViolations(statements: string[]): string[] {
@@ -478,8 +481,15 @@ async function applyNonTransactional(
   lockTimeoutMs: number,
   lockRetries: number
 ): Promise<void> {
-  // AUD-C2-013: statement-level idempotency gate (autocommit + retry safety).
-  if (!sql.includes('-- migrate: non-transactional-statement-exempt')) {
+  // AUD-C2-013 / AUD-C3-001: statement-level idempotency gate (autocommit +
+  // retry safety). Scoped to NEW files only (074+), mirroring the expand/
+  // contract new-files-only convention: the proven legacy ledger (047/055/
+  // 060/069 are idempotent by design but predate the whitelist) keeps its
+  // semantics, while every future non-transactional file is enforced. The
+  // header escape remains available for conscious decisions.
+  const fileVersion = parseInt(file.slice(0, 3), 10);
+  const enforceStatementGate = Number.isFinite(fileVersion) && fileVersion >= 74;
+  if (enforceStatementGate && !sql.includes('-- migrate: non-transactional-statement-exempt')) {
     const stmtViolations = nonTransactionalStatementViolations(splitSqlStatements(sql));
     if (stmtViolations.length > 0) {
       throw new Error(

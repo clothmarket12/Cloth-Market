@@ -51,11 +51,24 @@ gh release download "$TAG" --dir "$RELEASE_DIR" --pattern '*' --clobber
 [ -f "$RELEASE_DIR/SHA256SUMS.txt" ] || die "SHA256SUMS.txt missing from release $TAG"
 ( cd "$RELEASE_DIR" && sha256sum -c SHA256SUMS.txt ) || die "release checksum verification failed"
 
+# AUD-C3-006: verify the checkout is EXACTLY on the release tag BEFORE the
+# backup/migrate steps — migrating the wrong revision is forward-only and
+# cannot be undone by the code rollback path. A mismatch is fatal here (the
+# operator checks out the tag and re-runs), not a post-hoc warning.
+[ -d "$MIGRATION_CHECKOUT/apps/api" ] || die "MIGRATION_CHECKOUT does not contain apps/api"
+if [ -d "$MIGRATION_CHECKOUT/.git" ]; then
+  checkout_tag=$(git -C "$MIGRATION_CHECKOUT" describe --tags --exact-match 2>/dev/null || true)
+  if [ "$checkout_tag" != "$TAG" ]; then
+    die "MIGRATION_CHECKOUT is at '${checkout_tag:-unknown}', not $TAG — check out $TAG there (git -C $MIGRATION_CHECKOUT checkout $TAG) and re-run."
+  fi
+else
+  log "WARNING: MIGRATION_CHECKOUT is not a git checkout — tag provenance cannot be verified."
+fi
+
 log "backing up the database before migrating"
 bash "$SCRIPT_DIR/pg-backup.sh"
 
 log "applying migrations (forward-only; restore on failure)"
-[ -d "$MIGRATION_CHECKOUT/apps/api" ] || die "MIGRATION_CHECKOUT does not contain apps/api"
 ( cd "$MIGRATION_CHECKOUT/apps/api" && NODE_ENV=production pnpm migrate:super )
 
 log "unpacking artifacts into $RELEASE_DIR/app"
@@ -72,12 +85,6 @@ tar -xzf "$RELEASE_DIR/clothmarket-admin-$TAG.tar.gz" -C "$RELEASE_DIR/app" --on
 # the checkout, then symlink each app's node_modules into the release dir —
 # pnpm's node_modules store is rooted in the checkout, so the app-level
 # symlinks make every runtime dependency resolvable without copying.
-if [ -d "$MIGRATION_CHECKOUT/.git" ]; then
-  checkout_tag=$(git -C "$MIGRATION_CHECKOUT" describe --tags --exact-match 2>/dev/null || true)
-  if [ "$checkout_tag" != "$TAG" ]; then
-    log "WARNING: MIGRATION_CHECKOUT is at '${checkout_tag:-unknown}', not $TAG — the installed node_modules may not match the release. Check out $TAG there and re-run."
-  fi
-fi
 log "provisioning runtime dependencies from $MIGRATION_CHECKOUT"
 [ -f "$MIGRATION_CHECKOUT/pnpm-lock.yaml" ] || die "MIGRATION_CHECKOUT has no pnpm-lock.yaml"
 ( cd "$MIGRATION_CHECKOUT" && pnpm install --frozen-lockfile )
