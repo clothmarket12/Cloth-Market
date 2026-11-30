@@ -29,7 +29,7 @@ bash scripts/install-git-hooks.sh   # pre-commit secret scan
 # 2. Install dependencies
 pnpm install
 
-# 3. Create the database schema (migrations 001-073)
+# 3. Create the database schema (migrations 001-074)
 pnpm --filter @clothmarket/api migrate:super
 
 # 4. Start the API
