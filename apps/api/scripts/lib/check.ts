@@ -2,6 +2,8 @@
 // so per-module spec files can register checks into the single runner
 // (`pnpm test`) without re-implementing the counter/summary/exit-code logic.
 
+import { recordFailure } from './failure-dump';
+
 /** A check registration function (the unit runner's `check`). */
 export type UnitCheck = (name: string, fn: () => void | Promise<void>) => Promise<void>;
 
@@ -39,6 +41,9 @@ export function createChecker(banner: string): UnitChecker {
         const detail = err instanceof Error ? err.message : String(err);
         state.failures.push(`${name}: ${detail}`);
         console.error('  ✗ ' + name + ' -> ' + detail);
+        // AUD-C1-055: persist the failure for the CI artifact (no-op without
+        // CI_RESULTS_DIR) so red runs carry the failed-check context.
+        recordFailure(banner, name, detail);
       });
   };
 

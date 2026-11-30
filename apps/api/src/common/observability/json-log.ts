@@ -13,16 +13,25 @@ import { getTenantContext } from '../tenant/tenant-context';
 // PII the API touches: phones/recipients, tokens/secrets, PINs, OTP codes,
 // authorization headers and free-form bodies (6.24's notification-body rule
 // generalized to the JSON logger).
-const SENSITIVE_KEY_RE = /phone|recipient|token|secret|password|pin|otp|authorization|body/i;
+const SENSITIVE_KEY_RE = /phone|recipient|token|secret|password|pin|otp|authorization|body|email/i;
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
-function redactFields(fields: Record<string, unknown> | undefined): Record<string, unknown> {
+// AUD-C1-056: recursive redaction — masking only top-level keys let nested
+// structures (e.g. { user: { phone } }) leak through. Walk objects and arrays
+// and mask any matching key at any depth.
+function redactValue(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(redactValue);
   const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(fields ?? {})) {
-    out[key] = SENSITIVE_KEY_RE.test(key) ? '[REDACTED]' : value;
+  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    out[key] = SENSITIVE_KEY_RE.test(key) ? '[REDACTED]' : redactValue(v);
   }
   return out;
+}
+
+function redactFields(fields: Record<string, unknown> | undefined): Record<string, unknown> {
+  return redactValue(fields ?? {}) as Record<string, unknown>;
 }
 
 /** Emit one JSON line to stdout. Never throws — logging must not break the caller. */

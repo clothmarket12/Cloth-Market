@@ -27,7 +27,13 @@ for (const entry of entries) {
   try {
     text = readFileSync(filePath, 'utf8');
   } catch {
-    // Missing files are not the budget gate's job (other gates catch that).
+    // AUD-C1-052: a budgeted path that no longer exists silently removes its
+    // protection. Deleting or renaming a budgeted file must remove the budget
+    // entry in the SAME commit — fail loudly here instead. The only exception
+    // is paths an explicit allowlist marks as not-yet-created.
+    const allowMissing = Array.isArray(budgets.allowMissing) && budgets.allowMissing.includes(entry.path);
+    if (allowMissing) continue;
+    failures.push(`${entry.path}: budgeted path is missing — remove its budget entry (or add it to allowMissing) in the same commit`);
     continue;
   }
   checked += 1;

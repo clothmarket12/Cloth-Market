@@ -62,6 +62,21 @@ jobs:
         env:
           NODE_ENV: development
         run: npx ts-node scripts/migrate.ts --super
+      - name: Set least-privilege app role password (out-of-band, never in SQL)
+        # AUD-C1-054: migration 070 creates clothmarket_app without a password;
+        # set it the same out-of-band way ci.yml does so the final API boot
+        # below can run as the LEAST-PRIVILEGE role against the restored DB.
+        working-directory: apps/api
+        run: |
+          node <<'NODE'
+          const { Client } = require('pg');
+          (async () => {
+            const client = new Client({ connectionString: process.env.PG_SUPER_URL });
+            await client.connect();
+            await client.query("ALTER ROLE clothmarket_app LOGIN PASSWORD 'clothmarket_app_dev'");
+            await client.end();
+          })().catch((err) => { console.error(err); process.exit(1); });
+          NODE
       - name: Take a backup with the operator script
         run: bash scripts/pg-backup.sh
       - name: Restore into a scratch database and verify parity
@@ -73,7 +88,10 @@ jobs:
         working-directory: apps/api
         env:
           NODE_ENV: development
-          DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_restore
+          # AUD-C1-054: boot as the least-privilege app role (RLS active) —
+          # the drill then proves the restored GRANTs/RLS still isolate a
+          # tenant-scoped read, not just that the superuser can connect.
+          DATABASE_URL: postgres://clothmarket_app:clothmarket_app_dev@localhost:5432/clothmarket_restore
           JWT_SECRET: ci-secret
           DEV_AUTH_ENABLED: 'true'
         run: |

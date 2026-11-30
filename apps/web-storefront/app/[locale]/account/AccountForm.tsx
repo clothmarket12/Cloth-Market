@@ -13,8 +13,10 @@ import {
   formatPaisa,
   formatPktDateTime,
   getAccountMe,
+  isTimeoutError,
   normalizePhone,
   requestCustomerOtp,
+  timeoutSignal,
   updateAccountAddresses,
   updateAccountProfile,
   verifyAccountSession
@@ -75,7 +77,15 @@ export default function AccountForm() {
       }
       // The mount probe (silent) must not surface an error to anonymous
       // visitors — only real actions should show a message.
-      if (!silent) setError(err instanceof Error ? err.message : t('account.loadFailed'));
+      if (!silent) {
+        setError(
+          isTimeoutError(err)
+            ? t('account.loadFailed')
+            : err instanceof Error
+              ? err.message
+              : t('account.loadFailed')
+        );
+      }
     }
   }, [t]);
 
@@ -87,7 +97,7 @@ export default function AccountForm() {
     // Probe the cookie session unconditionally — a 401/403 falls back to the
     // 'request' step silently (the cookie is not readable from JS).
     void loadMe(true);
-    fetch(API_BASE + '/marketplace/shops')
+    fetch(API_BASE + '/marketplace/shops', { signal: timeoutSignal() })
       .then((r) => (r.ok ? r.json() : []))
       .then((rows) => {
         if (Array.isArray(rows) && rows.length > 0) {
@@ -117,7 +127,13 @@ export default function AccountForm() {
       setResendCooldown(60);
       setStep('code');
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('account.sendFailed'));
+      setError(
+        isTimeoutError(err)
+          ? t('account.sendFailed')
+          : err instanceof Error
+            ? err.message
+            : t('account.sendFailed')
+      );
     } finally {
       setBusy(false);
     }
@@ -131,7 +147,13 @@ export default function AccountForm() {
       localStorage.setItem(SLUG_KEY, slug);
       await loadMe();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('account.invalidCode'));
+      setError(
+        isTimeoutError(err)
+          ? t('account.sendFailed')
+          : err instanceof Error
+            ? err.message
+            : t('account.invalidCode')
+      );
     } finally {
       setBusy(false);
     }
@@ -167,7 +189,9 @@ export default function AccountForm() {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
         signOut();
       }
-      setAddressMsg(err instanceof Error ? err.message : t('account.saveFailed'));
+      setAddressMsg(
+        isTimeoutError(err) ? t('account.saveFailed') : err instanceof Error ? err.message : t('account.saveFailed')
+      );
     } finally {
       setSavingAddresses(false);
     }
@@ -193,7 +217,13 @@ export default function AccountForm() {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
         signOut();
       }
-      setContactMsg(err instanceof Error ? err.message : t('account.contactSaveFailed'));
+      setContactMsg(
+        isTimeoutError(err)
+          ? t('account.contactSaveFailed')
+          : err instanceof Error
+            ? err.message
+            : t('account.contactSaveFailed')
+      );
     } finally {
       setSavingContact(false);
     }
@@ -219,7 +249,9 @@ export default function AccountForm() {
         signOut();
         return;
       }
-      setDisputeError(err instanceof Error ? err.message : t('account.saveFailed'));
+      setDisputeError(
+        isTimeoutError(err) ? t('account.saveFailed') : err instanceof Error ? err.message : t('account.saveFailed')
+      );
     } finally {
       setDisputeBusy(false);
     }

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { applyLoyaltyRedemption, PAISA_PER_POINT, type TaxClassConfig } from '@clothmarket/shared';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 import { posTotals } from '../lib/pos-tax';
+import { getSessionRole } from '../lib/role';
 
 interface CheckoutResult {
   order: { number: string; totalPaisa: number };
@@ -34,6 +36,12 @@ export function estimateLineRefundPaisa(
 
 export default function PosScreen() {
   const { t } = useI18n();
+  // AUD-C1-037: checkout, void and counter return are money mutations. In a
+  // scoped read-only support session they stay visible but disabled (with the
+  // shared banner) instead of dead-ending in 403s on click. Gate on `scoped`,
+  // not canMutate: POS is a staff role's primary job, so canMutate (owner/admin
+  // only) would disable the Charge button for cashiers.
+  const { isOwner, canMutate, scoped } = getSessionRole();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Product[]>([]);
   const [cart, setCart] = useState<CartLine[]>([]);
@@ -518,6 +526,7 @@ export default function PosScreen() {
     <div className="pos-layout">
       <div>
         <h2>{t('pos.title')}</h2>
+        {isOwner && !canMutate && <ReadOnlyBanner />}
         <div className="search-row">
           <input
             aria-label={t('pos.searchLabel')}
@@ -670,7 +679,7 @@ export default function PosScreen() {
         {error && <p className="error" role="alert">{error}</p>}
         <button
           className="btn big"
-          disabled={busy || cart.length === 0 || (paymentMethod === 'cash' && receivedPaisa < payableTotal)}
+          disabled={busy || scoped || cart.length === 0 || (paymentMethod === 'cash' && receivedPaisa < payableTotal)}
           onClick={() => void checkout()}
         >
           {t('pos.charge', { total: formatPaisa(payableTotal) })}
@@ -682,7 +691,7 @@ export default function PosScreen() {
           <div className="search-row">
             <input aria-label={t('pos.voidInvoiceLabel')} placeholder={t('pos.voidInvoicePlaceholder')} value={voidInvoiceNo} onChange={(e) => setVoidInvoiceNo(e.target.value)} />
             <input aria-label={t('pos.voidReasonLabel')} placeholder={t('pos.voidReason')} value={voidReason} onChange={(e) => setVoidReason(e.target.value)} />
-            <button className="btn small warn" disabled={!voidInvoiceNo.trim()} onClick={() => void voidInvoice()}>{t('pos.voidInvoice')}</button>
+            <button className="btn small warn" disabled={scoped || !voidInvoiceNo.trim()} onClick={() => void voidInvoice()}>{t('pos.voidInvoice')}</button>
           </div>
           <div className="search-row" style={{ marginTop: 8 }}>
             <input
@@ -750,7 +759,7 @@ export default function PosScreen() {
                     {t('pos.returnMethodOriginal', { method: returnLookup.order.payments?.[0]?.method ?? 'original' })}
                   </option>
                 </select>
-                <button className="btn small warn" disabled={returnNotEligible} onClick={() => void posReturn()}>
+                <button className="btn small warn" disabled={scoped || returnNotEligible} onClick={() => void posReturn()}>
                   {t('pos.posReturn')}
                 </button>
               </div>

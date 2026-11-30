@@ -1381,6 +1381,12 @@ abstract class AppLocalizations {
   /// **'Sale items modified and re-queued for sync.'**
   String get itemsModified;
 
+  /// No description provided for @offlineQueueCorrupt.
+  ///
+  /// In en, this message translates to:
+  /// **'Some queued sales could not be read. {count} row(s) were set aside for review.'**
+  String offlineQueueCorrupt(int count);
+
   /// No description provided for @discardReasonCancelled.
   ///
   /// In en, this message translates to:

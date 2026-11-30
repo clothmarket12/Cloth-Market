@@ -215,4 +215,80 @@ void main() {
     expect(approveAttempts, 2);
     expect(find.text('Return request approved successfully.'), findsOneWidget);
   });
+
+  testWidgets('POS return sends a stable Idempotency-Key across the PIN retry (AUD-C1-029)',
+      (WidgetTester tester) async {
+    final idemKeys = <String>[];
+    var returnAttempts = 0;
+    api.client = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/returns')) {
+        return http.Response(
+          jsonEncode({'data': [], 'meta': {'total': 0}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/pos/returns')) {
+        returnAttempts++;
+        idemKeys.add(request.headers['idempotency-key'] ?? '');
+        if (returnAttempts == 1) {
+          return http.Response(
+            jsonEncode({
+              'code': 'PIN_REQUIRED',
+              'message': 'Manager elevation required',
+            }),
+            403,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'id': 'ret-new', 'status': 'approved'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'POST' &&
+          request.url.path.endsWith('/auth/pin/verify')) {
+        return http.Response(
+          jsonEncode({'elevation_token': 'pos-ret-tok'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const ReturnsScreen()));
+    await tester.pumpAndSettle();
+
+    // App-bar entry point for the in-store POS return.
+    await tester.tap(find.byIcon(Icons.add_shopping_cart));
+    await tester.pumpAndSettle();
+    expect(find.text('In-Store POS Return'), findsOneWidget);
+
+    final fields = find.descendant(
+        of: find.byType(AlertDialog), matching: find.byType(TextField));
+    await tester.enterText(fields.at(0), 'INV-2026-00001');
+    await tester.enterText(fields.at(1), 'var-99');
+    await tester.tap(find.widgetWithText(FilledButton, 'Process Return'));
+    // The submit button shows an indeterminate spinner while the PIN dialog
+    // is open, so pumpAndSettle never settles — use bounded pumps.
+    for (var i = 0; i < 10; i += 1) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    // First attempt was rejected with PIN_REQUIRED → elevation prompt.
+    expect(find.text('Manager Authorization'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+    await tester.tap(find.text('Authorize'));
+    await tester.pumpAndSettle();
+
+    expect(returnAttempts, 2);
+    expect(idemKeys, hasLength(2));
+    expect(idemKeys[0], isNotEmpty);
+    expect(idemKeys[0].length, 36); // uuid v4
+    expect(idemKeys[0], idemKeys[1]); // retry reused the same key
+    expect(find.text('POS Return processed successfully.'), findsOneWidget);
+  });
 }

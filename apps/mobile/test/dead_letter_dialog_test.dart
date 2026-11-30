@@ -367,4 +367,60 @@ void main() {
     expect(find.text('STOCKINSUFFICIENT'), findsNothing);
   });
 
+  testWidgets('Modify Items cannot increment the total above cash collected (AUD-C1-030)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-cap-1',
+      items: [
+        {
+          'variantId': 'var-cap',
+          'sku': 'KUR-CAP',
+          'name': 'Capped Kurta',
+          'qty': 1,
+          'unitPricePaisa': 200000,
+        },
+      ],
+      // Rs 4,000 collected; one unit is Rs 2,000.
+      payments: [
+        {'method': 'cash', 'amountPaisa': 400000},
+      ],
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-CAP';
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+    expect(find.text('Modify Items for Sale'), findsOneWidget);
+
+    final addBtn = find.ancestor(
+      of: find.byIcon(Icons.add_circle_outline),
+      matching: find.byType(IconButton),
+    );
+    await tester.ensureVisible(addBtn);
+    // Rs 2,000 (current) + Rs 2,000 reaches exactly the Rs 4,000 paid → allowed.
+    expect(tester.widget<IconButton>(addBtn).onPressed, isNotNull);
+    await tester.tap(addBtn);
+    await tester.pumpAndSettle();
+
+    // Original Paid + New Total both read Rs 4,000.00 and the add button is
+    // now disabled: another unit would record more cash than was collected.
+    expect(find.text('Rs 4,000.00'), findsNWidgets(2));
+    expect(tester.widget<IconButton>(addBtn).onPressed, isNull);
+    await tester.tap(addBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Rs 4,000.00'), findsNWidgets(2));
+
+    // Saving at exactly the collected amount stays allowed.
+    final save = find.widgetWithText(FilledButton, 'Save & Resync');
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+  });
+
 }

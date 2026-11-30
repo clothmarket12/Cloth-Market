@@ -769,6 +769,11 @@ class AppLocalizationsUr extends AppLocalizations {
       'سیل کے آئٹمز تبدیل ہو گئے اور دوبارہ سنک کے لیے قطار میں ڈال دیے گئے۔';
 
   @override
+  String offlineQueueCorrupt(int count) {
+    return 'کچھ قطار میں موجود سیلز پڑھی نہیں جا سکیں۔ $count قطاریں جائزے کے لیے الگ رکھی گئیں۔';
+  }
+
+  @override
   String get discardReasonCancelled => 'کسٹمر نے منسوخ کیا / سامان واپس';
 
   @override

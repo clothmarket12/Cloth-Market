@@ -205,6 +205,14 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       final item = entry.value;
                       final isConflict = sale.conflictingSku != null &&
                           item['sku'] == sale.conflictingSku;
+                      // AUD-C1-030: never let a correction record more cash
+                      // than was actually collected. Increments are allowed
+                      // only while the new total stays within paidAmountPaisa
+                      // (the cash the cashier already took).
+                      final unitPrice =
+                          ((item['unitPricePaisa'] ?? 0) as num).toInt();
+                      final canIncrement =
+                          computedTotalPaisa + unitPrice <= sale.paidAmountPaisa;
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
@@ -248,10 +256,16 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                             ),
                             IconButton(
                               icon: const Icon(Icons.add_circle_outline, size: 20),
-                              onPressed: () {
-                                final current = ((item['qty'] ?? 1) as num).toInt();
-                                setSubState(() => item['qty'] = current + 1);
-                              },
+                              // Disabled once another unit would push the
+                              // recorded total above the cash already paid.
+                              onPressed: canIncrement
+                                  ? () {
+                                      final current =
+                                          ((item['qty'] ?? 1) as num).toInt();
+                                      setSubState(
+                                          () => item['qty'] = current + 1);
+                                    }
+                                  : null,
                             ),
                             IconButton(
                               icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
@@ -318,7 +332,10 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                 child: Text(l10n.cancel),
               ),
               FilledButton(
-                onPressed: editableItems.isEmpty
+                // AUD-C1-030: belt-and-braces invariant — a save that would
+                // record more cash than was collected is rejected outright.
+                onPressed: editableItems.isEmpty ||
+                        computedTotalPaisa > sale.paidAmountPaisa
                     ? null
                     : () async {
                         final messenger = ScaffoldMessenger.of(context);

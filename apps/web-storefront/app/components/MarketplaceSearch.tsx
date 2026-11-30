@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { API_BASE, formatPaisa } from '@/lib/api';
+import { API_BASE, formatPaisa, isTimeoutError, timeoutSignal } from '@/lib/api';
 import { Ltr, useI18n } from '@/lib/i18n';
 import CardImage from './CardImage';
 
@@ -54,7 +54,8 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
             '&city=' +
             encodeURIComponent(cityText.trim()) +
             (priceCap && priceCap > 0 ? '&max_price=' + encodeURIComponent(String(priceCap)) : ''),
-          { signal: controller.signal }
+          // AUD-C1-019: 5s deadline composed with the supersede controller.
+          { signal: timeoutSignal(controller.signal) }
         );
         if (!res.ok) {
           throw new Error(t('search.unavailable'));
@@ -65,7 +66,13 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return; // superseded
         setResults([]);
-        setError(err instanceof Error ? err.message : t('search.failed'));
+        setError(
+          isTimeoutError(err)
+            ? t('search.unavailable')
+            : err instanceof Error
+              ? err.message
+              : t('search.failed')
+        );
         setSearched(true);
       } finally {
         if (abortRef.current === controller) setBusy(false);

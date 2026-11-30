@@ -210,6 +210,9 @@ jobs:
           E2E_CLEAN_OTP: '1'
           # APIDB-002: reject unknown body fields so doc/DTO drift fails CI loudly.
           FORBID_NON_WHITELISTED: 'true'
+          # AUD-C1-055: the ts-node suites dump failed checks here; the
+          # upload-artifact step below preserves them for red runs.
+          CI_RESULTS_DIR: ci-results
         run: |
           node dist/main.js &
           api_pid=$!
@@ -264,6 +267,15 @@ jobs:
           pnpm test:financial-selfcheck
           pnpm test:prod-auth
           kill $api_pid 2>/dev/null || true
+      - name: Upload API-suite failure artifacts (AUD-C1-055)
+        # Keep failed-check context for red runs; green runs upload nothing.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: api-suite-failures
+          path: apps/api/ci-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   browser-e2e:
     # Cycle-4/5: Playwright browser suite (tests/e2e) as a release gate.

@@ -205,12 +205,27 @@ class ApiClient {
     var res = await client
         .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
         .timeout(requestTimeout);
-    if (res.statusCode == 401 &&
-        !path.startsWith('/auth/') &&
-        await tryRefreshToken()) {
-      res = await client
-          .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
-          .timeout(requestTimeout);
+    if (res.statusCode == 401 && !path.startsWith('/auth/')) {
+      // mob-15 parity with get()/post(): capture whether a session existed
+      // BEFORE the refresh attempt (a failed refresh clears the tokens), so a
+      // dead session still bounces the user to login instead of leaving every
+      // screen stuck on 401. A 401 with no saved session is a business/dev
+      // failure and must not redirect.
+      final hadSession = (accessToken?.isNotEmpty ?? false) ||
+          (refreshToken?.isNotEmpty ?? false);
+      var refreshed = false;
+      try {
+        refreshed = await tryRefreshToken();
+      } catch (_) {
+        refreshed = false;
+      }
+      if (refreshed) {
+        res = await client
+            .get(Uri.parse(baseUrl + path), headers: {...headersFor(), ...extra})
+            .timeout(requestTimeout);
+      } else if (hadSession) {
+        _notifySessionExpired();
+      }
     }
     if (res.statusCode >= 400) {
       var body = <String, dynamic>{};
@@ -440,11 +455,17 @@ class ApiClient {
     );
   }
 
+  /// In-store POS return (POST /pos/returns). The server replays idempotent
+  /// returns (APIDB-003, 'return:' namespace) only when a key is supplied, so
+  /// [idempotencyKey] must stay stable across retries of the same submission
+  /// (a lost 15s response followed by a staff retry would otherwise double
+  /// restock and double refund a PARTIAL return).
   Future<dynamic> posReturn({
     required String invoiceId,
     required List<Map<String, dynamic>> items,
     String refundMethod = 'cash',
     String? elevationToken,
+    String? idempotencyKey,
   }) async {
     return await post(
       '/pos/returns',
@@ -453,9 +474,12 @@ class ApiClient {
         'items': items,
         'refundMethod': refundMethod,
       },
-      extra: elevationToken != null && elevationToken.isNotEmpty
-          ? {'X-Elevation-Token': elevationToken}
-          : const {},
+      extra: {
+        if (elevationToken != null && elevationToken.isNotEmpty)
+          'X-Elevation-Token': elevationToken,
+        if (idempotencyKey != null && idempotencyKey.isNotEmpty)
+          'Idempotency-Key': idempotencyKey,
+      },
     );
   }
 

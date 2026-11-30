@@ -52,6 +52,33 @@ export function clearAdminSession(): void {
   localStorage.removeItem(ADMIN_REFRESH_KEY);
 }
 
+// AUD-C1-038: bounded admin requests (mirrors the dashboard's dash-22 20s
+// budget). A hung socket must not leave console busy/disabled state stuck —
+// one stalled lifecycle POST otherwise disables every shop action forever.
+export const REQUEST_TIMEOUT_MS = 20_000;
+
+/** AUD-C1-038: a request that exceeded REQUEST_TIMEOUT_MS. The message is
+ *  shown verbatim by the tabs' catch blocks, so it must be human-readable. */
+export class RequestTimeoutError extends Error {
+  readonly code = 'TIMEOUT';
+  constructor() {
+    super('Request timed out after 20 seconds. Check your connection and try again.');
+    this.name = 'RequestTimeoutError';
+  }
+}
+
+function isAbortError(e: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' && e instanceof DOMException && e.name === 'AbortError') ||
+    (e instanceof Error && e.name === 'AbortError')
+  );
+}
+
+/** AUD-C1-038: map AbortError to the clear timeout message; rethrow the rest. */
+function mapAbort(e: unknown): unknown {
+  return isAbortError(e) ? new RequestTimeoutError() : e;
+}
+
 let sessionExpiredHandler: (() => void) | null = null;
 /** adm-03: the App registers a handler that re-auths (clears state -> login). */
 export function setSessionExpiredHandler(handler: (() => void) | null): void {
@@ -82,7 +109,10 @@ export function refreshAccessToken(): Promise<boolean> {
         const res = await fetch(API + '/auth/refresh', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refreshToken })
+          body: JSON.stringify({ refresh_token: refreshToken }),
+          // AUD-C1-038: a stalled refresh would pin refreshInFlight (and any
+          // 401 replay awaiting it) forever — bound it like every other call.
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         });
         if (!res.ok) return false;
         const json = (await res.json()) as { access_token?: string; refresh_token?: string };
@@ -110,7 +140,9 @@ export async function logoutAdminSession(): Promise<void> {
       await fetch(API + '/auth/logout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
-        body: JSON.stringify({ refresh_token: refreshToken ?? '' })
+        body: JSON.stringify({ refresh_token: refreshToken ?? '' }),
+        // AUD-C1-038: best-effort logout must not hang the sign-out button.
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
       });
     }
   } catch {
@@ -119,20 +151,40 @@ export async function logoutAdminSession(): Promise<void> {
   clearAdminSession();
 }
 
-/** adm-03: fetch with exactly one refresh-and-replay on an expired session. */
+/** adm-03: fetch with exactly one refresh-and-replay on an expired session.
+ *  AUD-C1-038: every attempt carries AbortSignal.timeout(20s); a timed-out
+ *  GET is retried once (idempotent), then the AbortError is mapped to a clear
+ *  RequestTimeoutError so the caller's finally block always clears busy state. */
 export async function fetchWithRefresh(
   path: string,
   init: RequestInit,
   allowRefresh: boolean
 ): Promise<Response> {
-  const attempt = (overrides?: RequestInit) => fetch(API + path, overrides ?? init);
-  const res = await attempt();
+  const method = (init.method ?? 'GET').toUpperCase();
+  const attempt = (overrides?: RequestInit) =>
+    fetch(API + path, { ...(overrides ?? init), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  let res: Response;
+  try {
+    res = await attempt();
+  } catch (e) {
+    if (method !== 'GET' || !isAbortError(e)) throw mapAbort(e);
+    try {
+      res = await attempt();
+    } catch (e2) {
+      throw mapAbort(e2);
+    }
+  }
   if (!res.ok && res.status === 401 && allowRefresh && (await refreshAccessToken())) {
     // Rebuild headers with the fresh token for the replay.
     const headers = new Headers(init.headers ?? {});
     const token = typeof window !== 'undefined' ? localStorage.getItem(ADMIN_TOKEN_KEY) : null;
     if (token) headers.set('Authorization', 'Bearer ' + token);
-    const retry = await attempt({ ...init, headers });
+    let retry: Response;
+    try {
+      retry = await attempt({ ...init, headers });
+    } catch (e) {
+      throw mapAbort(e);
+    }
     if (retry.status === 401) notifySessionExpired();
     return retry;
   }

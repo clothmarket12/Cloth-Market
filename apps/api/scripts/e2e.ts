@@ -38,6 +38,7 @@ import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
+import { recordFailure } from './lib/failure-dump';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -276,7 +277,11 @@ function check(name: string, cond: boolean, detail?: unknown): void {
     console.log('  ✓ ' + name);
   } else {
     failed += 1;
-    console.log('  ✗ ' + name + (detail !== undefined ? ' — ' + JSON.stringify(detail).slice(0, 200) : ''));
+    const detailText = detail !== undefined ? JSON.stringify(detail).slice(0, 200) : '';
+    console.log('  ✗ ' + name + (detailText ? ' — ' + detailText : ''));
+    // AUD-C1-055: persist the failure for the CI artifact (no-op without
+    // CI_RESULTS_DIR) so red shard runs carry the failed-check context.
+    recordFailure('e2e', name, detailText);
   }
 }
 

@@ -171,15 +171,107 @@ describe('storefront api client contracts (cms-019)', () => {
     expect(err!.quote).toEqual(quote);
   });
 
-  it('getStoredCustomerToken is SSR-safe and reads CUSTOMER_TOKEN_KEY', async () => {
-    const { CUSTOMER_TOKEN_KEY, getStoredCustomerToken } = await import('./api');
+  // AUD-C1-017: content reports now go through the BFF (POST /account/reports),
+  // which attaches the httpOnly cookie token — no legacy localStorage read.
+  it('createContentReport POSTs the BFF /account/reports without a bearer token', async () => {
+    const { createContentReport } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      okJson({ id: 'rep-1', target_type: 'shop', target_id: 'shop-1', status: 'open' })
+    );
 
-    // environment is 'node' with no window stub — SSR path returns null.
-    expect(getStoredCustomerToken()).toBeNull();
+    const result = await createContentReport({
+      target_type: 'shop',
+      target_id: '  shop-1 ',
+      reason: '  Misleading listing '
+    });
 
-    const getItem = vi.fn(() => 'tok-123');
-    vi.stubGlobal('window', { localStorage: { getItem } });
-    expect(getStoredCustomerToken()).toBe('tok-123');
-    expect(getItem).toHaveBeenCalledWith(CUSTOMER_TOKEN_KEY);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = lastCall();
+    expect(url).toBe('/account/reports');
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      target_type: 'shop',
+      target_id: 'shop-1',
+      reason: 'Misleading listing'
+    });
+    // AUD-C1-019: the BFF call always carries the 5s deadline.
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(result).toEqual({ id: 'rep-1', target_type: 'shop', target_id: 'shop-1', status: 'open' });
+  });
+
+  it('createContentReport forwards anonymous:true on the stale-session retry', async () => {
+    const { createContentReport } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      okJson({ id: 'rep-2', target_type: 'product', target_id: 'p-1', status: 'open' })
+    );
+
+    await createContentReport({
+      target_type: 'product',
+      target_id: 'p-1',
+      reason: 'Counterfeit',
+      anonymous: true
+    });
+
+    const [, init] = lastCall();
+    expect(JSON.parse(String(init?.body))).toEqual({
+      target_type: 'product',
+      target_id: 'p-1',
+      reason: 'Counterfeit',
+      anonymous: true
+    });
+  });
+
+  it('createContentReport maps a 401 to CustomerAuthError so ReportForm retries', async () => {
+    const { createContentReport, CustomerAuthError } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      okJson({ code: 'AUTH_REQUIRED', message: 'Invalid or expired token' }, 401)
+    );
+
+    await expect(
+      createContentReport({ target_type: 'shop', target_id: 's', reason: 'x' })
+    ).rejects.toBeInstanceOf(CustomerAuthError);
+  });
+
+  // AUD-C1-019: timeout helpers.
+  it('timeoutSignal composes a caller signal so aborting it aborts the fetch signal', async () => {
+    const { timeoutSignal } = await import('./api');
+    const ctrl = new AbortController();
+    const signal = timeoutSignal(ctrl.signal);
+
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(false);
+    ctrl.abort();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('timeoutSignal returns a fresh un-aborted signal without a caller signal', async () => {
+    const { timeoutSignal } = await import('./api');
+    const signal = timeoutSignal();
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal.aborted).toBe(false);
+  });
+
+  it('isTimeoutError recognises TimeoutError but not a caller-side AbortError', async () => {
+    const { isTimeoutError } = await import('./api');
+    const timeoutErr = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    const abortErr = new DOMException('The operation was aborted', 'AbortError');
+
+    expect(isTimeoutError(timeoutErr)).toBe(true);
+    expect(isTimeoutError(abortErr)).toBe(false);
+    expect(isTimeoutError(new Error('boom'))).toBe(false);
+    expect(isTimeoutError(null)).toBe(false);
+  });
+
+  it('getShop passes an AbortSignal (5s deadline) to fetch', async () => {
+    const { getShop } = await import('./api');
+    fetchMock.mockResolvedValueOnce(
+      okJson({ slug: 's', name: 'S', city: '', description: '', categories: [], featured: [] })
+    );
+
+    await getShop('s');
+
+    const [, init] = lastCall();
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
 });

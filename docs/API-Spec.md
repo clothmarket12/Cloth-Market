@@ -207,6 +207,8 @@ Sensitive POS requests send elevation_token in the X-Elevation-Token header (X-P
 
 > GET /admin/analytics/mrr|churn|gmv|commission, GET /admin/disputes, GET /admin/moderation, GET /admin/settings, DELETE /admin/shops/{id} and PATCH /admin/shops/{id}/subscription are **planned (not implemented)** — use the routes above (reports queue, platform/settings, POST delete, subscribe/cancel/verify).
 
+> `sms.gateway_url` is writable for forward-compatibility but reserved: the notification worker reads the endpoint from environment variables (`SMS_GATEWAY_URL` / `SMS_API_URL` / `SMS_WEBHOOK_URL`), which take precedence; the stored value is write-only and not consumed yet (SEC-011).
+
 ## 10. Public API (v1)
 
 Versioned third-party API (FR-API-001…004) authenticated with a per-shop API key.

@@ -56,8 +56,11 @@ jobs:
           TAR_FLAGS=(--sort=name --mtime='UTC 2020-01-01' --owner=0 --group=0 --numeric-owner)
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-api-${VERSION}.tar.gz" \
             -C apps/api dist package.json migrations
+          # No `public/` token: this storefront intentionally has no public/
+          # directory (favicon lives in app/), and tar exits 2 on a missing
+          # path under `set -euo pipefail`.
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-storefront-${VERSION}.tar.gz" \
-            -C apps/web-storefront .next package.json next.config.ts public
+            -C apps/web-storefront .next package.json next.config.ts
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-dashboard-${VERSION}.tar.gz" \
             -C apps/web-dashboard dist
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-admin-${VERSION}.tar.gz" \

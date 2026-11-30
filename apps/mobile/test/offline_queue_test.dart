@@ -35,6 +35,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await pendingSales.clear();
+    await pendingSales.load(); // resets the AUD-C1-031 corruption counters
     api.tenantId = '11111111-1111-4111-8111-111111111111';
     api.userId = '00000000-0000-4000-8000-000000000002';
     api.accessToken = null;
@@ -156,5 +157,65 @@ void main() {
     expect(syncBackoff(4), const Duration(seconds: 240));
     expect(syncBackoff(5), const Duration(seconds: 300));
     expect(syncBackoff(99), const Duration(minutes: 5));
+  });
+
+  test('load salvages corrupt rows and keeps the valid sales (AUD-C1-031)', () async {
+    final valid = PendingSale(
+      id: 'sale-valid',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      deviceId: 'flutter-pos',
+      createdAt: '2026-11-30T10:00:00.000Z',
+    ).toJson();
+    // Second row is unreadable (missing id/items/deviceId) and would have
+    // thrown the old all-or-nothing deserializer.
+    final raw = jsonEncode([valid, {'id': 'broken-row'}]);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pendingSales', raw);
+    await prefs.remove(PendingSalesStore.corruptSalvageKey);
+
+    await pendingSales.load();
+
+    // Valid sale survives; the malformed row is dropped and counted.
+    expect(pendingSales.items.map((s) => s.id), ['sale-valid']);
+    expect(pendingSales.corruptRowsDropped, 1);
+    expect(pendingSales.hasCorruptSalvage, isTrue);
+    // The original blob is copied verbatim to the salvage key BEFORE any
+    // later _persist can overwrite the live queue.
+    expect(prefs.getString(PendingSalesStore.corruptSalvageKey), raw);
+
+    // A subsequent mutation rewrites the live key from survivors only, but
+    // must never destroy the salvage copy.
+    await pendingSales.enqueue(
+      id: 'sale-2',
+      items: [
+        {'variantId': 'var-2', 'qty': 1, 'unitPricePaisa': 50000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 50000},
+      ],
+    );
+    expect(prefs.getString(PendingSalesStore.corruptSalvageKey), raw);
+    expect(pendingSales.items.map((s) => s.id).toSet(),
+        {'sale-valid', 'sale-2'});
+  });
+
+  test('load salvages a wholly unreadable queue blob instead of wiping it (AUD-C1-031)',
+      () async {
+    const raw = '<<not a json array>>';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pendingSales', raw);
+    await prefs.remove(PendingSalesStore.corruptSalvageKey);
+
+    await pendingSales.load();
+
+    expect(pendingSales.items, isEmpty);
+    expect(pendingSales.corruptRowsDropped, 1);
+    expect(pendingSales.hasCorruptSalvage, isTrue);
+    expect(prefs.getString(PendingSalesStore.corruptSalvageKey), raw);
   });
 }

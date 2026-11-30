@@ -182,6 +182,59 @@ export class OtpService {
   }
 
   /**
+   * AUD-C1-004: charge a failed second-factor (TOTP) attempt to the same
+   * purpose-scoped SMS challenge that already enforces the 3-attempt lockout.
+   * Without this, a valid SMS code enabled unlimited TOTP guessing for its
+   * full 5-minute validity (peekVerify leaves attempts untouched when the SMS
+   * code matches). Once attempts reaches 3 the existing `attempts < 3` guard
+   * in peekVerify rejects the challenge, so the user must request a fresh OTP.
+   */
+  async recordFailedTotpAttempt(rawPhone: string, purpose: string): Promise<void> {
+    const phone = normalizePhone(rawPhone);
+    const key = phone + ':' + purpose;
+
+    if (this.dataSource?.isInitialized) {
+      try {
+        const updated: { attempts: number }[] = await this.dataSource.query(
+          `UPDATE otp_challenges
+              SET attempts = attempts + 1
+            WHERE phone = $1
+              AND purpose = $2
+              AND expires_at > now()
+              AND attempts < 3
+          RETURNING attempts`,
+          [phone, purpose]
+        );
+        // Drivers differ on whether a multi-row result is nested (same
+        // tolerant unwrap as peekVerify).
+        const rows: { attempts: number }[] =
+          Array.isArray(updated) && Array.isArray(updated[0])
+            ? (updated[0] as unknown as { attempts: number }[])
+            : (updated as unknown as { attempts: number }[]);
+        if (rows.length === 0) {
+          // Challenge is gone, expired or already locked out; keep the
+          // in-memory mirror unusable so a DB hiccup cannot resurrect it.
+          this.store.delete(key);
+          return;
+        }
+        const mem = this.store.get(key);
+        if (mem) mem.attempts = Number(rows[0].attempts);
+        return;
+      } catch {
+        // Fall back to the in-memory store when the table is unavailable.
+      }
+    }
+
+    const record = this.store.get(key);
+    if (!record) return;
+    if (Date.now() > record.expiresAt || record.attempts >= 3) {
+      this.store.delete(key);
+      return;
+    }
+    record.attempts += 1;
+  }
+
+  /**
    * SEC-011: a failed SMS send must not leave a verifiable challenge behind
    * (a delivered-but-ACK-lost code is removed too; the user simply retries)
    * and must not burn a rate-limit slot for an outage the shop caused.

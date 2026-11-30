@@ -1084,4 +1084,52 @@ describe('Phase 6 adm-09/adm-15/adm-19 console wiring', () => {
       });
     });
   });
+
+  it('AUD-C1-036: typed Save is disabled for an empty/unchanged draft so clear stays behind Reset', async () => {
+    const rows = [
+      { key: 'audit.retention_days', set: true, preview: '••••', type: 'integer', value: '730', source: 'schema', doc: 'Retention' },
+      { key: 'sms.gateway_url', set: true, preview: '••••4242', type: 'string', source: 'schema', doc: 'SMS endpoint' }
+    ];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/platform/settings')) return jsonResponse(200, rows);
+      if (url.includes('/admin/shops')) return jsonResponse(200, pageOf([shopRow()]));
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      if (url.includes('/admin/kpis')) {
+        return jsonResponse(200, {
+          total_shops: 1, approved_shops: 1, pending_shops: 0, suspended_shops: 0,
+          deleted_shops: 0, active_subscriptions: 0, mrr_paisa: 0
+        });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    render(<App />);
+
+    fireEvent.click(await screen.findByText('⚙️ Settings'));
+    const input = (await screen.findByLabelText('Value for audit.retention_days')) as HTMLInputElement;
+    const save = screen.getByRole('button', { name: 'Save audit.retention_days' }) as HTMLButtonElement;
+
+    // Untouched (empty) draft can never clear the live setting.
+    expect(save.disabled).toBe(true);
+    // A new value enables Save.
+    fireEvent.change(input, { target: { value: '365' } });
+    expect(save.disabled).toBe(false);
+    // Whitespace-only is still an empty draft.
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(save.disabled).toBe(true);
+    // Re-typing the current value is a no-op → disabled.
+    fireEvent.change(input, { target: { value: '730' } });
+    expect(save.disabled).toBe(true);
+
+    // No accidental PATCH was issued by any of the above.
+    expect(
+      fetchMock.mock.calls.filter(
+        (c) => String(c[0]).includes('/admin/platform/settings') && (c[1] as RequestInit)?.method === 'PATCH'
+      ).length
+    ).toBe(0);
+    // Explicit clear remains available through the confirmed Reset flow.
+    expect(screen.getAllByRole('button', { name: 'Reset' }).length).toBe(2);
+  });
 });

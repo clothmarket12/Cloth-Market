@@ -1,13 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import { createContentReport, CustomerAuthError, getStoredCustomerToken } from '@/lib/api';
+import { createContentReport, CustomerAuthError } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 
 // E14 (CM-077): collapsible content-report form for shop-level and
-// per-product targets. Anonymous reporting is allowed by the API; a stored
-// customer session token, if any, is attached so the report links to the
-// reporter.
+// per-product targets. Anonymous reporting is allowed by the API; the BFF
+// (POST /account/reports) attaches the httpOnly cookie session when present,
+// so a signed-in customer's report links to their account.
 export default function ReportForm(props: {
   targetType: 'shop' | 'product';
   targetId: string;
@@ -25,23 +25,22 @@ export default function ReportForm(props: {
     setBusy(true);
     setError('');
     try {
-      const token = getStoredCustomerToken();
       try {
         await createContentReport({
           target_type: props.targetType,
           target_id: props.targetId,
-          reason: reason.trim(),
-          ...(token ? { token } : {})
+          reason: reason.trim()
         });
       } catch (err) {
-        // Review fix: a stale stored token is rejected (401) rather than
-        // silently downgraded — retry once anonymously so the report still
-        // lands (the API permits anonymous content reports).
+        // AUD-C1-017: a stale cookie session is rejected (401) by the API
+        // rather than silently downgraded — retry once anonymously through
+        // the BFF so the report still lands (anonymous reports are allowed).
         if (err instanceof CustomerAuthError) {
           await createContentReport({
             target_type: props.targetType,
             target_id: props.targetId,
-            reason: reason.trim()
+            reason: reason.trim(),
+            anonymous: true
           });
         } else {
           throw err;

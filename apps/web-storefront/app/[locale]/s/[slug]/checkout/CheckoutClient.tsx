@@ -15,9 +15,11 @@ import {
   getCartQuote,
   getCustomerMe,
   getShop,
+  isTimeoutError,
   normalizePhone,
   requestCustomerOtp,
   TaxClassConfig,
+  timeoutSignal,
   verifyCustomerOtp
 } from '@/lib/api';
 import { applyLoyaltyRedemption, PAISA_PER_POINT, PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
@@ -73,7 +75,9 @@ export default function CheckoutClient() {
     setZonesError('');
     try {
       const [zonesRes, shopInfo] = await Promise.all([
-        fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/zones'),
+        fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/zones', {
+          signal: timeoutSignal()
+        }),
         getShop(slug).catch(() => null)
       ]);
       if (!zonesRes.ok) {
@@ -129,7 +133,15 @@ export default function CheckoutClient() {
         // "X is not available for purchase" on PRODUCT_UNAVAILABLE) so the
         // customer learns which line is un-quotable instead of a dead form.
         if (!cancelled) {
-          setQuoteError(e instanceof Error && e.message ? e.message : t('checkout.quoteFailed'));
+          // AUD-C1-019: a stalled quote resolves as a retryable error instead
+          // of leaving submit disabled forever.
+          setQuoteError(
+            isTimeoutError(e)
+              ? t('checkout.quoteFailed')
+              : e instanceof Error && e.message
+                ? e.message
+                : t('checkout.quoteFailed')
+          );
         }
       }
     })();
@@ -185,7 +197,13 @@ export default function CheckoutClient() {
       setOtpSent(true);
       setDevCode(res.dev_code);
     } catch (e) {
-      setLoyaltyError(e instanceof Error ? e.message : t('checkout.loyaltyVerifyFailed'));
+      setLoyaltyError(
+        isTimeoutError(e)
+          ? t('checkout.network')
+          : e instanceof Error
+            ? e.message
+            : t('checkout.loyaltyVerifyFailed')
+      );
     } finally {
       setLoyaltyBusy(false);
     }
@@ -200,7 +218,13 @@ export default function CheckoutClient() {
       const me = await getCustomerMe(access_token);
       setLoyaltyBalance(typeof me.profile.loyaltyBalance === 'number' ? me.profile.loyaltyBalance : 0);
     } catch (e) {
-      setLoyaltyError(e instanceof Error ? e.message : t('checkout.loyaltyVerifyFailed'));
+      setLoyaltyError(
+        isTimeoutError(e)
+          ? t('checkout.network')
+          : e instanceof Error
+            ? e.message
+            : t('checkout.loyaltyVerifyFailed')
+      );
     } finally {
       setLoyaltyBusy(false);
     }
@@ -229,7 +253,10 @@ export default function CheckoutClient() {
           items: cart.map((l) => ({ variantId: l.variantId, qty: l.qty })),
           ...(quote ? { expected_total_paisa: quote.totalPaisa } : {}),
           ...(loyalty.effectivePoints > 0 ? { redeem_points: loyalty.effectivePoints } : {})
-        })
+        }),
+        // AUD-C1-019: a stalled submit must resolve (the catch below maps it
+        // to checkout.network) rather than pin the button on 'Placing...'.
+        signal: timeoutSignal()
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {

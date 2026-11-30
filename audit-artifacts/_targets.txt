@@ -1,0 +1,72 @@
+================================================================================
+ID: AUD-C1-001 | Medium | Broken Workflow | dim: build-runtime
+-- location --
+.github/workflows/release.yml:50,59-60 (tar step) + missing dir apps/web-storefront/public
+-- problem --
+The release workflow's 'Package per-app payloads' step tars `-C apps/web-storefront .next package.json next.config.ts public`, but the repo has no `apps/web-storefront/public` directory and `next build` never creates one. GNU tar exits with code 2 on a missing path, and the step runs under `set -euo pipefail`, so the very first `v*` tag push (or a manual workflow_dispatch) fails the release job before any artifact is produced.
+-- evidence --
+release.yml line 60: `tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-storefront-${VERSION}.tar.gz" -C apps/web-storefront .next package.json next.config.ts public` under `set -euo pipefail` (line 50). `test -d apps/web-storefront/public` fails even though a local build exists (.next/ is present, proving builds run without creating public/). Reproduced locally: `tar -czf out.tar.gz -C apps/web-storefront .next-doesnt-matter package.json public` -> 'tar: public: Cannot stat ... Exiting with failure status' with exit code 2. The storefront serves favicon from app/favicon.ico (app dir), so nothing needs public/ at runtime.
+-- rootCause --
+The packaging step was written against the conventional Next.js layout (which always has public/) while this storefront intentionally has no public/ directory; the tar command was never exercised because no `v*` tag has ever been pushed (git tag -l is empty) and the workflow has not been run.
+-- recommendation --
+Delete the trailing `public` token from the storefront tar command in release.yml line 60 (the tarball contents .next/package.json/next.config.ts are complete for `next start`), or add `apps/web-storefront/public/.gitkeep` if a public dir is wanted for future static assets. One-line change; no other workflow reads that path.
+================================================================================
+ID: AUD-C1-003 | Low | Broken Workflow | dim: build-runtime
+-- location --
+apps/web-storefront/next.config.ts:6-8 (turbopack.root) vs node_modules/next/dist/docs/01-app/03-api-reference/05-config/01-next-config-js/turbopack.md:49
+-- problem --
+next.config.ts sets `turbopack: { root: '../..' }` as a relative path, but the Next 16 docs for this option state 'Sets the application root directory. Should be an absolute path' and the documented monorepo example uses `path.join(__dirname, '..')`. A relative value only resolves correctly when `next build`/`next dev` runs with cwd = apps/web-storefront (what `pnpm -r build` does). If the storefront is ever built from any other working directory (a release host running `next build` against an unpacked tarball, an IDE task, or a tool that launches next from the repo root), the root may mis-resolve; the docs warn an unresolvable root only produces a warning, and module resolution for the out-of-tree @clothmarket/shared dep (imported by app/[locale]/..., lib/api.ts) would then fail.
+-- evidence --
+next.config.ts lines 6-8: `turbopack: { root: '../..' }`. Bundled doc turbopack.md line 49: '| `root` | Sets the application root directory. Should be an absolute path. |' and line 110 example `root: path.join(__dirname, '..')`. The storefront imports @clothmarket/shared from 3 source files (AccountForm.tsx, CheckoutClient.tsx, lib/api.ts) which live outside the app dir, so root resolution is load-bearing. Currently harmless: CI is green because pnpm always executes scripts from the package directory.
+-- rootCause --
+Config was written with a relative path convenience that happens to match pnpm's execution context, diverging from the documented absolute-path contract.
+-- recommendation --
+Change to an absolute path computed from the config's own location: `import path from 'node:path';` and `turbopack: { root: path.resolve(__dirname, '../..') }` (the docs' own pattern). Verify with `pnpm --filter @clothmarket/web-storefront build` and the CI prerender gate.
+================================================================================
+ID: AUD-C1-016 | Medium | Data Issue | dim: storefront-web
+-- location --
+apps/api/src/modules/admin/settings.util.ts:50-53,71-77; apps/api/src/modules/notifications/sms-gateway.service.ts:32-34; apps/api/src/runtime-env.ts:22-27
+-- problem --
+The admin-writable platform setting `sms.gateway_url` has no consumer anywhere in the codebase. Its schema doc claims it is the 'SMS gateway endpoint used by the notification worker' and the header comment lists it as a writable key with 'a real consumer today' — but the SMS worker reads only environment variables, so an admin who sets the value in the dashboard gets a silent no-op.
+-- evidence --
+grep for 'sms.gateway_url' across apps/api/src matches ONLY the schema definition (settings.util.ts:71) and its comment (line 53). SmsGatewayService.gatewayUrl() (sms-gateway.service.ts:32-34) returns smsGatewayUrlFromEnv(env), which resolves SMS_GATEWAY_URL || SMS_API_URL || SMS_WEBHOOK_URL exclusively (runtime-env.ts:22-27). Zero reads of the platform_settings table value exist in the notifications, otp, or any other module. This confirms the known deferred item: the DB setting is writable but unwired.
+-- rootCause --
+The setting was registered in the schema ahead of its consumer and the comments were never corrected after the worker was wired env-only (SEC-011 single-source-of-truth design).
+-- recommendation --
+Either wire it: have SmsGatewayService resolve the URL with platform_settings['sms.gateway_url'] as a lower-priority fallback to env (requires injecting the settings reader into the service), or mark it `reserved: true` and correct both comments (settings.util.ts:50-53 and the doc string) until a consumer exists. Minimal, backward-compatible fix: the comment/doc correction plus reserved flag.
+================================================================================
+ID: AUD-C1-017 | Medium | Dead Code | dim: storefront-web
+-- location --
+apps/web-storefront/app/[locale]/s/[slug]/ReportForm.tsx:28-49; apps/web-storefront/lib/api.ts:387-396
+-- problem --
+ReportForm reads a legacy localStorage token key ('clothmarket_customer_token') that nothing writes anymore since the BFF cookie-session migration. getStoredCustomerToken() always returns null, so the authenticated-report branch and its 401-retry path are dead code, and content reports from signed-in customers always go out anonymously.
+-- evidence --
+grep across apps/web-storefront shows the key is only READ (lib/api.ts:392); the only localStorage.setItem in the app is AccountForm.tsx:131 (a different key, SLUG_KEY). The session is now the httpOnly `cm_session` cookie (lib/session.ts:6,24-26), which is unreadable from JS by design. ReportForm.tsx:28 obtains the token, and lines 40-49 implement a CustomerAuthError retry that can never trigger since the token is never present.
+-- rootCause --
+The BFF cookie migration replaced the token-storage flow but ReportForm was left on the legacy localStorage path; no BFF equivalent exists for POST /storefront/reports (unlike /account/disputes).
+-- recommendation --
+Add a BFF route (e.g. POST /account/reports) that mirrors app/[locale]/account/disputes/route.ts: sameOrigin check + parseSessionToken + apiRequest forwarding to /storefront/reports with the cookie token. ReportForm then calls the BFF without any localStorage read, and the 401-retry branch becomes live again.
+================================================================================
+ID: AUD-C1-018 | Medium | UX-Docs-Architecture | dim: storefront-web
+-- location --
+apps/web-storefront/app/globals.css:248-252 (tokens at 23-35); rendered at apps/web-storefront/app/[locale]/account/AccountForm.tsx:25-30,247,270,435 and apps/web-storefront/app/[locale]/track/TrackForm.tsx:317-323
+-- problem --
+Order/return status badges fail WCAG AA contrast. Computed ratios from the exact tokens: `.badge.warn` #c47f17 on #fdf0d7 = 2.91:1, `.badge.ok` #1f9d55 on #def4e7 = 3.03:1, `.badge.err` #d64545 on #fbe5e5 = 3.64:1, `.badge.info` #2f6fb2 on #e3eef9 = 4.42:1. Badge text is 12px (globals.css:245), so the 4.5:1 normal-text bar applies — and warn/ok even fail the 3:1 large-text bar.
+-- evidence --
+Ratios computed with the WCAG sRGB relative-luminance formula from the exact hex values in globals.css:23-35. badgeClass() (AccountForm.tsx:25-30) maps real statuses: 'pending' → warn, 'approved/delivered' → ok, 'rejected/cancelled' → err, default → info, so all four variants render in live order/return flows.
+-- rootCause --
+Full-strength text tokens were paired with soft-tint backgrounds without contrast verification.
+-- recommendation --
+Darken the badge text tokens until ≥4.5:1 on their soft backgrounds (e.g. warn → #8a5a10, ok → #14663a, err → #b02a2a, info → #1d4f8a) or lighten the soft backgrounds; adjust only the CSS tokens so all badge usages improve at once.
+================================================================================
+ID: AUD-C1-019 | Medium | UX-Docs-Architecture | dim: storefront-web
+-- location --
+apps/web-storefront/app/[locale]/s/[slug]/checkout/CheckoutClient.tsx:76-78,113,217-233; apps/web-storefront/app/[locale]/track/TrackForm.tsx:56-58,91-93; apps/web-storefront/lib/api.ts:138,156-158,165-167,188-192
+-- problem --
+The 5s AbortSignal.timeout budget exists only on server-side fetches. Every client-side fetch — checkout submit, cart quote, zones, shop/products, track, OTP, marketplace search — has no timeout; AbortController signals only cover unmount/supersede. A hung connection (API accepts but never responds — the exact failure mode the server-side 5s budgets defend against, per server-catalog.ts:20-22) leaves the UI in a permanent busy state.
+-- evidence --
+grep for AbortSignal.timeout across apps/web-storefront (excluding node_modules/tests) matches only lib/server-catalog.ts:23,45,64,115. CheckoutClient submit() fetch (line 217) passes no signal at all, so `busy` stays true and the button stays disabled ('Placing order...') indefinitely on a stalled socket; zones fetch (line 76), getShop/getShopProducts/getShopProduct/getCartQuote (lib/api.ts) likewise have no deadline.
+-- rootCause --
+Timeout hardening was applied only to server-side helpers during remediation; client fetches were not included.
+-- recommendation --
+Add AbortSignal.timeout(5000) to client fetches (compose with existing controllers via AbortSignal.any), and map TimeoutError to the existing localized error strings (checkout.network, track.unreachable, shop.loadFailed) so busy state always resolves.

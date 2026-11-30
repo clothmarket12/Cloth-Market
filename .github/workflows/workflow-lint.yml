@@ -18,10 +18,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Install actionlint 1.7.12 (pinned release)
+      - name: Install actionlint 1.7.12 (pinned tarball, sha256-verified)
+        # AUD-C1-053: replace the curl|bash installer with a checksum-verified
+        # tarball, mirroring the zizmor step below. sha256 frozen from the
+        # v1.7.12 checksums file (actionlint_1.7.12_checksums.txt, linux_amd64).
         run: |
-          bash <(curl -sSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
-          ./actionlint --version
+          curl -sSL -o /tmp/actionlint.tar.gz \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint --version
+      - name: Lint workflow files
+        run: /tmp/actionlint -color .github/workflows/*.yml
       - name: Lint workflow files
         run: ./actionlint -color .github/workflows/*.yml
 

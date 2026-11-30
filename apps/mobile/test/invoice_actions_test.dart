@@ -19,6 +19,13 @@ void main() {
     api.userId = '00000000-0000-4000-8000-000000000002';
     api.accessToken = null;
     api.refreshToken = null;
+    api.onSessionExpired = null;
+  });
+
+  tearDown(() {
+    api.onSessionExpired = null;
+    api.accessToken = null;
+    api.refreshToken = null;
   });
 
   test('getBytes attaches dev auth headers and returns PDF bytes', () async {
@@ -51,6 +58,79 @@ void main() {
           .having((e) => e.statusCode, 'statusCode', 404)
           .having((e) => e.message, 'message', 'Invoice not found')),
     );
+  });
+
+  test('getBytes notifies onSessionExpired when a hard 401 refresh fails',
+      () async {
+    // AUD-C1-027: unlike get()/post(), getBytes used to fall straight through
+    // to the 401 throw after a definitively failed refresh, so the dead
+    // session never triggered the mob-15 bounce-to-login.
+    api.accessToken = 'expired-access-token';
+    api.refreshToken = 'expired-refresh-token';
+    var fired = 0;
+    api.onSessionExpired = () => fired += 1;
+    api.client = MockClient((request) async => http.Response(
+        jsonEncode({'message': 'Invalid or expired token'}), 401,
+        headers: {'content-type': 'application/json'}));
+
+    await expectLater(
+      api.getBytes('/invoices/INV-2026-00001/pdf?format=a4'),
+      throwsA(isA<ApiException>()
+          .having((e) => e.statusCode, 'statusCode', 401)),
+    );
+
+    expect(fired, 1);
+    // The failed refresh cleared the dead tokens (as before).
+    expect(api.accessToken, isNull);
+    expect(api.refreshToken, isNull);
+  });
+
+  test('getBytes does NOT notify onSessionExpired when no session existed',
+      () async {
+    // Dev-mode / business 401 (no saved session) must not redirect to login.
+    var fired = 0;
+    api.onSessionExpired = () => fired += 1;
+    api.client = MockClient((request) async => http.Response(
+        jsonEncode({'code': 'FORBIDDEN', 'message': 'nope'}), 401,
+        headers: {'content-type': 'application/json'}));
+
+    await expectLater(
+      api.getBytes('/invoices/INV-2026-00001/pdf?format=a4'),
+      throwsA(isA<ApiException>()),
+    );
+    expect(fired, 0);
+  });
+
+  test('getBytes rotates a stale token and does not notify when refresh works',
+      () async {
+    api.accessToken = 'expired-access-token';
+    api.refreshToken = 'valid-refresh-token';
+    var fired = 0;
+    api.onSessionExpired = () => fired += 1;
+    final pdf = List<int>.generate(8, (i) => i);
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/auth/refresh')) {
+        return http.Response(
+            jsonEncode({
+              'access_token': 'rotated-access',
+              'refresh_token': 'rotated-refresh',
+              'user': {'id': 'u-1', 'role': 'owner'},
+            }),
+            200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.headers['Authorization'] == 'Bearer rotated-access') {
+        return http.Response.bytes(pdf, 200,
+            headers: {'content-type': 'application/pdf'});
+      }
+      return http.Response('{"message":"Invalid or expired token"}', 401,
+          headers: {'content-type': 'application/json'});
+    });
+
+    final bytes = await api.getBytes('/invoices/INV-2026-00001/pdf?format=a4');
+    expect(bytes, pdf);
+    expect(fired, 0);
+    expect(api.accessToken, 'rotated-access');
   });
 
   test('voidInvoice posts reason, elevation token and idempotency key',

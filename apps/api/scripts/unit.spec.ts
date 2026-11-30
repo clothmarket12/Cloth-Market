@@ -129,6 +129,8 @@ import { runCatalogSpecs } from './unit-catalog.spec';
 import { runLoyaltySpecs } from './unit-loyalty.spec';
 import { runBillingSpecs } from './unit-billing.spec';
 import { runCustomersSpecs } from './unit-customers.spec';
+import { runPublicApiSpecs } from './unit-public-api.spec';
+import { runStaffSpecs } from './unit-staff.spec';
 import { runBootGateCheck, runCatalogRepoContract, runOrdersRepoContract } from './repo-parity.spec';
 import { allocateChange, parseDiscountThresholdPercent, selectApplicableDiscount } from '../src/modules/pos/pricing';
 
@@ -702,6 +704,190 @@ async function runUnitTests(): Promise<void> {
       assert.equal(await otp.peekVerify('03001234567', 'shop_register', req.devCode), true);
       await otp.consume('03001234567', 'shop_register');
       assert.equal(await otp.peekVerify('03001234567', 'shop_register', req.devCode), false);
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      process.env.DEV_AUTH_ENABLED = prevDevAuth;
+    }
+  });
+
+  // AUD-C1-004: TOTP has no lockout of its own, so a valid SMS code previously
+  // enabled unlimited 6-digit guessing for the code's 5-minute lifetime. Every
+  // TOTP_INVALID now charges the purpose-scoped otp_challenges.attempts counter
+  // the existing 3-attempt SMS lockout already enforces.
+  await check('AUD-C1-004: failed TOTP attempts lock the SMS challenge after 3 but keep a correct code usable before then', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    process.env.NODE_ENV = 'development';
+    process.env.DEV_AUTH_ENABLED = 'true';
+    try {
+      const otp = new OtpService({ send: async () => {} });
+      const phone = '03001239991';
+      const req = await otp.request(phone, 'login');
+      const code = req.devCode ?? '';
+      assert.equal(await otp.peekVerify(phone, 'login', code), true, 'correct code verifies before any TOTP failure');
+      // Two TOTP failures keep the correct SMS code usable (not consumed).
+      await otp.recordFailedTotpAttempt(phone, 'login');
+      await otp.recordFailedTotpAttempt(phone, 'login');
+      assert.equal(await otp.peekVerify(phone, 'login', code), true, 'correct code still verifies after 2 TOTP failures');
+      // The third failure trips the existing 3-attempt lockout.
+      await otp.recordFailedTotpAttempt(phone, 'login');
+      assert.equal(await otp.peekVerify(phone, 'login', code), false, 'challenge locked after 3 TOTP failures');
+      // Missing/consumed challenge is a no-op (pending-admin branch safety).
+      await assert.doesNotReject(() => otp.recordFailedTotpAttempt(phone, 'login'));
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      process.env.DEV_AUTH_ENABLED = prevDevAuth;
+    }
+  });
+
+  await check('AUD-C1-004: /auth/otp/verify charges TOTP_INVALID to the challenge; correct OTP+TOTP still verifies', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    process.env.NODE_ENV = 'development';
+    process.env.DEV_AUTH_ENABLED = 'true';
+    try {
+      const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+      const otp = new OtpService({ send: async () => {} });
+      const totp = {
+        verifyWithStep: (_secret: string, code: string) =>
+          code === 'GOOD01' ? { valid: true, step: 5000 } : { valid: false }
+      };
+      const auth = {
+        getTotpSecret: async () => 'JBSWY3DPEHPK3PXP',
+        checkAndRecordTotpStep: async () => true,
+        resolveIdentity: async (rawPhone: string) => ({
+          userId: '11111111-1111-4111-8111-111111111111',
+          phone: rawPhone,
+          name: 'Owner',
+          email: null,
+          locale: 'en',
+          role: 'owner',
+          isPlatformAdmin: false,
+          memberships: []
+        }),
+        issueRefreshToken: async () => 'refresh-token'
+      };
+      const controller = new AuthController(
+        otp,
+        jwt,
+        { record: () => undefined } as any,
+        auth as any,
+        {} as any,
+        totp as any
+      );
+
+      // One failed TOTP does not consume the SMS code: the same code plus a
+      // correct TOTP still verifies.
+      const phoneA = '03001239992';
+      const a = await otp.request(phoneA, 'login');
+      await assert.rejects(
+        () => controller.verify({ phone: phoneA, purpose: 'login', code: a.devCode, totp: 'BADBAD' } as any),
+        (err: unknown) =>
+          err instanceof HttpException && (err.getResponse() as { code?: string }).code === 'TOTP_INVALID'
+      );
+      const ok = await controller.verify({
+        phone: phoneA,
+        purpose: 'login',
+        code: a.devCode,
+        totp: 'GOOD01'
+      } as any);
+      assert.ok(ok.access_token, 'correct OTP+TOTP verifies after one failed TOTP attempt');
+
+      // Three failed TOTPs trip the existing 3-attempt lockout; the SMS code
+      // can no longer be paired with a correct TOTP.
+      const phoneB = '03001239993';
+      const b = await otp.request(phoneB, 'login');
+      for (let i = 0; i < 3; i++) {
+        await assert.rejects(
+          () => controller.verify({ phone: phoneB, purpose: 'login', code: b.devCode, totp: 'BADBAD' } as any),
+          (err: unknown) =>
+            err instanceof HttpException && (err.getResponse() as { code?: string }).code === 'TOTP_INVALID'
+        );
+      }
+      await assert.rejects(
+        () => controller.verify({ phone: phoneB, purpose: 'login', code: b.devCode, totp: 'GOOD01' } as any),
+        (err: unknown) =>
+          err instanceof HttpException && (err.getResponse() as { code?: string }).code === 'PIN_INVALID'
+      );
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      process.env.DEV_AUTH_ENABLED = prevDevAuth;
+    }
+  });
+
+  await check('AUD-C1-004: pending-secret admin TOTP failures are charged to the live challenge', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    process.env.NODE_ENV = 'development';
+    process.env.DEV_AUTH_ENABLED = 'true';
+    try {
+      const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+      const otp = new OtpService({ send: async () => {} });
+      const totp = {
+        verifyWithStep: (_secret: string, code: string) =>
+          code === 'GOOD01' ? { valid: true, step: 6000 } : { valid: false }
+      };
+      let confirmed = 0;
+      const auth = {
+        getTotpSecret: async () => null,
+        getPlatformAdminTotpState: async () => ({ active: null, pending: 'JBSWY3DPEHPK3PXP' }),
+        checkAndRecordTotpStep: async () => true,
+        confirmTotpSecret: async () => {
+          confirmed += 1;
+        },
+        resolveIdentity: async (rawPhone: string) => ({
+          userId: '00000000-0000-4000-8000-000000000099',
+          phone: rawPhone,
+          name: 'Admin',
+          email: null,
+          locale: 'en',
+          role: 'admin',
+          isPlatformAdmin: true,
+          memberships: []
+        }),
+        issueRefreshToken: async () => 'refresh-token'
+      };
+      const controller = new AuthController(
+        otp,
+        jwt,
+        { record: () => undefined } as any,
+        auth as any,
+        {} as any,
+        totp as any
+      );
+
+      // One failed TOTP, then the same SMS code + correct TOTP verifies.
+      const phoneA = '03001239994';
+      const a = await otp.request(phoneA, 'login');
+      await assert.rejects(
+        () => controller.verify({ phone: phoneA, purpose: 'login', code: a.devCode, totp: 'BADBAD' } as any),
+        (err: unknown) =>
+          err instanceof HttpException && (err.getResponse() as { code?: string }).code === 'TOTP_INVALID'
+      );
+      const ok = await controller.verify({
+        phone: phoneA,
+        purpose: 'login',
+        code: a.devCode,
+        totp: 'GOOD01'
+      } as any);
+      assert.ok(ok.access_token, 'pending admin verifies after one failed TOTP');
+      assert.equal(confirmed, 1, 'enrollment confirmed exactly once');
+
+      // Three failed TOTPs lock the challenge for a pending-secret admin too.
+      const phoneB = '03001239995';
+      const b = await otp.request(phoneB, 'login');
+      for (let i = 0; i < 3; i++) {
+        await assert.rejects(
+          () => controller.verify({ phone: phoneB, purpose: 'login', code: b.devCode, totp: 'BADBAD' } as any),
+          (err: unknown) =>
+            err instanceof HttpException && (err.getResponse() as { code?: string }).code === 'TOTP_INVALID'
+        );
+      }
+      await assert.rejects(
+        () => controller.verify({ phone: phoneB, purpose: 'login', code: b.devCode, totp: 'GOOD01' } as any),
+        (err: unknown) =>
+          err instanceof HttpException && (err.getResponse() as { code?: string }).code === 'PIN_INVALID'
+      );
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
       process.env.DEV_AUTH_ENABLED = prevDevAuth;
@@ -2394,6 +2580,7 @@ async function runUnitTests(): Promise<void> {
     const fakeOtp = {
       peekVerify: async () => true,
       consume: async () => { consumed = true; },
+      recordFailedTotpAttempt: async () => {},
       request: async () => ({ expiresIn: 300 })
     };
     const auth = new AuthService() as any;
@@ -2452,6 +2639,7 @@ async function runUnitTests(): Promise<void> {
     const fakeOtp = {
       peekVerify: async () => true,
       consume: async () => { consumed = true; },
+      recordFailedTotpAttempt: async () => {},
       request: async () => ({ expiresIn: 300 })
     };
     const auth = new AuthService() as any;
@@ -4342,6 +4530,9 @@ async function runUnitTests(): Promise<void> {
   await runLoyaltySpecs(check);
   await runBillingSpecs(check);
   await runCustomersSpecs(check);
+  // ---- AUD-C1-048: first specs for staff + public-api so they register in coverage ----
+  await runStaffSpecs(check);
+  await runPublicApiSpecs(check);
 
   // ---- ARCH-009 (6.2): byte-golden PDF snapshots ----
   await runPdfGoldenSpecs(check);

@@ -23,15 +23,19 @@
   --accent-2: #e8a33d;        /* marigold */
   --accent-2-soft: #fdf1dc;
 
-  --rose: #e2556e;
+  /* AUD-C1-018: badge text tokens darkened to reach WCAG AA (>=4.5:1) on
+     their matching -soft backgrounds (12px normal text). Ratios: warn 5.24,
+     ok 6.08, err 5.43, info 7.04, rose 5.49. Do not lighten without
+     re-checking contrast. */
+  --rose: #b02a3d;
   --rose-soft: #fde7ec;
-  --success: #1f9d55;
+  --success: #14663a;
   --success-soft: #def4e7;
-  --danger: #d64545;
+  --danger: #b02a2a;
   --danger-soft: #fbe5e5;
-  --warn: #c47f17;
+  --warn: #8a5a10;
   --warn-soft: #fdf0d7;
-  --info: #2f6fb2;
+  --info: #1d4f8a;
   --info-soft: #e3eef9;
 
   /* Type */

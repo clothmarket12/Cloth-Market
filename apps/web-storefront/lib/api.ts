@@ -12,6 +12,27 @@ export type { TaxClassConfig };
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:3000/api/v1';
 
+// AUD-C1-019: client-side fetches must resolve within the same 5s budget the
+// server-side catalog helpers use (lib/server-catalog.ts), so a socket that
+// accepts but never responds cannot leave the UI in a permanent busy state.
+// The deadline is composed with any caller signal (unmount / supersede) so
+// neither abort source cancels the other.
+export const CLIENT_FETCH_TIMEOUT_MS = 5000;
+
+export function timeoutSignal(signal?: AbortSignal | null): AbortSignal {
+  const timeout = AbortSignal.timeout(CLIENT_FETCH_TIMEOUT_MS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+// AbortSignal.timeout rejects with a DOMException named 'TimeoutError'. A
+// caller-side abort ('AbortError') is a supersede, not a timeout, and is
+// handled by the caller that owns the controller.
+export function isTimeoutError(err: unknown): boolean {
+  return (
+    typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'TimeoutError'
+  );
+}
+
 export interface Variant {
   id: string;
   sku: string;
@@ -98,7 +119,8 @@ export async function requestReturn(input: {
     body: JSON.stringify({
       ...input,
       phone: normalizePhone(input.phone)
-    })
+    }),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -119,7 +141,8 @@ export async function requestReturnByToken(
   const res = await fetch(API_BASE + '/returns/by-token/' + encodeURIComponent(token.trim()), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input)
+    body: JSON.stringify(input),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -135,7 +158,9 @@ export async function requestReturnByToken(
 export async function getShop(slug: string, signal?: AbortSignal): Promise<ShopInfo> {
   // PERF-008: the API answers catalog reads with Cache-Control: public,
   // max-age=60 + ETag; drop no-store so the browser can reuse/revalidate.
-  const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), { signal });
+  const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug), {
+    signal: timeoutSignal(signal)
+  });
   if (res.status === 404) throw new Error('SHOP_NOT_FOUND');
   if (!res.ok) throw new Error('SHOP_LOAD_FAILED');
   return res.json() as Promise<ShopInfo>;
@@ -154,7 +179,7 @@ export async function getShopProducts(
   if (category.trim()) qs.set('category', category.trim());
   // PERF-008: cacheable public catalog (Cache-Control + ETag from the API).
   const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/products?' + qs.toString(), {
-    signal
+    signal: timeoutSignal(signal)
   });
   if (!res.ok) return { data: [] };
   return res.json() as Promise<{ data: Product[]; meta?: { total: number; page: number; page_size?: number; pageSize?: number } }>;
@@ -163,7 +188,8 @@ export async function getShopProducts(
 export async function getShopProduct(slug: string, productId: string): Promise<Product | null> {
   // PERF-008: cacheable public catalog (Cache-Control + ETag from the API).
   const res = await fetch(
-    API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId)
+    API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId),
+    { signal: timeoutSignal() }
   );
   if (!res.ok) return null;
   return res.json() as Promise<Product>;
@@ -188,7 +214,8 @@ export async function getCartQuote(
   const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/cart/quote', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items, zone_id: zoneId || undefined })
+    body: JSON.stringify({ items, zone_id: zoneId || undefined }),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -245,7 +272,8 @@ export async function requestCustomerOtp(
   const res = await fetch(API_BASE + '/storefront/otp/request', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone) })
+    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone) }),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -266,7 +294,8 @@ export async function verifyCustomerOtp(
   const res = await fetch(API_BASE + '/storefront/otp/verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone), code: code.trim() })
+    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone), code: code.trim() }),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -289,7 +318,8 @@ export async function verifyAccountSession(
   const res = await fetch('/account/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone), code: code.trim() })
+    body: JSON.stringify({ slug: slug.trim(), phone: normalizePhone(phone), code: code.trim() }),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     const json = await res.json().catch(() => ({}));
@@ -313,7 +343,8 @@ export class CustomerAuthError extends Error {
 export async function getCustomerMe(token: string): Promise<CustomerMe> {
   const res = await fetch(API_BASE + '/storefront/me', {
     headers: { Authorization: 'Bearer ' + token },
-    cache: 'no-store'
+    cache: 'no-store',
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
@@ -328,7 +359,7 @@ export async function getCustomerMe(token: string): Promise<CustomerMe> {
 // SameSite cookie holds the JWT; the browser never stores it in localStorage.
 
 export async function getAccountMe(): Promise<CustomerMe> {
-  const res = await fetch('/account/me', { cache: 'no-store' });
+  const res = await fetch('/account/me', { cache: 'no-store', signal: timeoutSignal() });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
       throw new CustomerAuthError('Session expired — please sign in again', res.status);
@@ -342,7 +373,8 @@ export async function updateAccountAddresses(addresses: string[]): Promise<Custo
   const res = await fetch('/account/me/addresses', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ addresses })
+    body: JSON.stringify({ addresses }),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
@@ -364,7 +396,8 @@ export async function updateAccountProfile(
   const res = await fetch('/account/me/profile', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(profile)
+    body: JSON.stringify(profile),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
@@ -384,17 +417,6 @@ export async function updateAccountProfile(
 // endpoints. The endpoints themselves already exist (storefront.controller.ts
 // POST /storefront/disputes, POST /storefront/reports); these are the first
 // storefront UI call sites for them.
-export const CUSTOMER_TOKEN_KEY = 'clothmarket_customer_token';
-
-export function getStoredCustomerToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage.getItem(CUSTOMER_TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
 export interface DisputeResult {
   id: string;
   order_number: string;
@@ -418,7 +440,8 @@ export async function createDispute(input: {
   const res = await fetch('/account/disputes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {
@@ -445,18 +468,21 @@ export async function createContentReport(input: {
   target_type: 'shop' | 'product';
   target_id: string;
   reason: string;
-  token?: string;
+  /** Retry path for a stale/expired session: the BFF forwards anonymously. */
+  anonymous?: boolean;
 }): Promise<ContentReportResult> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (input.token) headers.Authorization = 'Bearer ' + input.token;
-  const res = await fetch(API_BASE + '/storefront/reports', {
+  // AUD-C1-017: go through the BFF, which forwards the httpOnly cookie token.
+  // No localStorage read — the legacy customer-token flow is gone.
+  const res = await fetch('/account/reports', {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       target_type: input.target_type,
       target_id: input.target_id.trim(),
-      reason: input.reason.trim()
-    })
+      reason: input.reason.trim(),
+      ...(input.anonymous ? { anonymous: true } : {})
+    }),
+    signal: timeoutSignal()
   });
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) {

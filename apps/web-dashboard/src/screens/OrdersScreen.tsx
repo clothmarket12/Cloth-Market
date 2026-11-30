@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import OrderDetailDrawer from '../components/OrderDetailDrawer';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { api, formatPaisa } from '../lib/api';
 import type { Order } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import { getSessionRole } from '../lib/role';
 import { useRequest } from '../lib/useRequest';
 // F-12: Use DIRECT_ORDER_TRANSITIONS so generic 'delivered' button is not rendered;
 // 'delivered' is reached via COD Delivered reconciliation.
@@ -11,6 +13,12 @@ import { DIRECT_ORDER_TRANSITIONS } from '@clothmarket/shared';
 
 export default function OrdersScreen() {
   const { t } = useI18n();
+  // AUD-C1-037: status transitions, courier fulfillment, pickup OTP and COD
+  // reconciliation are mutations. They are hidden for a scoped read-only
+  // support session. NOTE: the gate is the `scoped` claim, not canMutate —
+  // order endpoints are NOT OwnerGuard (SRS: staff may view/fulfill orders),
+  // so canMutate (owner/admin only) would wrongly hide them from staff.
+  const { isOwner, canMutate, scoped } = getSessionRole();
   const [orders, setOrders] = useState<Order[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   // dash-10: applied list filters. Search applies on submit (Enter/button);
@@ -147,6 +155,7 @@ export default function OrdersScreen() {
   return (
     <div>
       <h2>{t('orders.title')}</h2>
+      {isOwner && !canMutate && <ReadOnlyBanner />}
       <div className="search-row" style={{ marginBottom: 12 }}>
         <input
           type="text"
@@ -233,22 +242,26 @@ export default function OrdersScreen() {
                 >
                   {t('orders.view')}
                 </button>{' '}
-                {(DIRECT_ORDER_TRANSITIONS[o.status] ?? []).map((to) => (
-                  <button key={to} className="btn small" onClick={() => void act(o.id, to)}>{statusLabel(to)}</button>
-                ))}
-                {o.status === 'processing' && (
-                  <button className="btn small" onClick={() => void fulfill(o.id)}>{t('orders.fulfill')}</button>
-                )}{' '}
-                {(o.status === 'confirmed' || o.status === 'processing') && (
+                {!scoped && (
                   <>
-                    <button className="btn small ghost" onClick={() => void pickupCode(o.id)}>{t('orders.pickupOtp')}</button>{' '}
-                    <button className="btn small ghost" onClick={() => void verifyPickup(o.id)}>{t('orders.verifyPickup')}</button>
+                    {(DIRECT_ORDER_TRANSITIONS[o.status] ?? []).map((to) => (
+                      <button key={to} className="btn small" onClick={() => void act(o.id, to)}>{statusLabel(to)}</button>
+                    ))}
+                    {o.status === 'processing' && (
+                      <button className="btn small" onClick={() => void fulfill(o.id)}>{t('orders.fulfill')}</button>
+                    )}{' '}
+                    {(o.status === 'confirmed' || o.status === 'processing') && (
+                      <>
+                        <button className="btn small ghost" onClick={() => void pickupCode(o.id)}>{t('orders.pickupOtp')}</button>{' '}
+                        <button className="btn small ghost" onClick={() => void verifyPickup(o.id)}>{t('orders.verifyPickup')}</button>
+                      </>
+                    )}
+                    {o.status === 'shipped' && (
+                      <button className="btn small" onClick={() => void codDelivered(o.id, o.totalPaisa, o.codFlag ?? o.paidPaisa < o.totalPaisa)}>
+                        {(o.codFlag ?? o.paidPaisa < o.totalPaisa) ? t('orders.codDelivered') : t('orders.markDelivered')}
+                      </button>
+                    )}
                   </>
-                )}
-                {o.status === 'shipped' && (
-                  <button className="btn small" onClick={() => void codDelivered(o.id, o.totalPaisa, o.codFlag ?? o.paidPaisa < o.totalPaisa)}>
-                    {(o.codFlag ?? o.paidPaisa < o.totalPaisa) ? t('orders.codDelivered') : t('orders.markDelivered')}
-                  </button>
                 )}
               </td>
             </tr>

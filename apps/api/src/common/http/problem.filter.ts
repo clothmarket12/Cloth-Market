@@ -1,4 +1,5 @@
-import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from '@nestjs/common';
+import { logJson } from '../observability/json-log';
 import { captureError } from '../observability/sentry';
 
 // M-10 / API-Spec: every error is an RFC 7807 application/problem+json
@@ -28,7 +29,15 @@ const TITLES: Record<number, string> = {
 
 @Catch()
 export class ProblemFilter implements ExceptionFilter {
-  private readonly logger = new Logger('ExceptionFilter');
+
+  // AUD-C1-051: 5xx logging must go through the observability module's JSON
+  // logger so the key-based redaction applies — the Nest Logger writes plain
+  // text that bypasses it. Strip the query string from the logged URL (query
+  // params can carry phones/OTP codes), mirroring metrics' normalizeRoutePath.
+  private static logPath(req: { method?: string; originalUrl?: string; url?: string }): string {
+    const raw = (req.originalUrl ?? req.url ?? '').split('?')[0];
+    return `${req.method ?? ''} ${raw}`;
+  }
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
@@ -74,12 +83,14 @@ export class ProblemFilter implements ExceptionFilter {
         if (b.quote && typeof b.quote === 'object') extra.quote = b.quote;
       }
       if (status >= 500) {
-        this.logger.error(`${req.method ?? ''} ${req.originalUrl ?? ''}: ${detail}`);
+        // AUD-C1-051: JSON log with redaction; the query string is stripped
+        // from the URL so sensitive params never reach the log.
+        logJson('error', ProblemFilter.logPath(req), { status, code, detail });
         // DEV-014 (6.25): 5xx responses are exactly the class errors worth
         // shipping — capture with the request context (no-op without SENTRY_DSN).
         captureError(exception, {
           method: req.method,
-          url: req.originalUrl ?? req.url ?? '',
+          url: ProblemFilter.logPath(req),
           status,
           code
         });
@@ -105,11 +116,15 @@ export class ProblemFilter implements ExceptionFilter {
         }
       }
     } else {
-      // Unexpected errors must not leak internals; log the full stack.
-      this.logger.error(exception instanceof Error ? (exception.stack ?? exception.message) : String(exception));
+      // Unexpected errors must not leak internals to the client; the full
+      // stack still ships to the JSON log (redaction applies to the field
+      // KEYS, not the stack text — the client-facing detail is sanitized below).
+      logJson('error', ProblemFilter.logPath(req), {
+        error: exception instanceof Error ? (exception.stack ?? exception.message) : String(exception)
+      });
       // DEV-014 (6.25): non-Http exceptions are 500s by definition — report
       // them (no-op without SENTRY_DSN).
-      captureError(exception, { method: req.method, url: req.originalUrl ?? req.url ?? '' });
+      captureError(exception, { method: req.method, url: ProblemFilter.logPath(req) });
       if (
         exception instanceof Error &&
         /invalid input syntax for type uuid/i.test(exception.message)

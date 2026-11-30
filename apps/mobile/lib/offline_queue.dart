@@ -152,7 +152,21 @@ extension PendingSaleConflict on PendingSale {
 
 class PendingSalesStore extends ChangeNotifier {
   static const _prefsKey = 'pendingSales';
+
+  /// AUD-C1-031: where a copy of the raw queue blob is kept when corrupted
+  /// rows are dropped during [load]. The next [_persist] rewrites
+  /// [_prefsKey] from the surviving rows only, so this salvage copy is the
+  /// only remaining trace of the dropped sales (money already collected).
+  /// It is intentionally never cleared automatically.
+  static const corruptSalvageKey = 'pendingSalesCorrupt';
   List<PendingSale> _items = [];
+
+  /// AUD-C1-031: number of unreadable rows dropped by the most recent [load].
+  /// Zero when every row parsed; at least one when the whole blob was
+  /// unreadable. Drives the POS warning banner.
+  int _corruptRowsDropped = 0;
+  int get corruptRowsDropped => _corruptRowsDropped;
+  bool get hasCorruptSalvage => _corruptRowsDropped > 0;
   bool _syncing = false;
 
   /// PERF-014: whether the most recent sync attempt reached the server at
@@ -168,19 +182,71 @@ class PendingSalesStore extends ChangeNotifier {
   bool get syncing => _syncing;
 
   Future<void> load() async {
+    _corruptRowsDropped = 0;
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_prefsKey);
-      if (raw != null) {
-        _items = (jsonDecode(raw) as List<dynamic>)
-            .map((e) => PendingSale.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList();
-      } else {
+      if (raw == null || raw.isEmpty) {
         _items = [];
+        notifyListeners();
+        return;
+      }
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(raw);
+      } catch (_) {
+        decoded = null;
+      }
+      if (decoded is! List) {
+        // The blob is not even a JSON array. Salvage the raw string before
+        // anything can overwrite it and keep the queue empty.
+        await _salvage(prefs, raw);
+        _items = [];
+        _corruptRowsDropped = 1;
+        notifyListeners();
+        return;
+      }
+      // AUD-C1-031: parse rows one-by-one so malformed rows (an interrupted
+      // prefs write, disk corruption, or schema drift after an app update)
+      // cannot discard the whole queue. Valid sales survive; the raw blob is
+      // copied to the salvage key before the next _persist can overwrite it.
+      final valid = <PendingSale>[];
+      var dropped = 0;
+      for (final row in decoded) {
+        try {
+          valid.add(PendingSale.fromJson(
+              Map<String, dynamic>.from(row as Map)));
+        } catch (_) {
+          dropped += 1;
+        }
+      }
+      _items = valid;
+      _corruptRowsDropped = dropped;
+      if (dropped > 0) {
+        await _salvage(prefs, raw);
       }
       notifyListeners();
     } catch (_) {
-      // Ignore corrupt preferences during boot.
+      // Never let a boot-time storage failure crash the app; keep whatever
+      // was already loaded rather than silently emptying the queue.
+    }
+  }
+
+  /// Copies the unreadable queue blob to [corruptSalvageKey] once. An existing
+  /// salvage copy is preserved (never overwritten by a later boot) so the
+  /// earliest unreviewed corruption is not lost.
+  Future<void> _salvage(SharedPreferences prefs, String raw) async {
+    try {
+      final existing = prefs.getString(corruptSalvageKey);
+      if (existing == null || existing.isEmpty) {
+        await prefs.setString(corruptSalvageKey, raw);
+      }
+      await prefs.setInt(
+        'pendingSalesCorruptAt',
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    } catch (_) {
+      // Best-effort salvage; never block boot.
     }
   }
 

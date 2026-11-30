@@ -117,6 +117,11 @@ export default function SettingsTab(props: {
           {settings.filter((s) => s.source !== 'legacy').map((s) => {
             const busy = settingBusyKey === s.key;
             const draft = settingDrafts[s.key] ?? '';
+            // AUD-C1-036: the server treats value:'' as a deliberate clear, so
+            // an untouched (empty) draft must never be submittable — clearing
+            // stays behind the confirmed Reset flow. A draft equal to the live
+            // value is a no-op, so it stays disabled as well.
+            const saveDisabled = busy || draft.trim() === '' || draft === (s.value ?? '');
             return (
               <tr key={s.key}>
                 <td>
@@ -161,7 +166,8 @@ export default function SettingsTab(props: {
                       <button
                         className="btn small"
                         aria-label={'Save ' + s.key}
-                        disabled={busy}
+                        disabled={saveDisabled}
+                        title={draft.trim() === '' ? 'Enter a value, or use Reset to clear this setting.' : undefined}
                         onClick={() => void saveTypedSetting(s.key, draft)}
                       >
                         {busy ? 'Saving…' : 'Save'}

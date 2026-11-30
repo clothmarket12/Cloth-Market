@@ -212,4 +212,47 @@ describe('PosScreen atomic checkout (dash-09)', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('Request timed out');
   });
+
+  it('AUD-C1-037: a scoped support session disables checkout, void and counter return', async () => {
+    // Override the owner JWT with a read-only support session token.
+    localStorage.clear();
+    const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+      .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    const body = btoa(
+      JSON.stringify({ tenant_id: 't-1', role: 'owner', scoped: true, exp: Math.floor(Date.now() / 1000) + 3600 })
+    ).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    localStorage.setItem('cm-dashboard-token', header + '.' + body + '.sig');
+    // Lookup routes so the counter-return panel renders for the assertion.
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/invoices/')) {
+        return jsonResponse(200, { id: 'inv-1', orderId: 'o-1', type: 'sale', number: 'INV-1', totalPaisa: 100000, voided: false });
+      }
+      if (url.includes('/orders/o-1')) {
+        return jsonResponse(200, {
+          id: 'o-1',
+          number: 'ORD-1',
+          items: [
+            { variantId: 'v1', qty: 1, unitPricePaisa: 100000, discountPaisa: 0, taxPaisa: 0, name: 'Test Kurta', sku: 'SKU-1', returnedQty: 0 }
+          ]
+        });
+      }
+      if (url.includes('/products?search=')) return jsonResponse(200, { data: [PRODUCT] });
+      return jsonResponse(200, {});
+    });
+    renderPos();
+    expect(screen.getByText('Read-only support session — changes are disabled.')).toBeTruthy();
+
+    await addProductToCart();
+    // Cash covers the payable total, so ONLY the read-only gate keeps this disabled.
+    fireEvent.change(screen.getByPlaceholderText('Cash received (Rs)'), { target: { value: '2000' } });
+    expect((screen.getByRole('button', { name: /Charge/ }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Invoice number to void'), { target: { value: 'INV-1' } });
+    expect((screen.getByRole('button', { name: 'Void Invoice' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Invoice number for return'), { target: { value: 'INV-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Look up' }));
+    expect((await screen.findByRole('button', { name: 'Process Return' }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

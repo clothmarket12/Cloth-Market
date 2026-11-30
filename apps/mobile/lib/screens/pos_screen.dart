@@ -81,12 +81,15 @@ class _PosScreenState extends State<PosScreen> {
   Future<void> _searchProducts() async {
     setState(() => _busy = true);
     try {
-      final data = await api
-          .get('/products?search=${Uri.encodeComponent(_search.text)}&status=active');
-      final products = (data['data'] as List<dynamic>)
-          .map((p) => Product.fromJson(p as Map<String, dynamic>))
-          .toList();
-      await api.cacheCatalog(products);
+      // cs-08: route search through getProductsPage so the offline catalog
+      // union is never touched by a filtered lookup (only unfiltered browses
+      // seed it). The old direct get() + cacheCatalog(products) replaced the
+      // whole cached catalog with just the current search results.
+      final page = await api.getProductsPage(
+        search: _search.text,
+        status: 'active',
+      );
+      final products = page.items;
       setState(() {
         _results = products;
         _error = null;
@@ -514,6 +517,38 @@ class _PosScreenState extends State<PosScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
         children: [
+          // AUD-C1-031: warn when load() had to drop unreadable queued rows
+          // (they are retained under PendingSalesStore.corruptSalvageKey).
+          // Rendered independently of items.isEmpty so a fully corrupted
+          // queue still surfaces instead of silently looking empty.
+          ListenableBuilder(
+            listenable: pendingSales,
+            builder: (context, _) {
+              if (!pendingSales.hasCorruptSalvage) {
+                return const SizedBox.shrink();
+              }
+              return Card(
+                color: const Color(0xFFFFEBEE),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      Icon(Icons.report_problem_outlined,
+                          size: 18, color: Colors.red.shade800),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.offlineQueueCorrupt(
+                              pendingSales.corruptRowsDropped),
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
           ListenableBuilder(
             listenable: pendingSales,
             builder: (context, _) {

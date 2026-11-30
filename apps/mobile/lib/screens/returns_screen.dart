@@ -529,6 +529,10 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
   final _variantCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController(text: '1');
   final _reasonCtrl = TextEditingController(text: 'Customer in-store return');
+  // Stable across retries of THIS submission (PIN re-prompts included), so a
+  // lost response followed by a staff retry replays server-side instead of
+  // double-restocking/double-refunding (APIDB-003 'return:' namespace).
+  late final String _idempotencyKey = uuidV4();
   String _refundMethod = 'cash';
   bool _submitting = false;
   String? _dialogError;
@@ -573,6 +577,7 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
             ],
             refundMethod: _refundMethod,
             elevationToken: elevationToken,
+            idempotencyKey: _idempotencyKey,
           );
           break;
         } on ApiException catch (e) {

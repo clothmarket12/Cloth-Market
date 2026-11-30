@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { API_BASE } from '@/lib/api';
+import { API_BASE, timeoutSignal } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import type { ShopDirectoryShop } from '@/lib/server-catalog';
 
@@ -22,7 +22,7 @@ export default function ShopDirectory(props: {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(API_BASE + '/marketplace/shops');
+      const res = await fetch(API_BASE + '/marketplace/shops', { signal: timeoutSignal() });
       if (!res.ok) throw new Error(t('dir.loadShops'));
       const data: unknown = await res.json();
       setShops(Array.isArray(data) ? (data as ShopDirectoryShop[]) : []);

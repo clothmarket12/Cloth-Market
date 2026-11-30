@@ -8,9 +8,11 @@ import {
   createDispute,
   formatPaisa,
   formatPktDateTime,
+  isTimeoutError,
   normalizePhone,
   requestReturn,
   requestReturnByToken,
+  timeoutSignal,
   TrackResult
 } from '@/lib/api';
 
@@ -54,7 +56,8 @@ export default function TrackForm() {
       const qs = new URLSearchParams({ phone: normPhone });
       if (slug.trim()) qs.set('slug', slug.trim());
       const res = await fetch(
-        API_BASE + '/track/' + encodeURIComponent(cleanNumber) + '?' + qs.toString()
+        API_BASE + '/track/' + encodeURIComponent(cleanNumber) + '?' + qs.toString(),
+        { signal: timeoutSignal() }
       );
       if (res.status === 404) {
         setError(t('track.notFound'));
@@ -89,7 +92,8 @@ export default function TrackForm() {
     setDisputeMsg('');
     try {
       const res = await fetch(
-        API_BASE + '/track/by-token/' + encodeURIComponent(token.trim())
+        API_BASE + '/track/by-token/' + encodeURIComponent(token.trim()),
+        { signal: timeoutSignal() }
       );
       if (res.status === 404) {
         setError(t('track.notFound'));
@@ -150,7 +154,9 @@ export default function TrackForm() {
       if (tokenMode) await trackByToken();
       else await track();
     } catch (e) {
-      setReturnError(e instanceof Error ? e.message : String(e));
+      setReturnError(
+        isTimeoutError(e) ? t('track.unreachable') : e instanceof Error ? e.message : String(e)
+      );
     } finally {
       setReturnBusy(false);
     }
@@ -180,7 +186,9 @@ export default function TrackForm() {
       setDisputeOpen(false);
       setDisputeReason('');
     } catch (e) {
-      setDisputeError(e instanceof Error ? e.message : String(e));
+      setDisputeError(
+        isTimeoutError(e) ? t('track.unreachable') : e instanceof Error ? e.message : String(e)
+      );
     } finally {
       setDisputeBusy(false);
     }

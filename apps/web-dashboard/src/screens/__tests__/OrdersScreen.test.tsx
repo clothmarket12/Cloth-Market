@@ -58,12 +58,29 @@ function jsonResponse(status: number, body: unknown): Response {
 
 const fetchMock = vi.fn();
 
+// AUD-C1-037: mutation buttons are gated on getSessionRole(), so give the
+// suite a real owner JWT (the scoped/staff cases override it per test).
+function setRoleToken(role = 'owner', scoped = false): void {
+  const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const body = btoa(
+    JSON.stringify({
+      tenant_id: 't-1',
+      role,
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      ...(scoped ? { scoped: true } : {})
+    })
+  ).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  localStorage.setItem('cm-dashboard-token', header + '.' + body + '.sig');
+}
+
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('open', vi.fn(() => ({ location: { href: '' }, closed: false })));
   // jsdom has no createObjectURL/revokeObjectURL — add them to the real URL class.
   Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:mock'), revokeObjectURL: vi.fn() });
   localStorage.clear();
+  setRoleToken();
 });
 
 afterEach(() => {
@@ -272,5 +289,31 @@ describe('OrdersScreen (dash-10)', () => {
     renderScreen();
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('Request timed out');
+  });
+
+  it('AUD-C1-037: a scoped support session shows the read-only banner and hides order mutations', async () => {
+    localStorage.clear();
+    setRoleToken('owner', true);
+    mockFetchRoutes();
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    expect(screen.getByText('Read-only support session — changes are disabled.')).toBeTruthy();
+    // Read-only affordance stays (View opens the read-only drawer)…
+    expect(screen.getByRole('button', { name: 'View' })).toBeTruthy();
+    // …but every order mutation is gone (no dead 403 buttons).
+    expect(screen.queryByRole('button', { name: 'Fulfill' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Shipped' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Pickup OTP' })).toBeNull();
+  });
+
+  it('AUD-C1-037: a staff session keeps order mutations (not OwnerGuard) and shows no banner', async () => {
+    localStorage.clear();
+    setRoleToken('staff');
+    mockFetchRoutes();
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    expect(screen.queryByText('Read-only support session — changes are disabled.')).toBeNull();
+    // Staff may view/fulfill orders per the SRS — the gate must not use canMutate.
+    expect(screen.getByRole('button', { name: 'Fulfill' })).toBeTruthy();
   });
 });

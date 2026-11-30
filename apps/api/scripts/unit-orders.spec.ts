@@ -234,6 +234,139 @@ export async function runOrdersSpecs(check: UnitCheck): Promise<void> {
     await assert.rejects(() => svc.voidInvoice(TENANT, sale.id, 'twice', 'u1'), /ALREADY_VOIDED/);
   });
 
+  // AUD-C1-013: voidInvoice must serialize with concurrent return approvals by
+  // taking the order row lock BEFORE it reads returnedQty/paidPaisa. The old
+  // unlocked read let a partial return commit in the gap: the void restored the
+  // full unreturned qty on top of the return's own restock (stock inflation) and
+  // reversed spend/loyalty twice from the stale snapshot.
+  await check('AUD-C1-013: voidInvoice locks the order row before restoring stock (races a partial return)', async () => {
+    class RaceOrdersRepository extends InMemoryOrdersRepository {
+      lockReads = 0;
+      private fired = false;
+      private onLockedRead?: () => Promise<void>;
+      private onUnlockedRead?: () => Promise<void>;
+      arm(handlers: { onLockedRead?: () => Promise<void>; onUnlockedRead?: () => Promise<void> }): void {
+        this.onLockedRead = handlers.onLockedRead;
+        this.onUnlockedRead = handlers.onUnlockedRead;
+      }
+      async findOrderForUpdate(tenantId: string, orderId: string): Promise<OrderRecord | undefined> {
+        this.lockReads += 1;
+        // A concurrent return commits BEFORE the lock is granted; once the
+        // void holds the row lock it must observe that committed state.
+        if (!this.fired && this.onLockedRead) {
+          this.fired = true;
+          await this.onLockedRead();
+        }
+        return super.findOrderForUpdate(tenantId, orderId);
+      }
+      async findOrder(tenantId: string, orderId: string): Promise<OrderRecord | undefined> {
+        const snapshot = await super.findOrder(tenantId, orderId);
+        if (!this.fired && this.onUnlockedRead) {
+          // Stale snapshot for the old unlocked-read path: clone BEFORE the
+          // concurrent return lands, then let it mutate the live row. Later
+          // internal reads (transition/markItemsRestored) must keep the
+          // in-memory repo's live-reference semantics.
+          this.fired = true;
+          const clone = snapshot
+            ? {
+                ...snapshot,
+                items: snapshot.items.map((i) => ({ ...i })),
+                payments: snapshot.payments.map((p) => ({ ...p }))
+              }
+            : undefined;
+          await this.onUnlockedRead();
+          return clone;
+        }
+        return snapshot;
+      }
+    }
+
+    class RecordingCustomers extends InMemoryCustomerRepository {
+      readonly refunds: number[] = [];
+      async reverseOnRefund(
+        tenantId: string,
+        phone: string,
+        refundPaisa: number,
+        decrementOrderCount = false
+      ): Promise<void> {
+        this.refunds.push(refundPaisa);
+        return super.reverseOnRefund(tenantId, phone, refundPaisa, decrementOrderCount);
+      }
+    }
+
+    const orders = new RaceOrdersRepository();
+    const catalog = new InMemoryCatalogRepository();
+    const customers = new RecordingCustomers();
+    const svc = new OrdersService(
+      orders,
+      catalog,
+      new NoopUnitOfWork() as unknown as UnitOfWork,
+      customers
+    );
+    const phone = '03001112222';
+    const { variantId, stock } = await seedVariant(catalog, 0);
+    await customers.upsertByPhone(TENANT, { phone });
+    await customers.touchOnOrder(TENANT, phone, 200000);
+    const order = await orders.addOrder(
+      baseOrder({
+        status: 'delivered',
+        paidPaisa: 200000,
+        items: [
+          {
+            variantId,
+            name: 'Kameez',
+            sku: 'ORD-SPEC-1',
+            qty: 2,
+            unitPricePaisa: 100000,
+            discountPaisa: 0,
+            taxPaisa: 0,
+            status: 'deducted',
+            returnedQty: 0
+          }
+        ]
+      })
+    );
+    // Model a concurrent partial return of 1 unit that commits inside the
+    // void's read window: one unit restocked, returnedQty bound to 1, and the
+    // paid/spend bookkeeping reduced by half.
+    const commitPartialReturn = async (): Promise<void> => {
+      await catalog.adjustStocks(
+        TENANT,
+        [{ variantId, delta: 1, reason: 'return', note: 'partial return', refType: 'return', refId: randomUUID() }],
+        'u2'
+      );
+      order.items[0].returnedQty = 1;
+      order.paidPaisa = 100000;
+      await customers.reverseOnRefund(TENANT, phone, 100000, true);
+    };
+    orders.arm({ onLockedRead: commitPartialReturn, onUnlockedRead: commitPartialReturn });
+
+    const invoice = await orders.addInvoice({
+      id: randomUUID(),
+      tenantId: TENANT,
+      orderId: order.id,
+      type: 'sale',
+      number: 'INV-2026-000010',
+      totalPaisa: 200000,
+      taxBreakdown: [],
+      voided: false,
+      createdAt: new Date().toISOString()
+    });
+    await svc.voidInvoice(TENANT, invoice.id, 'duplicate', 'u1');
+
+    assert.equal(orders.lockReads, 1, 'voidInvoice takes the locking read exactly once');
+    assert.equal(await stock(), 2, 'only the unreturned unit is restored (1 concurrent return + 1 void, not 3)');
+    assert.equal(
+      customers.refunds.reduce((sum, refund) => sum + refund, 0),
+      200000,
+      'spend reversed exactly once overall (return 100k + void 100k)'
+    );
+    assert.equal((await customers.findByPhone(TENANT, phone))?.totalSpentPaisa, 0);
+    const after = await orders.findOrder(TENANT, order.id);
+    assert.equal(after?.status, 'returned', 'delivered order returns');
+    assert.equal(after?.items[0].returnedQty, 2, 'void finalizes the full restore');
+  });
+
   // ---- ARCH-011 (6.4): fulfillCheckout + claim pass-throughs ----
 
   await check('OrdersService.fulfillCheckout creates order + invoice, links loyalty and attaches payments (ARCH-011)', async () => {

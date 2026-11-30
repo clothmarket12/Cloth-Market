@@ -769,6 +769,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get itemsModified => 'Sale items modified and re-queued for sync.';
 
   @override
+  String offlineQueueCorrupt(int count) {
+    return 'Some queued sales could not be read. $count row(s) were set aside for review.';
+  }
+
+  @override
   String get discardReasonCancelled => 'Customer cancelled / returned goods';
 
   @override

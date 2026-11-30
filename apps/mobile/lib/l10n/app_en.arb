@@ -487,6 +487,12 @@
   },
   "saveAndResync": "Save & Resync",
   "itemsModified": "Sale items modified and re-queued for sync.",
+  "offlineQueueCorrupt": "Some queued sales could not be read. {count} row(s) were set aside for review.",
+  "@offlineQueueCorrupt": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "discardReasonCancelled": "Customer cancelled / returned goods",
   "discardReasonDuplicate": "Duplicate offline entry",
   "discardReasonTraining": "Training / test transaction",

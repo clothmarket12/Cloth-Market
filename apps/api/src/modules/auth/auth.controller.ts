@@ -82,14 +82,15 @@ export class AuthController {
       }
       const totpRes = this.totp.verifyWithStep(totpSecret, dto.totp);
       if (!totpRes.valid || totpRes.step === undefined) {
+        // AUD-C1-004: charge the failure to the live SMS challenge so the
+        // existing 3-attempt lockout also gates TOTP guessing.
+        await this.otp.recordFailedTotpAttempt(phone, dto.purpose);
         throw new HttpException({ code: 'TOTP_INVALID', message: 'Invalid two-factor code' }, 401);
       }
       if (!(await this.auth.checkAndRecordTotpStep(phone, totpRes.step))) {
         throw new HttpException({ code: 'TOTP_REPLAYED', message: 'Two-factor code already used; wait for next code' }, 401);
       }
     }
-
-    await this.otp.consume(phone, dto.purpose);
 
     // SEC-01 / F-02 / F-05 / F-10: tenant identity and user UUID resolved server-side.
     const identity = await this.auth.resolveIdentity(phone, {
@@ -99,10 +100,10 @@ export class AuthController {
 
     // ADM-01 / DB-001: a platform admin must have TOTP enrolled before ANY
     // session token is issued. Runs AFTER resolveIdentity (so the row's
-    // is_platform_admin flag is known) and immediately before token signing;
-    // it performs its own DB checks and does not reorder the flows above.
-    // NOTE: the login OTP was already consumed at this point (existing
-    // ordering), so after enrolling the admin requests a fresh OTP.
+    // is_platform_admin flag is known) and immediately before token signing.
+    // AUD-C1-004: the SMS OTP is consumed only after this gate (the
+    // enroll-required branch consumes it explicitly before returning) so a
+    // pending-secret TOTP failure can be charged to the still-live challenge.
     if (identity.isPlatformAdmin) {
       const gate = await this.auth.getPlatformAdminTotpState(identity.phone);
       if (!gate.active && !gate.pending) {
@@ -119,6 +120,9 @@ export class AuthController {
           resource: 'user/' + identity.userId,
           reason: 'totp_enroll_required'
         });
+        // Consume before the gate response (existing ordering): after
+        // enrolling, the admin requests a fresh OTP.
+        await this.otp.consume(phone, dto.purpose);
         throw new HttpException(
           {
             code: 'TOTP_ENROLL_REQUIRED',
@@ -137,6 +141,8 @@ export class AuthController {
         }
         const totpRes = this.totp.verifyWithStep(gate.pending, dto.totp);
         if (!totpRes.valid || totpRes.step === undefined) {
+          // AUD-C1-004: same failure accounting as the active-secret branch.
+          await this.otp.recordFailedTotpAttempt(identity.phone, dto.purpose);
           throw new HttpException({ code: 'TOTP_INVALID', message: 'Invalid two-factor code' }, 401);
         }
         if (!(await this.auth.checkAndRecordTotpStep(identity.phone, totpRes.step))) {
@@ -145,6 +151,12 @@ export class AuthController {
         await this.auth.confirmTotpSecret(identity.phone);
       }
     }
+
+    // AUD-C1-004: only consume the SMS code once every second-factor check
+    // passed. A correct OTP paired with a correct TOTP therefore still
+    // verifies after one or two failed TOTP attempts; the challenge is only
+    // rejected once it reaches the 3-attempt lockout.
+    await this.otp.consume(phone, dto.purpose);
 
     const payload: Record<string, unknown> = {
       sub: identity.userId,

@@ -219,7 +219,12 @@ export class OrdersService {
       }
       const invoice = await this.orders.voidInvoice(tenantId, invoiceId, reason);
       if (invoice.orderId) {
-        const order = await this.orders.findOrder(tenantId, invoice.orderId);
+        // AUD-C1-013: take the order row lock BEFORE reading returnedQty/paid
+        // state. A concurrent partial-return approval (which locks the order
+        // row for its whole transaction) must serialize with the void, exactly
+        // like cancel/returnItems do; otherwise the void restores stock and
+        // reverses spend from a stale snapshot and inflates inventory.
+        const order = await this.orders.findOrderForUpdate(tenantId, invoice.orderId);
         if (order && order.status !== 'cancelled' && order.status !== 'returned') {
           const priorPaidPaisa = Math.max(0, order.paidPaisa);
           const restored: { variantId: string; qty: number }[] = [];

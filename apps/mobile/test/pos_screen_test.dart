@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:clothmarket_mobile/api.dart';
+import 'package:clothmarket_mobile/models.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
 import 'package:clothmarket_mobile/screens/pos_screen.dart';
 
@@ -121,6 +122,46 @@ void main() {
     // Cart line shows the product SKU.
     expect(find.textContaining('KAM-TEST-1'), findsWidgets);
   }
+
+  testWidgets('POS search leaves the offline catalog cache union untouched (AUD-C1-028)',
+      (WidgetTester tester) async {
+    // A previously browsed product that is NOT part of the search results.
+    const cachedProductJson = {
+      'id': 'prod-cached',
+      'name': 'Cached Kurta',
+      'taxClass': 'zero',
+      'status': 'active',
+      'variants': [
+        {
+          'id': 'var-cached',
+          'sku': 'CACHED-1',
+          'pricePaisa': 100000,
+          'stock': 3,
+        }
+      ],
+    };
+    await api.cacheCatalog([
+      Product.fromJson(Map<String, dynamic>.from(cachedProductJson)),
+    ]);
+    final before = await api.loadCachedCatalog();
+    final beforeSavedAt = await api.cachedCatalogSavedAt();
+    expect(before.map((p) => p.id), ['prod-cached']);
+
+    api.client = checkoutMock();
+    await tester.pumpWidget(localizedApp(const PosScreen()));
+    await tester.enterText(find.byType(TextField).first, 'KAM-TEST-1');
+    await tester.tap(find.widgetWithText(FilledButton, 'Search'));
+    await tester.pumpAndSettle();
+
+    // Search results still render…
+    expect(find.text('Test Kurta'), findsOneWidget);
+    // …but the browsed cache (and its saved-at stamp) is unchanged: a
+    // filtered lookup must not replace the cs-08 union with the results.
+    final after = await api.loadCachedCatalog();
+    final afterSavedAt = await api.cachedCatalogSavedAt();
+    expect(after.map((p) => p.id), ['prod-cached']);
+    expect(afterSavedAt, beforeSavedAt);
+  });
 
   testWidgets('POS search → add → charge completes a sale', (WidgetTester tester) async {
     api.client = checkoutMock();

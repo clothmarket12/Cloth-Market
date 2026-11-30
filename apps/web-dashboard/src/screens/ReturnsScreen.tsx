@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatPktDateTime } from '@clothmarket/shared';
+import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { api, getActiveTenantId } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { getSessionRole } from '../lib/role';
 
 // FR-ORD-008: shop-side view of customer return requests with approve/reject.
 interface ReturnRequest {
@@ -20,6 +22,11 @@ interface ReturnRequest {
 
 export default function ReturnsScreen() {
   const { t } = useI18n();
+  // AUD-C1-037: approve/reject (PIN-elevated) are hidden in a scoped read-only
+  // support session; the request list stays visible. Gate on `scoped` rather
+  // than canMutate — refunds are a staff permission (not OwnerGuard), so
+  // canMutate would wrongly hide them from staff/manager sessions.
+  const { isOwner, canMutate, scoped } = getSessionRole();
   const [statusFilter, setStatusFilter] = useState('pending');
   const [rows, setRows] = useState<ReturnRequest[]>([]);
   const [error, setError] = useState('');
@@ -115,6 +122,7 @@ export default function ReturnsScreen() {
 
   return (
     <div>
+      {isOwner && !canMutate && <ReadOnlyBanner />}
       <div className="search-row" style={{ marginBottom: 14 }}>
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
           <option value="pending">{t('returns.pending')}</option>
@@ -139,7 +147,7 @@ export default function ReturnsScreen() {
             <p>{t('returns.qtyLine', { qty: String(r.requested_qty), reason: r.reason })}</p>
             <span className={'badge ' + (r.status === 'pending' ? '' : r.status === 'approved' ? 'ok' : 'warn')}>{statusLabel(r.status)}</span>
             {r.resolution && <span className="muted"> · {statusLabel(r.resolution)}</span>}
-            {r.status === 'pending' && (
+            {r.status === 'pending' && !scoped && (
               <div className="search-row" style={{ marginTop: 10 }}>
                 <button className="btn small" onClick={() => void resolve(r.id, 'refund')}>{t('returns.approveRefund')}</button>
                 <button className="btn small" onClick={() => void resolve(r.id, 'restock')}>{t('returns.refundRestock')}</button>
