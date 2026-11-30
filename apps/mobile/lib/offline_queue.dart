@@ -515,13 +515,12 @@ class PendingSalesStore extends ChangeNotifier {
           sale.status = 'failed';
           sale.lastError = e.code != null ? '${e.code}: ${e.message}' : e.message;
           sale.attempts += 1;
-          if (pinRequired) {
-            // AUD-C4-022: drop the burned single-use token so a later replay
-            // (or a Modify Items save that preserves this field) cannot retry
-            // with an authorization the server has already consumed. The next
-            // attempt fails PIN_REQUIRED cleanly until a fresh token is given.
-            sale.elevationToken = null;
-          }
+          // AUD-C4-022 + AUD-C5-005: drop the burned single-use token on ANY
+          // business-conflict failure (not just PIN_REQUIRED). The server
+          // may consume the elevation BEFORE a later conflict surfaces, so a
+          // token preserved on a failed sale can never be trusted for a
+          // retry; a fresh elevation is required either way.
+          sale.elevationToken = null;
         } catch (_) {
           // Network-level failure: API still unreachable; keep as pending.
           lastAttemptReachedServer = false;

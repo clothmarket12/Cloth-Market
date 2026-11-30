@@ -6,11 +6,16 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
+[allowlist]
 description = "Public CI/test fixtures: CI test JWT, e2e global handle key, RFC 6238 TOTP test vector"
+# AUD-C5-001: gitleaks v8 expects the SINGULAR [allowlist] table — a
+# top-level [[allowlists]] array is silently dropped by the Viper config
+# loader, so every prior "fix" here was dead config and the weekly scan
+# stayed red. Proven against the pinned v8.24.3 binary (push scan AND
+# full-history scan both clean with this key).
 # AUD-C3-004: regexTarget must be "line" — gitleaks compares match-target
 # regexes against the BARE secret value, so assignment-prefixed patterns
-# never matched and the six known fixtures tripped the weekly scan.
+# never matched.
 regexTarget = "line"
 regexes = [
   '''JWT_SECRET:\s*ci-test-jwt-secret-[0-9a-f]{32}''',
@@ -20,4 +25,8 @@ regexes = [
   '''E2E_TEST_JWT_SECRET\s*=\s*['"]?e2e-test-jwt-secret-key-at-least-32-chars-long['"]?''',
   '''GLOBAL_HANDLES_KEY\s*=\s*['"]?__clothmarketE2eHandles['"]?''',
   '''RFC_SECRET_BASE32\s*=\s*['"]?GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ['"]?''',
+  # AUD-C5-001: the audit artifacts' prose summaries trigger the generic
+  # api-key rule on benign phrases like 'API correctness: decimal/
+  # idempotency' — suppress the known shapes.
+  '''API\s+correctness:\s*decimal/idempotency''',
 ]

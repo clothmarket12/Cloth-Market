@@ -47,15 +47,27 @@ const MD5_SEGMENT = /^[0-9a-f]{32}$/i;
 export function normalizeRoutePath(path: string): string {
   const clean = (path ?? '').split('?')[0];
   const segments = clean.split('/');
-  return segments
-    .map((seg, i) => {
-      // The slug occupies the /s/ position (segments[i-1] === 's'). Any
-      // non-empty segment there is treated as a slug — checking it first so a
-      // numeric/uuid-looking slug is not mistaken for :id.
-      if (i > 0 && segments[i - 1] === 's' && seg !== '') return ':slug';
-      return UUID_SEGMENT.test(seg) || NUMERIC_SEGMENT.test(seg) || DOC_NUMBER_SEGMENT.test(seg) || MD5_SEGMENT.test(seg)
+  // AUD-C5-008: Express matches routes case-insensitively by default, so
+  // '/S/...' and '/%73/...' reach the same handler as '/s/...' — decode each
+  // segment (guarded) and run the positional check on the DECODED forms so
+  // encoded variants collapse too.
+  const decodedSegments = segments.map((seg) => {
+    try {
+      return decodeURIComponent(seg);
+    } catch {
+      return seg;
+    }
+  });
+  return decodedSegments
+    .map((decoded, i) => {
+      // The slug occupies the /s/ position (decodedSegments[i-1] is 's',
+      // case-insensitive). Any non-empty segment there is treated as a slug —
+      // checking it first so a numeric/uuid-looking slug is not mistaken for
+      // :id.
+      if (i > 0 && decodedSegments[i - 1].toLowerCase() === 's' && decoded !== '') return ':slug';
+      return UUID_SEGMENT.test(decoded) || NUMERIC_SEGMENT.test(decoded) || DOC_NUMBER_SEGMENT.test(decoded) || MD5_SEGMENT.test(decoded)
         ? ':id'
-        : seg;
+        : decoded;
     })
     .join('/');
 }
@@ -70,7 +82,15 @@ export function requestFinished(method: string, path: string, statusCode: number
   if (statusCode >= 500) counters.status5xx += 1;
   else if (statusCode >= 400) counters.status4xx += 1;
   const key = String(method ?? 'GET').toUpperCase() + ' ' + normalizeRoutePath(path);
-  byRoute.set(key, (byRoute.get(key) ?? 0) + 1);
+  // AUD-C5-007: normalization collapses the known shapes, but any OTHER
+  // free-form segment (and every unmatched 404 path) still mints its own
+  // series — an anonymous requester can grow this map without bound. Cap
+  // the series count and fold overflow into a catch-all bucket.
+  if (byRoute.has(key) || byRoute.size < 1000) {
+    byRoute.set(key, (byRoute.get(key) ?? 0) + 1);
+  } else {
+    byRoute.set('<other>', (byRoute.get('<other>') ?? 0) + 1);
+  }
 }
 
 /** Read-only snapshot (used by tests and the renderer). */

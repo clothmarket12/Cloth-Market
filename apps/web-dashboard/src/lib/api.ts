@@ -218,23 +218,30 @@ export async function switchTenant(tenantId: string, refreshTokenOverride?: stri
     const ok = await refreshInFlight;
     if (!ok) return null;
   }
-  const refreshToken = refreshTokenOverride ?? getStoredRefreshToken();
-  if (!refreshToken) return null;
+  if (!refreshTokenOverride && !getStoredRefreshToken()) return null;
   try {
-    const res = await boundedFetch(API + '/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: refreshToken, tenant_id: tenantId })
+    // AUD-C5-004/C5-006: the switch rotation consumes the SAME shared
+    // single-use refresh token as runRefresh — serialize under the same
+    // cross-tab lock and re-read the token INSIDE it, so a queued switch
+    // adopts the winner's fresh token instead of replaying a revoked one.
+    return await withRefreshLock(async () => {
+      const refreshToken = refreshTokenOverride ?? getStoredRefreshToken();
+      if (!refreshToken) return null;
+      const res = await boundedFetch(API + '/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken, tenant_id: tenantId })
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { access_token?: string; refresh_token?: string; user?: SessionUser };
+      if (typeof json.access_token !== 'string' || !json.user) return null;
+      saveSession(
+        json.access_token,
+        typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken,
+        json.user
+      );
+      return json.user;
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { access_token?: string; refresh_token?: string; user?: SessionUser };
-    if (typeof json.access_token !== 'string' || !json.user) return null;
-    saveSession(
-      json.access_token,
-      typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken,
-      json.user
-    );
-    return json.user;
   } catch {
     return null;
   }

@@ -91,6 +91,7 @@ async function resetTotp(rawPhone: string | undefined, argv: string[]): Promise<
             SET totp_secret = NULL,
                 pending_totp_secret = $2,
                 totp_last_step = NULL,
+                totp_reset_at = now(),
                 updated_at = now()
           WHERE id = $1::uuid`,
         [id, secret]

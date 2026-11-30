@@ -146,3 +146,19 @@ The platform completed a prior full audit-and-remediation program (224 findings:
 ## CYCLE 5
 
 (entries appended as batches complete)
+
+### Cycle 5 — Final pass results & remediation
+
+- 8 dimension auditors verified HEAD edeeb41 with a higher evidence bar. Findings: **8** (1 High, 1 Medium-Not-Verified, 6 Low). The High was again a REAL dead-gate bug: the gitleaks allowlist used the wrong TOML key ([[allowlists]] array vs the v8 singular [allowlist] table) — the entire block was silently ignored, so every prior "fix" was dead config and the Security workflow was red on master. PROVEN fixed with the pinned v8.24.3 binary: push scan AND full-history scan both clean.
+- C5-002 (Not Verified): CI state at HEAD — resolved with REAL GitHub evidence instead of assumption: the edeeb41 CI run showed the e2e JOB GREEN (the category+base36 fixes worked in CI); the only red job was browser-e2e with exactly ONE failing test — the tier-4 homepage test still asserting the pre-LocaleLink unprefixed href. Test updated to the locale-prefixed form (the other 25 tier tests passed).
+- C5-003: migration 074 adds totp_reset_at; the reset tool stamps it; enroll2fa returns 409 TOTP_ENROLLMENT_PENDING while a reset enrollment is outstanding; the stamp clears on promotion — an in-band signal closes the unrevokable-access-token window.
+- C5-004/006: switchTenant's rotation now runs under the same cross-tab 'cm-refresh' lock with an in-lock token re-read.
+- C5-005: the burned single-use elevation token is cleared on ANY business-conflict failure (not only PIN_REQUIRED).
+- C5-007: byRoute capped at 1,000 series with a '<other>' catch-all.
+- C5-008: slug-position matching is case-insensitive and runs on decoded segments (Express's default routing semantics).
+
+### Cycle 5 — FINAL TOTALS
+
+- Findings: **8** (1 High, 1 Medium-Not-Verified, 6 Low). FIXED: 8/8 (C5-002's verification demand satisfied via the live GitHub run evidence + test fix).
+- Report: `audit-artifacts/CYCLE_5_AUDIT_REPORT.html` (0 open).
+- Verdict: Cycle 5 FULLY VERIFIED & REMEDIATED.

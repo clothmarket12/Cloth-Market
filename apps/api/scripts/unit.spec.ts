@@ -2910,6 +2910,27 @@ async function runUnitTests(): Promise<void> {
     assert.ok(events.some((e) => e.action === 'auth.2fa.enroll'), 'enroll audited');
   });
 
+  await check('AUD-C5-003: a pending out-of-band reset enrollment cannot be overwritten by an access token', async () => {
+    const PHONE = '+923001112255';
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    const bearer = 'Bearer ' + jwt.sign({ sub: ADMIN_ID, phone: PHONE, typ: 'access', role: 'owner' });
+    const auth = new AuthService() as any;
+    const orig = auth.hasPendingResetEnrollment.bind(auth);
+    auth.hasPendingResetEnrollment = async () => true;
+    try {
+      const controller = new AuthController(
+        {} as any, jwt, { record: () => undefined } as any, auth, {} as any, new TotpService()
+      );
+      await assert.rejects(
+        () => controller.enroll2fa({ phone: PHONE, current_code: '123456' } as any, bearer),
+        (err: unknown) => err instanceof HttpException && err.getStatus() === 409 &&
+          (err.getResponse() as Record<string, unknown>).code === 'TOTP_ENROLLMENT_PENDING'
+      );
+    } finally {
+      auth.hasPendingResetEnrollment = orig;
+    }
+  });
+
   await check('AUD-C2-005: verify2fa needs pending code AND current active code to replace a factor; logs auth.2fa.confirm', async () => {
     const PHONE = '+923001112244';
     const ACTIVE = 'JBSWY3DPEHPK3PXP';
@@ -4787,6 +4808,36 @@ async function runUnitTests(): Promise<void> {
         'encoded/unicode slug segment leaked into a metrics route key: ' + route
       );
     }
+  });
+
+  await check('AUD-C5-008: slug position matches case-insensitively and after decoding', () => {
+    const routes = ['/api/v1/S/x/products', '/api/v1/%73/x/products', '/api/v1/s/%2Fetc'];
+    const before = getMetricsSnapshot();
+    for (const r of routes) requestFinished('GET', r, 404);
+    const after = getMetricsSnapshot();
+    const delta =
+      (after.byRoute['GET /api/v1/S/:slug/products'] ?? 0) -
+      (before.byRoute['GET /api/v1/S/:slug/products'] ?? 0);
+    assert.equal(delta, 1, 'capital-S form collapses to the S/:slug series');
+    const deltaLower =
+      (after.byRoute['GET /api/v1/s/:slug/products'] ?? 0) -
+      (before.byRoute['GET /api/v1/s/:slug/products'] ?? 0);
+    assert.equal(deltaLower, 1, 'encoded-s form collapses to the decoded s/:slug series');
+    const deltaEncodedSlash =
+      (after.byRoute['GET /api/v1/s/:slug'] ?? 0) -
+      (before.byRoute['GET /api/v1/s/:slug'] ?? 0);
+    assert.equal(deltaEncodedSlash, 1, 'encoded-slash slug collapses');
+  });
+
+  await check('AUD-C5-007: byRoute is capped at 1000 series with a catch-all', () => {
+    for (let i = 0; i < 1050; i++) {
+      requestFinished('GET', '/api/v1/odd/' + i + '/free-form-' + i, 404);
+    }
+    const snap = getMetricsSnapshot();
+    const keys = Object.keys(snap.byRoute);
+    assert.ok(keys.length <= 1001, 'series count capped (was ' + keys.length + ')');
+    assert.ok(keys.includes('<other>'), 'overflow folds into <other>');
+    assert.ok((snap.byRoute['<other>'] ?? 0) >= 50, 'catch-all accumulated the overflow');
   });
 
   await check('AUD-C2-036/032/C4-027: ProblemFilter masks the by-token capability on every prefix and strips the query string', () => {

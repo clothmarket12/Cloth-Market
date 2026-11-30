@@ -594,7 +594,10 @@ test.describe('t4-storefront', () => {
       const page = await context.newPage();
       await page.goto(`${state.storeUrl}/`, { waitUntil: 'domcontentloaded', timeout: 90_000 });
       // cms-008: the directory link must be present in the server HTML.
-      await expect(page.locator(`a[href="/s/${shop.slug}"]`)).toBeVisible({ timeout: 60_000 });
+      // AUD-C3-016/C5-002: internal links are now locale-explicit (LocaleLink
+      // emits /en/s/<slug>; the proxy rewrite remains only as the legacy
+      // fallback for external/crawler URLs).
+      await expect(page.locator(`a[href="/en/s/${shop.slug}"]`)).toBeVisible({ timeout: 60_000 });
       // cms-020: homepage canonical is the locale-prefixed /en.
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', /\/en$/);
     } finally {

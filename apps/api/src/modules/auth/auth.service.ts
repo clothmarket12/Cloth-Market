@@ -730,6 +730,26 @@ export class AuthService {
   // unverified secret. The optional argument is retained for callers that have
   // already proven possession out-of-band (legacy path); new callers must pass
   // the verified pending secret.
+  // AUD-C5-003: in-band signal for the out-of-band reset (access JWTs are
+  // stateless and cannot be revoked). While the reset stamp is fresh with a
+  // pending secret outstanding, enroll2fa must not let a stolen access token
+  // overwrite the operator-relayed one-time secret.
+  async hasPendingResetEnrollment(rawPhone: string): Promise<boolean> {
+    const phone = normalizePhone(rawPhone);
+    if (!this.dataSource?.isInitialized) return false;
+    try {
+      const rows = await this.totpLookup<{ totp_reset_at: Date | null; pending_totp_secret: string | null }[]>(
+        'SELECT totp_reset_at, pending_totp_secret FROM users WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1 ORDER BY created_at ASC LIMIT 1',
+        [phone],
+        'totp reset marker lookup failed',
+        []
+      );
+      return Boolean(rows[0]?.totp_reset_at && rows[0]?.pending_totp_secret);
+    } catch {
+      return false;
+    }
+  }
+
   async confirmTotpSecret(rawPhone: string, verifiedPendingSecret?: string): Promise<void> {
     const phone = normalizePhone(rawPhone);
     const prev = this.inMemoryTotp.get(phone);
@@ -753,6 +773,7 @@ export class AuthService {
           `UPDATE users
            SET totp_secret = COALESCE(pending_totp_secret, totp_secret),
                pending_totp_secret = NULL,
+               totp_reset_at = NULL,
                updated_at = now()
            WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1`,
           [phone]
@@ -762,6 +783,7 @@ export class AuthService {
           `UPDATE users
            SET totp_secret = $2,
                pending_totp_secret = NULL,
+               totp_reset_at = NULL,
                updated_at = now()
            WHERE (phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1)
              AND pending_totp_secret = $2`,

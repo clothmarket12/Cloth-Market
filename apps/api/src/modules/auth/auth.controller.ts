@@ -382,6 +382,18 @@ export class AuthController {
   @Post('2fa/enroll')
   async enroll2fa(@Body() dto: TwoFaEnrollDto, @Headers('authorization') authorization?: string) {
     const phone = this.resolvePhone(dto.phone, authorization, true);
+    // AUD-C5-003: an out-of-band reset leaves a one-time pending secret for
+    // the account owner to verify — a still-valid access token (stateless,
+    // unrevokable) must not be able to overwrite it before the owner does.
+    if (await this.auth.hasPendingResetEnrollment(phone)) {
+      throw new HttpException(
+        {
+          code: 'TOTP_ENROLLMENT_PENDING',
+          message: 'A reset enrollment is pending — verify the pending secret before enrolling a new one'
+        },
+        409
+      );
+    }
     // AUD-C2-005: re-enrollment must prove possession of the CURRENT second
     // factor. Otherwise any stolen access token could silently replace the
     // victim's authenticator with an attacker-chosen secret.
