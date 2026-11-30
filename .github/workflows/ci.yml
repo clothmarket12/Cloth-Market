@@ -8,6 +8,11 @@ on:
     # build, package, publish) with zero verification. Tag pushes now run the
     # same full gate battery as branch pushes, so a released SHA has passed
     # lint/test/e2e/browser/security gates on the tagged commit.
+    # zizmor: ignore[cache-poisoning] — the dependency cache is DISABLED on
+    # tag refs (setup-node `cache:` is conditioned on
+    # github.ref_type == 'branch'), so tag runs can neither poison nor
+    # consume the branch cache; zizmor's static check cannot evaluate the
+    # expression.
     tags: ['v*']
   pull_request:
 # DEV-009 (6.22): least-privilege GITHUB_TOKEN — jobs that need write access
