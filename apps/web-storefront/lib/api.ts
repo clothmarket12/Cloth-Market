@@ -188,13 +188,24 @@ export async function getShopProducts(
   return res.json() as Promise<{ data: Product[]; meta?: { total: number; page: number; page_size?: number; pageSize?: number } }>;
 }
 
-export async function getShopProduct(slug: string, productId: string): Promise<Product | null> {
+// AUD-C2-019: mirror getShop's contract — a deleted/hidden product (404) is
+// distinguishable from an outage/timeout so ProductDetails can render a
+// no-retry not-found state instead of a perpetual, ambiguous "load failed".
+export async function getShopProduct(slug: string, productId: string): Promise<Product> {
   // PERF-008: cacheable public catalog (Cache-Control + ETag from the API).
-  const res = await fetch(
-    API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId),
-    { signal: timeoutSignal() }
-  );
-  if (!res.ok) return null;
+  let res: Response;
+  try {
+    res = await fetch(
+      API_BASE + '/s/' + encodeURIComponent(slug) + '/products/' + encodeURIComponent(productId),
+      { signal: timeoutSignal() }
+    );
+  } catch (err) {
+    // A timeout is a transient failure (retryable), not a missing product.
+    if (isTimeoutError(err)) throw new Error('PRODUCT_LOAD_FAILED');
+    throw err;
+  }
+  if (res.status === 404) throw new Error('PRODUCT_NOT_FOUND');
+  if (!res.ok) throw new Error('PRODUCT_LOAD_FAILED');
   return res.json() as Promise<Product>;
 }
 

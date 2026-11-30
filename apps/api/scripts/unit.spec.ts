@@ -4500,6 +4500,35 @@ async function runUnitTests(): Promise<void> {
     assert.equal(parsed.durationMs, 12);
   });
 
+  await check('AUD-C2-035: logJson redaction recurses into nested objects and arrays', () => {
+    const lines: string[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
+    try {
+      logJson('info', 'nested-redaction probe', {
+        user: { phone: '03001234567', email: 'a@b.example', name: 'Ada' },
+        meta: { recipient: '03009998877' },
+        list: [{ token: 't' }, { ok: 1 }]
+      });
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+    const parsed = JSON.parse(lines[0]) as {
+      user: { phone: string; email: string; name: string };
+      meta: { recipient: string };
+      list: { token?: string; ok?: number }[];
+    };
+    assert.equal(parsed.user.phone, '[REDACTED]', 'nested phone masked');
+    assert.equal(parsed.user.email, '[REDACTED]', 'nested email masked (AUD-C1-056 added email)');
+    assert.equal(parsed.user.name, 'Ada', 'non-sensitive nested value preserved');
+    assert.equal(parsed.meta.recipient, '[REDACTED]', 'nested recipient masked');
+    assert.equal(parsed.list[0].token, '[REDACTED]', 'array elements masked');
+    assert.equal(parsed.list[1].ok, 1, 'non-sensitive array element preserved');
+  });
+
   // ---- DEV-014 (6.25): env-gated Sentry init ----
 
   await check('sentry: init is skipped entirely when SENTRY_DSN is unset (zero-cost default)', () => {

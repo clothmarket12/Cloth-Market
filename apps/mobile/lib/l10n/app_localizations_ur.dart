@@ -769,6 +769,10 @@ class AppLocalizationsUr extends AppLocalizations {
       'سیل کے آئٹمز تبدیل ہو گئے اور دوبارہ سنک کے لیے قطار میں ڈال دیے گئے۔';
 
   @override
+  String get collectAdditionalCash =>
+      'نیا کل وصول شدہ نقد سے زیادہ ہے۔ محفوظ کرنے سے پہلے اضافی نقد وصول کریں۔';
+
+  @override
   String offlineQueueCorrupt(int count) {
     return 'کچھ قطار میں موجود سیلز پڑھی نہیں جا سکیں۔ $count قطاریں جائزے کے لیے الگ رکھی گئیں۔';
   }

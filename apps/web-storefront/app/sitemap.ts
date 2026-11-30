@@ -25,7 +25,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // URL (the old /s/demo-shop entry reached search engines even after
   // production migrations suspend demo-shop).
   try {
-    const res = await fetch(API_BASE + '/marketplace/shops');
+    // AUD-C2-016: 5s budget — a hung API must abort into the fail-closed
+    // catch below instead of stalling sitemap regeneration for ~300s.
+    const res = await fetch(API_BASE + '/marketplace/shops', {
+      signal: AbortSignal.timeout(5000)
+    });
     if (!res.ok) return entries;
     const shops: unknown = await res.json();
     if (!Array.isArray(shops)) return entries;

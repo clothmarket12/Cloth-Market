@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import NotificationBell from './components/NotificationBell';
 import PlanPill from './components/PlanPill';
-import { API, clearSupportToken, getStoredUser, getSupportToken, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken, setSupportToken, switchTenant, type SessionUser } from './lib/api';
+import { API, boundedFetch, clearSupportToken, getStoredUser, getSupportToken, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken, setSupportToken, switchTenant, type SessionUser } from './lib/api';
 import { useI18n } from './lib/i18n';
 import { getSessionRole } from './lib/role';
 import { useTabRoute, type DashboardTab } from './lib/useTabRoute';
@@ -117,7 +117,7 @@ export default function App() {
       window.history.replaceState({}, '', window.location.pathname + (query ? '?' + query : ''));
       void (async () => {
         try {
-          const res = await fetch(API + '/admin/support-session/exchange', {
+          const res = await boundedFetch(API + '/admin/support-session/exchange', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ code: supportCode })

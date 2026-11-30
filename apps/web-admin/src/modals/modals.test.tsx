@@ -1,7 +1,7 @@
 // AUD-C1-043: the plan/subscribe form modals share useModalA11y — initial
 // focus, Escape close, and a real Tab trap (no focus escaping behind the
 // backdrop), replacing their hand-rolled Escape listeners.
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PlanFormModal from './PlanFormModal';
 import SubscribeFormModal from './SubscribeFormModal';
@@ -38,6 +38,39 @@ describe('PlanFormModal (AUD-C1-043)', () => {
     // Escape closes.
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('converts three-decimal rupees/percent to paisa/bps without float drift (AUD-C2-027)', async () => {
+    const onSave = vi.fn().mockResolvedValue(null);
+    render(<PlanFormModal plan={null} onSave={onSave} onCancel={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Plan name'), { target: { value: 'Pro' } });
+    fireEvent.change(screen.getByLabelText('Monthly (Rs)'), { target: { value: '1.005' } });
+    fireEvent.change(screen.getByLabelText('Yearly (Rs)'), { target: { value: '10.015' } });
+    fireEvent.change(screen.getByLabelText('Commission (%)'), { target: { value: '1.005' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    // 1.005 * 100 rounds half-up to 101, not the float-drifted 100.
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      monthly_price_paisa: 101,
+      yearly_price_paisa: 1002,
+      commission_bps: 101
+    });
+  });
+});
+
+describe('useModalA11y focus containment (AUD-C2-028)', () => {
+  it('pulls focus back into the modal when it has escaped to an outside control', () => {
+    render(<PlanFormModal plan={null} onSave={async () => null} onCancel={() => {}} />);
+    const dialog = screen.getByRole('dialog');
+    // Simulate focus having escaped the dialog (e.g. Safari handing focus to
+    // <body> after a click on the dialog's text) by focusing an outside button.
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    outside.focus();
+    expect(dialog.contains(document.activeElement)).toBe(false);
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    outside.remove();
   });
 });
 

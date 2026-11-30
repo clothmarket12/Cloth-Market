@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { formatPaisa } from '@clothmarket/shared';
-import { API } from '../lib/session';
+import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
+import { API, boundedFetch } from '../lib/session';
 import { api } from '../lib/api';
 import type { ApiHealth, OutboxData, PlatformKpis } from '../types';
 
@@ -48,7 +48,7 @@ export default function OpsTab(props: {
     if (nextOutbox) setOutbox(nextOutbox);
     // API health is best-effort: a degraded DB should render as a badge, not a hard error.
     try {
-      const res = await fetch(API + '/health');
+      const res = await boundedFetch(API + '/health');
       const h = (await res.json()) as ApiHealth;
       setHealth({ data: h, ok: res.ok });
     } catch {
@@ -115,7 +115,7 @@ export default function OpsTab(props: {
             </td>
             <td>{e.attempts}</td>
             <td className="small">{e.lastError ?? '—'}</td>
-            <td className="small">{new Date(e.nextAttemptAt).toLocaleString()}</td>
+            <td className="small">{formatPktDateTime(e.nextAttemptAt)}</td>
           </tr>
         ))}
       </tbody>

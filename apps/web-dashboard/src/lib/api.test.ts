@@ -139,3 +139,48 @@ describe('api() session lifecycle (dash-03)', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
 });
+
+describe('boundedFetch (AUD-C2-024)', () => {
+  it('attaches a 20s AbortSignal and returns the response untouched', async () => {
+    vi.resetModules();
+    const { boundedFetch, REQUEST_TIMEOUT_MS } = await import('./api');
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    const res = await boundedFetch('/auth/refresh', { method: 'POST' });
+    expect(res.status).toBe(200);
+    expect(REQUEST_TIMEOUT_MS).toBe(20_000);
+    const init = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect((init.signal as AbortSignal).aborted).toBe(false);
+  });
+
+  it('maps an aborted socket to a clear RequestTimeoutError', async () => {
+    vi.resetModules();
+    const { boundedFetch, RequestTimeoutError } = await import('./api');
+    fetchMock.mockRejectedValueOnce(new DOMException('The operation was aborted.', 'AbortError'));
+    const err = await boundedFetch('/auth/refresh', { method: 'POST' }).catch((e) => e);
+    expect(err).toBeInstanceOf(RequestTimeoutError);
+    expect(err.name).toBe('RequestTimeoutError');
+    expect(err.code).toBe('TIMEOUT');
+    expect(err.message).toContain('timed out');
+  });
+
+  it('rethrows non-timeout network errors unchanged', async () => {
+    vi.resetModules();
+    const { boundedFetch } = await import('./api');
+    const network = new TypeError('Failed to fetch');
+    fetchMock.mockRejectedValueOnce(network);
+    await expect(boundedFetch('/x')).rejects.toBe(network);
+  });
+
+  it('unpins refreshAccessToken when the refresh request times out', async () => {
+    vi.resetModules();
+    const { refreshAccessToken, saveSession } = await import('./api');
+    saveSession('tok', 'rt-1');
+    // A hung socket aborts every attempt; refreshInFlight must still clear in
+    // its finally block so the next 401 recovery can try again.
+    fetchMock.mockRejectedValue(new DOMException('The operation was aborted.', 'AbortError'));
+    expect(await refreshAccessToken()).toBe(false);
+    expect(await refreshAccessToken()).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

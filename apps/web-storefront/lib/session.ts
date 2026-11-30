@@ -1,7 +1,7 @@
 // cms-0xx (security hardening): httpOnly SameSite session cookie via a
 // storefront BFF, so the customer JWT never lives in localStorage. Pure,
 // node-testable helpers used by the /account BFF route handlers.
-import { API_BASE } from './api';
+import { API_BASE, isTimeoutError, timeoutSignal } from './api';
 
 export const SESSION_COOKIE = 'cm_session';
 
@@ -48,6 +48,13 @@ export function sameOrigin(request: Request): boolean {
 // Bearer; the incoming X-Forwarded-For is preserved so the API's per-IP
 // rate-limit buckets stay per-browser instead of collapsing onto the
 // storefront server (effective when the API runs TRUST_PROXY=true).
+//
+// AUD-C2-015: every BFF route handler funnels through this single choke point,
+// so the 5s TTFB budget lives here. Without it a stalled API would hold the
+// route-handler slot for undici's ~300s headersTimeout. timeoutSignal()
+// composes the caller's signal (if any) with our own deadline, so neither
+// abort source cancels the other. A timeout is degraded to a 504 JSON body
+// that the route handlers can forward, instead of throwing out of the handler.
 export async function apiRequest(
   path: string,
   init: RequestInit,
@@ -59,5 +66,20 @@ export async function apiRequest(
     const xff = opts.incoming.headers.get('x-forwarded-for');
     if (xff) headers.set('x-forwarded-for', xff);
   }
-  return fetch(API_BASE + path, { ...init, headers, cache: 'no-store' });
+  try {
+    return await fetch(API_BASE + path, {
+      ...init,
+      headers,
+      cache: 'no-store',
+      signal: timeoutSignal(init.signal)
+    });
+  } catch (err) {
+    if (isTimeoutError(err)) {
+      return new Response(JSON.stringify({ message: 'Upstream timeout' }), {
+        status: 504,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+    throw err;
+  }
 }

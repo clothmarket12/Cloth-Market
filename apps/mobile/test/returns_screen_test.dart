@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -290,5 +291,79 @@ void main() {
     expect(idemKeys[0].length, 36); // uuid v4
     expect(idemKeys[0], idemKeys[1]); // retry reused the same key
     expect(find.text('POS Return processed successfully.'), findsOneWidget);
+  });
+
+  testWidgets('POS return reuses a persisted Idempotency-Key after cancel and reopen (AUD-C2-022)',
+      (WidgetTester tester) async {
+    final idemKeys = <String>[];
+    var submission = 0;
+    api.client = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/returns')) {
+        return http.Response(
+          jsonEncode({'data': [], 'meta': {'total': 0}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/pos/returns')) {
+        submission++;
+        idemKeys.add(request.headers['idempotency-key'] ?? '');
+        if (submission == 1) {
+          // The return may have committed server-side, but the 15s wait
+          // expires with no response; the dialog surfaces the error.
+          throw TimeoutException('response lost');
+        }
+        return http.Response(
+          jsonEncode({'id': 'ret-new2', 'status': 'approved'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const ReturnsScreen()));
+    await tester.pumpAndSettle();
+
+    Future<void> submitOnce() async {
+      await tester.tap(find.byIcon(Icons.add_shopping_cart));
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+          of: find.byType(AlertDialog), matching: find.byType(TextField));
+      await tester.enterText(fields.at(0), 'INV-2026-00077');
+      await tester.enterText(fields.at(1), 'var-77');
+      await tester.tap(find.widgetWithText(FilledButton, 'Process Return'));
+      // The submit button spins during the call; bounded pumps avoid a hang.
+      for (var i = 0; i < 10; i += 1) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    // First attempt: timeout → error shown, dialog re-enabled.
+    await submitOnce();
+    expect(find.textContaining('TimeoutException'), findsOneWidget);
+    expect(idemKeys, hasLength(1));
+
+    // Cancel and reopen for the SAME return (new dialog instance).
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+
+    await submitOnce();
+    await tester.pumpAndSettle();
+
+    expect(submission, 2);
+    expect(idemKeys, hasLength(2));
+    expect(idemKeys[0], isNotEmpty);
+    expect(idemKeys[0].length, 36); // uuid v4
+    expect(idemKeys[0], idemKeys[1]); // persisted key reused after reopen
+    expect(find.text('POS Return processed successfully.'), findsOneWidget);
+
+    // AUD-C2-022: the pending key is cleared once the return commits.
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getKeys().where((k) => k.startsWith('posReturnIdemKey:')),
+      isEmpty,
+    );
   });
 }

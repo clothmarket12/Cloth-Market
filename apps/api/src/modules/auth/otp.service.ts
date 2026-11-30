@@ -97,6 +97,11 @@ export class OtpService {
         502
       );
     }
+    // AUD-C2-008: the send succeeded, so this request's rate-window timestamp
+    // is no longer needed by rollbackChallenge. Delete it to keep the map
+    // bounded (a later request overwrites the entry before any future rollback
+    // could read it).
+    this.insertedWindowTimes.delete(phone);
     const result: { expiresIn: number; devCode?: string } = { expiresIn: 300 };
     // F-01: devCode is strictly restricted to development mode with DEV_AUTH_ENABLED=true.
     if (process.env.NODE_ENV === 'development' && process.env.DEV_AUTH_ENABLED === 'true') {

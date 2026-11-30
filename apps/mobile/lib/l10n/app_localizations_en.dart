@@ -769,6 +769,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get itemsModified => 'Sale items modified and re-queued for sync.';
 
   @override
+  String get collectAdditionalCash =>
+      'The new total exceeds the cash collected. Collect the additional cash before saving.';
+
+  @override
   String offlineQueueCorrupt(int count) {
     return 'Some queued sales could not be read. $count row(s) were set aside for review.';
   }

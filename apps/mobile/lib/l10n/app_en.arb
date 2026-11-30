@@ -487,6 +487,7 @@
   },
   "saveAndResync": "Save & Resync",
   "itemsModified": "Sale items modified and re-queued for sync.",
+  "collectAdditionalCash": "The new total exceeds the cash collected. Collect the additional cash before saving.",
   "offlineQueueCorrupt": "Some queued sales could not be read. {count} row(s) were set aside for review.",
   "@offlineQueueCorrupt": {
     "placeholders": {

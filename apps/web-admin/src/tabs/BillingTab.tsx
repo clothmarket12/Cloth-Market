@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { formatPaisa } from '@clothmarket/shared';
+import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
 import PlanFormModal from '../modals/PlanFormModal';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
@@ -162,7 +162,7 @@ export default function BillingTab(props: {
       </button>
       {dunningResult && (
         <span className="small muted">
-          Last run {new Date(dunningResult.at).toLocaleString()}: {dunningResult.dunning} → dunning,{' '}
+          Last run {formatPktDateTime(dunningResult.at)}: {dunningResult.dunning} → dunning,{' '}
           {dunningResult.suspended} → suspended
         </span>
       )}
@@ -199,7 +199,7 @@ export default function BillingTab(props: {
                 '—'
               )}
             </td>
-            <td>{s.subscriptionPeriodEnd ? new Date(s.subscriptionPeriodEnd).toLocaleDateString() : '—'}</td>
+            <td>{s.subscriptionPeriodEnd ? formatPktDateTime(s.subscriptionPeriodEnd) : '—'}</td>
             <td>
               <button className="btn small" disabled={props.shopBusy !== null} onClick={() => setSubscribeModal({ shop: s })}>Subscribe / change plan</button>{' '}
               {s.subscriptionStatus === 'pending_payment' && (

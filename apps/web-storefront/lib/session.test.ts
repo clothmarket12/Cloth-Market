@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  apiRequest,
   clearSessionCookieValue,
   parseSessionToken,
   SESSION_COOKIE,
@@ -40,5 +41,53 @@ describe('session cookie helpers (cms-0xx)', () => {
     expect(
       parseSessionToken(new Request('http://localhost', { headers: { cookie: `${SESSION_COOKIE}=` } }))
     ).toBeNull();
+  });
+});
+
+// AUD-C2-015: the shared BFF fetch helper must carry the 5s deadline and turn
+// a timeout into a forwardable 504 instead of hanging the route handler.
+describe('apiRequest (AUD-C2-015)', () => {
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('forwards headers, bearer token, no-store and a 5s AbortSignal', async () => {
+    const ok = new Response('{}', { status: 200 });
+    fetchMock.mockResolvedValueOnce(ok);
+
+    const res = await apiRequest(
+      '/storefront/me',
+      { headers: { 'Content-Type': 'application/json' } },
+      { token: 'tok-1' }
+    );
+
+    expect(res).toBe(ok);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('http://localhost:3000/api/v1/storefront/me');
+    expect(init?.cache).toBe('no-store');
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect((init?.headers as Headers).get('authorization')).toBe('Bearer tok-1');
+  });
+
+  it('maps a TimeoutError to a 504 JSON body instead of throwing', async () => {
+    fetchMock.mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+
+    const res = await apiRequest('/storefront/me', {});
+
+    expect(res.status).toBe(504);
+    await expect(res.json()).resolves.toEqual({ message: 'Upstream timeout' });
+  });
+
+  it('rethrows a non-timeout network failure', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    await expect(apiRequest('/storefront/me', {})).rejects.toThrow('ECONNREFUSED');
   });
 });

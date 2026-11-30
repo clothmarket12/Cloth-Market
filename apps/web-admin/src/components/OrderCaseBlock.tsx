@@ -1,4 +1,4 @@
-import { formatPaisa } from '@clothmarket/shared';
+import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import type { CaseOrder } from '../types';
 
 // adm-16: the order payload inside a dispute case (items/payments/timeline/
@@ -55,7 +55,7 @@ export default function OrderCaseBlock({ order }: { order: CaseOrder }) {
       )}
       {order.timeline.length > 0 && (
         <p className="small" style={{ margin: '0 0 8px', color: 'var(--muted)' }}>
-          Timeline: {order.timeline.map((t) => t.status + (t.at ? ' ' + new Date(t.at).toLocaleString() : '')).join(' → ')}
+          Timeline: {order.timeline.map((t) => t.status + (t.at ? ' ' + formatPktDateTime(t.at) : '')).join(' → ')}
         </p>
       )}
     </div>

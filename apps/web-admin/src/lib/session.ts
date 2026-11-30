@@ -79,6 +79,17 @@ function mapAbort(e: unknown): unknown {
   return isAbortError(e) ? new RequestTimeoutError() : e;
 }
 
+/** AUD-C2-024: bounded fetch for raw call sites (CSV blob export, health probe)
+ *  that bypass fetchWithRefresh — same 20s budget, and an aborted socket is
+ *  mapped to the clear RequestTimeoutError so callers' busy flags always clear. */
+export async function boundedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, { ...(init ?? {}), signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (e) {
+    throw mapAbort(e);
+  }
+}
+
 let sessionExpiredHandler: (() => void) | null = null;
 /** adm-03: the App registers a handler that re-auths (clears state -> login). */
 export function setSessionExpiredHandler(handler: (() => void) | null): void {

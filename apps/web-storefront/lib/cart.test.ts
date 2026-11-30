@@ -127,4 +127,44 @@ describe('cart (cms-019)', () => {
     expect(loadCart('shop-a')).toEqual([]);
     expect(loadCart('shop-b')).toHaveLength(1);
   });
+
+  // AUD-C2-018: write paths must not throw when storage is blocked/quota-exceeded.
+  it('saveCart returns true on success and false when setItem throws', () => {
+    const lines = [line()];
+    expect(saveCart(lines, 'shop-a')).toBe(true);
+    storage.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    expect(saveCart(lines, 'shop-a')).toBe(false);
+  });
+
+  it('addToCart swallows a storage write failure instead of throwing', () => {
+    storage.setItem = () => {
+      throw new Error('blocked by policy');
+    };
+    expect(() => addToCart(line(), 'shop-a')).not.toThrow();
+  });
+
+  it('updateCartQty swallows a write failure and still returns the next cart', () => {
+    addToCart(line(), 'shop-a');
+    storage.setItem = () => {
+      throw new Error('blocked by policy');
+    };
+    const next = updateCartQty('v1', 2, 'shop-a');
+    expect(next[0].qty).toBe(2);
+  });
+
+  it('clearCart returns true on success and false when removeItem throws', () => {
+    expect(clearCart('shop-a')).toBe(true);
+    storage.removeItem = () => {
+      throw new Error('blocked by policy');
+    };
+    expect(() => clearCart('shop-a')).not.toThrow();
+    expect(clearCart('shop-a')).toBe(false);
+  });
+
+  it('clearCart is a successful no-op without window (SSR-safe)', () => {
+    vi.unstubAllGlobals();
+    expect(clearCart('shop-a')).toBe(true);
+  });
 });

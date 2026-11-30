@@ -79,7 +79,11 @@ export async function serverFetchProduct(slug: string, productId: string): Promi
 export async function serverFetchShopSlugs(): Promise<{ slug: string }[]> {
   try {
     const res = await fetch(API_BASE + '/marketplace/shops', {
-      next: { revalidate: 300 }
+      next: { revalidate: 300 },
+      // AUD-C2-016: same 5s TTFB budget as the other server catalog fetches —
+      // a stalled API must fail closed to [] during generateStaticParams
+      // instead of stalling `next build` for undici's ~300s default.
+      signal: AbortSignal.timeout(5000)
     });
     if (!res.ok) return [];
     const body: unknown = await res.json();

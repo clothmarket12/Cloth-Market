@@ -71,6 +71,35 @@ export function nonTransactionalViolations(sql: string): string[] {
   return violations;
 }
 
+// AUD-C2-013: the file-level checks above do not prove EVERY statement is
+// idempotent — a non-transactional file runs in autocommit, so a failure
+// keeps earlier statements applied and the retry must not fail or double-
+// apply. Validate each split statement against this whitelist of known-
+// idempotent forms; anything else must opt out explicitly in the header.
+const IDEMPOTENT_STATEMENT_FORMS: RegExp[] = [
+  /\bCREATE\s+(UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+IF\s+NOT\s+EXISTS\b/i,
+  /\bCREATE\s+OR\s+REPLACE\s+FUNCTION\b/i,
+  /\bCREATE\s+OR\s+REPLACE\s+VIEW\b/i,
+  /\bALTER\s+TABLE\b[\s\S]*\b(ADD|DROP|ALTER)\s+(COLUMN\s+)?IF\s+(NOT\s+)?EXISTS\b/i,
+  /^\s*COMMENT\s+ON\b/i
+];
+
+export function nonTransactionalStatementViolations(statements: string[]): string[] {
+  const violations: string[] = [];
+  for (const stmt of statements) {
+    const trimmed = stmt.trim();
+    if (!trimmed) continue;
+    if (!IDEMPOTENT_STATEMENT_FORMS.some((re) => re.test(trimmed))) {
+      violations.push(
+        'statement is not in the idempotent whitelist: ' +
+          trimmed.replace(/\s+/g, ' ').slice(0, 90) +
+          '… — add "-- migrate: non-transactional-statement-exempt <reason>" to the file header for a conscious decision'
+      );
+    }
+  }
+  return violations;
+}
+
 // DB-012: split a non-transactional file into individual statements so each
 // runs in its own autocommit batch. Postgres wraps a multi-statement simple
 // query in ONE implicit transaction, which CREATE INDEX CONCURRENTLY cannot
@@ -356,8 +385,19 @@ async function ensureLedger(
   // Verify SHA-256 checksums for all already-applied migrations (F-057)
   const fileSet = new Set(allFiles);
   const mismatches: string[] = [];
+  // AUD-C2-014: a ledger version whose file was DELETED on disk silently
+  // skipped checksum verification before — deleting a migration file is as
+  // serious as editing one (fresh databases diverge from upgraded ones).
+  // Only an explicit allowlist entry permits a deletion.
+  const deletedLedgerAllowlist = new Set(['002_dev_setup.sql']);
+  const deletedFromLedger: string[] = [];
   for (const [version, storedChecksum] of applied.entries()) {
-    if (!fileSet.has(version)) continue;
+    if (!fileSet.has(version)) {
+      if (!deletedLedgerAllowlist.has(version)) {
+        deletedFromLedger.push(version);
+      }
+      continue;
+    }
     const diskChecksum = sha256(readFileSync(join(dir, version), 'utf8'));
     if (storedChecksum !== diskChecksum) {
       if (RECONCILE_CHECKSUMS) {
@@ -371,6 +411,13 @@ async function ensureLedger(
         mismatches.push(`${version} (db=${storedChecksum.slice(0, 12)} disk=${diskChecksum.slice(0, 12)})`);
       }
     }
+  }
+
+  if (deletedFromLedger.length > 0) {
+    throw new Error(
+      `Applied migration file(s) deleted from disk: ${deletedFromLedger.join(', ')}. ` +
+        `Migration files are append-only; add a conscious entry to deletedLedgerAllowlist in scripts/migrate.ts if a deletion is ever justified.`,
+    );
   }
 
   if (mismatches.length > 0) {
@@ -431,6 +478,16 @@ async function applyNonTransactional(
   lockTimeoutMs: number,
   lockRetries: number
 ): Promise<void> {
+  // AUD-C2-013: statement-level idempotency gate (autocommit + retry safety).
+  if (!sql.includes('-- migrate: non-transactional-statement-exempt')) {
+    const stmtViolations = nonTransactionalStatementViolations(splitSqlStatements(sql));
+    if (stmtViolations.length > 0) {
+      throw new Error(
+        file + ' non-transactional statement(s) fail the idempotency whitelist:\n' +
+          stmtViolations.map((v) => '  - ' + v).join('\n')
+      );
+    }
+  }
   for (let attempt = 0; ; attempt++) {
     try {
       await client.query(`SET lock_timeout = '${lockTimeoutMs}ms'`);

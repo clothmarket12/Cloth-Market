@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
 import type { AdminUser, AdminUsersMeta, AdminUsersResponse } from '../types';
 
@@ -120,7 +121,7 @@ export default function UsersTab(props: {
                 <span className="badge info" key={t.tenantId} style={{ marginRight: 4 }}>{t.tenantName} · {t.role}</span>
               ))}
             </td>
-            <td className="small">{new Date(u.createdAt).toLocaleDateString()}</td>
+            <td className="small">{formatPktDateTime(u.createdAt)}</td>
             <td>
               <button
                 className={'btn small' + (u.status === 'blocked' ? '' : ' warn')}

@@ -538,8 +538,8 @@ describe('web-admin App', () => {
     // Subscribed shops counts active subscriptions only (1, not the old rule's 2).
     const subsCard = (await screen.findByText('Subscribed shops')).closest('.kpi-card') as HTMLElement;
     expect(within(subsCard).getByText('1')).toBeTruthy();
-    // Renewal column renders the period end.
-    expect(await screen.findByText(new Date(periodEnd).toLocaleDateString())).toBeTruthy();
+    // Renewal column renders the period end (AUD-C2-026: PKT format).
+    expect(await screen.findByText('15 Dec 2026, 05:00 am PKT')).toBeTruthy();
   });
 });
 

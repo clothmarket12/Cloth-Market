@@ -18,8 +18,10 @@ export function useModalA11y<T extends HTMLElement>(onClose: () => void) {
     prevRef.current = prev;
     const focusable = () =>
       Array.from(
-        node?.querySelectorAll<HTMLElement>('button, input, select, [href], [tabindex]:not([tabindex="-1"])') ?? []
-      );
+        node?.querySelectorAll<HTMLElement>(
+          'button, input, select, textarea, [href], [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      ).filter((el) => !el.hasAttribute('disabled'));
     focusable()[0]?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -32,10 +34,16 @@ export function useModalA11y<T extends HTMLElement>(onClose: () => void) {
       if (els.length === 0) return;
       const first = els[0];
       const last = els[els.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      const active = document.activeElement;
+      // AUD-C2-028: also pull focus back when it has escaped the modal (e.g.
+      // Safari hands focus to <body> after clicking the dialog's text), not
+      // only when it sits on the first/last control.
+      if (e.shiftKey) {
+        if (active === first || !node?.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !node?.contains(active)) {
         e.preventDefault();
         first.focus();
       }

@@ -55,6 +55,12 @@ export class TwoFaEnrollDto {
   @IsOptional()
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   phone?: string;
+
+  // AUD-C2-005: re-enrollment MUST prove possession of the CURRENT second
+  // factor before a new pending secret may replace it.
+  @IsOptional()
+  @Matches(/^\d{6}$/, { message: 'current_code must be 6 digits' })
+  current_code?: string;
 }
 
 export class TwoFaDisableDto {
@@ -75,6 +81,12 @@ export class TwoFaVerifyDto {
 
   @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
   code!: string;
+
+  // AUD-C2-005: when a pending secret would REPLACE an existing active
+  // secret, the promoter must also prove possession of the active factor.
+  @IsOptional()
+  @Matches(/^\d{6}$/, { message: 'current_code must be 6 digits' })
+  current_code?: string;
 }
 
 // BR-10 / F-17: staff/manager PIN re-verification (4-6 digit static Manager PIN

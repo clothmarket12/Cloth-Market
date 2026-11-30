@@ -168,10 +168,34 @@ export class OrdersService {
         );
       }
       await this.orders.markItemsRestored(tenantId, orderId);
+      // AUD-C2-010: cancelling a PAID order must mirror voidInvoice's money
+      // block, otherwise paid_paisa stays at the collected amount, the
+      // payments stay captured, and every later refund path rejects the
+      // cancelled order — leaving the money records permanently stranded.
+      // Run inside the same uow as the stock restore above.
+      const paidToRefund = Math.max(0, order.paidPaisa);
+      if (paidToRefund > 0) {
+        await this.orders.setPaidPaisa(tenantId, orderId, 0);
+        await this.orders.markPaymentsRefunded?.(tenantId, orderId, 'order_cancelled');
+        const saleInvoice = await this.orders.findInvoiceByOrder(tenantId, orderId);
+        await this.orders.addCreditNote({
+          id: randomUUID(),
+          tenantId,
+          orderId,
+          number: await this.orders.nextNumber(tenantId, 'CN'),
+          invoiceNumber: saleInvoice?.number ?? order.number,
+          amountPaisa: paidToRefund,
+          refundMethod: 'original',
+          createdAt: new Date().toISOString()
+        });
+      }
       const phone = order.customerSnapshot?.phone;
       if (phone) {
-        // F-017: Only reverse paid amount (unpaid COD orders have paidPaisa=0 and do not add to totalSpentPaisa).
-        const unrefundedPaisa = Math.max(0, order.paidPaisa);
+        // F-017: Only reverse paid amount (unpaid COD orders have paidPaisa=0
+        // and do not add to totalSpentPaisa). Use paidToRefund (captured
+        // BEFORE setPaidPaisa(0) above — the in-memory transition returns the
+        // live stored object, so order.paidPaisa is already zeroed here).
+        const unrefundedPaisa = paidToRefund;
         await this.customers?.reverseOnRefund(tenantId, phone, unrefundedPaisa, true);
         if (unrefundedPaisa > 0) {
           const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;

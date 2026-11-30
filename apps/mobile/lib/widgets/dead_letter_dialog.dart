@@ -173,6 +173,10 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
     final editableItems = sale.items
         .map((i) => Map<String, dynamic>.from(i))
         .toList();
+    // AUD-C2-021: save-time state lives outside the builder so it survives
+    // the setSubState rebuilds (a rejected quote must keep the dialog open).
+    String? saveError;
+    bool saving = false;
 
     await showDialog<void>(
       context: context,
@@ -184,7 +188,12 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
             final price = ((item['unitPricePaisa'] ?? 0) as num).toInt();
             computedTotalPaisa += qty * price;
           }
-          final refundDuePaisa = sale.paidAmountPaisa - computedTotalPaisa;
+          // AUD-C2-020: baseline on the NET cash actually kept (tendered minus
+          // change already handed back), never the tendered sum — otherwise
+          // the refund is overstated by the change and the cap lets staff
+          // record cash that was never collected.
+          final collectedPaisa = sale.netPaidOrTendered;
+          final refundDuePaisa = collectedPaisa - computedTotalPaisa;
 
           return AlertDialog(
             title: Text(l10n.modifyItemsTitle),
@@ -205,14 +214,14 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       final item = entry.value;
                       final isConflict = sale.conflictingSku != null &&
                           item['sku'] == sale.conflictingSku;
-                      // AUD-C1-030: never let a correction record more cash
-                      // than was actually collected. Increments are allowed
-                      // only while the new total stays within paidAmountPaisa
-                      // (the cash the cashier already took).
+                      // AUD-C1-030 / AUD-C2-020: never let a correction record
+                      // more cash than was actually collected. Increments are
+                      // allowed only while the new total stays within the NET
+                      // cash kept (tendered minus change already returned).
                       final unitPrice =
                           ((item['unitPricePaisa'] ?? 0) as num).toInt();
                       final canIncrement =
-                          computedTotalPaisa + unitPrice <= sale.paidAmountPaisa;
+                          computedTotalPaisa + unitPrice <= collectedPaisa;
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
@@ -283,7 +292,9 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                       children: [
                         Text(l10n.originalPaid,
                             style: const TextStyle(fontSize: 12.5)),
-                        Text(formatPaisa(sale.paidAmountPaisa),
+                        // AUD-C2-020: show the net retained cash (what the
+                        // drawer actually holds), not the tendered amount.
+                        Text(formatPaisa(collectedPaisa),
                             style: const TextStyle(fontSize: 12.5)),
                       ],
                     ),
@@ -322,6 +333,13 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                         ),
                       ),
                     ],
+                    if (saveError != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        saveError!,
+                        style: const TextStyle(color: Colors.red, fontSize: 12),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -332,24 +350,76 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                 child: Text(l10n.cancel),
               ),
               FilledButton(
-                // AUD-C1-030: belt-and-braces invariant — a save that would
-                // record more cash than was collected is rejected outright.
+                // AUD-C1-030 / AUD-C2-020: belt-and-braces invariant — a save
+                // that would record more cash than was collected is rejected.
+                // AUD-C2-021: on save the edited cart is re-priced by the
+                // server (POST /pos/quote) so the recorded payment matches the
+                // CURRENT price+tax checkout will require.
                 onPressed: editableItems.isEmpty ||
-                        computedTotalPaisa > sale.paidAmountPaisa
+                        computedTotalPaisa > collectedPaisa ||
+                        saving
                     ? null
                     : () async {
                         final messenger = ScaffoldMessenger.of(context);
-                        // Create adjusted payments reflecting any refund
+                        int paidPaisa = computedTotalPaisa;
+                        setSubState(() {
+                          saving = true;
+                          saveError = null;
+                        });
+                        try {
+                          final quote = await api.quoteCart(
+                            items: editableItems
+                                .map((i) => {
+                                      'variantId': i['variantId'],
+                                      'qty': i['qty'],
+                                    })
+                                .toList(),
+                            discount: sale.discount,
+                          );
+                          paidPaisa = quote.totalPaisa;
+                        } on ApiException catch (e) {
+                          // The server priced the cart and rejected it (e.g.
+                          // an archived variant): surface the reason instead
+                          // of saving a total the replay will bounce on.
+                          if (!ctx.mounted) return;
+                          setSubState(() {
+                            saving = false;
+                            saveError = e.message;
+                          });
+                          return;
+                        } catch (_) {
+                          // AUD-C2-021 risk: offline — the quote could not be
+                          // reached, so fall back to queue-time unit prices
+                          // (the previous behaviour). If a price/tax changed
+                          // since queueing, the replayed total may differ from
+                          // this one (INVALID_PAYMENT 400 or a change-due
+                          // drift); with no network nothing better is possible.
+                          paidPaisa = computedTotalPaisa;
+                        }
+
+                        // AUD-C2-021: recording a payment above the cash
+                        // collected would understate what the customer owes.
+                        if (paidPaisa > collectedPaisa) {
+                          if (!ctx.mounted) return;
+                          setSubState(() {
+                            saving = false;
+                            saveError = l10n.collectAdditionalCash;
+                          });
+                          return;
+                        }
+
+                        // Record the payment against the quoted (server) total.
                         final newPayments = <Map<String, dynamic>>[
                           {
                             'method': 'cash',
-                            'amountPaisa': computedTotalPaisa,
+                            'amountPaisa': paidPaisa,
                           }
                         ];
                         await pendingSales.updateSaleItems(
                           sale.id,
                           items: editableItems,
                           payments: newPayments,
+                          netPaidPaisa: paidPaisa,
                         );
                         if (!ctx.mounted) return;
                         Navigator.of(ctx).pop();

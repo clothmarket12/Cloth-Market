@@ -88,6 +88,7 @@ import {
 import { ApiKeyCreateDto, WebhookCreateDto } from '../src/modules/integrations/integrations.controller';
 import { InviteStaffDto, UpdateRoleDto } from '../src/modules/staff/staff.controller';
 import { SubscribeDto, CancelDto } from '../src/modules/billing/billing.controller';
+import { recordFailure } from './lib/failure-dump';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -100,6 +101,7 @@ const PRO_PLAN = '10000000-0000-4000-8000-000000000004';
 let passed = 0;
 let failed = 0;
 
+
 function check(name: string, cond: boolean, detail?: unknown): void {
   if (cond) {
     passed += 1;
@@ -107,6 +109,7 @@ function check(name: string, cond: boolean, detail?: unknown): void {
   } else {
     failed += 1;
     console.error('  [FAIL] ' + name + (detail !== undefined ? ' — ' + JSON.stringify(detail).slice(0, 300) : ''));
+    recordFailure('contract.spec', name, detail !== undefined ? JSON.stringify(detail).slice(0, 1000) : '');
   }
 }
 

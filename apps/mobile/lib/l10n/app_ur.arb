@@ -233,6 +233,7 @@
   "refundCashToCustomer": "کسٹمر کو {amount} نقد واپس کریں۔",
   "saveAndResync": "محفوظ کریں اور دوبارہ سنک کریں",
   "itemsModified": "سیل کے آئٹمز تبدیل ہو گئے اور دوبارہ سنک کے لیے قطار میں ڈال دیے گئے۔",
+  "collectAdditionalCash": "نیا کل وصول شدہ نقد سے زیادہ ہے۔ محفوظ کرنے سے پہلے اضافی نقد وصول کریں۔",
   "offlineQueueCorrupt": "کچھ قطار میں موجود سیلز پڑھی نہیں جا سکیں۔ {count} قطاریں جائزے کے لیے الگ رکھی گئیں۔",
   "discardReasonCancelled": "کسٹمر نے منسوخ کیا / سامان واپس",
   "discardReasonDuplicate": "ڈپلیکیٹ آف لائن اندراج",

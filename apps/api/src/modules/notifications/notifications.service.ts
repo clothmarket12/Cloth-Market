@@ -231,6 +231,12 @@ export class NotificationService {
     }
 
     try {
+      // AUD-C2-007: the console provider is a development convenience only.
+      // In production a missing gateway must fail closed instead of writing
+      // the raw recipient (phone) and rendered body to stdout.
+      if (process.env.NODE_ENV === 'production') {
+        return { status: 'failed', error: 'NOTIFY_GATEWAY_URL not configured' };
+      }
       console.log('[DEV NOTIFY] ' + input.channel.toUpperCase() + ' → ' + input.recipient + ': ' + body);
       return { status: 'sent' };
     } catch (err) {

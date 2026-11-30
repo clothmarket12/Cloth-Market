@@ -401,4 +401,45 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     }
     this.movementsByTenant.set(tenantId, list);
   }
+
+  // ---- AUD-C2-023: adjust idempotency ('adjust:' namespace) ----
+  // In-memory mirror of the TypeORM implementation (same semantics as the
+  // in-memory orders repo's checkout claims).
+  private readonly adjustClaimsByTenant = new Map<string, Map<string, { hash: string; completedAt?: string; response?: unknown }>>();
+
+  async tryClaimAdjust(tenantId: string, key: string, requestHash: string): Promise<boolean> {
+    const map = this.adjustClaimsByTenant.get(tenantId) ?? new Map<string, { hash: string; completedAt?: string; response?: unknown }>();
+    this.adjustClaimsByTenant.set(tenantId, map);
+    const existing = map.get(key);
+    if (existing) {
+      if (existing.hash !== requestHash) throw new Error('IDEMPOTENCY_KEY_REUSED');
+      return false;
+    }
+    map.set(key, { hash: requestHash });
+    return true;
+  }
+
+  async getAdjustReplay(tenantId: string, key: string, requestHash?: string): Promise<unknown | undefined> {
+    const entry = this.adjustClaimsByTenant.get(tenantId)?.get(key);
+    if (!entry) return undefined;
+    if (requestHash && entry.hash !== requestHash) throw new Error('IDEMPOTENCY_KEY_REUSED');
+    if (!entry.completedAt) return undefined;
+    return entry.response;
+  }
+
+  async completeAdjust(tenantId: string, key: string, response: unknown, requestHash: string): Promise<void> {
+    const entry = this.adjustClaimsByTenant.get(tenantId)?.get(key);
+    if (!entry) return;
+    entry.hash = requestHash;
+    entry.completedAt = new Date().toISOString();
+    entry.response = response;
+  }
+
+  async releaseAdjust(tenantId: string, key: string): Promise<void> {
+    const map = this.adjustClaimsByTenant.get(tenantId);
+    if (!map) return;
+    const entry = map.get(key);
+    // Never delete a COMPLETED claim (AUD-C2-006 mirror).
+    if (entry && !entry.completedAt) map.delete(key);
+  }
 }

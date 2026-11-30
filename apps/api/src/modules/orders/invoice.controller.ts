@@ -143,13 +143,19 @@ export class InvoiceController {
     } catch (err) {
       if (err instanceof HttpException) throw err;
       const message = err instanceof Error ? err.message : String(err);
-      const status =
-        message === 'INVOICE_NOT_FOUND'
-          ? 404
-          : message === 'ALREADY_VOIDED' || message === 'CANNOT_VOID_CREDIT_NOTE' || message === 'INVALID_TRANSITION' || message === 'IDEMPOTENCY_KEY_REUSED'
-            ? 409
-            : 500;
-      throw new HttpException(message, status);
+      // AUD-C2-009: map known domain codes, then rethrow everything else so
+      // ProblemFilter emits the redacted generic INTERNAL_ERROR body instead of
+      // leaking a raw driver/TypeORM message.
+      if (message === 'INVOICE_NOT_FOUND') throw new HttpException(message, 404);
+      if (
+        message === 'ALREADY_VOIDED' ||
+        message === 'CANNOT_VOID_CREDIT_NOTE' ||
+        message === 'INVALID_TRANSITION' ||
+        message === 'IDEMPOTENCY_KEY_REUSED'
+      ) {
+        throw new HttpException(message, 409);
+      }
+      throw err;
     }
   }
 }

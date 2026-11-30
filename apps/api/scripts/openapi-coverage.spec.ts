@@ -14,6 +14,7 @@ import { CatalogListQueryDto } from '../src/modules/catalog/dto/catalog.dto';
 import { OrdersListQueryDto } from '../src/modules/orders/dto/orders.dto';
 import { MarketplaceSearchQueryDto, StorefrontProductsQueryDto } from '../src/modules/storefront/dto/storefront.dto';
 import { AuditLogQueryDto, ListShopsQueryDto } from '../src/modules/admin/dto/admin-query.dto';
+import { recordFailure } from './lib/failure-dump';
 
 const API_SRC = join(__dirname, '..', 'src');
 const DOCS_DIR = join(__dirname, '..', '..', '..', 'docs');
@@ -27,6 +28,7 @@ const METHOD_DECORATORS = ['Get', 'Post', 'Patch', 'Put', 'Delete', 'Head', 'Opt
 let passed = 0;
 let failed = 0;
 
+
 function check(name: string, cond: boolean, detail?: unknown): void {
   if (cond) {
     passed += 1;
@@ -34,8 +36,11 @@ function check(name: string, cond: boolean, detail?: unknown): void {
   } else {
     failed += 1;
     console.error('  [FAIL] ' + name + (detail !== undefined ? ' — ' + JSON.stringify(detail).slice(0, 400) : ''));
+    recordFailure('openapi-coverage.spec', name, detail !== undefined ? JSON.stringify(detail).slice(0, 1000) : '');
   }
+
 }
+
 
 interface AppRoute {
   key: string; // METHOD|/api/v1/path  (Express :param normalized to {param})

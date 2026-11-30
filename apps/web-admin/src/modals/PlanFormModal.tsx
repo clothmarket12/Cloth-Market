@@ -7,6 +7,7 @@
 // the toggle does not persist (in-memory catalogue stays active-only) — the
 // server-side listAllPlans is DB-backed in all real deployments.
 import { useState } from 'react';
+import { toHundredths } from '../lib/decimal';
 import type { Plan } from '../types';
 import { useModalA11y } from './useModalA11y';
 
@@ -56,29 +57,31 @@ export default function PlanFormModal(props: {
       setFormError('Commission is required.');
       return;
     }
-    const monthly = Number(monthlyRs);
-    const yearly = Number(yearlyRs);
-    const commission = Number(commissionPct);
-    const cap = capRs.trim() === '' ? null : Number(capRs);
+    // AUD-C2-027: convert rupees/percent text straight to integer paisa/bps via
+    // decimal-string parsing — never a float multiply (see lib/decimal.ts).
+    const monthlyPaisa = toHundredths(monthlyRs);
+    const yearlyPaisa = toHundredths(yearlyRs);
+    const commissionBps = toHundredths(commissionPct);
+    const capPaisa = capRs.trim() === '' ? null : toHundredths(capRs);
     const productLimit = Number(products);
     const staffLimit = Number(staff);
     if (!trimmed) {
       setFormError('Plan name is required.');
       return;
     }
-    if (!Number.isFinite(monthly) || monthly < 0) {
+    if (!Number.isFinite(monthlyPaisa) || monthlyPaisa < 0) {
       setFormError('Monthly price must be a non-negative number.');
       return;
     }
-    if (!Number.isFinite(yearly) || yearly < 0) {
+    if (!Number.isFinite(yearlyPaisa) || yearlyPaisa < 0) {
       setFormError('Yearly price must be a non-negative number.');
       return;
     }
-    if (!Number.isFinite(commission) || commission < 0 || commission > 100) {
+    if (!Number.isFinite(commissionBps) || commissionBps < 0 || commissionBps > 10_000) {
       setFormError('Commission must be between 0 and 100%.');
       return;
     }
-    if (cap !== null && (!Number.isFinite(cap) || cap < 0)) {
+    if (capPaisa !== null && (!Number.isFinite(capPaisa) || capPaisa < 0)) {
       setFormError('Commission cap must be empty or a non-negative number.');
       return;
     }
@@ -94,10 +97,10 @@ export default function PlanFormModal(props: {
     setSaving(true);
     const err = await props.onSave({
       name: trimmed,
-      monthly_price_paisa: Math.round(monthly * 100),
-      yearly_price_paisa: Math.round(yearly * 100),
-      commission_bps: Math.round(commission * 100),
-      commission_cap_paisa: cap === null ? null : Math.round(cap * 100),
+      monthly_price_paisa: monthlyPaisa,
+      yearly_price_paisa: yearlyPaisa,
+      commission_bps: commissionBps,
+      commission_cap_paisa: capPaisa,
       // PATCH replaces the limits jsonb wholesale (COALESCE on the column), so
       // spread the existing object to preserve keys the form does not show.
       limits: { ...(init?.limits ?? {}), products: productLimit, staff: staffLimit },

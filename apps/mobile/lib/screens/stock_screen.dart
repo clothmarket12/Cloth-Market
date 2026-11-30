@@ -600,6 +600,11 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
   String _reason = 'count_adjustment';
   String? _dialogError;
   bool _submitting = false;
+  // AUD-C2-023: one stable key for this dialog's submission. Retries within
+  // the dialog (PIN re-prompts, transient re-taps before the server commits)
+  // reuse it so the server replays ('adjust:' namespace) rather than applying
+  // the same delta twice after a lost response.
+  late final String _idempotencyKey = uuidV4();
 
   @override
   void dispose() {
@@ -644,6 +649,7 @@ class _StockAdjustDialogState extends State<_StockAdjustDialog> {
             note: _noteCtrl.text.trim(),
             allowNegative: elevationToken != null,
             elevationToken: elevationToken,
+            idempotencyKey: _idempotencyKey,
           );
           break;
         } on ApiException catch (e) {

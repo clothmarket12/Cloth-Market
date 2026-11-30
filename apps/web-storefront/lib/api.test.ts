@@ -292,4 +292,35 @@ describe('storefront api client contracts (cms-019)', () => {
       meta: { total: 0, page: 1 }
     });
   });
+
+  // AUD-C2-019: a 404 (deleted/hidden product) must be distinguishable from an
+  // outage/timeout so ProductDetails can render a terminal not-found state.
+  it('getShopProduct throws PRODUCT_NOT_FOUND on a 404', async () => {
+    const { getShopProduct } = await import('./api');
+    fetchMock.mockResolvedValueOnce(okJson({ message: 'Product not found' }, 404));
+
+    await expect(getShopProduct('my-shop', 'p1')).rejects.toThrow('PRODUCT_NOT_FOUND');
+  });
+
+  it('getShopProduct throws PRODUCT_LOAD_FAILED on a non-404 error status', async () => {
+    const { getShopProduct } = await import('./api');
+    fetchMock.mockResolvedValueOnce(okJson({ message: 'down' }, 500));
+
+    await expect(getShopProduct('my-shop', 'p1')).rejects.toThrow('PRODUCT_LOAD_FAILED');
+  });
+
+  it('getShopProduct maps a timeout to PRODUCT_LOAD_FAILED', async () => {
+    const { getShopProduct } = await import('./api');
+    fetchMock.mockRejectedValueOnce(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+
+    await expect(getShopProduct('my-shop', 'p1')).rejects.toThrow('PRODUCT_LOAD_FAILED');
+  });
+
+  it('getShopProduct returns the product on success', async () => {
+    const { getShopProduct } = await import('./api');
+    const product = { id: 'p1', name: 'Kurta', description: '', images: [], variants: [] };
+    fetchMock.mockResolvedValueOnce(okJson(product));
+
+    await expect(getShopProduct('my-shop', 'p1')).resolves.toEqual(product);
+  });
 });

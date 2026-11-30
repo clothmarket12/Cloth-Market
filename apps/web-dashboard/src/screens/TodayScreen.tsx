@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { API, api, formatPaisa, getAuthHeaders } from '../lib/api';
+import { API, api, boundedFetch, formatPaisa, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 
@@ -220,7 +220,7 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
     setExportError('');
     try {
       const { endpoint, format, fallback } = EXPORT_JOBS[job];
-      const res = await fetch(`${API}/reports/${endpoint}?format=${format}`, { headers: getAuthHeaders() });
+      const res = await boundedFetch(`${API}/reports/${endpoint}?format=${format}`, { headers: getAuthHeaders() });
       if (!res.ok) {
         let message = res.statusText;
         try {

@@ -148,7 +148,7 @@ export class AuthController {
         if (!(await this.auth.checkAndRecordTotpStep(identity.phone, totpRes.step))) {
           throw new HttpException({ code: 'TOTP_REPLAYED', message: 'Two-factor code already used; wait for next code' }, 401);
         }
-        await this.auth.confirmTotpSecret(identity.phone);
+        await this.auth.confirmTotpSecret(identity.phone, gate.pending);
       }
     }
 
@@ -372,6 +372,18 @@ export class AuthController {
   @Post('2fa/enroll')
   async enroll2fa(@Body() dto: TwoFaEnrollDto, @Headers('authorization') authorization?: string) {
     const phone = this.resolvePhone(dto.phone, authorization, true);
+    // AUD-C2-005: re-enrollment must prove possession of the CURRENT second
+    // factor. Otherwise any stolen access token could silently replace the
+    // victim's authenticator with an attacker-chosen secret.
+    const active = await this.auth.getTotpSecret(phone);
+    if (active) {
+      if (!dto.current_code) {
+        throw new HttpException({ code: 'TOTP_REQUIRED', message: 'Current two-factor code required to re-enroll' }, 401);
+      }
+      if (!this.totp.verify(active, dto.current_code)) {
+        throw new HttpException({ code: 'TOTP_INVALID', message: 'Invalid current two-factor code' }, 401);
+      }
+    }
     const secret = this.totp.generateSecret();
     await this.auth.setTotpSecret(phone, secret);
     this.audit.record({ actor: phone, tenantId: null, action: 'auth.2fa.enroll', resource: 'user', reason: 'totp' });
@@ -414,14 +426,32 @@ export class AuthController {
   @Post('2fa/verify')
   async verify2fa(@Body() dto: TwoFaVerifyDto, @Headers('authorization') authorization?: string) {
     const phone = this.resolvePhone(dto.phone, authorization, true);
-    const secret = await this.auth.getPendingOrActiveTotpSecret(phone);
-    if (!secret) {
+    // AUD-C2-005: read active and pending separately. Only a pending secret
+    // whose code just matched may be promoted, and replacing an existing
+    // active secret additionally requires proof of that active factor.
+    const state = await this.auth.getTotpState(phone);
+    if (!state.active && !state.pending) {
       throw new HttpException({ code: 'TOTP_NOT_ENABLED', message: 'Two-factor authentication is not enabled' }, 404);
     }
-    if (!this.totp.verify(secret, dto.code)) {
+    if (state.pending) {
+      if (!this.totp.verify(state.pending, dto.code)) {
+        throw new HttpException({ code: 'TOTP_INVALID', message: 'Invalid two-factor code' }, 401);
+      }
+      if (state.active) {
+        if (!dto.current_code) {
+          throw new HttpException({ code: 'TOTP_REQUIRED', message: 'Current two-factor code required to replace an existing factor' }, 401);
+        }
+        if (!this.totp.verify(state.active, dto.current_code)) {
+          throw new HttpException({ code: 'TOTP_INVALID', message: 'Invalid current two-factor code' }, 401);
+        }
+      }
+      await this.auth.confirmTotpSecret(phone, state.pending);
+      return { valid: true };
+    }
+    // No pending secret: validation-only against the active factor.
+    if (!this.totp.verify(state.active as string, dto.code)) {
       throw new HttpException({ code: 'TOTP_INVALID', message: 'Invalid two-factor code' }, 401);
     }
-    await this.auth.confirmTotpSecret(phone);
     return { valid: true };
   }
 

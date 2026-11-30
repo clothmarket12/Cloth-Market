@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { formatPktDateTime } from '@clothmarket/shared';
 import { api, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
@@ -446,7 +447,7 @@ export default function PlanPill() {
                         ? t('billing.cancelPendingConfirm', { plan: subscription.planName })
                         : t('billing.cancelConfirm', {
                             plan: subscription.planName,
-                            until: new Date(subscription.currentPeriodEnd).toLocaleDateString()
+                            until: formatPktDateTime(subscription.currentPeriodEnd)
                           })}
                     </p>
                     <label htmlFor="cancel-reason">{t('billing.cancelReasonLabel')}</label>

@@ -30,12 +30,21 @@ export function isMetricsEnabled(): boolean {
 // per-route counter stays bounded instead of minting a series per resource.
 const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NUMERIC_SEGMENT = /^\d+$/;
+// AUD-C2-033: order/invoice/credit-note/RMA numbers and md5-shaped tokens
+// (track/by-token) are also per-resource identifiers — collapse them so the
+// public tracking routes do not create unbounded metrics cardinality.
+const DOC_NUMBER_SEGMENT = /^(ORD|INV|CRN|RMA|ADJ)-\d{4}-\d{6}$/i;
+const MD5_SEGMENT = /^[0-9a-f]{32}$/i;
 
 export function normalizeRoutePath(path: string): string {
   const clean = (path ?? '').split('?')[0];
   return clean
     .split('/')
-    .map((seg) => (UUID_SEGMENT.test(seg) || NUMERIC_SEGMENT.test(seg) ? ':id' : seg))
+    .map((seg) =>
+      UUID_SEGMENT.test(seg) || NUMERIC_SEGMENT.test(seg) || DOC_NUMBER_SEGMENT.test(seg) || MD5_SEGMENT.test(seg)
+        ? ':id'
+        : seg
+    )
     .join('/');
 }
 

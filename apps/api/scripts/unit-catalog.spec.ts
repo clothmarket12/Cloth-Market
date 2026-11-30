@@ -7,8 +7,10 @@ import { BadRequestException, HttpException, PayloadTooLargeException } from '@n
 import { unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { CatalogService } from '../src/modules/catalog/catalog.service';
+import { CatalogController } from '../src/modules/catalog/catalog.controller';
 import { CatalogRepository } from '../src/modules/catalog/catalog.repository';
 import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
+import { runWithTenant } from '../src/common/tenant/tenant-context';
 import { PresignedMediaUrlDto } from '../src/modules/catalog/dto/catalog.dto';
 import { UPLOADS_ROOT } from '../src/common/media/media.config';
 import { UnitCheck } from './lib/check';
@@ -184,6 +186,64 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
         e instanceof HttpException &&
         e.getStatus() === 409 &&
         (e.getResponse() as { code?: string }).code === 'PRODUCT_UNAVAILABLE'
+    );
+  });
+
+  await check('AUD-C2-023: adjust claims replay once, reject hash reuse, and release only in-flight claims', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const key = 'adjust:test-key-1';
+    const hashA = 'hash-a';
+    const hashB = 'hash-b';
+    assert.equal(await repo.tryClaimAdjust(TENANT, key, hashA), true, 'first claim wins');
+    assert.equal(await repo.tryClaimAdjust(TENANT, key, hashA), false, 'same hash re-claim is a no-op');
+    await assert.rejects(
+      () => repo.tryClaimAdjust(TENANT, key, hashB),
+      (e: unknown) => e instanceof Error && e.message === 'IDEMPOTENCY_KEY_REUSED'
+    );
+    assert.equal(await repo.getAdjustReplay(TENANT, key, hashA), undefined, 'no replay while in-flight');
+    await repo.completeAdjust(TENANT, key, { variant_id: 'v1', stock: 4 }, hashA);
+    assert.deepEqual(await repo.getAdjustReplay(TENANT, key, hashA), { variant_id: 'v1', stock: 4 }, 'replay after completion');
+    await repo.releaseAdjust(TENANT, key);
+    assert.deepEqual(await repo.getAdjustReplay(TENANT, key, hashA), { variant_id: 'v1', stock: 4 }, 'completed claim survives release');
+
+    const key2 = 'adjust:test-key-2';
+    await repo.tryClaimAdjust(TENANT, key2, hashA);
+    await repo.releaseAdjust(TENANT, key2);
+    assert.equal(await repo.getAdjustReplay(TENANT, key2, hashA), undefined, 'in-flight claim released');
+    assert.equal(await repo.tryClaimAdjust(TENANT, key2, hashA), true, 'released key can be claimed again');
+  });
+
+  await check('AUD-C2-023: the adjust endpoint replays the stored result for a repeated key instead of double-applying', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const products = await repo.listProducts(TENANT, { status: 'active', page: 1, pageSize: 10 });
+    const product = products.data[0];
+    const variant = product.variants[0];
+    const before = variant.stock;
+    const ctrl = new CatalogController(
+      repo,
+      { record: () => undefined } as never,
+      { checkElevationAsync: async () => true } as never,
+      undefined
+    );
+    const dto = { delta: 3, reason: 'restock' };
+    const first = (await runWithTenant({ tenantId: TENANT, userId: 'staff-1', role: 'owner', scoped: false, scopes: [] }, () =>
+      ctrl.adjust(product.id, variant.id, dto as never, undefined, 'adjust-ctrl-key-1')
+    )) as { variant_id: string; stock: number };
+    const second = (await runWithTenant({ tenantId: TENANT, userId: 'staff-1', role: 'owner', scoped: false, scopes: [] }, () =>
+      ctrl.adjust(product.id, variant.id, dto as never, undefined, 'adjust-ctrl-key-1')
+    )) as { variant_id: string; stock: number };
+    assert.deepEqual(second, first, 'replay returns the byte-identical stored result');
+    assert.equal(first.stock, before + 3, 'delta applied exactly once');
+    // Same key, DIFFERENT payload -> 409 IDEMPOTENCY_KEY_REUSED (C1-012 lesson).
+    await assert.rejects(
+      () =>
+        runWithTenant({ tenantId: TENANT, userId: 'staff-1', role: 'owner', scoped: false, scopes: [] }, () =>
+          ctrl.adjust(product.id, variant.id, { delta: 5, reason: 'restock' } as never, undefined, 'adjust-ctrl-key-1')
+        ) as Promise<unknown>,
+      (e: unknown) =>
+        e instanceof HttpException &&
+        e.getStatus() === 409 &&
+        (e.getResponse() as { code?: string }).code === 'IDEMPOTENCY_KEY_REUSED'
     );
   });
 }

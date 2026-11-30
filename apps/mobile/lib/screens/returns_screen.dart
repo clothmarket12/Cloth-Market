@@ -1,11 +1,47 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../widgets/manager_pin_dialog.dart';
 import '../widgets/notif_bell.dart';
+
+/// AUD-C2-022: persisted pending POS-return idempotency keys, keyed by the
+/// submission identity (invoiceId + variantId + qty). A lost response followed
+/// by cancel-and-reopen reuses the same key so the server's 'return:' replay
+/// confirms the committed return instead of double-restocking/double-refunding
+/// a PARTIAL return.
+const String _posReturnKeyPrefix = 'posReturnIdemKey:';
+
+String _posReturnIdentity(String invoice, String variantId, int qty) =>
+    '$invoice|$variantId|$qty';
+
+/// Returns the persisted key for [identity], creating one on first use.
+Future<String> _getOrCreatePosReturnKey(String identity) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.getString('$_posReturnKeyPrefix$identity');
+    if (stored != null && stored.isNotEmpty) return stored;
+    final key = uuidV4();
+    await prefs.setString('$_posReturnKeyPrefix$identity', key);
+    return key;
+  } catch (_) {
+    // Storage unavailable: still submit with a key for this attempt.
+    return uuidV4();
+  }
+}
+
+/// Drops the persisted key once the return has committed successfully.
+Future<void> _clearPosReturnKey(String identity) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('$_posReturnKeyPrefix$identity');
+  } catch (_) {
+    // Best-effort; a stale key only risks a harmless replay next time.
+  }
+}
 
 class ReturnsScreen extends StatefulWidget {
   const ReturnsScreen({
@@ -529,10 +565,9 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
   final _variantCtrl = TextEditingController();
   final _qtyCtrl = TextEditingController(text: '1');
   final _reasonCtrl = TextEditingController(text: 'Customer in-store return');
-  // Stable across retries of THIS submission (PIN re-prompts included), so a
-  // lost response followed by a staff retry replays server-side instead of
-  // double-restocking/double-refunding (APIDB-003 'return:' namespace).
-  late final String _idempotencyKey = uuidV4();
+  // AUD-C2-022: the key is no longer scoped to this dialog instance — it is
+  // resolved per submission identity and persisted (see _getOrCreatePosReturnKey),
+  // so closing and reopening the dialog for the same return reuses it.
   String _refundMethod = 'cash';
   bool _submitting = false;
   String? _dialogError;
@@ -562,6 +597,12 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
       _dialogError = null;
     });
 
+    // AUD-C2-022: reuse the persisted key for this identity so a lost response
+    // (e.g. 15s TimeoutException) followed by cancel-and-reopen still replays
+    // server-side instead of double-restocking a PARTIAL return.
+    final identity = _posReturnIdentity(invoice, variantId, qty);
+    final idempotencyKey = await _getOrCreatePosReturnKey(identity);
+
     String? elevationToken;
     try {
       for (int attempt = 0; attempt < 2; attempt++) {
@@ -577,7 +618,7 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
             ],
             refundMethod: _refundMethod,
             elevationToken: elevationToken,
-            idempotencyKey: _idempotencyKey,
+            idempotencyKey: idempotencyKey,
           );
           break;
         } on ApiException catch (e) {
@@ -596,6 +637,9 @@ class _PosReturnDialogState extends State<_PosReturnDialog> {
           rethrow;
         }
       }
+      // AUD-C2-022: committed — clear the pending key so the NEXT return of
+      // the same invoice/variant/qty gets a fresh one.
+      await _clearPosReturnKey(identity);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {

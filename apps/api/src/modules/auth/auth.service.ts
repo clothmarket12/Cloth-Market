@@ -627,10 +627,11 @@ export class AuthService {
     return rows[0]?.secret ?? mem?.pending ?? mem?.active ?? null;
   }
 
-  // ADM-01 / DB-001: single-shot gate state for platform-admin token
-  // issuance. Fails closed via totpLookup (503 outside development) because
-  // it is a security decision; development keeps the in-memory fallback.
-  async getPlatformAdminTotpState(rawPhone: string): Promise<{ active: string | null; pending: string | null }> {
+  // AUD-C2-005: read the active and pending secrets separately so callers can
+  // require proof of the CURRENT factor before a pending one replaces it.
+  // Fails closed via totpLookup (503 outside development); development keeps
+  // the in-memory fallback.
+  async getTotpState(rawPhone: string): Promise<{ active: string | null; pending: string | null }> {
     const phone = normalizePhone(rawPhone);
     const mem = this.inMemoryTotp.get(phone);
     const rows = await this.totpLookup<{ active: string | null; pending: string | null }[]>(
@@ -640,13 +641,19 @@ export class AuthService {
         ORDER BY created_at ASC
         LIMIT 1`,
       [phone],
-      'platform admin totp gate lookup failed',
+      'totp state lookup failed',
       []
     );
     return {
       active: rows[0]?.active ?? mem?.active ?? null,
       pending: rows[0]?.pending ?? mem?.pending ?? null
     };
+  }
+
+  // ADM-01 / DB-001: single-shot gate state for platform-admin token
+  // issuance. Same fail-closed semantics as getTotpState.
+  async getPlatformAdminTotpState(rawPhone: string): Promise<{ active: string | null; pending: string | null }> {
+    return this.getTotpState(rawPhone);
   }
 
   // ADM-01: is the account a platform admin? Used by /auth/2fa/disable to
@@ -706,26 +713,50 @@ export class AuthService {
     }
   }
 
-  async confirmTotpSecret(rawPhone: string): Promise<void> {
+  // AUD-C2-005: promote a pending secret ONLY when the caller passes the exact
+  // pending secret whose code it just verified. The conditional UPDATE means a
+  // concurrent re-enroll between verify and confirm cannot promote an
+  // unverified secret. The optional argument is retained for callers that have
+  // already proven possession out-of-band (legacy path); new callers must pass
+  // the verified pending secret.
+  async confirmTotpSecret(rawPhone: string, verifiedPendingSecret?: string): Promise<void> {
     const phone = normalizePhone(rawPhone);
     const prev = this.inMemoryTotp.get(phone);
     if (prev) {
-      this.inMemoryTotp.set(phone, {
-        active: prev.pending ?? prev.active,
-        pending: null,
-        lastStep: prev.lastStep
-      });
+      const mayPromote =
+        verifiedPendingSecret === undefined
+          ? Boolean(prev.pending ?? prev.active)
+          : prev.pending !== null && prev.pending !== undefined && prev.pending === verifiedPendingSecret;
+      if (mayPromote) {
+        this.inMemoryTotp.set(phone, {
+          active: verifiedPendingSecret === undefined ? (prev.pending ?? prev.active) : prev.pending,
+          pending: null,
+          lastStep: prev.lastStep
+        });
+      }
     }
     if (!this.dataSource?.isInitialized) return;
     try {
-      await this.dataSource.query(
-        `UPDATE users
-         SET totp_secret = COALESCE(pending_totp_secret, totp_secret),
-             pending_totp_secret = NULL,
-             updated_at = now()
-         WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1`,
-        [phone]
-      );
+      if (verifiedPendingSecret === undefined) {
+        await this.dataSource.query(
+          `UPDATE users
+           SET totp_secret = COALESCE(pending_totp_secret, totp_secret),
+               pending_totp_secret = NULL,
+               updated_at = now()
+           WHERE phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1`,
+          [phone]
+        );
+      } else {
+        await this.dataSource.query(
+          `UPDATE users
+           SET totp_secret = $2,
+               pending_totp_secret = NULL,
+               updated_at = now()
+           WHERE (phone = $1 OR normalize_pk_phone(phone) = $1 OR id::text = $1)
+             AND pending_totp_secret = $2`,
+          [phone, verifiedPendingSecret]
+        );
+      }
     } catch {
       // ignore
     }

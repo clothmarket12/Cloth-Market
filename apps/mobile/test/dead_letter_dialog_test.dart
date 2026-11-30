@@ -423,4 +423,220 @@ void main() {
     expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
   });
 
+  testWidgets('Modify Items bases refund and increment cap on NET cash (AUD-C2-020)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-net-1',
+      items: [
+        {
+          'variantId': 'var-net',
+          'sku': 'KUR-NET',
+          'name': 'Net Kurta',
+          'qty': 2,
+          'unitPricePaisa': 75000,
+        },
+      ],
+      // Tendered Rs 2,000 but net Rs 1,500 (Rs 500 change was handed back).
+      payments: [
+        {'method': 'cash', 'amountPaisa': 200000},
+      ],
+      netPaidPaisa: 150000,
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-NET';
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+    expect(find.text('Modify Items for Sale'), findsOneWidget);
+
+    // Two units at Rs 750 already equal the net Rs 1,500 → add is disabled.
+    final addBtn = find.ancestor(
+      of: find.byIcon(Icons.add_circle_outline),
+      matching: find.byType(IconButton),
+    );
+    expect(tester.widget<IconButton>(addBtn).onPressed, isNull);
+    // 'Original Paid' shows the NET kept (Rs 1,500), never the tendered 2,000.
+    expect(find.text('Rs 2,000.00'), findsNothing);
+
+    // Reduce to one unit: refund must be net - computed = Rs 1,500 - 750 = 750.
+    await tester.tap(find.byIcon(Icons.remove_circle_outline));
+    await tester.pumpAndSettle();
+    // Scope money assertions to the TOPMOST dialog: the dead-letter list
+    // dialog behind it is also an AlertDialog and renders the same total.
+    Finder inDialog(String text) =>
+        find.descendant(of: find.byType(AlertDialog).last, matching: find.text(text));
+    expect(inDialog('Rs 1,500.00'), findsOneWidget); // Original Paid
+    expect(inDialog('Rs 750.00'), findsOneWidget); // New Total
+    expect(inDialog('Refund Rs 750.00 cash to customer.'), findsOneWidget);
+    expect(inDialog('Refund Rs 1,250.00 cash to customer.'), findsNothing);
+
+    // Cap stops at net: adding the unit back reaches exactly Rs 1,500 → allowed,
+    // then disabled; a further unit would exceed the net kept.
+    expect(tester.widget<IconButton>(addBtn).onPressed, isNotNull);
+    await tester.tap(addBtn);
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(addBtn).onPressed, isNull);
+    expect(inDialog('Rs 1,500.00'), findsNWidgets(2)); // Original Paid + New Total
+    expect(inDialog('Rs 2,000.00'), findsNothing);
+  });
+
+  testWidgets('Modify Items prices the edit via POST /pos/quote and records the quoted total (AUD-C2-021)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-quote-1',
+      items: [
+        {
+          'variantId': 'var-q',
+          'sku': 'KUR-Q',
+          'name': 'Quoted Kurta',
+          'qty': 2,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      netPaidPaisa: 150000,
+      discount: {'type': 'percent', 'value': 10},
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-Q';
+
+    var quoteCalled = false;
+    Map<String, dynamic>? quoteBody;
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/pos/quote')) {
+        quoteCalled = true;
+        quoteBody = jsonDecode(request.body) as Map<String, dynamic>;
+        // Server re-prices at CURRENT price + tax: Rs 1,200 total.
+        return http.Response(
+          jsonEncode({
+            'subtotalPaisa': 100000,
+            'discountPaisa': 10000,
+            'taxPaisa': 30000,
+            'totalPaisa': 120000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/pos/checkout')) {
+        // Keep the sale in the queue so the recorded payment can be inspected.
+        return http.Response(
+          jsonEncode({'code': 'INVALID_PAYMENT', 'message': 'rejected'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+
+    // Reduce to one unit then save.
+    await tester.tap(find.byIcon(Icons.remove_circle_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & Resync'));
+    await tester.pumpAndSettle();
+
+    expect(quoteCalled, isTrue);
+    expect(quoteBody!['items'], [
+      {'variantId': 'var-q', 'qty': 1},
+    ]);
+    expect(quoteBody!['discount'], {'type': 'percent', 'value': 10});
+
+    // Payment + net are recorded against the QUOTED total (Rs 1,200), not the
+    // stale queue-time unit price (Rs 1,000).
+    final updated = pendingSales.items.firstWhere((s) => s.id == 'conflict-quote-1');
+    expect(updated.payments.first['amountPaisa'], 120000);
+    expect(updated.netPaidPaisa, 120000);
+  });
+
+  testWidgets('Modify Items rejects a save whose quoted total exceeds cash collected (AUD-C2-021)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-quote-2',
+      items: [
+        {
+          'variantId': 'var-q2',
+          'sku': 'KUR-Q2',
+          'name': 'Quoted Kurta 2',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+      netPaidPaisa: 100000,
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-Q2';
+
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/pos/quote')) {
+        return http.Response(
+          jsonEncode({
+            'subtotalPaisa': 100000,
+            'discountPaisa': 0,
+            'taxPaisa': 20000,
+            'totalPaisa': 120000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & Resync'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+          'The new total exceeds the cash collected. Collect the additional cash before saving.'),
+      findsOneWidget,
+    );
+    // Dialog stays open and the queued sale is untouched.
+    expect(find.text('Modify Items for Sale'), findsOneWidget);
+    final unchanged = pendingSales.items.firstWhere((s) => s.id == 'conflict-quote-2');
+    expect(unchanged.payments.first['amountPaisa'], 100000);
+    expect(unchanged.netPaidPaisa, 100000);
+  });
+
 }

@@ -36,7 +36,12 @@ export class ProblemFilter implements ExceptionFilter {
   // params can carry phones/OTP codes), mirroring metrics' normalizeRoutePath.
   private static logPath(req: { method?: string; originalUrl?: string; url?: string }): string {
     const raw = (req.originalUrl ?? req.url ?? '').split('?')[0];
-    return `${req.method ?? ''} ${raw}`;
+    // AUD-C2-036: the by-token tracking route carries an unguessable md5
+    // token IN THE PATH (deliberately unauthenticated) — normalize it before
+    // the URL reaches logs/Sentry, mirroring metrics' collapse of
+    // identifiers. The token is a capability, not an id.
+    const safe = raw.replace(/\/track\/by-token\/[0-9a-f]{32}(\/|$)/i, '/track/by-token/:token$1');
+    return `${req.method ?? ''} ${safe}`;
   }
 
   catch(exception: unknown, host: ArgumentsHost): void {

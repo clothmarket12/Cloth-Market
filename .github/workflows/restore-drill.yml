@@ -107,11 +107,27 @@ jobs:
             attempt=$((attempt + 1))
             sleep 1
           done
+          # AUD-C2-002: /health only runs SELECT 1 + a SECURITY DEFINER
+          # function, so it proves connectivity but NOT that the restore kept
+          # the app role's GRANTs and RLS policies (pg-restore.sh restores
+          # with --no-privileges, which strips ACLs by design). Add one
+          # authenticated, tenant-scoped TABLE read: the seeded demo tenant's
+          # product list must return a non-empty page, or the drill is red.
+          tenant_read=''
+          if [ "$healthy" = "1" ]; then
+            tenant_read=$(curl -sf -H 'X-Dev-Tenant-Id: 11111111-1111-4111-8111-111111111111' \
+              'http://localhost:3000/api/v1/products?page_size=1' || true)
+          fi
           kill $api_pid 2>/dev/null || true
           if [ "$healthy" != "1" ]; then
             echo "Restored database failed the API health gate"
             exit 1
           fi
+          if ! printf '%s' "$tenant_read" | grep -q '"data":\[\{'; then
+            echo "Restored database failed the RLS-gated tenant read (AUD-C2-002)"
+            exit 1
+          fi
+          echo "Tenant-scoped read OK: $(printf '%s' "$tenant_read" | head -c 120)"
       - name: Drop the scratch database
         if: always()
         run: psql --no-psqlrc --dbname "$ADMIN_URL" -c "DROP DATABASE IF EXISTS \"$TARGET_DB\" WITH (FORCE);"

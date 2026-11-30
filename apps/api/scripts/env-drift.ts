@@ -297,13 +297,55 @@ function runMain(): void {
  */
 const STALE_DOC_CLAIMS: Array<[RegExp, string]> = [
   [/Next\.js 14\b/, '"Next.js 14" (current: Next.js 16)'],
-  [/\bReact 18\b/, '"React 18" (current: React 19)'],
-  [/\b001-034\b/, '"migrations 001-034" (current: 001-071)'],
-  [/\b001\.\.025\b/, '"migrations 001..025" (current: 001..071)']
+  [/\bReact 18\b/, '"React 18" (current: React 19)']
 ];
+
+const MIGRATIONS_DIR = resolve(REPO_ROOT, 'apps', 'api', 'migrations');
+
+/**
+ * AUD-C2-004: derive the current ledger maximum from the migrations directory
+ * instead of hardcoding it. A hand-maintained "(current: 001-071)" label went
+ * stale the moment migration 073 landed, so the doc-accuracy gate could not
+ * detect its own drift. Reading the files here makes every future migration
+ * automatically move the expected number.
+ */
+export function maxMigrationNumber(): number | null {
+  let entries: string[];
+  try {
+    entries = readdirSync(MIGRATIONS_DIR);
+  } catch {
+    return null;
+  }
+  let max = 0;
+  for (const name of entries) {
+    const m = /^(\d{3})_.*\.sql$/.exec(name);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  return max > 0 ? max : null;
+}
+
+/** Dynamically flags any "migrations 001-NNN" claim whose NNN != ledger max. */
+export function staleMigrationClaims(content: string, max: number | null): string[] {
+  if (max === null) return [];
+  const out: string[] = [];
+  const expected = '001-' + String(max).padStart(3, '0');
+  const expectedDots = '001..' + String(max).padStart(3, '0');
+  // Anchored to the "migrations" word so unrelated IDs (FR-ADM-001..009) do
+  // not trip the gate.
+  const dash = /\bmigrations\s+001-(\d{3})\b/gi;
+  const dots = /\bmigrations\s+001\.\.(\d{3})\b/gi;
+  for (const m of content.matchAll(dash)) {
+    if (parseInt(m[1], 10) !== max) out.push(`"migrations ${m[0].replace(/^migrations\s+/i, '')}" (current: ${expected})`);
+  }
+  for (const m of content.matchAll(dots)) {
+    if (parseInt(m[1], 10) !== max) out.push(`"migrations ${m[0].replace(/^migrations\s+/i, '')}" (current: ${expectedDots})`);
+  }
+  return out;
+}
 
 export function checkDocClaims(): string[] {
   const out: string[] = [];
+  const maxMigration = maxMigrationNumber();
   for (const file of collectFiles(REPO_ROOT, ['.md'])) {
     const rel = relative(REPO_ROOT, file).replace(/\\/g, '/');
     // Only repository docs — skip dependency trees and local tool dirs
@@ -317,6 +359,9 @@ export function checkDocClaims(): string[] {
     }
     for (const [re, label] of STALE_DOC_CLAIMS) {
       if (re.test(content)) out.push(`${rel}: claims ${label}`);
+    }
+    for (const claim of staleMigrationClaims(content, maxMigration)) {
+      out.push(`${rel}: claims ${claim}`);
     }
   }
   return out;

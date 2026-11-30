@@ -402,4 +402,66 @@ void main() {
     final diff = DateTime.now().difference(savedAt!);
     expect(diff.inSeconds.abs(), lessThan(5));
   });
+
+  testWidgets('stock adjust sends a stable Idempotency-Key across the PIN retry (AUD-C2-023)',
+      (WidgetTester tester) async {
+    final idemKeys = <String>[];
+    var adjustAttempts = 0;
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/products')) {
+        return http.Response(
+          jsonEncode({'data': mockProducts, 'total': 1}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.endsWith('/auth/pin/verify')) {
+        return http.Response(
+          jsonEncode({'elevation_token': 'manager-token-777'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.contains('/stock/adjust')) {
+        adjustAttempts++;
+        idemKeys.add(request.headers['idempotency-key'] ?? '');
+        if (adjustAttempts == 1) {
+          return http.Response(
+            jsonEncode({'code': 'PIN_REQUIRED', 'message': 'Manager elevation required'}),
+            403,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'success': true}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const StockScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Adjust').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, '+5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.pumpAndSettle();
+
+    // First attempt rejected with PIN_REQUIRED → elevation prompt.
+    expect(find.text('Manager Authorization'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+    await tester.tap(find.text('Authorize'));
+    await tester.pumpAndSettle();
+
+    expect(adjustAttempts, 2);
+    expect(idemKeys, hasLength(2));
+    expect(idemKeys[0], isNotEmpty);
+    expect(idemKeys[0].length, 36); // uuid v4
+    expect(idemKeys[0], idemKeys[1]); // retry reused the same key
+  });
 }

@@ -39,4 +39,4 @@ export async function api(path: string, method = 'GET', body?: unknown, token?: 
 export { ApiError };
 // AUD-C1-040: shared integer-math money formatter, re-exported so money-
 // rendering tabs import it alongside api() without an extra import line.
-export { formatPaisa } from '@clothmarket/shared';
+export { formatPaisa, formatPktDateTime } from '@clothmarket/shared';

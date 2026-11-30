@@ -20,3 +20,16 @@ Significant decisions with alternatives, selection rationale, risks and assumpti
 ## Cycle-1 decisions
 
 (entries appended as batches complete)
+
+## Cycle 1 decisions (2026-11-30)
+
+- **AUD-C1-037** (read-only support sessions): gate on the `scoped` claim, NOT `canMutate`. POS checkout, order fulfil/status and return approval are intentionally not OwnerGuard server-side and SRS grants staff those operations; `canMutate = isOwner && !scoped` would have disabled cashier staff. `scoped` is the precise support-session marker (support tokens are role owner + scoped:true). Regression test pins staff behavior.
+- **AUD-C1-022**: `--danger`/`--success` were left at their post-C1-018 values (already ≥4.5:1); the finding's stale evidence values (#d64545/#1f9d55) would have LOWERED contrast. Only `--muted` needed darkening (#616a76 → 4.99:1).
+- **AUD-C1-016** (sms.gateway_url): documented as write-only/reserved with env precedence (comments + docs) rather than setting `reserved:true`, which existing unit (unit.spec.ts:2121) and e2e assertions depend on. Accepted limitation, recorded.
+- **AUD-C1-035** (admin i18n): English-only accepted for the internal platform-owner console; upgrade path documented in README (dashboard Messages/MessageKey + en/ur + RTL).
+- **AUD-C1-030** (dead-letter cash cap): stricter guard than the recommendation (per-increment `computedTotal + unitPrice <= paid`) because the literal check still allowed a single high-priced item to leap the cap.
+- **AUD-C1-006** (webhook pinning): registration now REQUIRES DNS resolution (400 WEBHOOK_URL_BLOCKED on failure) — a deliberate availability trade for eliminating the second-resolution TOCTOU; production is https-only; dev loopback keeps the injectable fetch seam.
+- **AUD-C1-004** (TOTP lockout): `consume` moved after the platform-admin gate so the pending-secret branch's failed-attempt increment is effective; enroll-required branch retains an explicit consume. Correct OTP+TOTP still verifies after 1-2 TOTP failures (peekVerify doesn't increment on a match).
+- **AUD-C1-002** (strict TS): error wave fixed honestly (i18n Messages index, test-only closure cast, workspace narrowing) — no `as any`.
+- **AUD-C1-048** (ratchet): c8 now runs with `--all --include src/**`, so the 16-module floors are computed over ALL source (absolute percentages dropped vs. the old loaded-only numbers; floors are enforced at the new values and can only rise).
+- Not Verified (environment, not defects): AUD-C1-049 (GitHub credentials of other accounts), AUD-C1-050 (restore-drill run history) — both need the owner's authenticated session.

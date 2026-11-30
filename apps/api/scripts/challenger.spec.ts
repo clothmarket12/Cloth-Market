@@ -5,6 +5,7 @@ import { JwtService } from '@nestjs/jwt';
 import { BadRequestException, HttpException, UnauthorizedException } from '@nestjs/common';
 import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
 import { validateRuntimeEnv } from '../src/runtime-env';
+import { recordFailure } from './lib/failure-dump';
 import { isPrivateOrReservedAddr, WebhooksService } from '../src/modules/integrations/webhooks.service';
 import { TenantMiddleware } from '../src/common/tenant/tenant.middleware';
 import { OwnerGuard } from '../src/common/tenant/owner.guard';
@@ -38,6 +39,8 @@ async function test(name: string, fn: () => void | Promise<void>) {
     const errorMsg = err instanceof Error ? err.stack || err.message : String(err);
     results.push({ name, passed: false, error: errorMsg });
     console.error('  [FAIL] ' + name + '\n         ' + (err?.message || err));
+    // AUD-C2-034: persist the failure for the CI artifact.
+    recordFailure('challenger', name, errorMsg.slice(0, 1000));
   }
 }
 

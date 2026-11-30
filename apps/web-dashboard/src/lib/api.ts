@@ -154,7 +154,7 @@ export function refreshAccessToken(): Promise<boolean> {
         const payload = accessToken ? decodeJwtPayload(accessToken) : null;
         const body: Record<string, string> = { refresh_token: refreshToken };
         if (payload && typeof payload.tenant_id === 'string') body.tenant_id = payload.tenant_id;
-        const res = await fetch(API + '/auth/refresh', {
+        const res = await boundedFetch(API + '/auth/refresh', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
@@ -195,7 +195,7 @@ export async function switchTenant(tenantId: string, refreshTokenOverride?: stri
   const refreshToken = refreshTokenOverride ?? getStoredRefreshToken();
   if (!refreshToken) return null;
   try {
-    const res = await fetch(API + '/auth/refresh', {
+    const res = await boundedFetch(API + '/auth/refresh', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken, tenant_id: tenantId })
@@ -220,7 +220,7 @@ export async function logoutSession(): Promise<void> {
     const refreshToken = getStoredRefreshToken();
     const accessToken = typeof window !== 'undefined' ? localStorage.getItem('cm-dashboard-token') : null;
     if (accessToken) {
-      await fetch(API + '/auth/logout', {
+      await boundedFetch(API + '/auth/logout', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -378,7 +378,40 @@ function apiError(res: Response, json: unknown): Error & { code?: string; status
 
 // dash-22: bounded requests — a hung socket must not leave busy states stuck;
 // idempotent GETs get exactly one retry on network/timeout failure.
-const REQUEST_TIMEOUT_MS = 20_000;
+export const REQUEST_TIMEOUT_MS = 20_000;
+
+/** AUD-C2-024: a raw fetch that exceeded REQUEST_TIMEOUT_MS. The message is
+ *  human-readable because call-site catch blocks surface it verbatim. */
+export class RequestTimeoutError extends Error {
+  readonly code = 'TIMEOUT';
+  constructor() {
+    super('Request timed out after 20 seconds. Check your connection and try again.');
+    this.name = 'RequestTimeoutError';
+  }
+}
+
+function isAbortError(e: unknown): boolean {
+  return (
+    (typeof DOMException !== 'undefined' && e instanceof DOMException && e.name === 'AbortError') ||
+    (e instanceof Error && e.name === 'AbortError')
+  );
+}
+
+/**
+ * AUD-C2-024: bounded fetch for the raw call sites that deliberately bypass
+ * api()/fetchJson (auth refresh/logout, tenant switch, support-code exchange,
+ * PDF/CSV blob downloads). Applies the same 20s budget and maps an aborted
+ * socket to RequestTimeoutError so single-flight guards (refreshInFlight,
+ * switchInFlightRef) always unpin and busy flags always clear.
+ */
+export async function boundedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, { ...(init ?? {}), signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (e) {
+    if (isAbortError(e)) throw new RequestTimeoutError();
+    throw e;
+  }
+}
 
 function networkError(e: unknown): Error & { code: string } {
   const err = new Error('Network request failed') as Error & { code: string };

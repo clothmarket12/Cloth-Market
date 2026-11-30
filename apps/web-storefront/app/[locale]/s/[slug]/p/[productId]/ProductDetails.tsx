@@ -28,20 +28,25 @@ export default function ProductDetails(props: {
   );
   const [cartCount, setCartCount] = useState(0);
   const [error, setError] = useState('');
+  // AUD-C2-019: a 404 (deleted/hidden product) is a terminal not-found state,
+  // distinct from the retryable outage state below.
+  const [notFound, setNotFound] = useState(false);
   const [brokenImage, setBrokenImage] = useState(false);
 
   const fetchProduct = useCallback(async () => {
     setError('');
+    setNotFound(false);
     try {
       const p = await getShopProduct(slug, productId);
-      if (!p) {
-        setError(t('shop.loadFailed'));
-        return;
-      }
       setProduct(p);
       setSelectedVariantId((current) => current || p.variants[0]?.id || '');
-    } catch {
-      setError(t('shop.loadFailed'));
+    } catch (err) {
+      if (err instanceof Error && err.message === 'PRODUCT_NOT_FOUND') {
+        setNotFound(true);
+        setError(t('notFound.body'));
+      } else {
+        setError(t('shop.loadFailed'));
+      }
     }
   }, [slug, productId, t]);
 
@@ -94,9 +99,12 @@ export default function ProductDetails(props: {
         <div className="notice warn" style={{ marginTop: 24, justifyContent: 'space-between' }}>
           <span>{error}</span>
           <div className="row">
-            <button type="button" className="btn small" onClick={() => void fetchProduct()}>
-              {t('common.retry')}
-            </button>
+            {/* A not-found product has nothing to retry; only outages do. */}
+            {!notFound && (
+              <button type="button" className="btn small" onClick={() => void fetchProduct()}>
+                {t('common.retry')}
+              </button>
+            )}
             <Link className="btn small ghost" href={'/s/' + encodeURIComponent(slug)}>
               {t('checkout.backToShop')}
             </Link>

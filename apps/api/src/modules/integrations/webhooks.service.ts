@@ -390,7 +390,11 @@ export class WebhooksService {
         status = res.status;
       }
       if (status >= 200 && status < 300) {
-        await this.recordResult(tenantId, ep, true);
+        // AUD-C2-011: legacy endpoints registered before the C1-006 pinning
+        // change carry pinned_ips = NULL and never gain pin enforcement.
+        // Backfill lazily from the first successful delivery's validated
+        // addresses so every endpoint converges to pinned enforcement.
+        await this.recordResult(tenantId, ep, true, ep.pinnedIps ? undefined : resolved);
         return;
       }
       throw new Error('HTTP ' + status);
@@ -403,13 +407,23 @@ export class WebhooksService {
   private async recordResult(
     tenantId: string,
     ep: { id: string; url: string },
-    success: boolean
+    success: boolean,
+    backfillPins?: string[]
   ): Promise<void> {
     if (!this.dataSource?.isInitialized) return;
     try {
       const justDisabled = await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
         if (success) {
+          if (backfillPins && backfillPins.length > 0) {
+            // AUD-C2-011: idempotent lazy pin backfill — only fills NULL pins,
+            // so an endpoint that HAS pins is never overwritten. Column is
+            // text[] (migration 035), same shape register() inserts.
+            await em.query(
+              'UPDATE webhook_endpoints SET pinned_ips = $2 WHERE id = $1 AND pinned_ips IS NULL',
+              [ep.id, backfillPins]
+            );
+          }
           await em.query('UPDATE webhook_endpoints SET consecutive_failures = 0 WHERE id = $1', [ep.id]);
           return false;
         }

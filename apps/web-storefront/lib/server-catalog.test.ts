@@ -3,6 +3,7 @@ import {
   serverFetchProduct,
   serverFetchProducts,
   serverFetchShop,
+  serverFetchShopSlugs,
   serverFetchShops
 } from './server-catalog';
 
@@ -94,5 +95,36 @@ describe('serverFetchShop / serverFetchProducts / serverFetchProduct (cms-005)',
     expect((await serverFetchProduct('demo', 'p1')).status).toBe('not_found');
     const [, init] = fetchMock.mock.calls[0];
     expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
+// AUD-C2-016: generateStaticParams' slug fetch must use the same 5s budget and
+// fail closed to [] so a stalled API cannot hang `next build`.
+describe('serverFetchShopSlugs (AUD-C2-016)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('passes a 5s AbortSignal and returns only well-formed slugs', async () => {
+    const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify([{ slug: 'a' }, { slug: 'b' }, { nope: true }, null]), { status: 200 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await serverFetchShopSlugs()).toEqual([{ slug: 'a' }, { slug: 'b' }]);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/marketplace/shops');
+    expect((init as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('fails closed to [] when the fetch aborts', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      })
+    );
+    expect(await serverFetchShopSlugs()).toEqual([]);
   });
 });

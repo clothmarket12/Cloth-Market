@@ -31,3 +31,31 @@ Verification evidence per cycle and per batch. Only tests actually run are recor
 ## CYCLE 1
 
 (entries appended as batches complete)
+
+## Cycle 1 final verification (2026-11-30, HEAD da64da6)
+
+| Gate | Result |
+| --- | --- |
+| api `pnpm lint` + `pnpm lint:scripts` | PASS |
+| api `NODE_ENV=test pnpm test` | **292 suites** (269 base + 23 added across C1) |
+| api `pnpm test:financial` | 16/16 |
+| api `pnpm test:contract` | 164/164 |
+| api `pnpm test:openapi` | 206/206 (155 routes = 155 operations) |
+| api `pnpm test:challenger` | 83/83 |
+| api `pnpm test:prod-auth` | 28/28 |
+| api `E2E_ALLOW_LOCAL_DB=1 pnpm test:concurrency` | 6/6 (incl. AUD-C1-012 regression) |
+| api `E2E_ALLOW_LOCAL_DB=1 pnpm test:repo-parity:typeorm` | 14/14 |
+| api `pnpm test:coverage` | ratchet green, all 16 modules ≥ floors |
+| migration 073 | applied, row in schema_migrations, indexes in pg_indexes |
+| storefront `pnpm lint` + `pnpm test` | 66/66 |
+| storefront `pnpm build` + `pnpm test:prerender` | 592 static pages, /api/csp-report registered, prerender ok |
+| dashboard `pnpm lint` + `pnpm test` | 164/164 (pre-existing warnings only) |
+| dashboard `pnpm build` | PASS |
+| admin `pnpm lint` + `pnpm test` | 49/49 (pre-existing warnings only) |
+| admin `pnpm build` | PASS |
+| mobile `flutter analyze` + `flutter test` | clean, 99/99 |
+| `pnpm --dir tests/e2e lint` | PASS |
+| `node scripts/check-file-budgets.mjs` | 17/17 |
+| `pnpm check:env` | 92 keys, no drift |
+| `pnpm deps:check` | PASS |
+| live API health | 200; 5xx log shows `"phone":"[REDACTED]"` (AUD-C1-005 live-proof) |

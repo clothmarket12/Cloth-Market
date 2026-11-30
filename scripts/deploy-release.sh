@@ -40,7 +40,7 @@ case "${DEPLOY_HOST:-localhost}" in
     ;;
 esac
 
-for cmd in gh curl pg_dump; do
+for cmd in gh curl pg_dump pnpm; do
   command -v "$cmd" >/dev/null 2>&1 || die "$cmd not found on PATH"
 done
 
@@ -64,6 +64,28 @@ tar -xzf "$RELEASE_DIR/clothmarket-api-$TAG.tar.gz" -C "$RELEASE_DIR/app" --one-
 tar -xzf "$RELEASE_DIR/clothmarket-storefront-$TAG.tar.gz" -C "$RELEASE_DIR/app" --one-top-level=storefront
 tar -xzf "$RELEASE_DIR/clothmarket-dashboard-$TAG.tar.gz" -C "$RELEASE_DIR/app" --one-top-level=dashboard
 tar -xzf "$RELEASE_DIR/clothmarket-admin-$TAG.tar.gz" -C "$RELEASE_DIR/app" --one-top-level=admin
+
+# AUD-C2-003: the tarballs carry BUILT output only (no node_modules), so an
+# unpacked release cannot boot. Provision runtime dependencies from the
+# MIGRATION_CHECKOUT: the checkout must be on the same tag as the release
+# (its lockfile pins the exact dependency set the CI build used). Install in
+# the checkout, then symlink each app's node_modules into the release dir —
+# pnpm's node_modules store is rooted in the checkout, so the app-level
+# symlinks make every runtime dependency resolvable without copying.
+if [ -d "$MIGRATION_CHECKOUT/.git" ]; then
+  checkout_tag=$(git -C "$MIGRATION_CHECKOUT" describe --tags --exact-match 2>/dev/null || true)
+  if [ "$checkout_tag" != "$TAG" ]; then
+    log "WARNING: MIGRATION_CHECKOUT is at '${checkout_tag:-unknown}', not $TAG — the installed node_modules may not match the release. Check out $TAG there and re-run."
+  fi
+fi
+log "provisioning runtime dependencies from $MIGRATION_CHECKOUT"
+[ -f "$MIGRATION_CHECKOUT/pnpm-lock.yaml" ] || die "MIGRATION_CHECKOUT has no pnpm-lock.yaml"
+( cd "$MIGRATION_CHECKOUT" && pnpm install --frozen-lockfile )
+for app in api storefront; do
+  ln -sfn "$MIGRATION_CHECKOUT/apps/$app/node_modules" "$RELEASE_DIR/app/$app/node_modules"
+  [ -e "$RELEASE_DIR/app/$app/node_modules" ] || die "node_modules missing for $app after provisioning"
+done
+log "dashboard/admin are STATIC builds — serve with any static server (nginx or 'pnpm exec serve'), e.g. point the dashboard vhost at $RELEASE_DIR/app/dashboard/dist"
 
 PREVIOUS=$(readlink "$APP_DIR/current" 2>/dev/null || true)
 log "switching current -> $RELEASE_DIR (previous: ${PREVIOUS:-none})"

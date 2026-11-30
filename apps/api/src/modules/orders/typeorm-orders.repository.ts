@@ -694,10 +694,13 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       await this.scope(em, tenantId);
       // Cycle-2 fix: a failed checkout releases its idempotency claim so the
       // same key can be retried instead of 409 CHECKOUT_IN_PROGRESS for 24h.
-      await em.query('DELETE FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2', [
-        tenantId,
-        key
-      ]);
+      // AUD-C2-006: never delete a COMPLETED claim (mirrors the in-memory
+      // repository's `!entry.completedAt` guard). An ambiguous COMMIT that
+      // actually committed must stay replay-safe when the client retries.
+      await em.query(
+        'DELETE FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2 AND completed_at IS NULL',
+        [tenantId, key]
+      );
     });
   }
 

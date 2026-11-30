@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],
-    globals: false
+    globals: false,
+    server: { deps: { optimizer: { web: { enabled: false }, ssr: { enabled: false } } } }
   }
 });

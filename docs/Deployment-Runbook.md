@@ -223,8 +223,14 @@ Release artifacts are reproducible and attached to a GitHub Release:
    A manual `workflow_dispatch` run builds artifacts without publishing.
 3. Deploy (on the target host, from a repo checkout):
    `bash scripts/deploy-release.sh v1.2.3` — downloads the Release, verifies
-   checksums, takes a backup, runs `migrate:super`, swaps the `current`
+   checksums, takes a backup, runs `migrate:super`, **provisions runtime
+   dependencies** (AUD-C2-003: `pnpm install --frozen-lockfile` in the
+   checkout — which must be checked out at the same tag — then symlinks the
+   checkout's app `node_modules` into the release dir), swaps the `current`
    symlink, restarts the service, and requires `GET /api/v1/health`.
+   The dashboard/admin payloads are static builds: serve them with any static
+   server (nginx, or `pnpm exec serve`) pointed at
+   `releases/<tag>/app/{dashboard,admin}/dist`.
    `deploy.yml` wires the same script behind the `production` Environment
    (approval required); without `DEPLOY_HOST` it is a documented no-op.
 4. Rollback: `bash scripts/rollback-release.sh <previous-tag>` (code only), or

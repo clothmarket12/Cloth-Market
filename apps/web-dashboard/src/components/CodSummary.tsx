@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { API, api, formatPaisa, getAuthHeaders } from '../lib/api';
+import { formatPktDateTime } from '@clothmarket/shared';
+import { API, api, boundedFetch, formatPaisa, getAuthHeaders } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 
@@ -30,11 +31,10 @@ interface CodReport {
   totals: CodTotals;
 }
 
-/** Render a backend date defensively; keep the raw value if it is not parseable. */
+/** Render a backend date in the platform PKT timezone (AUD-C2-025); keep the
+ *  raw value if it is not parseable. */
 function formatDate(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleDateString('en-PK', { day: '2-digit', month: 'short', year: 'numeric' });
+  return formatPktDateTime(value) || value;
 }
 
 interface CodSummaryProps {
@@ -74,7 +74,7 @@ export default function CodSummary({ refreshKey }: CodSummaryProps) {
     setExporting(true);
     setExportError('');
     try {
-      const res = await fetch(`${API}/reports/cod?format=csv`, { headers: getAuthHeaders() });
+      const res = await boundedFetch(`${API}/reports/cod?format=csv`, { headers: getAuthHeaders() });
       if (!res.ok) {
         // Surface the API's message (e.g. REPORT_TOO_LARGE) like TodayScreen;
         // fall back to the bare status when the body is not JSON.

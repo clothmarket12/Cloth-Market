@@ -100,6 +100,22 @@ function main(): void {
 
   if (process.argv.includes('--update')) {
     const next = summarizeByPattern(summary, patterns);
+    // AUD-C2-031: a 0 floor while the fresh run has real coverage is almost
+    // always a config/glob mistake (the pattern stopped matching) — refuse to
+    // silently write a toothless floor. Pass --force to record a 0 floor as a
+    // conscious choice (e.g. a module genuinely without coverage).
+    const zeroFloorMistakes = patterns.filter(
+      (k) => (next[k]?.lines ?? 0) === 0 && (next[k]?.functions ?? 0) === 0 && (baseline.patterns[k]?.lines ?? 0) > 0
+    );
+    if (zeroFloorMistakes.length > 0 && !process.argv.includes('--force')) {
+      console.error(
+        'Refusing to zero floors that previously had coverage: ' + zeroFloorMistakes.join(', ') +
+          '. This usually means the c8 include/config stopped matching the module. ' +
+          'Fix the run and re-try, or pass --force for a conscious 0 floor.'
+      );
+      process.exitCode = 1;
+      return;
+    }
     const updated: CoverageBaseline = {
       note: baseline.note,
       generated: new Date().toISOString(),

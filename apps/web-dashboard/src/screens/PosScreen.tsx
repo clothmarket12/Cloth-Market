@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { applyLoyaltyRedemption, PAISA_PER_POINT, type TaxClassConfig } from '@clothmarket/shared';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
-import { API, api, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
+import { API, api, boundedFetch, formatPaisa, getActiveTenantId, getAuthHeaders } from '../lib/api';
 import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
@@ -458,7 +458,7 @@ export default function PosScreen() {
     setError('');
     const win = window.open('', '_blank');
     try {
-      const res = await fetch(
+      const res = await boundedFetch(
         API + '/invoices/' + encodeURIComponent(done.invoice.number) + '/pdf?format=a4',
         { headers: getAuthHeaders() }
       );

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatPktDateTime } from '@clothmarket/shared';
-import { API, api, formatPaisa, getAuthHeaders, isSessionValid, refreshAccessToken, type InvoiceLookup, type OrderDetail } from '../lib/api';
+import { API, api, boundedFetch, formatPaisa, getAuthHeaders, isSessionValid, refreshAccessToken, type InvoiceLookup, type OrderDetail } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 
@@ -103,7 +103,7 @@ export default function OrderDetailDrawer({ orderId, statusLabel, onClose }: Pro
       // fails the reprint.
       if (!isSessionValid()) await refreshAccessToken();
       const fetchPdf = () =>
-        fetch(
+        boundedFetch(
           API + '/invoices/' + encodeURIComponent(invoice.number) + '/pdf?format=a4',
           { headers: getAuthHeaders() }
         );

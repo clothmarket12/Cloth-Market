@@ -320,10 +320,21 @@ class PendingSalesStore extends ChangeNotifier {
     String id, {
     required List<Map<String, dynamic>> items,
     required List<Map<String, dynamic>> payments,
+    int? netPaidPaisa,
   }) async {
     final idx = _items.indexWhere((s) => s.id == id);
     if (idx != -1) {
       final old = _items[idx];
+      // AUD-C2-020: the edited sale records a NEW net (what the cashier will
+      // actually collect against the modified items), not the stale net from
+      // the original charge. When the caller does not supply it, fall back to
+      // the edited payment sum — never carry the old value forward (it would
+      // make the same sale display one net but replay against another).
+      final effectiveNetPaidPaisa = netPaidPaisa ??
+          payments.fold<int>(
+            0,
+            (sum, p) => sum + (((p['amountPaisa'] ?? 0) as num).toInt()),
+          );
       _items[idx] = PendingSale(
         id: old.id,
         items: items,
@@ -335,8 +346,7 @@ class PendingSalesStore extends ChangeNotifier {
         discount: old.discount,
         customerPhone: old.customerPhone,
         elevationToken: old.elevationToken,
-        // mob-10: preserve the net figure recorded at charge time.
-        netPaidPaisa: old.netPaidPaisa,
+        netPaidPaisa: effectiveNetPaidPaisa,
         status: 'pending',
         lastError: null,
         attempts: 0,

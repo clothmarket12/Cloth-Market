@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, formatPaisa } from '../lib/api';
+import { api, formatPaisa, formatPktDateTime } from '../lib/api';
 import OrderCaseBlock from '../components/OrderCaseBlock';
 import type { AdminReport, AdminReportsMeta, AdminReportsResponse, ReportDetail } from '../types';
 
@@ -236,8 +236,8 @@ export default function ReportsTab(props: {
           {reportDetail.outcome && <span className="badge info">{reportDetail.outcome}</span>}{' '}
           {reportDetail.remedyPaisa != null && <span className="small">refunded {formatPaisa(reportDetail.remedyPaisa)}</span>}{' '}
           <span className="small" style={{ color: 'var(--muted)' }}>
-            created {new Date(reportDetail.createdAt).toLocaleString()}
-            {reportDetail.resolvedAt ? ' · resolved ' + new Date(reportDetail.resolvedAt).toLocaleString() + (reportDetail.resolvedByName ? ' by ' + reportDetail.resolvedByName : '') : ''}
+            created {formatPktDateTime(reportDetail.createdAt)}
+            {reportDetail.resolvedAt ? ' · resolved ' + formatPktDateTime(reportDetail.resolvedAt) + (reportDetail.resolvedByName ? ' by ' + reportDetail.resolvedByName : '') : ''}
           </span>
         </p>
         {reportDetail.resolution && <p className="small" style={{ margin: '0 0 8px' }}>Resolution: “{reportDetail.resolution}”</p>}
@@ -266,7 +266,7 @@ export default function ReportsTab(props: {
               <tbody>
                 {reportDetail.history.map((h, i) => (
                   <tr key={i}>
-                    <td className="small">{new Date(h.at).toLocaleString()}</td>
+                    <td className="small">{formatPktDateTime(h.at)}</td>
                     <td className="small">{h.actor ?? '—'}</td>
                     <td className="small">{h.action}</td>
                     <td className="small">{h.reason ?? ''}</td>
@@ -368,7 +368,7 @@ export default function ReportsTab(props: {
                 </div>
               )}
             </td>
-            <td className="small">{new Date(r.createdAt).toLocaleDateString()}</td>
+            <td className="small">{formatPktDateTime(r.createdAt)}</td>
             <td>
               {r.status === 'open' && (
                 <>

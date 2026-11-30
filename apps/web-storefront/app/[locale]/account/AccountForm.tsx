@@ -159,8 +159,12 @@ export default function AccountForm() {
     }
   }
 
-  function signOut() {
-    void fetch('/account/session', { method: 'DELETE' });
+  async function signOut() {
+    // AUD-C2-017: transition the UI optimistically first (synchronous setters
+    // run before the first await), then confirm the httpOnly cookie is cleared.
+    // The DELETE now carries the 5s budget and a failure is logged rather than
+    // silently leaving a stale session cookie that silently re-signs the user
+    // in on reload. One retry covers a transient network blip.
     setMe(null);
     setPhone('');
     setCode('');
@@ -175,6 +179,16 @@ export default function AccountForm() {
     setDisputeError('');
     setDisputeMsg('');
     setStep('request');
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch('/account/session', { method: 'DELETE', signal: timeoutSignal() });
+        if (res.ok) return;
+      } catch {
+        // Network failure/timeout — fall through and retry once.
+      }
+    }
+    console.warn('[account] could not revoke the session cookie; it may persist until the browser closes');
   }
 
   async function persistAddresses(nextAddresses: string[]) {
@@ -187,7 +201,7 @@ export default function AccountForm() {
       setAddressMsg(t('account.saved'));
     } catch (err) {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
-        signOut();
+        void signOut();
       }
       setAddressMsg(
         isTimeoutError(err) ? t('account.saveFailed') : err instanceof Error ? err.message : t('account.saveFailed')
@@ -215,7 +229,7 @@ export default function AccountForm() {
       setContactMsg(t('account.contactSaved'));
     } catch (err) {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
-        signOut();
+        void signOut();
       }
       setContactMsg(
         isTimeoutError(err)
@@ -246,7 +260,7 @@ export default function AccountForm() {
       setDisputeReason('');
     } catch (err) {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
-        signOut();
+        void signOut();
         return;
       }
       setDisputeError(

@@ -779,4 +779,73 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
       }
     });
   }
+
+  // ---- AUD-C2-023: adjust idempotency ('adjust:' namespace) ----
+  // Same table + semantics as the checkout claims (migration 012) so a
+  // retried manual stock adjustment replays its stored result instead of
+  // double-applying the delta.
+  async tryClaimAdjust(tenantId: string, key: string, requestHash: string): Promise<boolean> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { key: string }[] = await em.query(
+        'INSERT INTO checkout_idempotency (tenant_id, key, response) VALUES ($1, $2, $3::jsonb) ON CONFLICT DO NOTHING RETURNING key',
+        [tenantId, key, JSON.stringify({ __request_hash: requestHash })]
+      );
+      if (rows.length === 0) {
+        const existing: { hash: string | null }[] = await em.query(
+          "SELECT response->>'__request_hash' AS hash FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2",
+          [tenantId, key]
+        );
+        if (existing[0]?.hash && existing[0].hash !== requestHash) {
+          throw new Error('IDEMPOTENCY_KEY_REUSED');
+        }
+      }
+      return rows.length > 0;
+    });
+  }
+
+  async getAdjustReplay(tenantId: string, key: string, requestHash?: string): Promise<unknown | undefined> {
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { response: Record<string, unknown> | null; completed_at: Date | null }[] = await em.query(
+        'SELECT response, completed_at FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2',
+        [tenantId, key]
+      );
+      if (!rows[0]) return undefined;
+      const stored = rows[0].response;
+      const storedHash =
+        stored && typeof stored === 'object' ? (stored.__request_hash as string | undefined) : undefined;
+      if (storedHash && requestHash && storedHash !== requestHash) {
+        throw new Error('IDEMPOTENCY_KEY_REUSED');
+      }
+      if (!rows[0].completed_at) return undefined;
+      const { __request_hash: _dropped, ...rest } = (stored ?? {}) as Record<string, unknown>;
+      return Object.keys(rest).length > 0 ? rest : undefined;
+    });
+  }
+
+  async completeAdjust(tenantId: string, key: string, response: unknown, requestHash: string): Promise<void> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const payload =
+        response && typeof response === 'object'
+          ? { ...(response as Record<string, unknown>), __request_hash: requestHash }
+          : response;
+      await em.query(
+        'UPDATE checkout_idempotency SET response = $3, completed_at = now() WHERE tenant_id = $1 AND key = $2',
+        [tenantId, key, JSON.stringify(payload)]
+      );
+    });
+  }
+
+  async releaseAdjust(tenantId: string, key: string): Promise<void> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      // AUD-C2-006: never delete a COMPLETED claim.
+      await em.query('DELETE FROM checkout_idempotency WHERE tenant_id = $1 AND key = $2 AND completed_at IS NULL', [
+        tenantId,
+        key
+      ]);
+    });
+  }
 }

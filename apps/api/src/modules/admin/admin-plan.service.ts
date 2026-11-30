@@ -132,8 +132,11 @@ async cancelShopSubscription(shopId: string, reason: string): Promise<Subscripti
     } catch (err) {
       if (err instanceof HttpException) throw err;
       const message = err instanceof Error ? err.message : String(err);
-      const status = message === 'NO_SUBSCRIPTION' ? 404 : message === 'ALREADY_CANCELLED' ? 409 : 500;
-      throw new HttpException(message, status);
+      // AUD-C2-009: map known codes, then rethrow so ProblemFilter redacts the
+      // generic 500 instead of echoing an internal message.
+      if (message === 'NO_SUBSCRIPTION') throw new HttpException(message, 404);
+      if (message === 'ALREADY_CANCELLED') throw new HttpException(message, 409);
+      throw err;
     }
   }
 

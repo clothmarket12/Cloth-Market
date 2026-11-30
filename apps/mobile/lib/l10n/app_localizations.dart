@@ -1381,6 +1381,12 @@ abstract class AppLocalizations {
   /// **'Sale items modified and re-queued for sync.'**
   String get itemsModified;
 
+  /// No description provided for @collectAdditionalCash.
+  ///
+  /// In en, this message translates to:
+  /// **'The new total exceeds the cash collected. Collect the additional cash before saving.'**
+  String get collectAdditionalCash;
+
   /// No description provided for @offlineQueueCorrupt.
   ///
   /// In en, this message translates to:

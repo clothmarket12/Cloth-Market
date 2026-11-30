@@ -440,6 +440,7 @@ class ApiClient {
     String? note,
     bool allowNegative = false,
     String? elevationToken,
+    String? idempotencyKey,
   }) async {
     return await post(
       '/products/$productId/variants/$variantId/stock/adjust',
@@ -449,9 +450,15 @@ class ApiClient {
         if (note != null && note.isNotEmpty) 'note': note,
         if (allowNegative) 'allow_negative': true,
       },
-      extra: elevationToken != null && elevationToken.isNotEmpty
-          ? {'X-Elevation-Token': elevationToken}
-          : const {},
+      extra: {
+        if (elevationToken != null && elevationToken.isNotEmpty)
+          'X-Elevation-Token': elevationToken,
+        // AUD-C2-023: a stable key lets the server replay the adjustment
+        // ('adjust:' namespace) instead of re-applying the delta after a lost
+        // response. Must stay stable across retries of the same submission.
+        if (idempotencyKey != null && idempotencyKey.isNotEmpty)
+          'Idempotency-Key': idempotencyKey,
+      },
     );
   }
 

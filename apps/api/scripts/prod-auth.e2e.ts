@@ -29,6 +29,7 @@ import { join } from 'node:path';
 import { ProblemFilter } from '../src/common/http/problem.filter';
 import { normalizePhone } from '@clothmarket/shared';
 import { Client } from 'pg';
+import { recordFailure } from './lib/failure-dump';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -67,6 +68,7 @@ function decodeJwt(token: string | undefined): Record<string, unknown> | null {
 
 let passed = 0;
 let failed = 0;
+
 function check(name: string, cond: boolean, detail?: unknown): void {
   if (cond) {
     passed += 1;
@@ -74,8 +76,11 @@ function check(name: string, cond: boolean, detail?: unknown): void {
   } else {
     failed += 1;
     console.log('  ✗ ' + name + (detail !== undefined ? ' — ' + JSON.stringify(detail).slice(0, 200) : ''));
+    recordFailure('prod-auth.e2e', name, detail !== undefined ? JSON.stringify(detail).slice(0, 1000) : '');
   }
+
 }
+
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

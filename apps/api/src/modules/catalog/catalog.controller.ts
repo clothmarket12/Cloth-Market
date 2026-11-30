@@ -17,6 +17,7 @@ import {
   UseInterceptors
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { createHash } from 'node:crypto';
 import { memoryStorage } from 'multer';
 import { AuditService } from '../../common/audit/audit.service';
 import { MAX_MEDIA_BYTES } from '../../common/media/media.config';
@@ -187,9 +188,35 @@ export class CatalogController {
     @Param('productId') productId: string,
     @Param('variantId') variantId: string,
     @Body() dto: AdjustStockDto,
-    @Headers('x-elevation-token') elevationToken?: string
+    @Headers('x-elevation-token') elevationToken?: string,
+    @Headers('idempotency-key') idempotencyKey?: string
   ) {
     const ctx = requireTenant();
+    // AUD-C2-023: idempotent manual adjustments — the mobile client sends a
+    // stable per-dialog key, so a retried request (lost response, timeout)
+    // replays the stored result instead of double-applying the delta. The
+    // hash covers the state-changing fields only (NOT the single-use
+    // elevation token, which legitimately varies across retries).
+    const nsKey = idempotencyKey ? 'adjust:' + idempotencyKey : undefined;
+    const requestHash = nsKey
+      ? createHash('sha256')
+          .update(JSON.stringify({ variantId, delta: dto.delta, reason: dto.reason, allow_negative: dto.allow_negative }))
+          .digest('hex')
+      : undefined;
+    if (nsKey) {
+      try {
+        const replay = await this.repo.getAdjustReplay(ctx.tenantId, nsKey, requestHash);
+        if (replay) return replay;
+      } catch (err) {
+        if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+          throw new HttpException(
+            { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different adjustment payload' },
+            409
+          );
+        }
+        throw err;
+      }
+    }
     const found = await this.repo.findVariant(ctx.tenantId, variantId);
     if (!found) throw new NotFoundException('Variant not found');
     // F-083: Verify productId matches the variant's parent product when a product UUID is supplied.
@@ -223,27 +250,48 @@ export class CatalogController {
     const note = dto.allow_negative === true
       ? (dto.note ? dto.note + ' [negative-stock override]' : '[negative-stock override]')
       : dto.note;
-    const updated = await this.repo.adjustStock(
-      ctx.tenantId,
-      variantId,
-      dto.delta,
-      dto.reason,
-      note,
-      ctx.userId,
-      dto.allow_negative === true,
-      // DB-009 (6.31): manual admin adjustments are 'adjustment' with no
-      // business-document reference.
-      { refType: 'adjustment', refId: null }
-    );
-    this.audit.record({
-      actor: ctx.userId,
-      tenantId: ctx.tenantId,
-      action: 'stock.adjust',
-      resource: 'variant/' + variantId,
-      reason: dto.reason,
-      after: { stock: updated.stock }
-    });
-    return { variant_id: variantId, stock: updated.stock };
+    // AUD-C2-023: claim ownership inside the mutation so a concurrent
+    // duplicate cannot double-apply; release only when THIS request claimed
+    // (the C1-012 ownership lesson applied to the adjust namespace).
+    let ownedClaim = false;
+    try {
+      if (nsKey) {
+        ownedClaim = await this.repo.tryClaimAdjust(ctx.tenantId, nsKey, requestHash!);
+        if (!ownedClaim) {
+          const replay = await this.repo.getAdjustReplay(ctx.tenantId, nsKey, requestHash);
+          if (replay) return replay;
+          throw new HttpException({ code: 'ADJUST_IN_PROGRESS', message: 'The same adjustment is already being applied' }, 409);
+        }
+      }
+      const updated = await this.repo.adjustStock(
+        ctx.tenantId,
+        variantId,
+        dto.delta,
+        dto.reason,
+        note,
+        ctx.userId,
+        dto.allow_negative === true,
+        // DB-009 (6.31): manual admin adjustments are 'adjustment' with no
+        // business-document reference.
+        { refType: 'adjustment', refId: null }
+      );
+      this.audit.record({
+        actor: ctx.userId,
+        tenantId: ctx.tenantId,
+        action: 'stock.adjust',
+        resource: 'variant/' + variantId,
+        reason: dto.reason,
+        after: { stock: updated.stock }
+      });
+      const result = { variant_id: variantId, stock: updated.stock };
+      if (nsKey) await this.repo.completeAdjust(ctx.tenantId, nsKey, result, requestHash!);
+      return result;
+    } catch (err) {
+      if (nsKey && ownedClaim) {
+        await this.repo.releaseAdjust(ctx.tenantId, nsKey).catch(() => undefined);
+      }
+      throw err;
+    }
   }
 }
 

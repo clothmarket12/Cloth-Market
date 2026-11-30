@@ -61,10 +61,13 @@ jobs:
           # path under `set -euo pipefail`.
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-storefront-${VERSION}.tar.gz" \
             -C apps/web-storefront .next package.json next.config.ts
+          # AUD-C2-003: the dashboard/admin payloads are static (serve with
+          # any static server), but they must carry package.json so the deploy
+          # script can provenance-check and serve them coherently.
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-dashboard-${VERSION}.tar.gz" \
-            -C apps/web-dashboard dist
+            -C apps/web-dashboard dist package.json
           tar "${TAR_FLAGS[@]}" -czf "release/clothmarket-admin-${VERSION}.tar.gz" \
-            -C apps/web-admin dist
+            -C apps/web-admin dist package.json
           ls -l release
 
       - name: Install syft (pinned, sha256-verified)

@@ -25,10 +25,19 @@ export function loadCart(slug = ''): CartLine[] {
   }
 }
 
-export function saveCart(lines: CartLine[], slug = ''): void {
+// AUD-C2-018: write paths mirror loadCart's defensive try/catch. Storage can
+// be blocked, quota-exceeded, or disabled by policy; a write must never throw
+// out of a click handler (or out of CheckoutClient.submit after the order was
+// already created). Returns true when the write persisted, false otherwise.
+export function saveCart(lines: CartLine[], slug = ''): boolean {
   // SSR-safe guard (parity with loadCart): cart writes only happen in the browser.
-  if (typeof window === 'undefined') return;
-  localStorage.setItem(cacheKey(slug), JSON.stringify(lines));
+  if (typeof window === 'undefined') return false;
+  try {
+    localStorage.setItem(cacheKey(slug), JSON.stringify(lines));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function addToCart(line: CartLine, slug = ''): void {
@@ -46,6 +55,8 @@ export function addToCart(line: CartLine, slug = ''): void {
   saveCart(cart, slug);
 }
 
+// AUD-C2-018: persistence is delegated to the guarded saveCart; the in-memory
+// result is still returned so the caller can render the new cart immediately.
 export function updateCartQty(variantId: string, qty: number, slug = ''): CartLine[] {
   const cart = loadCart(slug);
   const next = qty <= 0
@@ -59,6 +70,15 @@ export function updateCartQty(variantId: string, qty: number, slug = ''): CartLi
   return next;
 }
 
-export function clearCart(slug = ''): void {
-  localStorage.removeItem(cacheKey(slug));
+// AUD-C2-018: guarded removeItem (see saveCart). Returns true when the key was
+// cleared (including the SSR no-op, where there is nothing to clear), false on
+// a storage exception.
+export function clearCart(slug = ''): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    localStorage.removeItem(cacheKey(slug));
+    return true;
+  } catch {
+    return false;
+  }
 }

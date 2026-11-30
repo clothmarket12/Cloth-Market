@@ -57,15 +57,13 @@ export class ShippingService {
   private mapError(err: unknown): HttpException {
     if (err instanceof HttpException) return err;
     const message = err instanceof Error ? err.message : String(err);
-    const status =
-      message === 'ORDER_NOT_FOUND'
-        ? 404
-        : message === 'INVALID_TRANSITION'
-          ? 409
-          : message === 'SHIPMENT_NOT_FOUND'
-            ? 404
-            : 500;
-    return new HttpException(message, status);
+    // AUD-C2-009: return the mapped exception for known domain codes; rethrow
+    // everything else so ProblemFilter emits its redacted INTERNAL_ERROR.
+    if (message === 'ORDER_NOT_FOUND' || message === 'SHIPMENT_NOT_FOUND') {
+      return new HttpException(message, 404);
+    }
+    if (message === 'INVALID_TRANSITION') return new HttpException(message, 409);
+    throw err;
   }
 
   // PR4-02 / P5-B06 / shp-03 (2.16): gateway URL resolves from the per-tenant

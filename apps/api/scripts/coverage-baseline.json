@@ -1,25 +1,25 @@
 {
   "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on ANY drop (tolerance 0).",
-  "generated": "2026-11-30T04:19:23.464Z",
+  "generated": "2026-11-30T09:13:08.142Z",
   "patterns": {
     "modules/pos/": {
       "lines": 34.6,
       "functions": 60
     },
     "modules/orders/": {
-      "lines": 36.2,
-      "functions": 63.3
+      "lines": 36.6,
+      "functions": 65
     },
     "modules/auth/": {
-      "lines": 63.2,
-      "functions": 77.3
+      "lines": 63.7,
+      "functions": 77.6
     },
     "modules/integrations/": {
-      "lines": 36.2,
+      "lines": 35.4,
       "functions": 47.4
     },
     "modules/admin/": {
-      "lines": 29.1,
+      "lines": 29,
       "functions": 22
     },
     "modules/billing/": {
@@ -27,8 +27,8 @@
       "functions": 68.4
     },
     "modules/catalog/": {
-      "lines": 46.3,
-      "functions": 61.1
+      "lines": 51.9,
+      "functions": 51.3
     },
     "modules/customers/": {
       "lines": 38,

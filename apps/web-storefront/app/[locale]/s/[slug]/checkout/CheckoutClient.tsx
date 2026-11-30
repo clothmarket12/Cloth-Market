@@ -299,6 +299,9 @@ export default function CheckoutClient() {
         totalPaisa: body.order.totalPaisa,
         trackingToken: typeof body.trackingToken === 'string' ? body.trackingToken : ''
       });
+      // AUD-C2-018: clearCart is failure-safe (returns false instead of
+      // throwing), so a storage failure can never redirect this confirmed
+      // order into the catch's checkout.network error state.
       clearCart(slug);
     } catch {
       // Network failure / timeout: preserve idemKey so retry does not create a duplicate order!

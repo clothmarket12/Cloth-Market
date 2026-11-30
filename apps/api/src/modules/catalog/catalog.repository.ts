@@ -188,4 +188,12 @@ export abstract class CatalogRepository {
     deltas: { variantId: string; delta: number; reason: string; note?: string; refType?: string; refId?: string | null }[],
     staffId: string
   ): Promise<void>;
+  // AUD-C2-023: stock-adjust idempotency ('adjust:' namespace) reusing the
+  // checkout_idempotency table — same claim/replay/complete/release
+  // semantics as checkout keys, so a retried manual adjustment cannot
+  // double-apply a delta.
+  abstract tryClaimAdjust(tenantId: string, key: string, requestHash: string): Promise<boolean>;
+  abstract getAdjustReplay(tenantId: string, key: string, requestHash?: string): Promise<unknown | undefined>;
+  abstract completeAdjust(tenantId: string, key: string, response: unknown, requestHash: string): Promise<void>;
+  abstract releaseAdjust(tenantId: string, key: string): Promise<void>;
 }

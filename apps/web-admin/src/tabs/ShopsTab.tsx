@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { formatPaisa } from '@clothmarket/shared';
-import { API, buildAdminHeaders } from '../lib/session';
+import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
+import { API, boundedFetch, buildAdminHeaders } from '../lib/session';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
 import type {
   AdminShopDetail,
@@ -74,7 +74,7 @@ export default function ShopsTab(props: {
     props.setError('');
     try {
       // adm-15: the export honours the currently applied filters.
-      const res = await fetch(API + props.buildAuditPath(null, 'csv'), {
+      const res = await boundedFetch(API + props.buildAuditPath(null, 'csv'), {
         method: 'GET',
         headers: buildAdminHeaders()
       });
@@ -131,7 +131,7 @@ export default function ShopsTab(props: {
       <div className="row2" style={{ marginBottom: 12 }}>
         <button className="btn small ghost" onClick={props.closeWorkspace}>← Back to shops</button>
         <span className={'badge ' + ((props.shopDetail?.status ?? workspace.shop.status) === 'approved' ? 'ok' : (props.shopDetail?.status ?? workspace.shop.status) === 'suspended' ? 'warn' : 'info')}>{(props.shopDetail?.status ?? workspace.shop.status)}</span>
-        <span className="small muted">/{props.shopDetail.slug} · created {new Date(props.shopDetail.createdAt).toLocaleDateString()}</span>
+        <span className="small muted">/{props.shopDetail.slug} · created {formatPktDateTime(props.shopDetail.createdAt)}</span>
       </div>
       <h3>Owner</h3>
       {props.shopDetail.owner ? (
@@ -337,7 +337,7 @@ export default function ShopsTab(props: {
       <tbody>
         {props.audit.map((a, i) => (
           <tr key={a.at + '|' + a.action + '|' + i}>
-            <td>{new Date(a.at).toLocaleString()}</td>
+            <td>{formatPktDateTime(a.at)}</td>
             <td>
               {a.actorLabel ?? a.actor}
               {a.tenantName && <div className="small muted">{a.tenantName}</div>}

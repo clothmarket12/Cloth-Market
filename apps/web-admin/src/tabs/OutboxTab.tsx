@@ -1,3 +1,4 @@
+import { formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
 import type { OutboxData } from '../types';
 
@@ -66,7 +67,7 @@ export default function OutboxTab(props: {
             </td>
             <td>{e.attempts}</td>
             <td className="small">{e.lastError ?? '—'}</td>
-            <td className="small">{new Date(e.createdAt).toLocaleString()}</td>
+            <td className="small">{formatPktDateTime(e.createdAt)}</td>
             <td>
               {(e.status === 'failed' || e.status === 'dead' || e.status === 'processing') && (
                 <button className="btn small" onClick={() => void retryOutbox(e.id)}>Retry</button>
