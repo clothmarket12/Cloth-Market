@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -64,6 +65,8 @@ void main() {
     expect(find.text('Reconcile Stock & Sync (Recommended)'), findsOneWidget);
     expect(find.text('Modify Items'), findsOneWidget);
     expect(find.text('Discard Sale'), findsOneWidget);
+    // AUD-C4-022: re-elevation is offered only for a PIN_REQUIRED conflict.
+    expect(find.text('Re-verify PIN'), findsNothing);
     final reconcile = find.widgetWithText(FilledButton, 'Reconcile Stock & Sync (Recommended)');
     final modify = find.widgetWithText(OutlinedButton, 'Modify Items');
     final discard = find.widgetWithText(OutlinedButton, 'Discard Sale');
@@ -1021,6 +1024,300 @@ void main() {
     await reconcileOnce();
     expect(adjustVariants, ['var-a', 'var-b', 'var-b']);
     expect(idemKeys.last, 'reconcile:conflict-reconcile-2:var-b');
+  });
+
+  testWidgets(
+      'Modify Items freezes the edit controls while the quote is in flight (AUD-C4-020)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-race-1',
+      items: [
+        {
+          'variantId': 'var-race',
+          'sku': 'KUR-RACE',
+          'name': 'Race Kurta',
+          'qty': 2,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 200000},
+      ],
+      netPaidPaisa: 200000,
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-RACE';
+
+    final quoteGate = Completer<http.Response>();
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/pos/quote')) return quoteGate.future;
+      if (path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/pos/checkout')) {
+        // Keep the sale in the queue so the recorded payment is inspectable.
+        return http.Response(
+          jsonEncode({'code': 'INVALID_PAYMENT', 'message': 'rejected'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+
+    // Reduce to one unit so the server quote (Rs 1,200) differs from the
+    // queue-time estimate and proves the quote drove the recorded payment.
+    await tester.tap(find.byIcon(Icons.remove_circle_outline));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & Resync'));
+    await tester.pump(); // quote request is now awaiting quoteGate
+
+    IconButton editButton(IconData icon) => tester.widget<IconButton>(
+          find.ancestor(
+            of: find.byIcon(icon),
+            matching: find.byType(IconButton),
+          ),
+        );
+    // The three item controls are disabled while the POST /pos/quote is in
+    // flight, so an edit can no longer land mid-flight and record a payment
+    // against a different cart.
+    expect(editButton(Icons.remove_circle_outline).onPressed, isNull);
+    expect(editButton(Icons.add_circle_outline).onPressed, isNull);
+    expect(editButton(Icons.delete_outline).onPressed, isNull);
+
+    quoteGate.complete(http.Response(
+      jsonEncode({
+        'subtotalPaisa': 100000,
+        'discountPaisa': 0,
+        'taxPaisa': 20000,
+        'totalPaisa': 120000,
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    ));
+    await tester.pumpAndSettle();
+
+    final updated =
+        pendingSales.items.firstWhere((s) => s.id == 'conflict-race-1');
+    expect(updated.payments.first['amountPaisa'], 120000);
+    expect(updated.netPaidPaisa, 120000);
+  });
+
+  testWidgets(
+      'Modify Items keeps the dialog open and errors when the sale already synced (AUD-C4-021)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-gone-1',
+      items: [
+        {
+          'variantId': 'var-gone',
+          'sku': 'KUR-GONE',
+          'name': 'Gone Kurta',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+      netPaidPaisa: 100000,
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): Not enough stock for KUR-GONE';
+
+    api.client = MockClient((request) async {
+      if (request.url.path.endsWith('/pos/quote')) {
+        return http.Response(
+          jsonEncode({
+            'subtotalPaisa': 100000,
+            'discountPaisa': 0,
+            'taxPaisa': 0,
+            'totalPaisa': 100000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+
+    // A background sync committed the sale while the dialog was open.
+    await pendingSales.discardSale('conflict-gone-1');
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & Resync'));
+    await tester.pumpAndSettle();
+
+    // No false success: the dialog stays open with the finding's error.
+    expect(
+      find.text(
+          'This sale has already synced — review it on the server before refunding.'),
+      findsOneWidget,
+    );
+    expect(find.text('Sale items modified and re-queued for sync.'),
+        findsNothing);
+    expect(find.text('Modify Items for Sale'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Discard Sale errors instead of reporting success when the sale already synced (AUD-C4-021)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-gone-2',
+      items: [
+        {
+          'variantId': 'var-gone2',
+          'sku': 'KUR-GONE2',
+          'name': 'Gone Kurta 2',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(409): STOCK_INSUFFICIENT';
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Discard Sale'));
+    await tester.pumpAndSettle();
+
+    // The sale left the queue while the discard confirmation was open.
+    await pendingSales.discardSale('conflict-gone-2');
+
+    await tester.tap(find.text('Confirm Discard'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+          'This sale has already synced — review it on the server before refunding.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Offline sale discarded'), findsNothing);
+  });
+
+  testWidgets(
+      'PIN_REQUIRED conflict offers Re-verify PIN and retries with a fresh token (AUD-C4-022)',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-pin-1',
+      items: [
+        {
+          'variantId': 'var-pin',
+          'sku': 'KUR-PIN',
+          'name': 'Pin Kurta',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+      netPaidPaisa: 100000,
+      discount: {'type': 'percent', 'value': 20},
+      elevationToken: 'burned-token',
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'PIN_REQUIRED: Staff PIN required';
+
+    String? checkoutToken;
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/auth/pin/verify')) {
+        return http.Response(
+          jsonEncode({'elevation_token': 'fresh-token'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'GET' &&
+          path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
+        for (final entry in request.headers.entries) {
+          if (entry.key.toLowerCase() == 'x-elevation-token') {
+            checkoutToken = entry.value;
+          }
+        }
+        return http.Response(
+          jsonEncode({
+            'order': {'id': 'o-1', 'number': 'ORD-1', 'totalPaisa': 100000},
+            'invoice': {'id': 'i-1', 'number': 'INV-1', 'totalPaisa': 100000},
+            'change_due_paisa': 0,
+          }),
+          201,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(
+        const Scaffold(body: DeadLetterResolutionDialog()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Re-verify PIN'), findsOneWidget);
+    await tester.tap(find.text('Re-verify PIN'));
+    await tester.pumpAndSettle();
+    expect(find.text('Re-verify Manager PIN'), findsOneWidget);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Authorize'));
+    await tester.pumpAndSettle();
+
+    // The sync retried with the FRESH token, not the consumed one, and the
+    // sale is gone from the queue.
+    expect(checkoutToken, 'fresh-token');
+    expect(pendingSales.items.any((s) => s.id == 'conflict-pin-1'), isFalse);
+    expect(find.text('PIN re-verified. Sale synced successfully.'),
+        findsOneWidget);
   });
 
 }

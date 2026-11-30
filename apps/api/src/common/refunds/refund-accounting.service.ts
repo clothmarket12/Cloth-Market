@@ -4,10 +4,12 @@
 // PosService.returnItems (in-store) so partial/full and prepaid/COD rules
 // cannot diverge again. Admin dispute refunds (admin-case.service.ts) and
 // order cancel / invoice void (orders.service.ts) keep their own money logic
-// (always-full / pre-existing semantics) but now mirror this service's
-// webhook + payments.status consistency: cancel/void emit 'order.refunded'
+// (always-full / pre-existing semantics) but mirror this service's webhook +
+// payments.status consistency: cancel/void emit 'order.refunded'
 // (+ 'order.cancelled'/'invoice.voided'), and a full dispute refund marks the
-// payments refunded under reason 'dispute_refund' (AUD-C3-011/012).
+// payments refunded under reason 'dispute_refund' (AUD-C3-011/012). This
+// service itself now also flips payments to 'refunded' on a FULL return
+// (AUD-C4-011) so both return channels match those paths.
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { CustomerRepository } from '../../modules/customers/customer.repository';
@@ -70,6 +72,15 @@ export class RefundAccountingService {
       refundMethod: input.refundMethod,
       createdAt: new Date().toISOString()
     });
+
+    // AUD-C4-011: a FULL return zeroes paid_paisa and issues a full credit
+    // note, so payments.status must flip to 'refunded' exactly like the
+    // cancel/void/dispute paths (AUD-C2-010 / AUD-C3-012). markPaymentsRefunded
+    // joins the ambient UnitOfWork and is idempotent; on a full return
+    // paid_paisa is already zero so its paid_paisa reset is harmless.
+    if (input.isFullReturn && input.amountPaisa > 0) {
+      await this.orders.markPaymentsRefunded?.(input.tenantId, input.orderId, input.clawbackReason);
+    }
 
     if (input.customerPhone && input.amountPaisa > 0) {
       // P4-H03: reverse spend; decrement order count only on a full return.

@@ -20,3 +20,20 @@ export function localizeHref(lang: Lang, href: string): string {
   if (href.startsWith('/?') || href.startsWith('/#')) return `/${lang}${href.slice(1)}`;
   return `/${lang}${href}`;
 }
+
+/**
+ * AUD-C4-017: build the URL for the other locale from the browser's current
+ * location, keeping both the query string AND the fragment. The fragment is
+ * not cosmetic — the homepage bento/footer links target #shops and #about, so
+ * a locale switch on an anchored URL must not drop the anchor context.
+ * `search` and `hash` are passed with their leading '?'/'#' (or empty).
+ */
+export function localeSwitchHref(
+  next: Lang,
+  pathname: string,
+  search: string,
+  hash: string
+): string {
+  const stripped = pathname.replace(LOCALE_PREFIX, '') || '/';
+  return `/${next}${stripped}${search}${hash}`;
+}

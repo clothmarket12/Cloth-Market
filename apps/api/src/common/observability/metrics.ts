@@ -36,20 +36,23 @@ const NUMERIC_SEGMENT = /^\d+$/;
 // only the built-in ORD/INV/CRN/RMA/ADJ.
 const DOC_NUMBER_SEGMENT = /^[A-Z]{2,8}-\d{4}-\d{6}$/i;
 const MD5_SEGMENT = /^[0-9a-f]{32}$/i;
-// AUD-C3-030: public storefront routes live at /s/<slug>/... and are fully
-// unauthenticated. Without collapsing the slug the byRoute map mints one
-// series per slug an anonymous requester invents (the requestFinished hook
-// fires on every response, including 404s). Slugs are DNS-label-ish.
-const SLUG_SEGMENT = /^[a-z0-9][a-z0-9-]{1,63}$/i;
-
+// AUD-C3-030 / AUD-C4-028: public storefront routes live at /s/<slug>/... and
+// are fully unauthenticated. Without collapsing the slug the byRoute map
+// mints one series per slug an anonymous requester invents (the
+// requestFinished hook fires on every response, including 404s). Collapse
+// POSITIONALLY — any non-empty segment immediately after 's' — instead of
+// matching the raw segment against a DNS-label regex: percent-encoded
+// (demo%2dshop), unicode (d%C3%A9mo) and encoded-slash variants bypassed the
+// regex and each minted a distinct series.
 export function normalizeRoutePath(path: string): string {
   const clean = (path ?? '').split('?')[0];
   const segments = clean.split('/');
   return segments
     .map((seg, i) => {
-      // The slug occupies the /s/ position (segments[i-1] === 's'); check it
-      // first so a slug-shaped numeric/value is treated as a slug, not :id.
-      if (i > 0 && segments[i - 1] === 's' && SLUG_SEGMENT.test(seg)) return ':slug';
+      // The slug occupies the /s/ position (segments[i-1] === 's'). Any
+      // non-empty segment there is treated as a slug — checking it first so a
+      // numeric/uuid-looking slug is not mistaken for :id.
+      if (i > 0 && segments[i - 1] === 's' && seg !== '') return ':slug';
       return UUID_SEGMENT.test(seg) || NUMERIC_SEGMENT.test(seg) || DOC_NUMBER_SEGMENT.test(seg) || MD5_SEGMENT.test(seg)
         ? ':id'
         : seg;

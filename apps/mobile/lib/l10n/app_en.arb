@@ -475,6 +475,16 @@
     }
   },
   "reconcileStillQueued": "Inventory reconciled, but the device is still offline. The sale will sync automatically when reconnected.",
+  "reverifyPinAction": "Re-verify PIN",
+  "reverifyPinTitle": "Re-verify Manager PIN",
+  "reverifyPinReason": "The previous PIN approval for sale {id} was single-use and cannot be replayed. Enter Manager PIN to authorize this sale again.",
+  "@reverifyPinReason": {
+    "placeholders": {
+      "id": {"type": "String"}
+    }
+  },
+  "reverifyPinSynced": "PIN re-verified. Sale synced successfully.",
+  "reverifyPinStillQueued": "PIN re-verified, but the sale is still queued. Review the updated conflict.",
   "modifyItemsTitle": "Modify Items for Sale",
   "modifyItemsDescription": "Remove or reduce quantity of conflicting items to resolve sync error.",
   "item": "Item",
@@ -488,6 +498,7 @@
   },
   "saveAndResync": "Save & Resync",
   "itemsModified": "Sale items modified and re-queued for sync.",
+  "saleAlreadySyncedError": "This sale has already synced — review it on the server before refunding.",
   "collectAdditionalCash": "The new total exceeds the cash collected. Collect the additional cash before saving.",
   "customerPaidDifference": "Customer paid the difference",
   "offlineQueueCorrupt": "Some queued sales could not be read. {count} row(s) were set aside for review.",

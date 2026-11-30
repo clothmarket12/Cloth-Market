@@ -218,4 +218,105 @@ void main() {
     expect(pendingSales.hasCorruptSalvage, isTrue);
     expect(prefs.getString(PendingSalesStore.corruptSalvageKey), raw);
   });
+
+  test('syncNow marks a 403 PIN_REQUIRED replay as a resolvable failed sale (AUD-C4-022)',
+      () async {
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' &&
+          path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(jsonEncode({'status': 'not_found'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
+        return http.Response(
+            jsonEncode({'code': 'PIN_REQUIRED', 'message': 'Staff PIN required'}),
+            403,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"unexpected"}', 500);
+    });
+
+    await pendingSales.enqueue(
+      id: 'sale-pin',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      // The single-use token was consumed by the discount apply before the
+      // checkout response was lost, so every replay fails PIN_REQUIRED.
+      elevationToken: 'burned-token',
+    );
+
+    await pendingSales.syncNow();
+
+    final sale = pendingSales.items.single;
+    // Not transient: it must surface in the dead-letter resolution UI so the
+    // cashier can re-verify the PIN instead of retrying forever.
+    expect(sale.status, 'failed');
+    expect(sale.conflictType, ConflictType.pinRequired);
+    expect(sale.lastError, contains('PIN_REQUIRED'));
+    // The burned token is dropped so a later replay cannot reuse it.
+    expect(sale.elevationToken, isNull);
+    expect(pendingSales.failedCount, 1);
+  });
+
+  test('syncNow still keeps a plain 403 transient (no PIN_REQUIRED code) pending',
+      () async {
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' &&
+          path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(jsonEncode({'status': 'not_found'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/checkout')) {
+        return http.Response(
+            jsonEncode({'code': 'FORBIDDEN', 'message': 'forbidden'}), 403,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"unexpected"}', 500);
+    });
+
+    await _enqueueSale('sale-403');
+    await pendingSales.syncNow();
+
+    expect(pendingSales.items.single.status, 'pending');
+    expect(pendingSales.failedCount, 0);
+  });
+
+  test('updateSaleItems/discardSaleWithAudit report whether the sale existed (AUD-C4-021)',
+      () async {
+    await _enqueueSale('sale-bool');
+    expect(
+      await pendingSales.updateSaleItems(
+        'sale-bool',
+        items: [
+          {'variantId': 'var-1', 'qty': 2, 'unitPricePaisa': 150000},
+        ],
+        payments: [
+          {'method': 'cash', 'amountPaisa': 300000},
+        ],
+      ),
+      isTrue,
+    );
+    expect(
+      await pendingSales.updateSaleItems(
+        'already-synced',
+        items: const [],
+        payments: const [],
+      ),
+      isFalse,
+    );
+    expect(
+      await pendingSales.discardSaleWithAudit('sale-bool', reason: 'test'),
+      isTrue,
+    );
+    expect(
+      await pendingSales.discardSaleWithAudit('sale-bool', reason: 'test'),
+      isFalse,
+    );
+  });
 }

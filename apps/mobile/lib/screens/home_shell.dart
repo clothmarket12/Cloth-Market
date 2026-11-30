@@ -69,7 +69,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _armSync({bool immediately = false}) {
     _syncTimer?.cancel();
     _syncTimer = null;
-    if (_paused || pendingSales.pendingCount == 0) return;
+    // AUD-C4-021: never retry the queue while a dead-letter resolution dialog
+    // is open — a background sync could commit the sale being corrected and
+    // turn the cashier's save/discard into a silent no-op. endResolutionDialog
+    // notifies this shell, which re-arms the timer on close.
+    if (_paused || pendingSales.resolutionDialogOpen || pendingSales.pendingCount == 0) {
+      return;
+    }
     if (immediately) {
       _runSync();
       return;
@@ -80,7 +86,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Future<void> _runSync() async {
     _syncTimer?.cancel();
     _syncTimer = null;
-    if (_paused || pendingSales.pendingCount == 0) return;
+    if (_paused || pendingSales.resolutionDialogOpen || pendingSales.pendingCount == 0) {
+      return;
+    }
     var online = true;
     try {
       final results = await Connectivity().checkConnectivity();

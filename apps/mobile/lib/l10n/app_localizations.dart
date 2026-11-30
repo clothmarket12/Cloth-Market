@@ -1339,6 +1339,36 @@ abstract class AppLocalizations {
   /// **'Inventory reconciled, but the device is still offline. The sale will sync automatically when reconnected.'**
   String get reconcileStillQueued;
 
+  /// No description provided for @reverifyPinAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-verify PIN'**
+  String get reverifyPinAction;
+
+  /// No description provided for @reverifyPinTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-verify Manager PIN'**
+  String get reverifyPinTitle;
+
+  /// No description provided for @reverifyPinReason.
+  ///
+  /// In en, this message translates to:
+  /// **'The previous PIN approval for sale {id} was single-use and cannot be replayed. Enter Manager PIN to authorize this sale again.'**
+  String reverifyPinReason(String id);
+
+  /// No description provided for @reverifyPinSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN re-verified. Sale synced successfully.'**
+  String get reverifyPinSynced;
+
+  /// No description provided for @reverifyPinStillQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN re-verified, but the sale is still queued. Review the updated conflict.'**
+  String get reverifyPinStillQueued;
+
   /// No description provided for @modifyItemsTitle.
   ///
   /// In en, this message translates to:
@@ -1386,6 +1416,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sale items modified and re-queued for sync.'**
   String get itemsModified;
+
+  /// No description provided for @saleAlreadySyncedError.
+  ///
+  /// In en, this message translates to:
+  /// **'This sale has already synced — review it on the server before refunding.'**
+  String get saleAlreadySyncedError;
 
   /// No description provided for @collectAdditionalCash.
   ///

@@ -16,7 +16,8 @@
 #                      restart it or the old build keeps serving. Set this to
 #                      the storefront unit (e.g. clothmarket-storefront).
 #   HEALTH_URL         API health endpoint     (default http://127.0.0.1:3000/api/v1/health)
-#   MIGRATION_CHECKOUT repo checkout used to run migrate:super (default: this repo)
+#   MIGRATION_CHECKOUT checkout used to provision node_modules and to run
+#                      migrate:super (default: this repo; must be on TAG)
 #   DEPLOY_HOST        only "localhost"/"127.0.0.1" is supported here; remote
 #                      SSH transport is DEFERRED (needs DEPLOY_SSH_KEY and
 #                      host access — see docs/Deployment-Runbook.md).
@@ -71,12 +72,6 @@ else
   log "WARNING: MIGRATION_CHECKOUT is not a git checkout — tag provenance cannot be verified."
 fi
 
-log "backing up the database before migrating"
-bash "$SCRIPT_DIR/pg-backup.sh"
-
-log "applying migrations (forward-only; restore on failure)"
-( cd "$MIGRATION_CHECKOUT/apps/api" && NODE_ENV=production pnpm migrate:super )
-
 log "unpacking artifacts into $RELEASE_DIR/app"
 mkdir -p "$RELEASE_DIR/app"
 tar -xzf "$RELEASE_DIR/clothmarket-api-$TAG.tar.gz" -C "$RELEASE_DIR/app" --one-top-level=api
@@ -91,14 +86,26 @@ tar -xzf "$RELEASE_DIR/clothmarket-admin-$TAG.tar.gz" -C "$RELEASE_DIR/app" --on
 # the checkout, then symlink each app's node_modules into the release dir —
 # pnpm's node_modules store is rooted in the checkout, so the app-level
 # symlinks make every runtime dependency resolvable without copying.
+# AUD-C4-005: provisioning runs BEFORE backup/migrate: migrate:super runs via
+# ts-node (a devDependency), so on a fresh checkout it would fail with
+# 'ts-node: not found' if the install had not happened yet. NODE_ENV is
+# explicitly unset for the install — deploy hosts conventionally export
+# NODE_ENV=production, and pnpm would then omit devDependencies, leaving
+# ts-node unavailable for every subsequent migrate.
 log "provisioning runtime dependencies from $MIGRATION_CHECKOUT"
 [ -f "$MIGRATION_CHECKOUT/pnpm-lock.yaml" ] || die "MIGRATION_CHECKOUT has no pnpm-lock.yaml"
-( cd "$MIGRATION_CHECKOUT" && pnpm install --frozen-lockfile )
+( cd "$MIGRATION_CHECKOUT" && env -u NODE_ENV pnpm install --frozen-lockfile )
 for app in api storefront; do
   ln -sfn "$MIGRATION_CHECKOUT/apps/$app/node_modules" "$RELEASE_DIR/app/$app/node_modules"
   [ -e "$RELEASE_DIR/app/$app/node_modules" ] || die "node_modules missing for $app after provisioning"
 done
 log "dashboard/admin are STATIC builds — serve with any static server (nginx or 'pnpm exec serve'), e.g. point the dashboard vhost at $RELEASE_DIR/app/dashboard/dist"
+
+log "backing up the database before migrating"
+bash "$SCRIPT_DIR/pg-backup.sh"
+
+log "applying migrations (forward-only; restore on failure)"
+( cd "$MIGRATION_CHECKOUT/apps/api" && NODE_ENV=production pnpm migrate:super )
 
 PREVIOUS=$(readlink "$APP_DIR/current" 2>/dev/null || true)
 log "switching current -> $RELEASE_DIR (previous: ${PREVIOUS:-none})"

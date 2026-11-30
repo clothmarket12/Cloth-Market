@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { normalizePhone, PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
-import { getTxEntityManager, runWithoutTx } from '../../database/tx-context';
+import { getTxEntityManager, getTxOutcome, runWithoutTx } from '../../database/tx-context';
 
 // Append-only audit sink (BR-03, NFR-019, F-05). Persists to audit_log inside
 // the active transaction when available and always resolves non-UUID actors
@@ -236,11 +236,21 @@ export class AuditService implements OnApplicationBootstrap, OnApplicationShutdo
       console.error('[audit] persist failed:', err instanceof Error ? err.message : String(err));
       // Inside an ambient tx a failed statement aborts the whole tx, so the
       // caller's mutation rolls back with it — no fallback write (it would
-      // fabricate an audit row for a mutation that never happened). The one
-      // exception is a released runner: the caller committed between record()
-      // and this INSERT, so the mutation DID persist and the row must survive.
+      // fabricate an audit row for a mutation that never happened).
+      if (!ambient) {
+        await this.fallbackToPending(entry, row);
+        return;
+      }
+      // AUD-C4-016: a released runner is ALSO produced after a ROLLBACK, so
+      // "released" no longer implies "committed". Consult the transaction's
+      // recorded outcome: fall back to audit_pending only when it actually
+      // committed; drop the row when it rolled back (or the outcome is
+      // unknown, e.g. a non-withTx runner).
       const released = err instanceof Error && /released/i.test(err.message);
-      if (ambient && !released) return;
+      if (!released) return;
+      const outcome = getTxOutcome(ambient);
+      if (!outcome) return;
+      if ((await outcome) !== 'committed') return;
       await this.fallbackToPending(entry, row);
     }
   }

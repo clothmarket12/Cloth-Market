@@ -199,10 +199,13 @@ export class InMemoryOrdersRepository extends OrdersRepository {
 
   async tryClaimCheckout(tenantId: string, key: string, requestHash?: string): Promise<boolean> {
     const k = tenantId + ':' + key;
-    // L-09: prune expired keys (24 h) opportunistically.
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    // L-09 + AUD-C4-015: prune opportunistically with completion-aware TTLs
+    // matching the TypeORM path — 24h for incomplete claims (they only block
+    // retries), 30 days for completed claims (the replay source).
+    const now = Date.now();
     for (const [mk, v] of this.checkoutKeys) {
-      if (v.createdAt < cutoff) this.checkoutKeys.delete(mk);
+      const ttl = v.completedAt !== undefined ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+      if (now - v.createdAt > ttl) this.checkoutKeys.delete(mk);
     }
     const existing = this.checkoutKeys.get(k);
     if (existing) {

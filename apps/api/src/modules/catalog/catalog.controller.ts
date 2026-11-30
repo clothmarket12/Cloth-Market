@@ -267,7 +267,8 @@ export class CatalogController {
     // single-uow topology (claim + mutation + complete inside one uow.run);
     // withTx joins this ambient transaction so the repository calls below all
     // share it.
-    return this.runAtomic(async () => {
+    try {
+      return await this.runAtomic(async () => {
       // Claim ownership inside the mutation so a concurrent duplicate cannot
       // double-apply; release only when THIS request claimed (the C1-012
       // ownership lesson applied to the adjust namespace).
@@ -319,7 +320,19 @@ export class CatalogController {
         }
         throw err;
       }
-    });
+      });
+    } catch (err) {
+      // AUD-C4-013: a concurrent same-key/different-payload request can win
+      // the claim INSIDE runAtomic after both passed the pre-check. Map the
+      // raw marker to the documented 409 exactly like checkout/return/void.
+      if (err instanceof Error && err.message === 'IDEMPOTENCY_KEY_REUSED') {
+        throw new HttpException(
+          { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency-Key was already used with a different adjustment payload' },
+          409
+        );
+      }
+      throw err;
+    }
   }
 }
 

@@ -42,6 +42,13 @@ import { SmsGatewayService } from '../src/modules/notifications/sms-gateway.serv
 import { AuthService, hashManagerPin, verifyManagerPinHash } from '../src/modules/auth/auth.service';
 import { AuthController, adminAccessTtl } from '../src/modules/auth/auth.controller';
 import { TotpService } from '../src/modules/auth/totp.service';
+import {
+  DEFAULT_RESET_OPERATOR,
+  decideResetTotp,
+  resetOperatorLabel,
+  resetTotpAuditPayload,
+  RESET_TOTP_USAGE
+} from '../src/modules/auth/totp-reset-plan';
 import { parseTtlSeconds } from '../src/runtime-env';
 import { parseProvisionedAdminPhones, assertProvisionedPlatformAdmins } from '../src/common/security/platform-admin-assert';
 import { ProblemFilter } from '../src/common/http/problem.filter';
@@ -56,7 +63,7 @@ import { RetentionSchedulerService } from '../src/modules/admin/retention-schedu
 import { AdminService } from '../src/modules/admin/admin.service';
 import { AdminShopService } from '../src/modules/admin/admin-shop.service';
 import { AuditService } from '../src/common/audit/audit.service';
-import { PosService } from '../src/modules/pos/pos.service';
+import { PosService, posReturnRequestHash } from '../src/modules/pos/pos.service';
 import { NoopUnitOfWork, UnitOfWork } from '../src/database/unit-of-work';
 import { CustomerRepository } from '../src/modules/customers/customer.repository';
 import { AdminCaseService } from '../src/modules/admin/admin-case.service';
@@ -2372,6 +2379,151 @@ async function runUnitTests(): Promise<void> {
     }
   });
 
+  await check('AUD-C4-007: a present users row with NULL TOTP columns wins over the stale in-memory cache', async () => {
+    let mode: 'seed' | 'reset' = 'seed';
+    const stub = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (mode === 'seed') {
+          if (sql.includes('SELECT id::text AS id')) return [{ id: 'u1' }];
+          return [];
+        }
+        // Post-reset state: the row EXISTS but every TOTP column is NULL.
+        if (sql.includes('totp_secret AS active')) return [{ active: null, pending: null }];
+        if (sql.includes('COALESCE(pending_totp_secret, totp_secret) AS secret')) return [{ secret: null }];
+        if (sql.includes('totp_secret FROM users')) return [{ totp_secret: null }];
+        return [];
+      }
+    };
+    const auth = new AuthService(stub as unknown as DataSource);
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      // Populate the in-process cache as a live enrollment would.
+      await auth.setTotpSecret('03001234567', 'STALEACTIVE');
+      await auth.confirmTotpSecret('03001234567', 'STALEACTIVE');
+      mode = 'reset';
+      assert.equal(await auth.getTotpSecret('03001234567'), null, 'NULL DB column must beat the cached active secret');
+      assert.deepEqual(
+        await auth.getTotpState('03001234567'),
+        { active: null, pending: null },
+        'reset state must not resurrect the cached factor'
+      );
+      assert.equal(await auth.getPendingOrActiveTotpSecret('03001234567'), null);
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('AUD-C4-029: reset-totp guard decisions are pure, ordered and pinned', () => {
+    const env = { PG_SUPER_URL: 'postgres://super@db:5432/clothmarket' };
+    const okArgv = ['--reset-totp', '+923001234567', '--confirm'];
+    assert.deepEqual(decideResetTotp('+923001234567', okArgv, env), {
+      ok: true,
+      phone: '03001234567',
+      superUrl: env.PG_SUPER_URL
+    });
+
+    // 1. missing phone / a stray flag in the phone position -> usage error.
+    for (const missing of [undefined, '--confirm', '--reset-totp']) {
+      const decision = decideResetTotp(missing, okArgv, env);
+      assert.equal(decision.ok, false);
+      assert.equal((decision as { message: string }).message, RESET_TOTP_USAGE);
+    }
+
+    // 2. missing --confirm -> refusal (even with a valid phone + super URL).
+    const noConfirm = decideResetTotp('+923001234567', ['--reset-totp', '+923001234567'], env);
+    assert.equal(noConfirm.ok, false);
+    assert.match((noConfirm as { message: string }).message, /--confirm/);
+
+    // 3. PG_SUPER_URL unset WITH DATABASE_URL set -> still refused (no fallback).
+    const noSuper = decideResetTotp('+923001234567', okArgv, {
+      PG_SUPER_URL: undefined,
+      DATABASE_URL: 'postgres://app@db/clothmarket'
+    } as never);
+    assert.equal(noSuper.ok, false);
+    assert.match((noSuper as { message: string }).message, /PG_SUPER_URL/);
+
+    // 4. phone that cannot normalize to a valid number -> invalid.
+    for (const bad of ['   ', 'not-a-phone', '+92300']) {
+      const decision = decideResetTotp(bad, okArgv, env);
+      assert.equal(decision.ok, false, bad);
+      assert.match((decision as { message: string }).message, /Invalid phone number/);
+    }
+
+    // Audit actor label: --operator wins, otherwise 'admin-tool'.
+    assert.equal(resetOperatorLabel([]), DEFAULT_RESET_OPERATOR);
+    assert.equal(resetOperatorLabel(['--operator']), DEFAULT_RESET_OPERATOR);
+    assert.equal(resetOperatorLabel(['--operator', 'alice']), 'alice');
+    const audit = resetTotpAuditPayload('admin-tool', true, false);
+    assert.deepEqual(audit.before, { factor: 'totp', had_active: true, had_pending: false });
+    assert.equal(audit.after.actor_label, 'admin-tool');
+    assert.equal(audit.after.pending_issued, true);
+    assert.ok(!/secret/i.test(JSON.stringify(audit)), 'audit payload must never carry secret material');
+  });
+
+  // AUD-C4-016: a released runner is produced after COMMIT *and* after
+  // ROLLBACK. The audit sink may only fall back to audit_pending when the
+  // transaction actually committed — never fabricate a row for a rollback.
+  await check('AUD-C4-016: audit fallback on a released runner only when the UoW committed', async () => {
+    const entry = {
+      actor: '11111111-1111-4111-8111-111111111111',
+      tenantId: null,
+      action: 'test.action',
+      resource: 'user/x'
+    };
+    const releasedEm = () => ({
+      query: async (sql: string) => {
+        if (/INSERT INTO audit_log/i.test(sql)) throw new Error('Query runner already released');
+        return [];
+      }
+    });
+
+    // (a) committed: transaction resolves normally, its runner is released.
+    {
+      const dataSource = {
+        isInitialized: true,
+        transaction: async (cb: (em: unknown) => Promise<unknown>) => cb(releasedEm())
+      } as unknown as DataSource;
+      const svc = new AuditService(dataSource);
+      let enqueued = 0;
+      (svc as unknown as { fallbackToPending: () => Promise<void>; record: (e: unknown) => void }).fallbackToPending =
+        async () => {
+          enqueued += 1;
+        };
+      await withTx(dataSource, async () => {
+        (svc as unknown as { record: (e: unknown) => void }).record(entry);
+      });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(enqueued, 1, 'a COMMITTED transaction must keep the audit row (fallback)');
+    }
+
+    // (b) rolled back: the same released-runner error must NOT enqueue a row.
+    {
+      const dataSource = {
+        isInitialized: true,
+        transaction: async (cb: (em: unknown) => Promise<unknown>) => {
+          await cb(releasedEm());
+          throw new Error('mutation rolled back');
+        }
+      } as unknown as DataSource;
+      const svc = new AuditService(dataSource);
+      let enqueued = 0;
+      (svc as unknown as { fallbackToPending: () => Promise<void> }).fallbackToPending = async () => {
+        enqueued += 1;
+      };
+      await assert.rejects(
+        () =>
+          withTx(dataSource, async () => {
+            (svc as unknown as { record: (e: unknown) => void }).record(entry);
+          }),
+        /mutation rolled back/
+      );
+      await new Promise((r) => setTimeout(r, 10));
+      assert.equal(enqueued, 0, 'a ROLLED-BACK transaction must not fabricate an audit row');
+    }
+  });
+
   await check('checkAndRecordTotpStep throws 503 on DB write failure in production', async () => {
     const stub = {
       isInitialized: true,
@@ -4297,8 +4449,15 @@ async function runUnitTests(): Promise<void> {
           events.push({ event, payload });
         }
       } as unknown as WebhooksService;
+      // AUD-C4-011: observe the payments.status half of a full return.
+      const refunded: { orderId: string; reason?: string }[] = [];
+      const realMark = orders.markPaymentsRefunded?.bind(orders);
+      orders.markPaymentsRefunded = async (tenantId: string, orderId: string, reason?: string) => {
+        refunded.push({ orderId, reason });
+        return realMark?.(tenantId, orderId);
+      };
       const svc = new RefundAccountingService(orders, customers, loyalty, webhooks);
-      return { orders, customers, loyalty, events, svc };
+      return { orders, customers, loyalty, events, refunded, svc };
     };
 
     // (b) full return, prepaid-style paid order, points > 0 and redeemed > 0.
@@ -4309,7 +4468,7 @@ async function runUnitTests(): Promise<void> {
     {
       const TENANT = '00000000-0000-4000-8000-00000000a140b';
       const PHONE = '03001112223';
-      const { orders, customers, loyalty, events, svc } = buildSvc();
+      const { orders, customers, loyalty, events, refunded, svc } = buildSvc();
       const orderId = '11111111-1111-4111-8111-111111111111';
       await customers.upsertByPhone(TENANT, { phone: PHONE, name: 'Test' });
       await customers.touchOnOrder(TENANT, PHONE, 100000);
@@ -4344,6 +4503,11 @@ async function runUnitTests(): Promise<void> {
         true,
         'refund webhook fires for online returns'
       );
+      assert.deepEqual(
+        refunded,
+        [{ orderId, reason: 'return_refund' }],
+        'AUD-C4-011: a full online return flips payments to refunded'
+      );
     }
 
     // (c) partial return with redeemed > 0: clawback proportional, NO
@@ -4351,7 +4515,7 @@ async function runUnitTests(): Promise<void> {
     {
       const TENANT = '00000000-0000-4000-8000-00000000a140c';
       const PHONE = '03001112224';
-      const { customers, loyalty, svc } = buildSvc();
+      const { customers, loyalty, refunded, svc } = buildSvc();
       const orderId = '11111111-1111-4111-8111-111111111112';
       await customers.upsertByPhone(TENANT, { phone: PHONE, name: 'Test' });
       await customers.touchOnOrder(TENANT, PHONE, 100000);
@@ -4376,6 +4540,7 @@ async function runUnitTests(): Promise<void> {
       const cust = await customers.findByPhone(TENANT, PHONE);
       assert.equal(cust?.totalOrders, 1, 'partial return keeps the order count');
       assert.equal(cust?.totalSpentPaisa, 50000);
+      assert.equal(refunded.length, 0, 'AUD-C4-011: a partial return leaves payments captured');
     }
 
     // (d) full return with a tiny refund (points == 0) and redeemed > 0:
@@ -4411,7 +4576,7 @@ async function runUnitTests(): Promise<void> {
     // only, no spend reversal or loyalty corrections.
     {
       const TENANT = '00000000-0000-4000-8000-00000000a140e';
-      const { customers, loyalty, events, svc } = buildSvc();
+      const { customers, loyalty, events, refunded, svc } = buildSvc();
       const note = await svc.applyRefund({
         tenantId: TENANT,
         orderId: '11111111-1111-4111-8111-111111111114',
@@ -4428,7 +4593,31 @@ async function runUnitTests(): Promise<void> {
       assert.equal((await customers.listCustomers(TENANT)).total, 0, 'no customer rows touched');
       assert.equal((await loyalty.history(TENANT, '03001112226')).length, 0, 'no loyalty ledger rows');
       assert.equal(events.filter((e) => e.event === 'order.refunded').length, 1, 'webhook fires for walk-in returns');
+      assert.deepEqual(
+        refunded,
+        [{ orderId: '11111111-1111-4111-8111-111111111114', reason: 'pos_return' }],
+        'AUD-C4-011: a full POS return flips payments to refunded'
+      );
     }
+  });
+
+  await check('AUD-C4-014: POS return request hash normalizes invoice casing so a re-typed re-entry replays', () => {
+    const items = [{ variantId: 'v1', qty: 2, reason: 'damaged' }];
+    const lower = posReturnRequestHash({ invoiceId: 'inv-001', items, refundMethod: 'cash' });
+    const upper = posReturnRequestHash({ invoiceId: 'INV-001', items, refundMethod: 'cash' });
+    const padded = posReturnRequestHash({ invoiceId: '  Inv-001  ', items, refundMethod: 'cash' });
+    assert.equal(lower, upper, 'case differs but hash matches (replay, not 409)');
+    assert.equal(lower, padded, 'surrounding whitespace is ignored');
+    assert.notEqual(
+      lower,
+      posReturnRequestHash({ invoiceId: 'INV-001', items, refundMethod: 'original' }),
+      'a real payload difference still changes the hash'
+    );
+    assert.notEqual(
+      lower,
+      posReturnRequestHash({ invoiceId: 'INV-002', items, refundMethod: 'cash' }),
+      'a different invoice still changes the hash'
+    );
   });
 
   await check('PERF-006: parseDbPoolConfig applies defaults, env overrides, rejects garbage', () => {
@@ -4578,34 +4767,60 @@ async function runUnitTests(): Promise<void> {
     }
   });
 
-  await check('AUD-C2-036/032: ProblemFilter masks the by-token capability and strips the query string in error logs', () => {
+  await check('AUD-C4-028: percent-encoded and unicode slug variants collapse to one /s/:slug series', () => {
+    const routes = [
+      '/api/v1/s/demo%2dshop/products',
+      '/api/v1/s/demo%20shop/products',
+      '/api/v1/s/d%C3%A9mo/products',
+      '/api/v1/s/demo-shop%2Fextra/products'
+    ];
+    const before = getMetricsSnapshot();
+    for (const r of routes) requestFinished('GET', r, 404);
+    const after = getMetricsSnapshot();
+    const delta =
+      (after.byRoute['GET /api/v1/s/:slug/products'] ?? 0) -
+      (before.byRoute['GET /api/v1/s/:slug/products'] ?? 0);
+    assert.equal(delta, routes.length, 'every encoded slug variant shares the collapsed series');
+    for (const route of Object.keys(after.byRoute)) {
+      assert.ok(
+        !/%2d|%2D|%20|%C3|%2F/i.test(route),
+        'encoded/unicode slug segment leaked into a metrics route key: ' + route
+      );
+    }
+  });
+
+  await check('AUD-C2-036/032/C4-027: ProblemFilter masks the by-token capability on every prefix and strips the query string', () => {
     const filter = new ProblemFilter();
     const token = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-    let logged = '';
-    const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((chunk: string | Uint8Array) => {
-      logged += chunk.toString();
-      return true;
-    }) as unknown as typeof process.stdout.write;
     const res = {
       status: () => res,
       setHeader: () => res,
       json: () => res
     };
-    const host = {
-      switchToHttp: () => ({
-        getResponse: () => res,
-        getRequest: () => ({ method: 'GET', originalUrl: '/api/v1/track/by-token/' + token + '?phone=03001234567' })
-      })
-    } as unknown as ArgumentsHost;
-    try {
-      filter.catch(new Error('boom'), host);
-    } finally {
-      process.stdout.write = original;
+    // AUD-C4-027: the mask is prefix-agnostic — /returns/by-token must be
+    // scrubbed exactly like /track/by-token (same capability token).
+    for (const prefix of ['/api/v1/track/by-token/', '/api/v1/returns/by-token/']) {
+      let logged = '';
+      const original = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        logged += chunk.toString();
+        return true;
+      }) as unknown as typeof process.stdout.write;
+      const host = {
+        switchToHttp: () => ({
+          getResponse: () => res,
+          getRequest: () => ({ method: 'GET', originalUrl: prefix + token + '?phone=03001234567' })
+        })
+      } as unknown as ArgumentsHost;
+      try {
+        filter.catch(new Error('boom'), host);
+      } finally {
+        process.stdout.write = original;
+      }
+      assert.ok(logged.includes('/by-token/:token'), 'token path segment masked for ' + prefix + ': ' + logged);
+      assert.ok(!logged.includes(token), 'raw tracking capability must never reach logs: ' + prefix);
+      assert.ok(!logged.includes('03001234567') && !logged.includes('?phone='), 'query string stripped from logged URL');
     }
-    assert.ok(logged.includes('/track/by-token/:token'), 'token path segment masked: ' + logged);
-    assert.ok(!logged.includes(token), 'raw tracking capability must never reach logs');
-    assert.ok(!logged.includes('03001234567') && !logged.includes('?phone='), 'query string stripped from logged URL');
   });
 
   await check('AUD-C3-033: coverage ratchet refuses summary drift and unregistered modules', () => {
@@ -4664,6 +4879,7 @@ async function runUnitTests(): Promise<void> {
     const ORDER_NUMBER = 'ORD-2026-000777';
     const paid = 500000;
     const refundCalls: { orderId: string; reason?: string }[] = [];
+    const webhookCalls: { event: string; payload: { order?: string; amount_paisa?: number } }[] = [];
     const ordersRepo = {
       findInvoiceByOrder: async () => undefined,
       nextNumber: async () => 'CN-2026-000001',
@@ -4699,17 +4915,29 @@ async function runUnitTests(): Promise<void> {
       loyaltyRepo as never,
       notifications as never,
       {} as never,
-      { transaction: async (cb: (em: unknown) => Promise<unknown>) => cb(makeEm()) } as never
+      { transaction: async (cb: (em: unknown) => Promise<unknown>) => cb(makeEm()) } as never,
+      { dispatch: async (_tenant: string, event: string, payload: { order?: string; amount_paisa?: number }) => {
+        webhookCalls.push({ event, payload });
+      } } as never
     );
 
     await (makeSvc() as unknown as { refundDispute: (r: string, a: number, n: string | null, u: string | null) => Promise<unknown> })
       .refundDispute('report-1', paid, null, null);
     assert.deepEqual(refundCalls, [{ orderId: 'order-1', reason: 'dispute_refund' }], 'full refund marks payments refunded');
+    // AUD-C4-012: a dispute refund also emits the same 'order.refunded' event
+    // as a cancel/void refund (inside the same transaction).
+    assert.deepEqual(
+      webhookCalls,
+      [{ event: 'order.refunded', payload: { order: ORDER_NUMBER, amount_paisa: paid } }],
+      'full dispute refund dispatches order.refunded'
+    );
 
     refundCalls.length = 0;
+    webhookCalls.length = 0;
     await (makeSvc() as unknown as { refundDispute: (r: string, a: number, n: string | null, u: string | null) => Promise<unknown> })
       .refundDispute('report-1', 100000, null, null);
     assert.equal(refundCalls.length, 0, 'a partial refund leaves payments captured');
+    assert.equal(webhookCalls.length, 1, 'a partial refund still emits the refunded event for the moved money');
   });
 
   await check('metrics: renderMetrics emits Prometheus text with escaped route labels', () => {

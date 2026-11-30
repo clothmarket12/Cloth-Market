@@ -61,3 +61,61 @@ describe('fetchWithRefresh timeout (AUD-C1-038)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('cross-tab refresh serialization (AUD-C4-026)', () => {
+  function jsonResponse(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  it('serializes rotation across two tabs so neither loses the shared refresh token', async () => {
+    // Minimal Web Locks stand-in: one FIFO queue per lock name.
+    const queues = new Map<string, Promise<unknown>>();
+    const requested: string[] = [];
+    const locks = {
+      request<T>(name: string, cb: () => Promise<T>): Promise<T> {
+        requested.push(name);
+        const prev = queues.get(name) ?? Promise.resolve();
+        const run = prev.then(() => cb());
+        queues.set(
+          name,
+          run.catch(() => undefined)
+        );
+        return run;
+      }
+    };
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
+    try {
+      // Each rotation consumes the presented token and mints the next one.
+      const valid = new Set(['rt-1']);
+      let n = 0;
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/auth/refresh')) {
+          const { refresh_token } = JSON.parse(String(init?.body)) as { refresh_token: string };
+          if (!valid.has(refresh_token)) return jsonResponse(401, { code: 'REFRESH_INVALID' });
+          valid.delete(refresh_token);
+          const next = 'rt-new-' + ++n;
+          valid.add(next);
+          return jsonResponse(200, { access_token: 'access-' + n, refresh_token: next });
+        }
+        return jsonResponse(200, {});
+      });
+      localStorage.setItem('cm-admin-token', 'old-access');
+      localStorage.setItem('cm-admin-refresh', 'rt-1');
+      // Two module instances stand in for two tabs sharing localStorage.
+      vi.resetModules();
+      const tabA = await import('./session');
+      vi.resetModules();
+      const tabB = await import('./session');
+      const [a, b] = await Promise.all([tabA.refreshAccessToken(), tabB.refreshAccessToken()]);
+      expect(a).toBe(true);
+      expect(b).toBe(true);
+      expect(requested).toContain('cm-admin-refresh');
+      // Exactly one live refresh token remains and both tabs saved the newest.
+      expect(valid.size).toBe(1);
+      expect(localStorage.getItem('cm-admin-refresh')).toBe('rt-new-' + n);
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+});

@@ -113,32 +113,51 @@ function notifySessionExpired(): void {
 // concurrent 401s must share ONE in-flight POST /auth/refresh.
 let refreshInFlight: Promise<boolean> | null = null;
 
+// AUD-C4-026: the refresh pair is shared by every tab of this origin through
+// localStorage, so the per-tab `refreshInFlight` above is not enough — two tabs
+// would rotate the same token and the loser's 401 would wipe the shared
+// session. Serialize rotation across tabs with the Web Locks API and re-read
+// the token INSIDE the lock so a queued tab adopts the winner's fresh token.
+// The fallback (no Locks API) keeps the per-tab single-flight semantics; it is
+// storage-free and safe in private/insecure contexts.
+async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (locks && typeof locks.request === 'function') {
+    return locks.request('cm-admin-refresh', fn);
+  }
+  return fn();
+}
+
+async function runRefresh(): Promise<boolean> {
+  try {
+    return await withRefreshLock(async () => {
+      const refreshToken = getStoredAdminRefresh();
+      if (!refreshToken) return false;
+      const res = await fetch(API + '/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        // AUD-C1-038: a stalled refresh would pin refreshInFlight (and any
+        // 401 replay awaiting it) forever — bound it like every other call.
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+      if (!res.ok) return false;
+      const json = (await res.json()) as { access_token?: string; refresh_token?: string };
+      if (typeof json.access_token !== 'string') return false;
+      saveAdminSession(
+        json.access_token,
+        typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken
+      );
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+
 export function refreshAccessToken(): Promise<boolean> {
   if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      try {
-        const refreshToken = getStoredAdminRefresh();
-        if (!refreshToken) return false;
-        const res = await fetch(API + '/auth/refresh', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-          // AUD-C1-038: a stalled refresh would pin refreshInFlight (and any
-          // 401 replay awaiting it) forever — bound it like every other call.
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-        });
-        if (!res.ok) return false;
-        const json = (await res.json()) as { access_token?: string; refresh_token?: string };
-        if (typeof json.access_token !== 'string') return false;
-        saveAdminSession(
-          json.access_token,
-          typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken
-        );
-        return true;
-      } catch {
-        return false;
-      }
-    })().finally(() => {
+    refreshInFlight = runRefresh().finally(() => {
       refreshInFlight = null;
     });
   }

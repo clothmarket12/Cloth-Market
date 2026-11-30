@@ -169,6 +169,23 @@ class PendingSalesStore extends ChangeNotifier {
   bool get hasCorruptSalvage => _corruptRowsDropped > 0;
   bool _syncing = false;
 
+  /// AUD-C4-021: number of dead-letter resolution dialogs currently open. The
+  /// home-shell background sync timer pauses while any is open so a retry
+  /// cannot commit the very sale the cashier is reviewing/editing underneath
+  /// the dialog (that race used to turn a correction into a silent no-op).
+  int _resolutionDialogs = 0;
+  bool get resolutionDialogOpen => _resolutionDialogs > 0;
+
+  void beginResolutionDialog() {
+    _resolutionDialogs += 1;
+    notifyListeners();
+  }
+
+  void endResolutionDialog() {
+    if (_resolutionDialogs > 0) _resolutionDialogs -= 1;
+    notifyListeners();
+  }
+
   /// PERF-014: whether the most recent sync attempt reached the server at
   /// all (network-level failures = false). The home shell reads this after
   /// each syncNow() to walk its retry timer up/down the backoff ladder.
@@ -291,7 +308,10 @@ class PendingSalesStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> discardSaleWithAudit(String id, {required String reason}) async {
+  /// AUD-C4-021: returns false when the sale is no longer in the queue (a
+  /// background sync committed it while the discard dialog was open) so the
+  /// caller can surface an error instead of reporting a false success.
+  Future<bool> discardSaleWithAudit(String id, {required String reason}) async {
     final idx = _items.indexWhere((s) => s.id == id);
     if (idx != -1) {
       final sale = _items[idx];
@@ -313,10 +333,16 @@ class PendingSalesStore extends ChangeNotifier {
       _items.removeAt(idx);
       await _persist();
       notifyListeners();
+      return true;
     }
+    return false;
   }
 
-  Future<void> updateSaleItems(
+  /// AUD-C4-021: returns false when the sale is no longer in the queue (a
+  /// background sync committed it while the Modify Items dialog was open), so
+  /// the caller keeps the dialog open and shows an error rather than claiming
+  /// the edit was applied.
+  Future<bool> updateSaleItems(
     String id, {
     required List<Map<String, dynamic>> items,
     required List<Map<String, dynamic>> payments,
@@ -353,7 +379,9 @@ class PendingSalesStore extends ChangeNotifier {
       );
       await _persist();
       notifyListeners();
+      return true;
     }
+    return false;
   }
 
   Future<void> retrySale(String id, {String? elevationToken}) async {
@@ -465,8 +493,18 @@ class PendingSalesStore extends ChangeNotifier {
           // keep the sale pending so the next sync cycle retries it; only
           // business 4xx conflicts become a permanent 'failed' sale for the
           // dead-letter resolution UI.
-          final transient =
-              e.statusCode != null && (e.statusCode! >= 500 || e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 429);
+          // AUD-C4-022: PIN_REQUIRED is NOT transient. The elevation token the
+          // sale carries was consumed by the discount apply before checkout
+          // ran, so every replay fails the same 403 forever. Treat it as a
+          // business conflict so it surfaces in the dead-letter dialog and the
+          // cashier can re-verify the PIN.
+          final pinRequired = e.code == 'PIN_REQUIRED';
+          final transient = !pinRequired &&
+              e.statusCode != null &&
+              (e.statusCode! >= 500 ||
+                  e.statusCode == 401 ||
+                  e.statusCode == 403 ||
+                  e.statusCode == 429);
           if (transient) {
             sale.status = 'pending';
             sale.lastError = e.code != null ? '${e.code}: ${e.message}' : e.message;
@@ -477,6 +515,13 @@ class PendingSalesStore extends ChangeNotifier {
           sale.status = 'failed';
           sale.lastError = e.code != null ? '${e.code}: ${e.message}' : e.message;
           sale.attempts += 1;
+          if (pinRequired) {
+            // AUD-C4-022: drop the burned single-use token so a later replay
+            // (or a Modify Items save that preserves this field) cannot retry
+            // with an authorization the server has already consumed. The next
+            // attempt fails PIN_REQUIRED cleanly until a fresh token is given.
+            sale.elevationToken = null;
+          }
         } catch (_) {
           // Network-level failure: API still unreachable; keep as pending.
           lastAttemptReachedServer = false;

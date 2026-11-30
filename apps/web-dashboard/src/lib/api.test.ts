@@ -184,3 +184,78 @@ describe('boundedFetch (AUD-C2-024)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('support-session expiry (AUD-C4-023)', () => {
+  it('a 401 during a support session never clears the stored owner session', async () => {
+    vi.resetModules();
+    const { api, saveSession, setSupportToken, getSupportToken } = await import('./api');
+    saveSession('owner-access', 'owner-refresh');
+    localStorage.setItem('cm-dashboard-user', JSON.stringify({ id: 'owner-1', memberships: [] }));
+    setSupportToken('scoped-support-jwt');
+    // refreshAccessToken short-circuits for a support session, so the 401 goes
+    // straight to notifySessionExpired — which must not touch owner storage.
+    fetchMock.mockResolvedValueOnce(jsonResponse(401, { code: 'TOKEN_EXPIRED', message: 'Invalid or expired token' }));
+    await expect(api('/orders')).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).not.toContain('/auth/refresh');
+    expect(localStorage.getItem('cm-dashboard-token')).toBe('owner-access');
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('owner-refresh');
+    expect(localStorage.getItem('cm-dashboard-user')).not.toBeNull();
+    // Only the in-memory support token is dropped.
+    expect(getSupportToken()).toBeNull();
+  });
+});
+
+describe('cross-tab refresh serialization (AUD-C4-026)', () => {
+  it('serializes rotation across two tabs so neither loses the shared refresh token', async () => {
+    // Minimal Web Locks stand-in: one FIFO queue per lock name.
+    const queues = new Map<string, Promise<unknown>>();
+    const requested: string[] = [];
+    const locks = {
+      request<T>(name: string, cb: () => Promise<T>): Promise<T> {
+        requested.push(name);
+        const prev = queues.get(name) ?? Promise.resolve();
+        const run = prev.then(() => cb());
+        queues.set(
+          name,
+          run.catch(() => undefined)
+        );
+        return run;
+      }
+    };
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
+    try {
+      // Each rotation consumes the presented token and mints the next one.
+      const valid = new Set(['rt-1']);
+      let n = 0;
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/auth/refresh')) {
+          const { refresh_token } = JSON.parse(String(init?.body)) as { refresh_token: string };
+          if (!valid.has(refresh_token)) return jsonResponse(401, { code: 'REFRESH_INVALID' });
+          valid.delete(refresh_token);
+          const next = 'rt-new-' + ++n;
+          valid.add(next);
+          return jsonResponse(200, { access_token: 'access-' + n, refresh_token: next });
+        }
+        return jsonResponse(200, {});
+      });
+      localStorage.setItem('cm-dashboard-token', 'old-access');
+      localStorage.setItem('cm-dashboard-refresh', 'rt-1');
+      // Two module instances stand in for two tabs sharing localStorage.
+      vi.resetModules();
+      const tabA = await import('./api');
+      vi.resetModules();
+      const tabB = await import('./api');
+      const [a, b] = await Promise.all([tabA.refreshAccessToken(), tabB.refreshAccessToken()]);
+      expect(a).toBe(true);
+      expect(b).toBe(true);
+      expect(requested).toContain('cm-refresh');
+      // Exactly one live refresh token remains and both tabs saved the newest.
+      expect(valid.size).toBe(1);
+      expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-new-' + n);
+    } finally {
+      Reflect.deleteProperty(navigator, 'locks');
+    }
+  });
+});

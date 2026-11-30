@@ -405,17 +405,28 @@ export class InMemoryCatalogRepository extends CatalogRepository {
   // ---- AUD-C2-023: adjust idempotency ('adjust:' namespace) ----
   // In-memory mirror of the TypeORM implementation (same semantics as the
   // in-memory orders repo's checkout claims).
-  private readonly adjustClaimsByTenant = new Map<string, Map<string, { hash: string; completedAt?: string; response?: unknown }>>();
+  private readonly adjustClaimsByTenant = new Map<string, Map<string, { hash: string; createdAt: number; completedAt?: number; response?: unknown }>>();
+
+  // AUD-C4-015: same completion-aware TTLs as the TypeORM adjust path so both
+  // implementations agree on the replay window (24h incomplete, 30d complete).
+  private pruneAdjustClaims(map: Map<string, { hash: string; createdAt: number; completedAt?: number; response?: unknown }>): void {
+    const now = Date.now();
+    for (const [key, claim] of map) {
+      const ttl = claim.completedAt !== undefined ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+      if (now - claim.createdAt > ttl) map.delete(key);
+    }
+  }
 
   async tryClaimAdjust(tenantId: string, key: string, requestHash: string): Promise<boolean> {
-    const map = this.adjustClaimsByTenant.get(tenantId) ?? new Map<string, { hash: string; completedAt?: string; response?: unknown }>();
+    const map = this.adjustClaimsByTenant.get(tenantId) ?? new Map<string, { hash: string; createdAt: number; completedAt?: number; response?: unknown }>();
     this.adjustClaimsByTenant.set(tenantId, map);
+    this.pruneAdjustClaims(map);
     const existing = map.get(key);
     if (existing) {
       if (existing.hash !== requestHash) throw new Error('IDEMPOTENCY_KEY_REUSED');
       return false;
     }
-    map.set(key, { hash: requestHash });
+    map.set(key, { hash: requestHash, createdAt: Date.now() });
     return true;
   }
 
@@ -431,7 +442,7 @@ export class InMemoryCatalogRepository extends CatalogRepository {
     const entry = this.adjustClaimsByTenant.get(tenantId)?.get(key);
     if (!entry) return;
     entry.hash = requestHash;
-    entry.completedAt = new Date().toISOString();
+    entry.completedAt = Date.now();
     entry.response = response;
   }
 

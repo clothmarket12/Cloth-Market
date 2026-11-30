@@ -268,4 +268,52 @@ void main() {
     expect(field.controller?.text, 'SKU-COLD', reason: 'search seed from the buffered link');
     expect(pendingNavTarget.value, isNull, reason: 'buffer drained exactly once');
   });
+
+  testWidgets('AUD-C4-021: the sync timer pauses while a dead-letter dialog is open', (WidgetTester tester) async {
+    // A failed (dead-letter) sale plus a pending one: the pending sale arms
+    // the home-shell timer, whose syncNow() would also retry the failed sale.
+    await pendingSales.enqueue(
+      id: 'failed-dead-letter',
+      items: [
+        {'variantId': 'var-f', 'qty': 1, 'unitPricePaisa': 100000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+    );
+    pendingSales.items.first.status = 'failed';
+    pendingSales.items.first.lastError = 'ApiException(409): STOCK_INSUFFICIENT';
+    await pendingSales.enqueue(
+      id: 'pending-one',
+      items: [
+        {'variantId': 'var-p', 'qty': 1, 'unitPricePaisa': 100000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+    );
+
+    // The dead-letter dialog is open for the duration.
+    pendingSales.beginResolutionDialog();
+    addTearDown(pendingSales.endResolutionDialog);
+
+    await tester.pumpWidget(localizedApp(const HomeShell()));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 45)); // > the 15s backoff tick
+
+    bool isSyncPath(String e) =>
+        e.contains('/pos/checkout') ||
+        e.contains('/pos/carts') ||
+        e.contains('/pos/quote');
+    expect(posRequestLog.where(isSyncPath), isEmpty,
+        reason: 'no retry may run while the resolution dialog is open');
+
+    // Closing the dialog re-arms the timer; the next tick syncs the queue.
+    pendingSales.endResolutionDialog();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(posRequestLog.where(isSyncPath), isNotEmpty,
+        reason: 'sync resumes once the dialog closes');
+  });
 }

@@ -784,9 +784,25 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
   // Same table + semantics as the checkout claims (migration 012) so a
   // retried manual stock adjustment replays its stored result instead of
   // double-applying the delta.
+  //
+  // AUD-C4-015: retention is explicit and symmetric with tryClaimCheckout —
+  // INCOMPLETE claims are pruned at 24h (they can only block a retry), while
+  // COMPLETED claims (the replay source) are retained for 30 days. Previously
+  // the adjust namespace relied on the checkout path's prune, so tenants with
+  // no checkout traffic never pruned and a stale incomplete claim could 409
+  // ADJUST_IN_PROGRESS indefinitely.
   async tryClaimAdjust(tenantId: string, key: string, requestHash: string): Promise<boolean> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
+      await em.query(
+        `DELETE FROM checkout_idempotency
+          WHERE tenant_id = $1
+            AND (
+              (completed_at IS NULL AND created_at < now() - interval '24 hours')
+              OR (completed_at IS NOT NULL AND created_at < now() - interval '30 days')
+            )`,
+        [tenantId]
+      );
       const rows: { key: string }[] = await em.query(
         'INSERT INTO checkout_idempotency (tenant_id, key, response) VALUES ($1, $2, $3::jsonb) ON CONFLICT DO NOTHING RETURNING key',
         [tenantId, key, JSON.stringify({ __request_hash: requestHash })]

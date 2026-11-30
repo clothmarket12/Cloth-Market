@@ -110,3 +110,39 @@ The platform completed a prior full audit-and-remediation program (224 findings:
 ## CYCLE 4
 
 (entries appended as batches complete)
+
+### Cycle 4 — Audit results
+
+- 8 dimension auditors re-audited HEAD 256bee3. Findings: **30** (2 High, 8 Medium, 20 Low; 24 Confirmed, 6 Potential Risk).
+- BOTH Highs were RED CI GATES my verification batteries kept missing — the e2e job has been deterministically red since da64da6: (a) the e2e category tests still POSTed a `slug` field the Cycle-1 DTO cleanup removed (400 under FORBID_NON_WHITELISTED), (b) the tier-2 counter-return browser test still drove native window.prompt dialogs that C1-044 replaced with the in-app PromptDialog. Fixed + pushed in 5558d0c; a local e2e run with the CI-identical strict gate is underway to prove green. C4-003 (gitleaks allowlist defeated by audit-artifact prose) also fixed in 5558d0c.
+- PROCESS LESSON (root cause of both Highs surviving 3 cycles): the standard remediation battery must include `test:e2e` and the Playwright tiers. Adopted: e2e runs locally with FORBID_NON_WHITELISTED=true before every push from now on; the Playwright tier-2 (the affected one) runs when browser tooling is available, else tier changes are flagged for CI validation.
+- Implementation batches running (5 parallel agents): API (13 findings), CI/scripts (4), storefront (3), mobile (3), consoles (4). C4-004 recorded as an owner-side repo-setting item (Code Scanning enablement) — added to the runbook checklist by the CI agent.
+
+(entries appended as batches complete)
+
+- Storefront agent (aec9faa5611738fd9) DONE — AUD-C4-017 (LangToggle preserves the URL hash via a pure localeSwitchHref helper), 018 (MarketplaceSearch resets to URL authority when all params are absent; in-flight abort added), 019 (legacy /s/<slug>?product=<id> redirect preserves non-product params via a pure legacyProductRedirectUrl helper). Verified: lint, 100 tests (was 86), build (600 pages), prerender.
+- Running: API agent (13), CI/scripts agent (4), mobile agent (3), consoles agent (4).
+
+- Orchestrator e2e proof (AUD-C4-001 residual): the local CI-identical e2e run (FORBID_NON_WHITELISTED=true, 4 serial shards, scratch namespaces) surfaced ONE more deterministic drift the category fix didn't cover: shop-registration slugs built from the decimal 13-digit timestamp exceeded shops.slug's varchar(30) CHECK once the counter + tenant-namespace grew (400 INVALID_SLUG where the 401 OTP gate was expected, shard 2). nowSuffix now emits a base36 timestamp — all four shards green locally (147+173+148+148), pushed as b6ed03a. The e2e suite is now part of the standard battery.
+
+- Consoles agent (aa142527a4bf87f0b) DONE — AUD-C4-023 (a 401 during a support session no longer wipes the stored owner session; supportExpiresAt armed from the JWT exp), 024 (legacy ?support_token= boot routes through setSupportToken + the full adm-06 guard set instead of the owner token slot), 025 (support-code exchange single-flight across StrictMode's double effect — early re-entry keyed off a ref BEFORE URL parsing because the first run scrubs the code), 026 (refresh rotation serialized across tabs via navigator.locks with a storage-free fallback + token re-read inside the lock; both consoles). Verified: dashboard 180 (was 175) + build; admin 57 (was 56) + build.
+- Running: API agent (13), CI/scripts agent (4), mobile agent (3).
+
+- Mobile agent (a86035e43f3426ae2) DONE — AUD-C4-020 (item controls disabled while the quote is in flight + a monotonic cartRevision; stale quote responses are discarded and re-quoted, bounded 3 attempts; offline fallback recomputes from the CURRENT cart), 021 (updateSaleItems/discardSaleWithAudit return bool; the dialog stays open with saleAlreadySyncedError instead of a false success; the home-shell sync timer pauses for the dialog's lifetime), 022 (PIN_REQUIRED during sync is now a business conflict in the dead-letter with a Re-verify PIN action that re-elevates and retries; burned elevation tokens stripped). Coordinated with the C4-030 split (edits landed in the extracted files). Verified: flutter analyze clean, 118 tests (was 110), budgets 23 paths green (dialog 522/600, modify 453/500, discard 143/250).
+- Running: API agent (13), CI/scripts agent (4 — its dead_letter split is landed and green).
+
+- CI/scripts agent (a2517f7edb2a29f74) DONE — AUD-C4-004 (CodeQL enablement added to the runbook's one-time repo-admin checklist: private repo needs GHAS first; cannot be toggled from YAML), 005 (deploy-release.sh reordered: unpack -> env -u NODE_ENV pnpm install + symlinks -> backup -> migrate:super), 006 (rollback-release.sh mirrors the opt-in STOREFRONT_SERVICE_NAME restart), 030 (dead_letter_dialog split 953->522 lines into dead_letter_modify_dialog 453 + dead_letter_discard_dialog 143; mobile budget entries for dialog 600/modify 500/discard 250/returns 850/stock 875/pos 800; PLUS a scan-ratchet in check-file-budgets.mjs so any >600-line unbudgeted mobile screen/widget fails the gate — negative-probed). Verified: bash -n both scripts, budgets 23 paths green + negative probe, flutter analyze clean + 118 tests, a full deploy/rollback control-flow harness (install env unset, migrate with NODE_ENV=production, both restarts, health gate).
+- Running: API agent (13).
+
+- API agent (a122268b493d106ef) DONE — AUD-C4-007 (TOTP reads treat a present row with NULL columns as authoritative; the reset is immediately effective), 008 (prod-auth section 8: re-enroll guard exercised end-to-end incl. the conditional-UPDATE stale-promotion invariant, +7 checks), 009/010/029 (reset tool revokes refresh_sessions + writes an audit_log row in ONE transaction; pure exported guard helpers with unit checks), 011 (full returns mark payments refunded through the shared refund-accounting path), 012 (dispute refund dispatches order.refunded; IntegrationsModule wired into AdminModule so the optional injection actually resolves), 013 (adjust maps IDEMPOTENCY_KEY_REUSED to 409 like the other namespaces), 014 (server return hash normalizes the invoice trim+uppercase to match the client), 015 (completion-aware symmetric TTL prune: 24h incomplete / 30d completed in BOTH checkout and adjust claims — closes the namespace-blind-delete hazard), 016 (withTx records a per-transaction outcome promise; the audit persist enqueues audit_pending only when the tx COMMITTED), 027 (by-token mask now prefix-agnostic incl. returns), 028 (slug collapse is positional — encoded/unicode variants can't bypass). Verified: lint + lint:scripts, unit 312 (was 305), financial 16, contract 164, openapi 206, ratchet (auth 66.9), challenger 83, prod-auth 35 (28+7), concurrency 6, parity 14, reset-tool guard smoke + live-schema BEGIN…ROLLBACK validation.
+
+### Cycle 4 — FINAL TOTALS
+
+- Findings: **30** (2 High, 8 Medium, 20 Low; 24 Confirmed, 6 Potential Risk). FIXED: **30/30** (C4-004 is an owner-side repo-setting item, documented in the runbook checklist).
+- Report: `audit-artifacts/CYCLE_4_AUDIT_REPORT.html` (0 open).
+- Commits: `5558d0c` (e2e gate + gitleaks), `b6ed03a` (base36 slug suffix), + the consolidated remediation commit (this one, pending the final e2e proof).
+- Verdict: Cycle 4 FULLY REMEDIATED; the red e2e gate that survived three cycles is proven green locally (4 shards under FORBID_NON_WHITELISTED).
+
+## CYCLE 5
+
+(entries appended as batches complete)

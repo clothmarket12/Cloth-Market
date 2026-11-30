@@ -21,10 +21,13 @@
 //   PG_SUPER_URL='postgres://super@db/clothmarket' \
 //     pnpm --filter @clothmarket/api admin:reset-totp --reset-totp +923001234567 --confirm
 //
-// It clears totp_secret / pending_totp_secret / totp_last_step and writes a
-// fresh one-time pending secret, printing it for the owner to relay. The user
-// then completes login (SMS OTP) + /auth/2fa/verify with the pending code to
-// activate it. PG_SUPER_URL is required (no DATABASE_URL fallback) and
+// It clears totp_secret / pending_totp_secret / totp_last_step, revokes every
+// live refresh session (AUD-C4-009) and writes a fresh one-time pending secret,
+// printing it for the owner to relay. The user then completes login (SMS OTP)
+// + /auth/2fa/verify with the pending code to activate it. Every reset also
+// writes an audit_log row (action 'auth.2fa.reset'; AUD-C4-010) in the SAME
+// transaction; pass --operator <name> to record who ran it (defaults to
+// 'admin-tool'). PG_SUPER_URL is required (no DATABASE_URL fallback) and
 // --confirm acknowledges the destructive reset. See docs/Deployment-Runbook.md.
 
 import { config as loadEnv } from 'dotenv';
@@ -32,6 +35,7 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { normalizePhone } from '@clothmarket/shared';
 import { TotpService } from '../src/modules/auth/totp.service';
+import { decideResetTotp, resetOperatorLabel, resetTotpAuditPayload } from '../src/modules/auth/totp-reset-plan';
 
 loadEnv({ path: join(__dirname, '..', '..', '..', '.env') });
 
@@ -48,56 +52,75 @@ interface AdminRow {
 // app's DATABASE_URL) and an explicit --confirm, then clears the active and
 // pending secrets + replay step and issues a fresh one-time pending secret.
 async function resetTotp(rawPhone: string | undefined, argv: string[]): Promise<void> {
-  const die = (msg: string): void => {
-    console.error(msg);
+  // AUD-C4-029: validation/guard decisions live in a pure, importable helper.
+  const decision = decideResetTotp(rawPhone, argv, process.env);
+  if (!decision.ok) {
+    console.error(decision.message);
     process.exitCode = 1;
-  };
-  if (!rawPhone || rawPhone.startsWith('--')) {
-    die('Usage: pnpm --filter @clothmarket/api admin:reset-totp --reset-totp <phone> --confirm');
     return;
   }
-  if (!argv.includes('--confirm')) {
-    die('Refusing to reset TOTP without --confirm (this clears the active factor).');
-    return;
-  }
-  const superUrl = process.env.PG_SUPER_URL;
-  if (!superUrl) {
-    die('PG_SUPER_URL must be set to a superuser connection string for TOTP reset (DATABASE_URL is deliberately not used).');
-    return;
-  }
-  const phone = normalizePhone(rawPhone.trim());
-  if (!phone) {
-    die('Invalid phone number: ' + rawPhone);
-    return;
-  }
+  const { phone, superUrl } = decision;
+  const operator = resetOperatorLabel(argv);
   const client = new Client({ connectionString: superUrl });
   await client.connect();
   const totp = new TotpService();
   try {
-    const found = await client.query<{ id: string }>(
-      `SELECT id::text AS id FROM users
-        WHERE phone = $1 OR normalize_pk_phone(phone) = $1
-        ORDER BY created_at ASC LIMIT 1`,
-      [phone]
-    );
-    if (found.rows.length === 0) {
-      die(phone + ': no user found to reset.');
-      return;
+    // AUD-C4-009/010: the 2FA clear, session revocation and audit row commit
+    // or roll back together.
+    await client.query('BEGIN');
+    try {
+      const found = await client.query<{ id: string; hadActive: boolean; hadPending: boolean }>(
+        `SELECT id::text AS id,
+                (totp_secret IS NOT NULL) AS "hadActive",
+                (pending_totp_secret IS NOT NULL) AS "hadPending"
+           FROM users
+          WHERE phone = $1 OR normalize_pk_phone(phone) = $1
+          ORDER BY created_at ASC LIMIT 1`,
+        [phone]
+      );
+      if (found.rows.length === 0) {
+        await client.query('ROLLBACK');
+        console.error(phone + ': no user found to reset.');
+        process.exitCode = 1;
+        return;
+      }
+      const { id, hadActive, hadPending } = found.rows[0];
+      const secret = totp.generateSecret();
+      await client.query(
+        `UPDATE users
+            SET totp_secret = NULL,
+                pending_totp_secret = $2,
+                totp_last_step = NULL,
+                updated_at = now()
+          WHERE id = $1::uuid`,
+        [id, secret]
+      );
+      // AUD-C4-009: reset is also the account-takeover recovery path. Revoke
+      // every live refresh session so an attacker holding a stolen token loses
+      // access, and cannot re-enroll over the operator-relayed pending secret.
+      await client.query(
+        'UPDATE refresh_sessions SET revoked_at = now() WHERE user_id = $1::uuid AND revoked_at IS NULL',
+        [id]
+      );
+      // AUD-C4-010: leave a durable trail for the most security-sensitive 2FA
+      // mutation. actor_label lives in `after` (audit_log.actor is a uuid);
+      // the payload never carries secret material.
+      const { before, after } = resetTotpAuditPayload(operator, hadActive, hadPending);
+      await client.query(
+        `INSERT INTO audit_log (actor, tenant_id, action, resource, before, after, reason)
+         VALUES (NULL, NULL, 'auth.2fa.reset', $1, $2::jsonb, $3::jsonb, $4)`,
+        ['user/' + id, JSON.stringify(before), JSON.stringify(after), 'out-of-band totp reset']
+      );
+      await client.query('COMMIT');
+      console.log(phone + ': TOTP reset. ONE-TIME pending enrollment secret:');
+      console.log('  secret:  ' + secret);
+      console.log('  otpauth: ' + totp.otpauthUrl(secret, phone));
+      console.log('  Relay it to the account holder through a verified channel; at next login they present its current 6-digit code to confirm (activates the factor).');
+      console.log('  Live refresh sessions were revoked; the account holder (and any session holder) must sign in from scratch.');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
     }
-    const secret = totp.generateSecret();
-    await client.query(
-      `UPDATE users
-          SET totp_secret = NULL,
-              pending_totp_secret = $2,
-              totp_last_step = NULL,
-              updated_at = now()
-        WHERE id = $1::uuid`,
-      [found.rows[0].id, secret]
-    );
-    console.log(phone + ': TOTP reset. ONE-TIME pending enrollment secret:');
-    console.log('  secret:  ' + secret);
-    console.log('  otpauth: ' + totp.otpauthUrl(secret, phone));
-    console.log('  Relay it to the account holder through a verified channel; at next login they present its current 6-digit code to confirm (activates the factor).');
   } finally {
     await client.end();
   }

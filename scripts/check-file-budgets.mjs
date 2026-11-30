@@ -5,7 +5,7 @@
 // budgets only ever tighten as refactors land (they must never be raised to
 // paper over growth — split the file instead).
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -18,6 +18,7 @@ function countLines(text) {
 
 const budgets = JSON.parse(readFileSync(budgetsPath, 'utf8'));
 const entries = Array.isArray(budgets.files) ? budgets.files : [];
+const budgetedPaths = new Set(entries.map((e) => e.path.split('\\').join('/')));
 
 const failures = [];
 let checked = 0;
@@ -42,6 +43,41 @@ for (const entry of entries) {
     failures.push(`${entry.path}: ${lines} lines exceeds the ${entry.maxLines}-line budget (split the file)`);
   } else if (process.env.BUDGET_VERBOSE) {
     console.log(`  ok: ${entry.path} (${lines}/${entry.maxLines} lines)`);
+  }
+}
+
+// AUD-C4-030: coverage ratchet. A path budget is only as good as its list —
+// files that were never added (the mobile screens/widgets surface in
+// particular) could grow without limit while this gate stayed green. Any
+// matching file above the scan threshold with no explicit budget entry fails,
+// mirroring the coverage ratchet's missing-module detection (C3-033).
+const scanDirs = Array.isArray(budgets.scan) ? budgets.scan : [];
+function walkFiles(dir, exts) {
+  const found = [];
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return found;
+  }
+  for (const name of names) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) found.push(...walkFiles(full, exts));
+    else if (exts.some((ext) => name.endsWith(ext))) found.push(full);
+  }
+  return found;
+}
+for (const scan of scanDirs) {
+  const exts = Array.isArray(scan.extensions) && scan.extensions.length > 0 ? scan.extensions : ['.dart'];
+  for (const full of walkFiles(join(root, scan.dir), exts)) {
+    const rel = full.slice(root.length + 1).split('\\').join('/');
+    if (budgetedPaths.has(rel)) continue;
+    const lines = countLines(readFileSync(full, 'utf8'));
+    if (lines > scan.maxLines) {
+      failures.push(`${rel}: ${lines} lines exceeds the ${scan.maxLines}-line scan threshold and has no budget entry (add a budget or split the file)`);
+    } else if (process.env.BUDGET_VERBOSE) {
+      console.log(`  scan ok: ${rel} (${lines}/${scan.maxLines} lines, unbudgeted)`);
+    }
   }
 }
 

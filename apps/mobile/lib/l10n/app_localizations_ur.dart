@@ -745,6 +745,25 @@ class AppLocalizationsUr extends AppLocalizations {
       'انوینٹری مصالحت ہو گئی، لیکن ڈیوائس ابھی آف لائن ہے۔ سیل دوبارہ منسلک ہونے پر خودکار سنک ہو جائے گی۔';
 
   @override
+  String get reverifyPinAction => 'پن دوبارہ تصدیق کریں';
+
+  @override
+  String get reverifyPinTitle => 'مینیجر پن دوبارہ تصدیق کریں';
+
+  @override
+  String reverifyPinReason(String id) {
+    return 'سیل $id کی پچھلی پن منظوری ایک بار کی تھی اور دوبارہ استعمال نہیں ہو سکتی۔ اس سیل کو دوبارہ مجاز کرنے کے لیے مینیجر پن درج کریں۔';
+  }
+
+  @override
+  String get reverifyPinSynced =>
+      'پن دوبارہ تصدیق ہو گیا۔ سیل کامیابی سے سنک ہو گئی۔';
+
+  @override
+  String get reverifyPinStillQueued =>
+      'پن دوبارہ تصدیق ہو گیا، لیکن سیل ابھی قطار میں ہے۔ اپ ڈیٹ شدہ تنازع کا جائزہ لیں۔';
+
+  @override
   String get modifyItemsTitle => 'سیل کے آئٹمز تبدیل کریں';
 
   @override
@@ -771,6 +790,10 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get itemsModified =>
       'سیل کے آئٹمز تبدیل ہو گئے اور دوبارہ سنک کے لیے قطار میں ڈال دیے گئے۔';
+
+  @override
+  String get saleAlreadySyncedError =>
+      'یہ سیل پہلے ہی سنک ہو چکی ہے — رقم واپس کرنے سے پہلے سرور پر اس کا جائزہ لیں۔';
 
   @override
   String get collectAdditionalCash =>

@@ -7,6 +7,9 @@ import { CustomersModule } from '../customers/customers.module';
 import { LoyaltyModule } from '../loyalty/loyalty.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { OrdersModule } from '../orders/orders.module';
+// AUD-C4-012: AdminCaseService refundDispute dispatches 'order.refunded' via
+// WebhooksService, which IntegrationsModule exports.
+import { IntegrationsModule } from '../integrations/integrations.module';
 import { AdminController, ShopPublicController, ShopSettingsController } from './admin.controller';
 import { AdminService } from './admin.service';
 import { AdminShopService } from './admin-shop.service';
@@ -20,7 +23,7 @@ import { RetentionSchedulerService } from './retention-scheduler.service';
 // notifications power dispute remedies; none of them import AdminModule, so
 // there is no dependency cycle.
 @Module({
-  imports: [BillingModule, CatalogModule, ShippingModule, AuthModule, OrdersModule, CustomersModule, LoyaltyModule, NotificationsModule],
+  imports: [BillingModule, CatalogModule, ShippingModule, AuthModule, OrdersModule, CustomersModule, LoyaltyModule, NotificationsModule, IntegrationsModule],
   controllers: [AdminController, ShopPublicController, ShopSettingsController],
   providers: [AdminService, AdminShopService, AdminPlanService, AdminAuditService, AdminCaseService, DunningSchedulerService, RetentionSchedulerService]
 })

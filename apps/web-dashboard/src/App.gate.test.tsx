@@ -1,5 +1,6 @@
 // dash-01: App-level session gate — the owner shell renders only for a valid
 // session; expired tokens refresh silently; otherwise the LoginScreen shows.
+import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from './lib/i18n';
@@ -432,7 +433,24 @@ describe('support code sessions (adm-06)', () => {
   it('the expiry timer clears the in-memory support token', async () => {
     vi.useFakeTimers();
     try {
-      exchangeMock(1); // 1-second session
+      // AUD-C4-023: supportExpiresAt now trusts the JWT's own exp, so mint a
+      // short-lived (1s) scoped token instead of passing expires_in: 1.
+      const shortLived = makeJwt(
+        {
+          tenant_id: '11111111-1111-4111-8111-111111111111',
+          sub: 'admin-support',
+          role: 'owner',
+          scoped: true
+        },
+        1_000
+      );
+      fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/admin/support-session/exchange')) {
+          return jsonResponse(200, { scoped_token: shortLived, expires_in: 900 });
+        }
+        return shellResponseFor(url);
+      });
       window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE);
       renderApp();
       // Fake timers block waitFor — flush the exchange microtasks manually.
@@ -447,5 +465,91 @@ describe('support code sessions (adm-06)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('legacy support_token boot (AUD-C4-024)', () => {
+  const scopedJwt = () =>
+    makeJwt(
+      { tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'admin-support', role: 'owner', scoped: true },
+      60_000
+    );
+  const ownerJwt = () =>
+    makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'owner-1' }, 60_000);
+
+  it('registers the scoped token in module memory and never writes the owner slot', async () => {
+    const ownerToken = ownerJwt();
+    localStorage.setItem('cm-dashboard-token', ownerToken);
+    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    shellFetchMock();
+    const supportToken = scopedJwt();
+    window.history.replaceState({}, '', '?support_token=' + supportToken + '&shop=demo-shop&tab=today');
+    renderApp();
+    await screen.findByRole('button', { name: 'Sign out' });
+    expect(getSupportToken()).toBe(supportToken);
+    // The legacy token must NOT land in the owner's storage slot.
+    expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+    expect(await screen.findByText(/Viewing shop “demo-shop”/)).toBeTruthy();
+    // The support token is scrubbed from the URL; ?tab= survives.
+    expect(window.location.search).toBe('?tab=today');
+  });
+
+  it('sign-out ends only the support view and preserves the stored owner session', async () => {
+    const ownerToken = ownerJwt();
+    localStorage.setItem('cm-dashboard-token', ownerToken);
+    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    shellFetchMock();
+    window.history.replaceState({}, '', '?support_token=' + scopedJwt() + '&shop=demo-shop');
+    renderApp();
+    await screen.findByRole('button', { name: 'Sign out' });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    const logoutCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/logout'));
+    expect(logoutCalls.length).toBe(0);
+    expect(getSupportToken()).toBeNull();
+    expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
+    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+  });
+});
+
+describe('support-code single-flight under StrictMode (AUD-C4-025)', () => {
+  it('a StrictMode double mount exchanges the consume-once code exactly once', async () => {
+    const SUPPORT_CODE = 'aabbccddeeff00112233445566778899';
+    let exchanges = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/admin/support-session/exchange')) {
+        exchanges += 1;
+        // The server consumes the code on first use: a second POST is invalid.
+        return exchanges === 1
+          ? jsonResponse(200, {
+              scoped_token: makeJwt(
+                {
+                  tenant_id: '11111111-1111-4111-8111-111111111111',
+                  sub: 'admin-support',
+                  role: 'owner',
+                  scoped: true
+                },
+                60_000
+              ),
+              expires_in: 900
+            })
+          : jsonResponse(400, { code: 'SUPPORT_CODE_INVALID', message: 'Invalid or expired support code' });
+      }
+      return shellResponseFor(url);
+    });
+    window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE + '&shop=demo-shop');
+    render(
+      <I18nProvider>
+        <StrictMode>
+          <App />
+        </StrictMode>
+      </I18nProvider>
+    );
+    await screen.findByRole('button', { name: 'Sign out' });
+    expect(exchanges).toBe(1);
+    expect(getSupportToken()).not.toBeNull();
+    expect(await screen.findByText(/Viewing shop “demo-shop”/)).toBeTruthy();
+    expect(localStorage.getItem('cm-dashboard-token')).toBeNull();
   });
 });

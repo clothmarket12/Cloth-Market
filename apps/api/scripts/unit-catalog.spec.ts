@@ -281,4 +281,64 @@ export async function runCatalogSpecs(check: UnitCheck): Promise<void> {
     assert.equal(await repo.findVariant(TENANT, variant.id).then((f) => f?.variant.stock), before + 3, 'delta applied once');
     assert.equal(released, 0, 'a committed claim must not be released (retry would double-apply)');
   });
+
+  await check('AUD-C4-013: IDEMPOTENCY_KEY_REUSED raised by the in-atomic claim maps to 409 (not 500)', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const products = await repo.listProducts(TENANT, { status: 'active', page: 1, pageSize: 10 });
+    const product = products.data[0];
+    const variant = product.variants[0];
+    // Simulate losing the TOCTOU race: the pre-check sees no replay, but the
+    // claim INSIDE runAtomic discovers the key was concurrently taken with a
+    // different payload and throws the raw marker.
+    repo.tryClaimAdjust = async () => {
+      throw new Error('IDEMPOTENCY_KEY_REUSED');
+    };
+    const ctrl = new CatalogController(
+      repo,
+      { record: () => undefined } as never,
+      { checkElevationAsync: async () => true } as never,
+      undefined,
+      new NoopUnitOfWork() as unknown as UnitOfWork
+    );
+    await assert.rejects(
+      () =>
+        runWithTenant({ tenantId: TENANT, userId: 'staff-1', role: 'owner', scoped: false, scopes: [] }, () =>
+          ctrl.adjust(product.id, variant.id, { delta: 1, reason: 'restock' } as never, undefined, 'race-key')
+        ) as Promise<unknown>,
+      (e: unknown) =>
+        e instanceof HttpException &&
+        e.getStatus() === 409 &&
+        (e.getResponse() as { code?: string }).code === 'IDEMPOTENCY_KEY_REUSED'
+    );
+  });
+
+  await check('AUD-C4-015: adjust claims prune stale incomplete at 24h and completed only past 30 days', async () => {
+    const repo = new InMemoryCatalogRepository();
+    const claims = (
+      repo as unknown as {
+        adjustClaimsByTenant: Map<string, Map<string, { hash: string; createdAt: number; completedAt?: number }>>;
+      }
+    ).adjustClaimsByTenant;
+    const DAY = 24 * 60 * 60 * 1000;
+
+    const staleIncomplete = 'adjust:stale-incomplete';
+    await repo.tryClaimAdjust(TENANT, staleIncomplete, 'h');
+    const map = claims.get(TENANT)!;
+    map.get(staleIncomplete)!.createdAt = Date.now() - 25 * 60 * 60 * 1000;
+
+    const freshCompleted = 'adjust:fresh-completed';
+    await repo.tryClaimAdjust(TENANT, freshCompleted, 'h');
+    await repo.completeAdjust(TENANT, freshCompleted, { stock: 1 }, 'h');
+
+    const staleCompleted = 'adjust:stale-completed';
+    await repo.tryClaimAdjust(TENANT, staleCompleted, 'h');
+    await repo.completeAdjust(TENANT, staleCompleted, { stock: 2 }, 'h');
+    map.get(staleCompleted)!.createdAt = Date.now() - 31 * DAY;
+
+    // Any new claim triggers the namespace's own prune (no checkout traffic needed).
+    assert.equal(await repo.tryClaimAdjust(TENANT, 'adjust:trigger', 'h'), true);
+    assert.equal(await repo.getAdjustReplay(TENANT, staleIncomplete, 'h'), undefined, 'stale incomplete claim pruned');
+    assert.deepEqual(await repo.getAdjustReplay(TENANT, freshCompleted, 'h'), { stock: 1 }, 'completed claim still replays');
+    assert.equal(await repo.getAdjustReplay(TENANT, staleCompleted, 'h'), undefined, 'completed claim past 30d pruned');
+  });
 }

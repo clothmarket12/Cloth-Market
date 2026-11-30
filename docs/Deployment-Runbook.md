@@ -160,16 +160,35 @@ PG_SUPER_URL='postgres://super@db:5432/clothmarket' \
   pnpm --filter @clothmarket/api admin:reset-totp --reset-totp +923001234567 --confirm
 ```
 
-This clears `totp_secret`, `pending_totp_secret` and `totp_last_step`, then
-prints a fresh ONE-TIME `pending_totp_secret` (and its otpauth URL). Relay
-that pending secret to the user through a verified channel: at their next
-login they enter the current code from the newly-provisioned authenticator,
-which confirms (activates) it via `confirmTotpSecret`. Never send the pending
-secret over the same channel that the 2FA protects; bundle/relay it in person
-or through the verified support call. For platform admins the 036 CHECK is
-satisfied because the reset writes a new `pending_totp_secret` in the same
-statement; the legacy provisioning path (`admin:provision`) still refuses to
-rotate an ENROLLED account, which is exactly why this reset mode exists.
+This runs in a single transaction that clears `totp_secret`,
+`pending_totp_secret` and `totp_last_step`, revokes every live
+`refresh_sessions` row for the account, and writes an `audit_log` row
+(action `auth.2fa.reset`, `resource = user/<uuid>`; pass
+`--operator <name>` to record who ran it, otherwise the actor label is
+`admin-tool`). It then prints a fresh ONE-TIME `pending_totp_secret` (and its
+otpauth URL). Because sessions are revoked, the account holder — and any
+session holder, including an attacker holding a stolen refresh token — must
+sign in from scratch; the reset therefore completes recovery for both the
+"lost authenticator" and "account compromised" cases (AUD-C4-009/010).
+
+Relay the pending secret to the user through a verified channel: at their
+next login they enter the current code from the newly-provisioned
+authenticator, which confirms (activates) it via `confirmTotpSecret`. Never
+send the pending secret over the same channel that the 2FA protects;
+bundle/relay it in person or through the verified support call. For platform
+admins the 036 CHECK is satisfied because the reset writes a new
+`pending_totp_secret` in the same statement; the legacy provisioning path
+(`admin:provision`) still refuses to rotate an ENROLLED account, which is
+exactly why this reset mode exists.
+
+**No restart is needed — the database row is authoritative.** The API keeps a
+small in-process TOTP cache, but since AUD-C4-007 it is consulted ONLY when the
+users query returns no row at all. The reset leaves the row present with NULL
+`totp_secret`/`pending_totp_secret`, so every replica (including one that
+served the original enrollment and still holds the discarded secret in
+memory) treats the account as un-enrolled and stops demanding the old factor
+immediately. If a replica keeps demanding the removed factor after a reset it
+is running pre-AUD-C4-007 code and must be upgraded.
 
 ## 7. Release gates (CI)
 
@@ -242,10 +261,15 @@ every pin or Dependabot cannot resolve the human-readable version.
   `cd apps/mobile && flutter pub outdated` monthly and update `pubspec.lock`.
 - **One-time repo-admin checklist** (no YAML can toggle these): enable
   Dependabot security updates; enable secret scanning + push protection;
-  protect `master` (require `build`, `e2e`, `browser-e2e`, `mobile`, `sca`,
-  `secret-scan`, CodeQL, workflow-lint); create the `production` Environment
-  with required reviewers and a wait timer; add `DEPLOY_HOST` only when a host
-  exists.
+  enable code scanning (AUD-C4-004 — `Settings > Code security > Code
+  scanning`; this is a PRIVATE repo, so GitHub Advanced Security must be
+  enabled first; it cannot be enabled from workflow YAML and until it is, the
+  CodeQL workflow fails with "Code scanning is not enabled for this
+  repository" and no SARIF reaches the dashboard — after enabling, re-run the
+  CodeQL workflow once to confirm the gate goes green); protect `master`
+  (require `build`, `e2e`, `browser-e2e`, `mobile`, `sca`, `secret-scan`,
+  CodeQL, workflow-lint); create the `production` Environment with required
+  reviewers and a wait timer; add `DEPLOY_HOST` only when a host exists.
 
 ## 9. Release, deploy & rollback (6.26)
 
@@ -259,14 +283,18 @@ Release artifacts are reproducible and attached to a GitHub Release:
    A manual `workflow_dispatch` run builds artifacts without publishing.
 3. Deploy (on the target host, from a repo checkout):
    `bash scripts/deploy-release.sh v1.2.3` — downloads the Release, verifies
-   checksums, takes a backup, runs `migrate:super`, **provisions runtime
-   dependencies** (AUD-C2-003: `pnpm install --frozen-lockfile` in the
-   checkout — which must be checked out at the same tag — then symlinks the
-   checkout's app `node_modules` into the release dir), swaps the `current`
-   symlink, restarts the API unit, restarts the storefront unit when
-   `STOREFRONT_SERVICE_NAME` is set (AUD-C3-005 — the Next.js SSR process must
-   be restarted to pick up a new `.next/` build; the tarball also ships `lib/`
-   so `next.config.ts` resolves at boot), and requires `GET /api/v1/health`.
+   checksums, **provisions runtime dependencies**, takes a backup, runs
+   `migrate:super`, swaps the `current` symlink, restarts the API unit,
+   restarts the storefront unit when `STOREFRONT_SERVICE_NAME` is set
+   (AUD-C3-005 — the Next.js SSR process must be restarted to pick up a new
+   `.next/` build; the tarball also ships `lib/` so `next.config.ts` resolves
+   at boot), and requires `GET /api/v1/health`. Provisioning (AUD-C2-003) runs
+   `pnpm install --frozen-lockfile` in the checkout — which must be checked
+   out at the same tag — then symlinks the checkout's app `node_modules` into
+   the release dir; it runs BEFORE the backup/migrate steps and with
+   `NODE_ENV` explicitly unset (AUD-C4-005), because `migrate:super` runs via
+   ts-node (a devDependency) and deploy hosts commonly export
+   `NODE_ENV=production`, which would make pnpm skip devDependencies.
    The dashboard/admin payloads are static builds: serve them with any static
    server (nginx, or `pnpm exec serve`) pointed at
    `releases/<tag>/app/{dashboard,admin}/dist`.
@@ -275,7 +303,10 @@ Release artifacts are reproducible and attached to a GitHub Release:
 4. Rollback: `bash scripts/rollback-release.sh <previous-tag>` (code only), or
    add `--with-db-restore --backup <dump>` with `CONFIRM_ROLLBACK=yes` to
    restore into a scratch database and switch over manually. Migrations are
-   forward-only — prefer the DB-restore path if a migration was applied.
+   forward-only — prefer the DB-restore path if a migration was applied. Set
+   `STOREFRONT_SERVICE_NAME` on the host so the rollback restarts the
+   storefront unit too (AUD-C4-006) — otherwise the SSR process keeps serving
+   the newer build against the rolled-back API.
 5. **DEFERRED — needs infra access:** container image + registry, image
    signing, SSH transport for `DEPLOY_HOST`, provider-specific restart
    automation, and the Environment/branch-protection configuration (admin

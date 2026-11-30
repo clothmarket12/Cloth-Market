@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import NotificationBell from './components/NotificationBell';
 import PlanPill from './components/PlanPill';
-import { API, boundedFetch, clearSupportToken, getStoredUser, getSupportToken, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setAuthToken, setSupportToken, switchTenant, type SessionUser } from './lib/api';
+import { API, boundedFetch, clearSupportToken, decodeJwtPayload, getStoredUser, getSupportToken, isSessionValid, logoutSession, onSessionExpired, refreshAccessToken, setSupportToken, switchTenant, type SessionUser } from './lib/api';
 import { useI18n } from './lib/i18n';
 import { getSessionRole } from './lib/role';
 import { safeStorageGet, safeStorageSet } from './lib/safeStorage';
@@ -30,6 +30,9 @@ export default function App() {
   const [dark, setDark] = useState(() => safeStorageGet('cm-theme') === 'dark');
   const [supportActive, setSupportActive] = useState(false);
   const [supportShopSlug, setSupportShopSlug] = useState('');
+  // adm-06: the scoped support token expires in 15 minutes — a 30s tick clears
+  // it and reloads (the stored owner session, if any, resumes).
+  const [supportExpiresAt, setSupportExpiresAt] = useState<number | null>(null);
   const [session, setSession] = useState<'loading' | 'authed' | 'anon'>('loading');
   const [reauthNotice, setReauthNotice] = useState(false);
   // dash-21: the active session user (name + memberships) drives the sidebar
@@ -44,6 +47,11 @@ export default function App() {
   // dash-21 review fix: single-flight switch — two rapid <select> changes
   // must not fire concurrent rotations on the same refresh token.
   const switchInFlightRef = { current: null as Promise<SessionUser | null> | null };
+  // AUD-C4-025: the support-code exchange is consume-once server-side and
+  // StrictMode's dev double-invoke runs the mount effect twice. One shared
+  // promise per component instance makes the second run await the first
+  // request instead of re-posting a code the server already deleted.
+  const supportExchangeRef = useRef<Promise<{ ok: boolean; token: string | null; expiresAt: number | null }> | null>(null);
 
   // dash-15/dash-20: a staff deep link to ?tab=settings must not render an
   // empty content pane — treat it as Today (the sidebar link is hidden anyway).
@@ -79,20 +87,7 @@ export default function App() {
     // adm-25: ?shop= slug (validated against the tenants CHECK pattern)
     // names the shop in the support banner.
     const supportSlug = params.get('shop');
-    if (legacySupportToken) {
-      setAuthToken(legacySupportToken);
-      setSupportActive(true);
-      // dash-21 review fix: a support session must never render a stored
-      // owner identity or switcher from a previous login on this browser.
-      setUser(null);
-      if (supportSlug && /^[a-z0-9-]{3,30}$/.test(supportSlug)) setSupportShopSlug(supportSlug);
-      // dash-20: scrub only the support params; keep ?tab= so the deep-linked
-      // screen stays in the address bar after the token is removed.
-      params.delete('support_token');
-      params.delete('shop');
-      const query = params.toString();
-      window.history.replaceState({}, '', window.location.pathname + (query ? '?' + query : ''));
-    }
+
     // The normal session gate (stored JWT → refresh → login). Reused by the
     // support-code path on exchange failure so an invalid code falls through
     // to the owner's stored session instead of racing it.
@@ -107,6 +102,55 @@ export default function App() {
       }
       if (!cancelled) setSession('anon');
     };
+
+    // Shared result handler for the consume-once support-code exchange.
+    const applyExchange = (result: { ok: boolean; token: string | null; expiresAt: number | null }) => {
+      if (cancelled) return;
+      if (result.ok && result.token) {
+        setSupportToken(result.token);
+        setSupportExpiresAt(result.expiresAt);
+        setSession('authed');
+        return;
+      }
+      // Invalid/expired code (or network failure) — fall through to the
+      // normal session gate instead of racing it.
+      setSupportActive(false);
+      void runGate();
+    };
+
+    // AUD-C4-025: React StrictMode re-runs this mount effect in development.
+    // The first run already started the consume-once exchange and scrubbed
+    // support_code from the URL, so a re-run must attach to that in-flight
+    // exchange instead of treating the boot as an ordinary session gate (which
+    // would strand the support view on the login screen).
+    if (supportExchangeRef.current) {
+      void supportExchangeRef.current.then(applyExchange);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (legacySupportToken) {
+      // AUD-C4-024: register the legacy scoped token as the in-memory support
+      // token — never in the owner's cm-dashboard-token slot — so every adm-06
+      // guard (sign-out, refresh, tenant resolution, expiry) applies to it.
+      setSupportToken(legacySupportToken);
+      const legacyExp = decodeJwtPayload(legacySupportToken)?.exp;
+      setSupportExpiresAt(
+        typeof legacyExp === 'number' ? legacyExp * 1000 : Date.now() + 15 * 60_000
+      );
+      setSupportActive(true);
+      // dash-21 review fix: a support session must never render a stored
+      // owner identity or switcher from a previous login on this browser.
+      setUser(null);
+      if (supportSlug && /^[a-z0-9-]{3,30}$/.test(supportSlug)) setSupportShopSlug(supportSlug);
+      // dash-20: scrub only the support params; keep ?tab= so the deep-linked
+      // screen stays in the address bar after the token is removed.
+      params.delete('support_token');
+      params.delete('shop');
+      const query = params.toString();
+      window.history.replaceState({}, '', window.location.pathname + (query ? '?' + query : ''));
+    }
     if (supportCode) {
       // adm-06: exchange the one-time support code for a scoped read-only
       // JWT held in MODULE MEMORY only — the owner's stored session is never
@@ -118,35 +162,36 @@ export default function App() {
       params.delete('shop');
       const query = params.toString();
       window.history.replaceState({}, '', window.location.pathname + (query ? '?' + query : ''));
-      void (async () => {
-        try {
-          const res = await boundedFetch(API + '/admin/support-session/exchange', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ code: supportCode })
-          });
-          if (!res.ok) {
-            // Invalid/expired code — fall through to the normal session gate.
-            if (!cancelled) setSupportActive(false);
-            await runGate();
-            return;
+      // AUD-C4-025: ONE in-flight exchange per component instance — a re-run
+      // reuses it (see the early return above) instead of re-posting a code
+      // the server has already consumed.
+      const exchange =
+        supportExchangeRef.current ??
+        (supportExchangeRef.current = (async () => {
+          try {
+            const res = await boundedFetch(API + '/admin/support-session/exchange', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ code: supportCode })
+            });
+            if (!res.ok) return { ok: false, token: null, expiresAt: null };
+            const s = (await res.json()) as { scoped_token?: string; expires_in?: number };
+            if (typeof s.scoped_token !== 'string') return { ok: false, token: null, expiresAt: null };
+            // AUD-C4-023 belt-and-braces: trust the JWT's own exp over the
+            // constant expires_in so the 30s tick clears the token before the
+            // server starts rejecting it (mint→exchange delay + clock skew).
+            const exp = decodeJwtPayload(s.scoped_token)?.exp;
+            return {
+              ok: true,
+              token: s.scoped_token,
+              expiresAt:
+                typeof exp === 'number' ? exp * 1000 : Date.now() + (s.expires_in ?? 900) * 1000
+            };
+          } catch {
+            return { ok: false, token: null, expiresAt: null };
           }
-          const s = (await res.json()) as { scoped_token?: string; expires_in?: number };
-          if (typeof s.scoped_token !== 'string') {
-            if (!cancelled) setSupportActive(false);
-            await runGate();
-            return;
-          }
-          setSupportToken(s.scoped_token);
-          if (!cancelled) {
-            setSupportExpiresAt(Date.now() + (s.expires_in ?? 900) * 1000);
-            setSession('authed');
-          }
-        } catch {
-          if (!cancelled) setSupportActive(false);
-          await runGate();
-        }
-      })();
+        })());
+      void exchange.then(applyExchange);
     } else {
       void runGate();
     }
@@ -155,9 +200,6 @@ export default function App() {
     };
   }, []);
 
-  // adm-06: the scoped support token expires in 15 minutes — a 30s tick
-  // clears it and reloads (the stored owner session, if any, resumes).
-  const [supportExpiresAt, setSupportExpiresAt] = useState<number | null>(null);
   useEffect(() => {
     if (supportExpiresAt === null) return;
     const timer = window.setInterval(() => {

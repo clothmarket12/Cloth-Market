@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { legacyProductRedirectUrl } from './lib/legacy-redirect';
 
 const LOCALES = ['en', 'ur'] as const;
 
@@ -19,17 +20,10 @@ export function proxy(request: NextRequest) {
 
   // Legacy ?product= redirect BEFORE the locale rewrite: /s/x?product=1 ->
   // /en/s/x/p/1. The tier4 assertion toContain('/s/x/p/1') still matches the
-  // prefixed Location.
-  const legacy = /^\/(en|ur)?\/?s\/([^/]+)\/?$/.exec(pathname);
-  if (legacy) {
-    const product = searchParams.get('product');
-    if (product) {
-      return NextResponse.redirect(
-        new URL(`/${legacy[1] ?? 'en'}/s/${legacy[2]}/p/${encodeURIComponent(product)}`, request.url),
-        308
-      );
-    }
-  }
+  // prefixed Location. AUD-C4-019: non-product params (utm_*, ref, filters)
+  // are preserved on the Location so campaign attribution survives.
+  const legacyTarget = legacyProductRedirectUrl(request.url, pathname, searchParams);
+  if (legacyTarget) return NextResponse.redirect(legacyTarget, 308);
 
   // cms-020: locale URLs are authoritative — pass them through untouched.
   const hasLocale = LOCALES.some((l) => pathname === `/${l}` || pathname.startsWith(`/${l}/`));

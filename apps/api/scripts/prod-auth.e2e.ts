@@ -55,6 +55,37 @@ function hashRefresh(token: string): string {
   return createHash('sha256').update('cm_rt_v1:' + token).digest('hex');
 }
 
+// AUD-C4-008: generate the current RFC 6238 code for a base32 secret so the
+// re-enroll section can prove possession of a seeded ACTIVE factor.
+function totpCodeFor(secret: string, stepOffset = 0): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = secret.replace(/=+$/, '');
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (const ch of clean.toUpperCase()) {
+    const idx = alphabet.indexOf(ch);
+    if (idx < 0) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  const counter = Math.floor(Date.now() / 30000) + stepOffset;
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64BE(BigInt(counter));
+  const hmac = createHmac('sha1', Buffer.from(bytes)).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const num =
+    ((hmac[offset] & 0x7f) << 24) |
+    (hmac[offset + 1] << 16) |
+    (hmac[offset + 2] << 8) |
+    hmac[offset + 3];
+  return String(num % 1000000).padStart(6, '0');
+}
+
 function decodeJwt(token: string | undefined): Record<string, unknown> | null {
   if (!token) return null;
   try {
@@ -517,6 +548,140 @@ async function main(): Promise<void> {
       }
     } else {
       console.log('  · adm-01 enrollment section skipped (PG_SUPER_URL required)');
+    }
+
+    // 8. AUD-C4-008: re-enrollment against an ACTIVE factor must prove the
+    // current code. Seeds totp_secret directly in Postgres (the real enrolled
+    // state) so the DB-side conditional-update path is exercised — the
+    // in-memory-only unit checks never touch it.
+    if (SUPER_URL) {
+      const ACTIVE_SECRET = 'JBSWY3DPEHPK3PXP';
+      const REPLACED_PENDING = 'MFRGGZDFMZTWQ2LK';
+      const dbx = new Client({ connectionString: SUPER_URL });
+      await dbx.connect();
+      try {
+        await dbx.query(
+          `UPDATE users
+              SET totp_secret = $2, pending_totp_secret = NULL, totp_last_step = NULL
+            WHERE phone = $1 OR normalize_pk_phone(phone) = $1`,
+          [PHONE, ACTIVE_SECRET]
+        );
+        const authz = { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' };
+        const readState = async (): Promise<{ active: string | null; pending: string | null } | undefined> => {
+          const rows = await dbx.query(
+            `SELECT totp_secret AS active, pending_totp_secret AS pending
+               FROM users WHERE phone = $1 OR normalize_pk_phone(phone) = $1`,
+            [PHONE]
+          );
+          return rows.rows[0];
+        };
+
+        // (a) valid Bearer, no current_code -> 401 TOTP_REQUIRED.
+        let r = await fetch(BASE + '/auth/2fa/enroll', {
+          method: 'POST',
+          headers: authz,
+          body: JSON.stringify({})
+        });
+        let j = await r.json().catch(() => ({}));
+        check(
+          'AUD-C4-008: re-enroll with an active factor and no current_code → 401 TOTP_REQUIRED',
+          r.status === 401 && j.code === 'TOTP_REQUIRED',
+          [r.status, j.code]
+        );
+
+        // (b) wrong current_code -> 401 TOTP_INVALID.
+        r = await fetch(BASE + '/auth/2fa/enroll', {
+          method: 'POST',
+          headers: authz,
+          body: JSON.stringify({ current_code: '000000' })
+        });
+        j = await r.json().catch(() => ({}));
+        check(
+          'AUD-C4-008: re-enroll with a wrong current_code → 401 TOTP_INVALID',
+          r.status === 401 && j.code === 'TOTP_INVALID',
+          [r.status, j.code]
+        );
+
+        // (c) correct current_code -> success, a fresh PENDING secret staged,
+        // and the active secret left untouched.
+        r = await fetch(BASE + '/auth/2fa/enroll', {
+          method: 'POST',
+          headers: authz,
+          body: JSON.stringify({ current_code: totpCodeFor(ACTIVE_SECRET) })
+        });
+        j = await r.json().catch(() => ({}));
+        const stagedSecret = typeof j.secret === 'string' ? (j.secret as string) : '';
+        check(
+          'AUD-C4-008: re-enroll with the correct current_code stages a pending secret',
+          (r.status === 200 || r.status === 201) && stagedSecret.length > 0,
+          [r.status, Object.keys(j)]
+        );
+        let state = await readState();
+        check(
+          'AUD-C4-008: active secret unchanged and pending equals the returned secret',
+          state?.active === ACTIVE_SECRET && state?.pending === stagedSecret,
+          state
+        );
+
+        // (c2) valid PENDING code + wrong current_code -> 401 TOTP_INVALID,
+        // and nothing is promoted.
+        r = await fetch(BASE + '/auth/2fa/verify', {
+          method: 'POST',
+          headers: authz,
+          body: JSON.stringify({ code: totpCodeFor(stagedSecret), current_code: '000000' })
+        });
+        j = await r.json().catch(() => ({}));
+        check(
+          'AUD-C4-008: verify a valid pending code with a wrong current_code → 401 TOTP_INVALID',
+          r.status === 401 && j.code === 'TOTP_INVALID',
+          [r.status, j.code]
+        );
+        state = await readState();
+        check(
+          'AUD-C4-008: the failed verify promoted nothing',
+          state?.active === ACTIVE_SECRET && state?.pending === stagedSecret,
+          state
+        );
+
+        // (d) a concurrent re-enroll between verify and confirm leaves a
+        // DIFFERENT pending secret in the row; the verified (now stale) secret
+        // must not be promoted by the conditional UPDATE.
+        const { AuthService } = await import('../src/modules/auth/auth.service');
+        const authSvc = app.get(AuthService);
+        await dbx.query(
+          `UPDATE users SET pending_totp_secret = $2
+            WHERE phone = $1 OR normalize_pk_phone(phone) = $1`,
+          [PHONE, REPLACED_PENDING]
+        );
+        await authSvc.confirmTotpSecret(PHONE, stagedSecret);
+        state = await readState();
+        check(
+          'AUD-C4-008: a stale pending secret is not promoted after a concurrent re-enroll',
+          state?.active === ACTIVE_SECRET && state?.pending === REPLACED_PENDING,
+          state
+        );
+      } finally {
+        // Restore the shared seed user to "no 2FA" so later runs log in cleanly.
+        await dbx
+          .query(
+            `UPDATE users
+                SET totp_secret = NULL, pending_totp_secret = NULL, totp_last_step = NULL
+              WHERE phone = $1 OR normalize_pk_phone(phone) = $1`,
+            [PHONE]
+          )
+          .catch(() => undefined);
+        await dbx
+          .query(
+            `UPDATE refresh_sessions rs SET revoked_at = now()
+              FROM users u
+             WHERE u.phone = $1 AND rs.user_id = u.id AND rs.revoked_at IS NULL`,
+            [PHONE]
+          )
+          .catch(() => undefined);
+        await dbx.end();
+      }
+    } else {
+      console.log('  · AUD-C4-008 re-enroll section skipped (PG_SUPER_URL required)');
     }
   } finally {
     await app.close();

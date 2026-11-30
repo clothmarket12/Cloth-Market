@@ -2,53 +2,11 @@
 
 import '../api.dart';
 import '../l10n/app_localizations.dart';
-import '../models.dart';
 import '../offline_queue.dart';
+import 'dead_letter_discard_dialog.dart';
+import 'dead_letter_modify_dialog.dart';
 import 'ltr_text.dart';
 import 'manager_pin_dialog.dart';
-
-/// AUD-C3-020: the sale discount exactly as the server applies it
-/// (packages/shared/src/tax.ts — percent is `round(subtotal * pct / 100)`,
-/// amount is the stored paisa value clamped to the subtotal).
-int _estimateDiscountPaisa(int subtotalPaisa, Map<String, dynamic>? discount) {
-  if (discount == null || subtotalPaisa <= 0) return 0;
-  final type = discount['type']?.toString();
-  final value = (discount['value'] as num?)?.toDouble() ?? 0;
-  final raw = type == 'percent'
-      ? (subtotalPaisa * value / 100).round()
-      : value.round();
-  return raw.clamp(0, subtotalPaisa);
-}
-
-/// AUD-C3-020: discount + tax aware estimate of the edited cart, mirroring
-/// `pos_screen._total` (subtotal - discount + [posNetTaxPaisa]). Items queued
-/// by older builds carry no `taxClass`, so the fallback is the zero rate
-/// rather than the 17% 'std' default: an estimate must never overstate the
-/// cash owed and wrongly block a legitimate correction. The authoritative
-/// total is the server quote, which replaces this estimate on save.
-int _estimateTotalPaisa(
-    List<Map<String, dynamic>> items, Map<String, dynamic>? discount) {
-  var subtotal = 0;
-  final lines = <CartLine>[];
-  for (final item in items) {
-    final qty = ((item['qty'] ?? 0) as num).toInt();
-    final price = ((item['unitPricePaisa'] ?? 0) as num).toInt();
-    subtotal += qty * price;
-    lines.add(CartLine(
-      productId: item['productId']?.toString() ?? '',
-      variantId: item['variantId']?.toString() ?? '',
-      name: item['name']?.toString() ?? '',
-      sku: item['sku']?.toString() ?? '',
-      qty: qty,
-      unitPricePaisa: price,
-      taxClass: item['taxClass']?.toString() ?? 'zero',
-    ));
-  }
-  final discountPaisa = _estimateDiscountPaisa(subtotal, discount);
-  final taxPaisa = posNetTaxPaisa(lines, discountPaisa, api.taxClasses);
-  final total = subtotal - discountPaisa + taxPaisa;
-  return total < 0 ? 0 : total;
-}
 
 /// Comprehensive Dead-Letter Conflict Resolution dialog (PR4-04).
 /// Allows cashiers and managers to resolve 409 STOCK_INSUFFICIENT,
@@ -96,6 +54,15 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
   void initState() {
     super.initState();
     _activeSaleId = widget.selectedSaleId;
+    // AUD-C4-021: the home-shell background sync timer pauses while this
+    // dialog is open, so a retry cannot commit the sale being corrected.
+    pendingSales.beginResolutionDialog();
+  }
+
+  @override
+  void dispose() {
+    pendingSales.endResolutionDialog();
+    super.dispose();
   }
 
   PendingSale? _currentSale(List<PendingSale> failedSales) {
@@ -231,464 +198,47 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
     }
   }
 
-  Future<void> _showModifyItemsDialog(PendingSale sale) async {
+  /// AUD-C4-022: a sale whose single-use elevation token was consumed by the
+  /// discount apply before checkout ran fails every replay with 403
+  /// PIN_REQUIRED. syncNow now marks it 'failed'; this action re-prompts the
+  /// Manager PIN and retries the sync with the fresh token.
+  Future<void> _reverifyPinAndSync(PendingSale sale) async {
+    setState(() => _busy = true);
     final l10n = AppLocalizations.of(context)!;
-    final editableItems = sale.items
-        .map((i) => Map<String, dynamic>.from(i))
-        .toList();
-    // AUD-C2-021: save-time state lives outside the builder so it survives
-    // the setSubState rebuilds (a rejected quote must keep the dialog open).
-    String? saveError;
-    bool saving = false;
-    // AUD-C3-020: the last successful server quote for the CURRENT edited
-    // cart. Once set, the banner / New Total / cap read the quote total (the
-    // exact amount checkout will require) instead of the queue-time estimate.
-    // Invalidated on every edit. Lets the guard path show the true refund.
-    int? quotedTotalPaisa;
+    try {
+      final token = await promptManagerPinElevation(
+        context,
+        title: l10n.reverifyPinTitle,
+        reason: l10n.reverifyPinReason(sale.id),
+      );
+      if (token == null) {
+        setState(() => _busy = false);
+        return;
+      }
+      // retrySale clears the failure, stores the fresh token and runs
+      // syncNow() itself.
+      await pendingSales.retrySale(sale.id, elevationToken: token);
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setSubState) {
-          // AUD-C3-020: discount + tax aware estimate mirroring
-          // `pos_screen._total` (the old gross queue-time sum ignored both and
-          // instructed the wrong refund on every discounted sale).
-          final estimatedTotalPaisa =
-              _estimateTotalPaisa(editableItems, sale.discount);
-          final displayTotalPaisa = quotedTotalPaisa ?? estimatedTotalPaisa;
-          // AUD-C2-020: baseline on the NET cash actually kept (tendered minus
-          // change already handed back), never the tendered sum — otherwise
-          // the refund is overstated by the change and the cap lets staff
-          // record cash that was never collected.
-          final collectedPaisa = sale.netPaidOrTendered;
-          final refundDuePaisa = collectedPaisa - displayTotalPaisa;
-
-          return AlertDialog(
-            title: Text(l10n.modifyItemsTitle),
-            content: SizedBox(
-              width: 360,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.modifyItemsDescription,
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                    const SizedBox(height: 12),
-                    ...editableItems.asMap().entries.map((entry) {
-                      final idx = entry.key;
-                      final item = entry.value;
-                      final isConflict = sale.conflictingSku != null &&
-                          item['sku'] == sale.conflictingSku;
-                      // AUD-C1-030 / AUD-C2-020 / AUD-C3-020: never let a
-                      // correction record more cash than was actually
-                      // collected. Increments are allowed only while the
-                      // discount/tax aware total stays within the NET cash
-                      // kept (tendered minus change already returned).
-                      final unitPrice =
-                          ((item['unitPricePaisa'] ?? 0) as num).toInt();
-                      final canIncrement =
-                          displayTotalPaisa + unitPrice <= collectedPaisa;
-
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: isConflict ? const Color(0xFFFFEBEE) : Colors.grey.shade100,
-                          borderRadius: BorderRadius.circular(6),
-                          border: isConflict ? Border.all(color: Colors.red.shade300) : null,
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item['name']?.toString() ?? l10n.item,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                                  ),
-                                  Text(
-                                    '${item['sku'] ?? ''} · ${formatPaisa((item['unitPricePaisa'] as num).toInt())}',
-                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.remove_circle_outline, size: 20),
-                              onPressed: () {
-                                final current = ((item['qty'] ?? 1) as num).toInt();
-                                setSubState(() {
-                                  if (current > 1) {
-                                    item['qty'] = current - 1;
-                                  } else {
-                                    editableItems.removeAt(idx);
-                                  }
-                                  // AUD-C3-020: the cached quote priced the
-                                  // pre-edit cart — drop it so the display
-                                  // reverts to the fresh estimate.
-                                  quotedTotalPaisa = null;
-                                  saveError = null;
-                                });
-                              },
-                            ),
-                            Text(
-                              '${item['qty']}',
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.add_circle_outline, size: 20),
-                              // Disabled once another unit would push the
-                              // recorded total above the cash already paid.
-                              onPressed: canIncrement
-                                  ? () {
-                                      final current =
-                                          ((item['qty'] ?? 1) as num).toInt();
-                                      setSubState(() {
-                                        item['qty'] = current + 1;
-                                        quotedTotalPaisa = null;
-                                        saveError = null;
-                                      });
-                                    }
-                                  : null,
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
-                              onPressed: () {
-                                setSubState(() {
-                                  editableItems.removeAt(idx);
-                                  quotedTotalPaisa = null;
-                                  saveError = null;
-                                });
-                              },
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                    const Divider(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(l10n.originalPaid,
-                            style: const TextStyle(fontSize: 12.5)),
-                        // AUD-C2-020: show the net retained cash (what the
-                        // drawer actually holds), not the tendered amount.
-                        Text(formatPaisa(collectedPaisa),
-                            style: const TextStyle(fontSize: 12.5)),
-                      ],
-                    ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(l10n.newTotal,
-                            style: const TextStyle(fontWeight: FontWeight.bold)),
-                        // AUD-C3-020: quote total once the server has priced
-                        // the edited cart, otherwise the discount/tax aware
-                        // estimate.
-                        Text(formatPaisa(displayTotalPaisa),
-                            style: const TextStyle(fontWeight: FontWeight.bold)),
-                      ],
-                    ),
-                    if (refundDuePaisa > 0) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE8F5E9),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.currency_exchange, size: 16, color: Colors.green),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                l10n.refundCashToCustomer(formatPaisa(refundDuePaisa)),
-                                style: const TextStyle(
-                                  color: Colors.green,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    if (saveError != null) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        saveError!,
-                        style: const TextStyle(color: Colors.red, fontSize: 12),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text(l10n.cancel),
-              ),
-              FilledButton(
-                // AUD-C1-030 / AUD-C2-020: belt-and-braces invariant — a save
-                // that would record more cash than was collected is rejected.
-                // AUD-C2-021: on save the edited cart is re-priced by the
-                // server (POST /pos/quote) so the recorded payment matches the
-                // CURRENT price+tax checkout will require.
-                // AUD-C3-020: the disable gate reads the discount/tax aware
-                // estimate (or the quote already obtained), not the gross
-                // queue-time sum.
-                onPressed: editableItems.isEmpty ||
-                        displayTotalPaisa > collectedPaisa ||
-                        saving
-                    ? null
-                    : () async {
-                        final messenger = ScaffoldMessenger.of(context);
-                        int paidPaisa = quotedTotalPaisa ?? estimatedTotalPaisa;
-                        setSubState(() {
-                          saving = true;
-                          saveError = null;
-                        });
-                        if (quotedTotalPaisa == null) {
-                          try {
-                            final quote = await api.quoteCart(
-                              items: editableItems
-                                  .map((i) => {
-                                        'variantId': i['variantId'],
-                                        'qty': i['qty'],
-                                      })
-                                  .toList(),
-                              discount: sale.discount,
-                            );
-                            paidPaisa = quote.totalPaisa;
-                            if (!ctx.mounted) return;
-                            // AUD-C3-020: recompute New Total / refund from the
-                            // authoritative quote before the guard or pop so
-                            // the instruction matches the recorded payment.
-                            setSubState(() => quotedTotalPaisa = paidPaisa);
-                          } on ApiException catch (e) {
-                            // The server priced the cart and rejected it (e.g.
-                            // an archived variant): surface the reason instead
-                            // of saving a total the replay will bounce on.
-                            if (!ctx.mounted) return;
-                            setSubState(() {
-                              saving = false;
-                              saveError = e.message;
-                            });
-                            return;
-                          } catch (_) {
-                            // AUD-C2-021 risk: offline — the quote could not
-                            // be reached, so fall back to the discount/tax
-                            // aware estimate. If a price/tax changed since
-                            // queueing, the replayed total may differ from
-                            // this one (INVALID_PAYMENT 400 or a change-due
-                            // drift); with no network nothing better is
-                            // possible.
-                            paidPaisa = estimatedTotalPaisa;
-                          }
-                        }
-
-                        // AUD-C2-021 / AUD-C3-021: a quoted total above the
-                        // cash collected is not a dead end — the cashier can
-                        // confirm the customer paid the difference, and the
-                        // payment is then recorded at the quoted total.
-                        if (paidPaisa > collectedPaisa) {
-                          if (!ctx.mounted) return;
-                          setSubState(() => saving = false);
-                          final confirmed = await showDialog<bool>(
-                            context: ctx,
-                            builder: (confirmCtx) => AlertDialog(
-                              title: Text(l10n.confirm),
-                              content: Text(l10n.collectAdditionalCash),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      Navigator.of(confirmCtx).pop(false),
-                                  child: Text(l10n.cancel),
-                                ),
-                                FilledButton(
-                                  onPressed: () =>
-                                      Navigator.of(confirmCtx).pop(true),
-                                  child: Text(l10n.customerPaidDifference),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (confirmed != true) {
-                            if (!ctx.mounted) return;
-                            setSubState(() {
-                              // Drop the cached quote so the estimate (and a
-                              // re-enabled Save) is shown again; the staff may
-                              // still remove items to fit the cash on hand.
-                              quotedTotalPaisa = null;
-                              saving = false;
-                              saveError = l10n.collectAdditionalCash;
-                            });
-                            return;
-                          }
-                          if (!ctx.mounted) return;
-                          setSubState(() {
-                            saving = true;
-                            saveError = null;
-                          });
-                        }
-
-                        // Record the payment against the quoted (server) total.
-                        final newPayments = <Map<String, dynamic>>[
-                          {
-                            'method': 'cash',
-                            'amountPaisa': paidPaisa,
-                          }
-                        ];
-                        await pendingSales.updateSaleItems(
-                          sale.id,
-                          items: editableItems,
-                          payments: newPayments,
-                          netPaidPaisa: paidPaisa,
-                        );
-                        if (!ctx.mounted) return;
-                        Navigator.of(ctx).pop();
-                        await pendingSales.syncNow();
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(l10n.itemsModified),
-                            backgroundColor: Colors.teal,
-                          ),
-                        );
-                      },
-                child: Text(l10n.saveAndResync),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _showAuditedDiscardDialog(PendingSale sale) async {
-    final l10n = AppLocalizations.of(context)!;
-    String selectedReason = 'Customer abandoned / goods returned to shelf';
-    final customReasonCtrl = TextEditingController();
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setSubState) {
-          return AlertDialog(
-            title: Row(
-              children: [
-                Icon(Icons.warning, color: Colors.red.shade700),
-                const SizedBox(width: 8),
-                Text(l10n.auditedDiscard),
-              ],
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFEBEE),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.red.shade300),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.cashRecorded(formatPaisa(sale.netPaidOrTendered)),
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.red.shade900,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          l10n.discardWarning,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedReason,
-                    decoration: InputDecoration(
-                      labelText: l10n.auditReason,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: 'Customer abandoned / goods returned to shelf',
-                        child: Text(l10n.discardReasonCancelled),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Duplicate offline entry',
-                        child: Text(l10n.discardReasonDuplicate),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Training or test transaction',
-                        child: Text(l10n.discardReasonTraining),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Manager authorized write-off',
-                        child: Text(l10n.discardReasonManager),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) setSubState(() => selectedReason = v);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: customReasonCtrl,
-                    decoration: InputDecoration(
-                      labelText: l10n.additionalNotes,
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: Text(l10n.cancel),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Colors.red.shade800),
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: Text(l10n.confirmDiscard),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-
-    if (confirmed == true) {
-      final reason = customReasonCtrl.text.trim().isNotEmpty
-          ? '$selectedReason: ${customReasonCtrl.text.trim()}'
-          : selectedReason;
-      await pendingSales.discardSaleWithAudit(sale.id, reason: reason);
+      if (!mounted) return;
+      final stillQueued = pendingSales.items.any((s) => s.id == sale.id);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              stillQueued ? l10n.reverifyPinStillQueued : l10n.reverifyPinSynced),
+          backgroundColor: stillQueued ? Colors.orange : Colors.green,
+        ),
+      );
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(l10n.saleDiscarded(reason)),
-          backgroundColor: Colors.grey.shade800,
+          content: Text(l10n.reconciliationFailed(e.toString())),
+          backgroundColor: Colors.red,
         ),
       );
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    customReasonCtrl.dispose();
   }
 
   @override
@@ -879,6 +429,23 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                           style: const TextStyle(fontSize: 12.5)),
                       onPressed: _busy ? null : () => _reconcileStockAndSync(sale),
                     ),
+                    // AUD-C4-022: only a PIN_REQUIRED conflict can be fixed by
+                    // re-elevating; the token the sale carried was single-use
+                    // and already consumed, so retry with a fresh one.
+                    if (sale.conflictType == ConflictType.pinRequired) ...[
+                      const SizedBox(height: 6),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFC47F17),
+                          // mob-22: 48dp minimum touch target.
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                        icon: const Icon(Icons.lock_reset, size: 16),
+                        label: Text(l10n.reverifyPinAction,
+                            style: const TextStyle(fontSize: 12.5)),
+                        onPressed: _busy ? null : () => _reverifyPinAndSync(sale),
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     Row(
                       children: [
@@ -890,7 +457,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                             ),
                             icon: const Icon(Icons.edit, size: 14),
                             label: Text(l10n.modifyItems, style: const TextStyle(fontSize: 12)),
-                            onPressed: _busy ? null : () => _showModifyItemsDialog(sale),
+                            onPressed: _busy ? null : () =>
+                                showDeadLetterModifyItemsDialog(context, sale),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -904,7 +472,8 @@ class _DeadLetterResolutionDialogState extends State<DeadLetterResolutionDialog>
                             ),
                             icon: const Icon(Icons.delete_forever, size: 14),
                             label: Text(l10n.discardSale, style: const TextStyle(fontSize: 12)),
-                            onPressed: _busy ? null : () => _showAuditedDiscardDialog(sale),
+                            onPressed: _busy ? null : () =>
+                                showDeadLetterDiscardDialog(context, sale),
                           ),
                         ),
                       ],

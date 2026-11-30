@@ -6,6 +6,24 @@ import { DataSource, EntityManager } from 'typeorm';
 // stock + order + invoice + payment atomically (BR-05, NFR-013).
 const storage = new AsyncLocalStorage<EntityManager>();
 
+// AUD-C4-016: per-transaction outcome. Fire-and-forget work (AuditService)
+// captures the ambient EntityManager and may only learn that its runner was
+// released AFTER a COMMIT or after a ROLLBACK — TypeORM releases the runner in
+// both cases and the "released" error alone cannot tell them apart. Recording
+// the settled outcome (as a promise, so a reader that races the transaction's
+// own resolution still gets the answer) lets such a sink decide correctly.
+export type TxOutcome = 'committed' | 'rolled-back';
+const txOutcomes = new WeakMap<EntityManager, Promise<TxOutcome>>();
+
+/**
+ * Outcome of the transaction that owns `em`, or undefined when `em` is not a
+ * tracked UnitOfWork transaction. Resolves once the transaction commits or
+ * rolls back.
+ */
+export function getTxOutcome(em: EntityManager | undefined): Promise<TxOutcome> | undefined {
+  return em ? txOutcomes.get(em) : undefined;
+}
+
 export function getTxEntityManager(): EntityManager | undefined {
   return storage.getStore();
 }
@@ -26,9 +44,21 @@ export async function withTx<T>(dataSource: DataSource, fn: (em: EntityManager) 
     if (attempt > 0) {
       await new Promise((r) => setTimeout(r, 20 + Math.floor(Math.random() * 60) * attempt));
     }
+    // Capture the runner + record its outcome. The deferred promise is stored
+    // before the callback runs so any captured ambient manager can await it.
+    let settleOutcome: (outcome: TxOutcome) => void = () => undefined;
+    const outcome = new Promise<TxOutcome>((resolve) => {
+      settleOutcome = resolve;
+    });
     try {
-      return await dataSource.transaction((em) => storage.run(em, () => fn(em)));
+      const result = await dataSource.transaction((em) => {
+        txOutcomes.set(em, outcome);
+        return storage.run(em, () => fn(em));
+      });
+      settleOutcome('committed');
+      return result;
     } catch (err) {
+      settleOutcome('rolled-back');
       const code =
         err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
       if (code !== '40001' && code !== '40P01') throw err;

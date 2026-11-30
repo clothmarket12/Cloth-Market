@@ -591,7 +591,12 @@ export class AuthService {
       'totp lookup failed',
       []
     );
-    return rows[0]?.totp_secret ?? mem?.active ?? null;
+    // AUD-C4-007: fall back to process memory ONLY when the query returned no
+    // row (the in-process/dev store). A row that EXISTS with totp_secret NULL
+    // is the deliberate out-of-band reset state — consulting the stale
+    // in-memory secret there would re-demand a code for a discarded factor.
+    const row = rows[0];
+    return row ? row.totp_secret : (mem?.active ?? null);
   }
 
   async getTotpStatus(rawPhone: string): Promise<{ enabled: boolean; pending: boolean }> {
@@ -624,7 +629,10 @@ export class AuthService {
       'totp pending lookup failed',
       []
     );
-    return rows[0]?.secret ?? mem?.pending ?? mem?.active ?? null;
+    // AUD-C4-007: same distinction as getTotpSecret — a present row with NULL
+    // secrets is the reset state, not a cache miss.
+    const row = rows[0];
+    return row ? row.secret : (mem?.pending ?? mem?.active ?? null);
   }
 
   // AUD-C2-005: read the active and pending secrets separately so callers can
@@ -644,9 +652,12 @@ export class AuthService {
       'totp state lookup failed',
       []
     );
+    // AUD-C4-007: a present row is authoritative even when its columns are
+    // NULL (out-of-band reset). Only a missing row falls back to memory.
+    const row = rows[0];
     return {
-      active: rows[0]?.active ?? mem?.active ?? null,
-      pending: rows[0]?.pending ?? mem?.pending ?? null
+      active: row ? row.active : (mem?.active ?? null),
+      pending: row ? row.pending : (mem?.pending ?? null)
     };
   }
 

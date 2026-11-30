@@ -61,6 +61,27 @@ const TAX_RATES_BPS: Record<string, number> = { zero: 0, textile: 0, std: 1700 }
 // issuing the query (keeps the 404 the pre-fix memory fallback produced).
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// AUD-C4-014: POS return idempotency request hash. The invoice is normalized
+// (trim + uppercase) exactly like the client's persisted return identity and
+// findInvoice's lookup, so a casing-different re-entry maps to the SAME key
+// and hash and replays the committed return instead of 409'ing and risking a
+// double-apply. Items are aggregated/sorted by the caller before hashing.
+export function posReturnRequestHash(input: {
+  invoiceId: string;
+  items: { variantId: string; qty: number; reason?: string | null }[];
+  refundMethod: 'cash' | 'original';
+}): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        invoiceId: (input.invoiceId ?? '').trim().toUpperCase(),
+        items: input.items.map((i) => ({ variantId: i.variantId, qty: i.qty, reason: i.reason ?? null })),
+        refundMethod: input.refundMethod
+      })
+    )
+    .digest('hex');
+}
+
 @Injectable()
 export class PosService {
   private readonly logger = new Logger(PosService.name);
@@ -897,15 +918,7 @@ export class PosService {
     const aggregatedItems = this.aggregateReturnItems(items);
     // APIDB-003: idempotent returns reuse checkout_idempotency under a distinct
     // namespace so a return key can never collide with a checkout key.
-    const requestHash = createHash('sha256')
-      .update(
-        JSON.stringify({
-          invoiceId,
-          items: aggregatedItems.map((i) => ({ variantId: i.variantId, qty: i.qty, reason: i.reason ?? null })),
-          refundMethod
-        })
-      )
-      .digest('hex');
+    const requestHash = posReturnRequestHash({ invoiceId, items: aggregatedItems, refundMethod });
     const nsKey = idempotencyKey ? 'return:' + idempotencyKey : undefined;
     if (nsKey) {
       // Replay BEFORE the single-use elevation token is consumed: a retry of

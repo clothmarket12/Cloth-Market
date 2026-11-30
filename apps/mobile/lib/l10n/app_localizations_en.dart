@@ -746,6 +746,24 @@ class AppLocalizationsEn extends AppLocalizations {
       'Inventory reconciled, but the device is still offline. The sale will sync automatically when reconnected.';
 
   @override
+  String get reverifyPinAction => 'Re-verify PIN';
+
+  @override
+  String get reverifyPinTitle => 'Re-verify Manager PIN';
+
+  @override
+  String reverifyPinReason(String id) {
+    return 'The previous PIN approval for sale $id was single-use and cannot be replayed. Enter Manager PIN to authorize this sale again.';
+  }
+
+  @override
+  String get reverifyPinSynced => 'PIN re-verified. Sale synced successfully.';
+
+  @override
+  String get reverifyPinStillQueued =>
+      'PIN re-verified, but the sale is still queued. Review the updated conflict.';
+
+  @override
   String get modifyItemsTitle => 'Modify Items for Sale';
 
   @override
@@ -771,6 +789,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get itemsModified => 'Sale items modified and re-queued for sync.';
+
+  @override
+  String get saleAlreadySyncedError =>
+      'This sale has already synced — review it on the server before refunding.';
 
   @override
   String get collectAdditionalCash =>

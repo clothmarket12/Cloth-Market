@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, formatPaisa, isTimeoutError, timeoutSignal } from '@/lib/api';
 import { Ltr, useI18n } from '@/lib/i18n';
+import { parseMarketplaceParams } from '@/lib/marketplace-params';
 import CardImage from './CardImage';
 
 interface Result {
@@ -86,15 +87,26 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
 
   // F-027: React to URL searchParams changes when clicking homepage chips or bento links.
   useEffect(() => {
-    const urlQ = searchParams.get('q') ?? '';
-    const urlCity = searchParams.get('city') ?? '';
-    const urlMaxPrice = Number(searchParams.get('max_price') ?? 0) || null;
-    if (urlQ || urlCity || urlMaxPrice) {
-      setQ(urlQ);
-      setCity(urlCity);
-      setMaxPricePaisa(urlMaxPrice);
-      void search(urlQ, urlCity, urlMaxPrice);
+    const params = parseMarketplaceParams(searchParams);
+    if (params.present) {
+      setQ(params.q);
+      setCity(params.city);
+      setMaxPricePaisa(params.maxPricePaisa);
+      void search(params.q, params.city, params.maxPricePaisa);
+      return;
     }
+    // AUD-C4-018: the URL is authoritative. Reaching a parameter-less URL
+    // (browser Back from /en?q=Lawn to /en, locale switch) must clear the
+    // previous search state instead of leaving stale inputs/results on screen.
+    // Safe on first mount: initial state is already empty.
+    abortRef.current?.abort();
+    setQ('');
+    setCity('');
+    setMaxPricePaisa(null);
+    setResults([]);
+    setSearched(false);
+    setBusy(false);
+    setError('');
   }, [searchParams, search]);
 
   return (

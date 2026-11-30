@@ -11,6 +11,7 @@ import { CustomerRepository } from '../customers/customer.repository';
 import { EARN_DIVISOR_PAISA, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { AuthService } from '../auth/auth.service';
+import { WebhooksService } from '../integrations/webhooks.service';
 import { resolveAdminActorId } from './admin.util';
 
 @Injectable()
@@ -22,7 +23,11 @@ export class AdminCaseService {
     private readonly loyaltyRepo: LoyaltyRepository,
     private readonly notifications: NotificationService,
     private readonly auth: AuthService,
-    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
+    // AUD-C4-012: webhook feed parity with cancel/void/returns. Optional so
+    // unit constructions without the integrations module still work (dispatch
+    // is a no-op without an outbox/DB).
+    @Optional() private readonly webhooks?: WebhooksService
   ) {}
 
 
@@ -300,6 +305,15 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
       // ambient withTx transaction (no partial-refund status exists yet).
       if (refundPaisa >= paid) {
         await this.ordersRepo.markPaymentsRefunded?.(report.tenantId, order.id, 'dispute_refund');
+      }
+      // AUD-C4-012: a dispute refund moves the same money as a cancel refund,
+      // so enqueue the same 'order.refunded' event (joins the ambient withTx
+      // via the outbox). Previously the dispute path emitted nothing.
+      if (refundPaisa > 0) {
+        await this.webhooks?.dispatch(report.tenantId, 'order.refunded', {
+          order: order.number,
+          amount_paisa: refundPaisa
+        });
       }
       const phone = order.customerSnapshot?.phone;
       if (phone) {

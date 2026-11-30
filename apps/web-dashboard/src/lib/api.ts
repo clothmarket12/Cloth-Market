@@ -144,6 +144,52 @@ export function isSessionValid(): boolean {
 
 let refreshInFlight: Promise<boolean> | null = null;
 
+// AUD-C4-026: the refresh token is a consume-once secret shared by every tab of
+// this origin through localStorage. `refreshInFlight` only dedupes concurrent
+// 401s INSIDE one JS context; two tabs would still rotate the same token and
+// the loser's 401 would wipe the shared session. Serialize the rotation across
+// tabs with the Web Locks API, re-reading the token INSIDE the lock so a tab
+// that queued behind another tab's rotation adopts the fresh token instead of
+// replaying the revoked one. The fallback (no Locks API) keeps the per-tab
+// single-flight behaviour — no storage side effects, so it is safe in private
+// or insecure contexts where `navigator.locks` is unavailable.
+async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (locks && typeof locks.request === 'function') {
+    return locks.request('cm-refresh', fn);
+  }
+  return fn();
+}
+
+async function runRefresh(): Promise<boolean> {
+  try {
+    return await withRefreshLock(async () => {
+      const refreshToken = getStoredRefreshToken();
+      if (!refreshToken) return false;
+      const accessToken = safeStorageGet('cm-dashboard-token');
+      const payload = accessToken ? decodeJwtPayload(accessToken) : null;
+      const body: Record<string, string> = { refresh_token: refreshToken };
+      if (payload && typeof payload.tenant_id === 'string') body.tenant_id = payload.tenant_id;
+      const res = await boundedFetch(API + '/auth/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) return false;
+      const json = (await res.json()) as { access_token?: string; refresh_token?: string; user?: SessionUser };
+      if (typeof json.access_token !== 'string') return false;
+      saveSession(
+        json.access_token,
+        typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken,
+        json.user ?? null
+      );
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** Exchange the stored refresh token for a new access+refresh pair (deduped across callers). */
 export function refreshAccessToken(): Promise<boolean> {
   // adm-06: a support session NEVER rotates the stored owner session — the
@@ -151,32 +197,7 @@ export function refreshAccessToken(): Promise<boolean> {
   // owner's identity into the support view.
   if (getSupportToken()) return Promise.resolve(false);
   if (!refreshInFlight) {
-    refreshInFlight = (async () => {
-      try {
-        const refreshToken = getStoredRefreshToken();
-        const accessToken = safeStorageGet('cm-dashboard-token');
-        if (!refreshToken) return false;
-        const payload = accessToken ? decodeJwtPayload(accessToken) : null;
-        const body: Record<string, string> = { refresh_token: refreshToken };
-        if (payload && typeof payload.tenant_id === 'string') body.tenant_id = payload.tenant_id;
-        const res = await boundedFetch(API + '/auth/refresh', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        if (!res.ok) return false;
-        const json = (await res.json()) as { access_token?: string; refresh_token?: string; user?: SessionUser };
-        if (typeof json.access_token !== 'string') return false;
-        saveSession(
-          json.access_token,
-          typeof json.refresh_token === 'string' ? json.refresh_token : refreshToken,
-          json.user ?? null
-        );
-        return true;
-      } catch {
-        return false;
-      }
-    })().finally(() => {
+    refreshInFlight = runRefresh().finally(() => {
       refreshInFlight = null;
     });
   }
@@ -478,7 +499,11 @@ export function onSessionExpired(listener: () => void): () => void {
 
 /** Clear local tokens and notify subscribers exactly once per expiry. */
 export function notifySessionExpired(): void {
-  clearSession();
+  // AUD-C4-023: a 401 during an active support session must NOT wipe the
+  // owner's stored session — only the in-memory support token is dropped. The
+  // App listener reloads and the stored owner session (if any) resumes on boot.
+  const supportActive = getSupportToken() !== null;
+  if (!supportActive) clearSession();
   if (expiryNotified) return;
   expiryNotified = true;
   for (const listener of [...sessionExpiredListeners]) {
@@ -488,6 +513,10 @@ export function notifySessionExpired(): void {
       // a subscriber crash must not break the failing request
     }
   }
+  // The App listener clears the support token and reloads; if no subscriber
+  // consumed it (or the reload is a no-op), drop the dead in-memory token so
+  // no further request keeps replaying it.
+  if (supportActive) clearSupportToken();
 }
 
 export async function api<T = unknown>(path: string, method = 'GET', body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {

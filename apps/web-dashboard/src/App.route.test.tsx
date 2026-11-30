@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from './lib/i18n';
+import { clearSupportToken, getSupportToken } from './lib/api';
 import App from './App';
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -30,6 +31,9 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  // adm-06: the legacy support token now lives in module memory — clear it so
+  // no test inherits another test's support session.
+  clearSupportToken();
   window.history.replaceState({}, '', '/');
 });
 
@@ -38,6 +42,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   fetchMock.mockReset();
   localStorage.clear();
+  clearSupportToken();
   window.history.replaceState({}, '', '/');
 });
 
@@ -195,7 +200,10 @@ describe('App ?tab= routing (dash-20)', () => {
     renderApp();
     expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeTruthy();
     expect(window.location.search).toBe('?tab=catalog');
-    expect(localStorage.getItem('cm-dashboard-token')).toBe(supportToken);
+    // AUD-C4-024: the legacy scoped token is held in module memory, never in
+    // the owner's cm-dashboard-token storage slot.
+    expect(getSupportToken()).toBe(supportToken);
+    expect(localStorage.getItem('cm-dashboard-token')).toBeNull();
   });
 
   it('6.6: clicking a low-stock row on Today lands on ?tab=catalog&low=1', async () => {

@@ -667,8 +667,18 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   async tryClaimCheckout(tenantId: string, key: string, requestHash?: string): Promise<boolean> {
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
+      // AUD-C4-015: completion-aware retention. Stale INCOMPLETE claims are
+      // pruned at 24h (a claim that never completed can only block retries),
+      // while COMPLETED claims — the replay source shared by checkout AND the
+      // adjust/return/void namespaces — are retained for 30 days so a late
+      // retry replays instead of re-applying the mutation.
       await em.query(
-        "DELETE FROM checkout_idempotency WHERE tenant_id = $1 AND created_at < now() - interval '24 hours'",
+        `DELETE FROM checkout_idempotency
+          WHERE tenant_id = $1
+            AND (
+              (completed_at IS NULL AND created_at < now() - interval '24 hours')
+              OR (completed_at IS NOT NULL AND created_at < now() - interval '30 days')
+            )`,
         [tenantId]
       );
       const initPayload = requestHash ? JSON.stringify({ __request_hash: requestHash }) : null;

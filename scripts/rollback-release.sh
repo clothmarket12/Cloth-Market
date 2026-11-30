@@ -13,6 +13,11 @@
 # that path non-interactively.
 #
 # Environment: APP_DIR, SERVICE_NAME, HEALTH_URL (see deploy-release.sh).
+#   STOREFRONT_SERVICE_NAME  systemd unit running the Next.js storefront
+#                      (default: unset = skip). AUD-C4-006: mirrors the
+#                      deploy-side opt-in restart (AUD-C3-005) — without it
+#                      the still-running SSR process keeps serving the newer
+#                      build against the rolled-back API.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -59,6 +64,15 @@ ln -sfn "$RELEASE_DIR" "$APP_DIR/current"
 if [ -n "$SERVICE_NAME" ]; then
   log "restarting $SERVICE_NAME"
   sudo systemctl restart "$SERVICE_NAME"
+fi
+
+# AUD-C4-006: the storefront payload is a Node SSR process (`next start`), so
+# the rollback must restart it too or it keeps serving the newer build from
+# memory against the rolled-back API. Opt-in via STOREFRONT_SERVICE_NAME,
+# mirroring deploy-release.sh (AUD-C3-005).
+if [ -n "${STOREFRONT_SERVICE_NAME:-}" ]; then
+  log "restarting storefront unit $STOREFRONT_SERVICE_NAME"
+  sudo systemctl restart "$STOREFRONT_SERVICE_NAME"
 fi
 
 log "health gate: $HEALTH_URL"
