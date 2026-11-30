@@ -82,3 +82,20 @@ Verification evidence per cycle and per batch. Only tests actually run are recor
 | `pnpm check:env` | 92 keys, no drift |
 | `pnpm deps:check` | PASS |
 | restore-drill/release YAML | parses; deploy-release.sh `bash -n` clean |
+
+## Cycle 3 final verification (2026-11-30, HEAD 256bee3)
+
+| Gate | Result |
+| --- | --- |
+| api `pnpm lint` + `pnpm lint:scripts` | PASS |
+| api `NODE_ENV=test pnpm test` | **305 suites** |
+| api `pnpm test:financial` + `financial-selfcheck` | 16/16 + selfcheck PASS |
+| api `pnpm test:contract` / `test:openapi` | 164 / 206 |
+| api `pnpm test:challenger` / `test:prod-auth` / `test:concurrency` | 83 / 28 / 6 |
+| api `pnpm test:coverage` | ratchet green (catalog 52.4, orders 37.3, auth 65) |
+| storefront `pnpm lint` + `pnpm test` | 86/86; build (596 pages) + prerender PASS |
+| dashboard `pnpm lint` + `pnpm test` + build | 175/175, build PASS |
+| admin `pnpm lint` + `pnpm test` + build | 56/56, build PASS |
+| mobile `flutter analyze` + `flutter test` | clean, 110/110 |
+| budgets / check:env / deps:check | 17/17; 92 keys; PASS |
+| deploy-release.sh `bash -n` + workflow YAML parse | PASS |
