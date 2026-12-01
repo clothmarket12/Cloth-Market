@@ -4,11 +4,55 @@
 
 import * as assert from 'node:assert/strict';
 import { InMemoryCustomerRepository } from '../src/modules/customers/in-memory-customer.repository';
+import { TypeOrmCustomerRepository } from '../src/modules/customers/typeorm-customer.repository';
 import { UnitCheck } from './lib/check';
 
 const TENANT = 'abab1111-2222-4333-8444-555566667777';
 
 export async function runCustomersSpecs(check: UnitCheck): Promise<void> {
+  await check('customers: upsertByPhone retries once when a concurrent insert wins the unique race (SYS2-DB-004)', async () => {
+    // The 23505 surfaces only under a live race; emulate the exact contract
+    // withTx relies on: dataSource.transaction(fn) runs fn(em) and the first
+    // ON CONFLICT insert throws 23505 while the winner commits in between.
+    let insertAttempts = 0;
+    const row = {
+      id: 'cus-retry-1',
+      tenant_id: TENANT,
+      name: 'Retry',
+      phone: '03001234567',
+      email: null,
+      city: null,
+      addresses: [] as string[],
+      notes: null,
+      total_orders: 0,
+      total_spent_paisa: '0',
+      last_order_at: null,
+      created_at: new Date(),
+      archived_at: null
+    };
+    const em = {
+      query: async (sql: string) => {
+        if (String(sql).includes('ON CONFLICT')) {
+          insertAttempts += 1;
+          if (insertAttempts === 1) {
+            const err = new Error('duplicate key value violates unique constraint') as Error & { code: string };
+            err.code = '23505';
+            throw err;
+          }
+          return [row];
+        }
+        return [];
+      }
+    };
+    const dataSource = {
+      transaction: async (fn: (m: unknown) => Promise<unknown>) => fn(em)
+    } as unknown as import('typeorm').DataSource;
+    const repo = new TypeOrmCustomerRepository(dataSource);
+    const rec = await repo.upsertByPhone(TENANT, { phone: '03001234567', name: 'Retry' });
+    assert.equal(rec.id, 'cus-retry-1');
+    assert.equal(insertAttempts, 2, 'exactly one retry after the 23505');
+  });
+
   await check('customers: createCustomer rejects duplicate phones with PHONE_EXISTS (cus-01)', async () => {
     const repo = new InMemoryCustomerRepository();
     await repo.createCustomer(TENANT, { phone: '03001112222', name: 'Asma' });
