@@ -1,0 +1,325 @@
+{
+  "meta": {
+    "kind": "adversarial-fix-review",
+    "reviewedHead": "b27096a",
+    "reviewedAt": "2026-12-02",
+    "scope": "All already-fixed findings across the five-cycle program (157) + system audit (93) + v2 audit (48) = 298 distinct findings",
+    "method": "10 read-only verifier agents, one per finding group; each fix re-located in the current tree and attacked across correctness, edge cases, concurrency, regressions and test coverage. Verdicts: CONFIRMED_FIXED / PARTIAL / REFUTED / REGRESSED / UNVERIFIABLE."
+  },
+  "summary": {
+    "total": 298,
+    "confirmedFixed": 282,
+    "partial": 13,
+    "refuted": 1,
+    "regressed": 0,
+    "unverifiable": 2
+  },
+  "groups": [
+    {
+      "group": "g1",
+      "file": "audit-artifacts/final-findings.json",
+      "count": 56,
+      "confirmed": 53,
+      "partial": 1,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 2
+    },
+    {
+      "group": "g2",
+      "file": "audit-artifacts/final-findings.json",
+      "count": 33,
+      "confirmed": 33,
+      "partial": 0,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g3",
+      "file": "audit-artifacts/final-findings.json",
+      "count": 30,
+      "confirmed": 29,
+      "partial": 1,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g4",
+      "file": "audit-artifacts/final-findings.json",
+      "count": 30,
+      "confirmed": 30,
+      "partial": 0,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g5",
+      "file": "audit-artifacts/final-findings.json",
+      "count": 30,
+      "confirmed": 27,
+      "partial": 3,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g6",
+      "file": "audit-artifacts/system-findings.json",
+      "count": 27,
+      "confirmed": 26,
+      "partial": 1,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g7",
+      "file": "audit-artifacts/system-findings.json",
+      "count": 25,
+      "confirmed": 24,
+      "partial": 1,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g8",
+      "file": "audit-artifacts/system-findings.json",
+      "count": 26,
+      "confirmed": 24,
+      "partial": 2,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g9",
+      "file": "audit-artifacts/system-findings-v2.json",
+      "count": 17,
+      "confirmed": 15,
+      "partial": 1,
+      "refuted": 1,
+      "regressed": 0,
+      "unverifiable": 0
+    },
+    {
+      "group": "g10",
+      "file": "audit-artifacts/system-findings-v2.json",
+      "count": 24,
+      "confirmed": 21,
+      "partial": 3,
+      "refuted": 0,
+      "regressed": 0,
+      "unverifiable": 0
+    }
+  ],
+  "topIssues": [
+    {
+      "id": "SYS-MOB-002",
+      "severity": "High",
+      "issue": "The release APK's network_security_config.xml permits cleartext only for loopback/emulator hosts (localhost, 127.0.0.1, 10.0.2.2, 10.0.3.2), yet the login screen still advertises http://<lanIp>:3000 and the Dart guard api.dart:92 (isPrivateLanHost passes 10/8, 192.168/16, 172.16/12) accepts those hosts — so the OS blocks a real self-hosted LAN shop IP before the request leaves the device. The named deployment model (release APK -> self-hosted LAN shop over HTTP) still fails out-of-the-box; the operator must hand-edit the NSC XML and rebuild per shop IP.",
+      "recommendation": "Reconcile policy with UI: either ship a release network-security config that permits the documented private-LAN ranges (or a configurable base-config override), or make the login screen and Dart guard reject non-permitted hosts with a clear error. Ensure dev_login.dart only advertises what the release build will actually allow."
+    },
+    {
+      "id": "AUD-C1-016",
+      "severity": "Medium",
+      "issue": "sms.gateway_url was relabeled 'Reserved ... not consumed yet' and masked on read, but the second half of the recommendation was skipped: no `reserved:true`, so SettingsTab.tsx:164 still renders it writable and PATCH /shop/settings still accepts and stores it. The stored value still has zero consumers (runtime-env.ts reads only env). 'Admin sets a value -> silent no-op' persists, now only labeled rather than prevented.",
+      "recommendation": "Add `reserved: true` to the sms.gateway_url setting definition so the admin hides it via the existing `!s.reserved` gate, and make PATCH /shop/settings reject or no-op writes to reserved keys."
+    },
+    {
+      "id": "SYS-DEP-003",
+      "severity": "Medium",
+      "issue": "Release-build gate, APK artifact and signing story are fixed, but the SBOM sub-item was not: release.yml:288 still runs `syft dir:. --exclude './.git/**'` with no pubspec.lock input and no Dart cataloger, so the mobile dependency graph remains invisible to the supply-chain record.",
+      "recommendation": "Point the SBOM step at apps/mobile/pubspec.lock and enable a Dart/Flutter cataloger (or generate a lockfile-based SPDX for the mobile app) so mobile dependencies appear in release/sbom.spdx.json."
+    },
+    {
+      "id": "SYS-TST-011",
+      "severity": "Medium",
+      "issue": "Only the Dart-side golden fixture/pinning test landed. No API-side suite POSTs the serialized payload to a live ephemeral checkout: the fixture's only consumer is apps/mobile/test/offline_checkout_payload_golden_test.dart, apps/api has no reference to it, and apps/mobile has no integration_test/. A field-shape drift on the API side (e.g. renaming a SingleCheckoutDto field) still passes every API gate.",
+      "recommendation": "Add an API-side contract test (apps/api or tests/e2e) that seeds var-1/var-2 and POSTs the committed offline_checkout_replay_payload fixture to a live ephemeral checkout, asserting acceptance — and remove the unbacked SYS2-TST-006 comment in the Dart test claiming that suite exists."
+    },
+    {
+      "id": "SYS2-TST-006",
+      "severity": "Medium",
+      "issue": "The API-side half is still absent: grep for offline_checkout_replay_payload/'flutter-pos'/'replay_payload' across apps/api and tests/e2e returns nothing, and the golden test's header falsely claims 'the API-side contract suite POSTs this exact file'. A SingleCheckoutDto field rename still passes every API gate, so cross-language drift remains only half closed.",
+      "recommendation": "Implement the actual API-side replay suite, or delete the false claim and record the half-close as an accepted owner decision. One API-side contract test closes both SYS-TST-011 and SYS2-TST-006."
+    },
+    {
+      "id": "SYS2-ADM-003",
+      "severity": "Low",
+      "issue": "The release gate was never extended to the dashboard origin. release.yml:96-113 still hardcodes the needle 'http://localhost:3000/api/v1' inside check_bundle and invokes it only for PROD_NEXT_API_BASE/PROD_VITE_API_URL; support-session.ts:5 still bakes DASHBOARD_ORIGIN = VITE_DASHBOARD_URL ?? 'http://localhost:3003'. A production tag with VITE_API_URL set but VITE_DASHBOARD_URL unset still ships localhost:3003 links with no gate to catch it — the exact failure the finding named (fix refuted).",
+      "recommendation": "Extend the release.yml bundle check to grep for 'http://localhost:3003' and fail the build whenever VITE_DASHBOARD_URL would fall back to localhost, alongside the existing localhost:3000 gate."
+    },
+    {
+      "id": "AUD-C3-014",
+      "severity": "Low",
+      "issue": "The idempotency header is now sent, but the key is minted per invocation (crypto.randomUUID at CatalogScreen.tsx:238), so a lost response after a server commit followed by a re-click generates a fresh key and the server applies the delta twice. Key reuse only happens in the PIN-reprompt loop, which fires only on PIN_REQUIRED/STOCK_INSUFFICIENT — both thrown before anything is committed — so the loop never actually replays a committed adjustment.",
+      "recommendation": "Mint the idempotency key once per cart/adjustment attempt (or per open dialog) and reuse it across retries after ambiguous outcomes, matching the mobile dialog's per-dialog key lifecycle."
+    },
+    {
+      "id": "SYS-MOB-005",
+      "severity": "Low",
+      "issue": "Mobile now holds abandoned carts, but that only relabels 'open' rows to 'held'; the rows still accumulate unbounded because CartPrunerService (cart-pruner.service.ts:22) stays gated on CART_PRUNE_ENABLED, still `false` in .env.production.example:184, and the claimed owner-checklist step is absent from docs/Deployment-Runbook.md. The retention pass only deletes terminal completed/expired rows, never held ones.",
+      "recommendation": "Flip CART_PRUNE_ENABLED to a safe default in the production env example (or wire the pruner on), ensure held carts are actually expired by the pruner, and add an explicit runbook/checklist step to enable cart pruning on deploy."
+    },
+    {
+      "id": "SYS-ADM-008",
+      "severity": "Low",
+      "issue": "t3-admin grew from 3 to 6 tests, but the five weightiest recommended flows — dispute-remedy refund, content ban suspending the shop, user block + blocked-login, audit CSV export, and the cross-origin support deep link — still have no browser coverage; the spec's own header concedes they remain vitest/API-suite-only and are recorded as follow-up.",
+      "recommendation": "Add seeded tier-3 e2e coverage for at least the refund, content-ban and audit-CSV flows, or record the deferral as an accepted owner decision in DECISIONS_AND_ASSUMPTIONS.md rather than an execution-log follow-up."
+    },
+    {
+      "id": "SYS-UX-014",
+      "severity": "Low",
+      "issue": "Mobile POS tax line now resolves the real applied rate, but the web-dashboard half is unfixed: en.ts:130 'pos.taxLine': 'Tax (17% GST): +{amount}' and ur.ts:131 still hardcode 17%, rendered unchanged by PosScreen.tsx:643. A tenant with a 0%/18% rate still sees a dashboard tax line claiming 17% while being charged the real rate.",
+      "recommendation": "Replace the hardcoded 17% with the resolved applied rate (or a neutral 'Tax' label) in both en.ts and ur.ts, mirroring the mobile fix in pos_screen.dart."
+    },
+    {
+      "id": "SYS-UX-016",
+      "severity": "Low",
+      "issue": "The 001-071->074 drift was bumped, but only to a new hardcoded number, not the version-agnostic form or drift-check the recommendation required. Ledger now ends at 081 while PROJECT.md:78 still says '001..078' and Deployment-Runbook.md:102 still says '(ledger currently at 078)'. The same prose-drift class has resurfaced (078 vs 081).",
+      "recommendation": "Replace hardcoded ledger numbers with a schema_migrations reference and add a CI grep asserting the highest migration number equals every documented count; fix the 078->081 prose now."
+    },
+    {
+      "id": "SYS2-ADM-004",
+      "severity": "Low",
+      "issue": "Only the billing/subscription slice landed (t3-admin.spec.ts:319 adds a billing lifecycle test). The remaining recommended specs — dispute-remedy refund, content ban, user block, CSV export, and the admin-side support-session deep link — are absent, and the gap is recorded only as an execution-log follow-up, not an accepted owner decision.",
+      "recommendation": "Add the missing tier-3 specs or record the deferral as an accepted decision in DECISIONS_AND_ASSUMPTIONS.md; otherwise re-open this finding rather than counting it partially closed."
+    },
+    {
+      "id": "SYS2-UX-001",
+      "severity": "Low",
+      "issue": "Docs drift again: migrations now run to 081 (docs/README.md:32 is correct), but PROJECT.md:78 still says '001..078' and Deployment-Runbook.md:102 still says 'ledger currently at 078'. The durable schema_migrations reference was never applied, only a 074->078 bump.",
+      "recommendation": "Apply the same durable fix as SYS-UX-016: single-source the ledger range from schema_migrations and add a CI doc-consistency check; correct the 078->081 prose now."
+    },
+    {
+      "id": "SYS2-UX-003",
+      "severity": "Low",
+      "issue": "Suite-count docs disagree with each other and reality: docs/README.md:60/70-73 still says 175/49/144/34, TEST_READY.md says 339/121/192/71, Release-Notes.md:41 says 339 but :48-50 still says dashboard 180/admin 57/storefront 100, and Runbook:259-260 says e2e(290)/challenger(59)/financial(14)/prod-auth(10). Only TEST_READY and one Release-Notes line were aligned.",
+      "recommendation": "Single-source suite counts (generate from test runners or one canonical doc) and add a CI doc-consistency check that fails on stale counts instead of relying on manual re-bumping."
+    },
+    {
+      "id": "AUD-C1-049",
+      "severity": "Medium",
+      "issue": "GitHub-side environment item: concerns remote repo reachability, owner credentials (git remote = https://github.com/clothmarket12/Cloth-Market.git) and GitHub run history — none verifiable from the working tree; no code change is possible.",
+      "recommendation": "Owner to verify on GitHub: confirm the remote repo is reachable and owner credentials are valid, then record the outcome and update cycleStatus accordingly (verifiable only via GitHub, not the repo)."
+    },
+    {
+      "id": "AUD-C1-050",
+      "severity": "Low",
+      "issue": "restore-drill execution history lives only in GitHub Actions run records (restore-drill.yml:7-11 cron '0 3 * * 0' + workflow_dispatch); no in-repo run record exists, so the drill cannot be confirmed from the working tree.",
+      "recommendation": "Owner to confirm the scheduled restore drill has actually run in GitHub Actions and record the last successful drill date, or add an in-repo run log/artifact so the drill is verifiable from source."
+    }
+  ],
+  "recommendations": [
+    "Close the only surviving High (SYS-MOB-002): align the release network-security policy with the advertised self-hosted LAN-over-HTTP flow (or gate the login screen/Dart guard to permitted hosts) so the release APK works out-of-the-box against a private LAN shop.",
+    "Finish the two half-closed contract gaps together: (a) AUD-C3-014 per-cart idempotency-key reuse across retries, and (b) SYS-TST-011/SYS2-TST-006 — implement the actual API-side contract test that POSTs the golden offline_checkout_replay_payload fixture to a live ephemeral checkout (one suite closes both).",
+    "Add the missing tier-3 e2e coverage (SYS-ADM-008 / SYS2-ADM-004): dispute-remedy refund, content ban, user block + blocked-login, audit CSV export, and support-session deep link — or record the deferral as an accepted decision in DECISIONS_AND_ASSUMPTIONS.md.",
+    "Finish the release-gate fix for the dashboard origin (SYS2-ADM-003): extend check_bundle in release.yml to reject the localhost:3003 fallback when VITE_DASHBOARD_URL is unset, mirroring the existing localhost:3000 gate.",
+    "Replace manual number-bumping with durable, CI-enforced doc consistency (SYS-UX-016 / SYS2-UX-001 / SYS2-UX-003): single-source the migration ledger and suite counts from runners/schema_migrations and add a drift check that fails stale prose.",
+    "Apply the three small contained follow-ups: AUD-C1-016 (reserved:true on sms.gateway_url + reject writes), SYS-DEP-003 (Dart/Flutter SBOM input via pubspec.lock + cataloger), SYS-UX-014 (dashboard POS tax label resolves the real rate).",
+    "Resolve the unbounded-pos_carts residual (SYS-MOB-005): enable CART_PRUNE_ENABLED by default for production and add an owner-checklist/runbook step so held carts are actually expired.",
+    "Owner to verify the two GitHub-side/external items from source-unverifiable findings: AUD-C1-049 (remote reachability + owner credentials) and AUD-C1-050 (restore-drill run history), and record the outcomes."
+  ],
+  "nonConfirmed": [
+    {
+      "id": "AUD-C1-016",
+      "verdict": "PARTIAL",
+      "severity": "Medium",
+      "refutation": "Docs corrected (settings.util.ts:56-80 now says 'Reserved ... not consumed yet' and the value is write-only/masked on read), but the recommendation's second half was skipped: no `reserved:true`, so the setting is still rendered writable in the admin (SettingsTab.tsx:164 `!s.reserved && s.type !== 'boolean'`) and PATCH /shop/settings still accepts+stores it. The stored value still has zero consumers (runtime-env.ts:26-27 reads only env; grep shows no read of platform_settings['sms.gateway_url']). The 'admin sets a value -> silent no-op' core defect persists, now only labeled rather than prevented."
+    },
+    {
+      "id": "AUD-C1-049",
+      "verdict": "UNVERIFIABLE",
+      "severity": "Medium",
+      "refutation": "GitHub-side environment item: the finding concerns remote repo reachability and owner credentials (git remote = https://github.com/clothmarket12/Cloth-Market.git) plus GitHub run history, none verifiable from the working tree. cycleStatus is 'Not Verified'; no code change is possible."
+    },
+    {
+      "id": "AUD-C1-050",
+      "verdict": "UNVERIFIABLE",
+      "severity": "Low",
+      "refutation": "restore-drill execution history lives only in GitHub Actions run records (restore-drill.yml:7-11 schedule cron '0 3 * * 0' + workflow_dispatch); no in-repo run record exists. cycleStatus is 'Not Verified'; external-only."
+    },
+    {
+      "id": "AUD-C3-014",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "The header is now sent, but the key is minted per invocation (crypto.randomUUID() at apps/web-dashboard/src/screens/CatalogScreen.tsx:238), so a lost response (timeout/5xx after server commit) followed by a re-click generates a FRESH key and the server applies the delta a second time — the exact scenario the finding named. The key is only reused inside the PIN-reprompt loop (:240-263), which fires only on PIN_REQUIRED/STOCK_INSUFFICIENT — both thrown by the server BEFORE tryClaimAdjust, i.e. nothing was applied yet, so the loop never actually replays a committed adjustment either. Unlike the mobile dialog (which stays open on error and reuses its per-dialog key), the dashboard has no dialog to persist the key across re-clicks, so the double-apply window remains open."
+    },
+    {
+      "id": "SYS-MOB-002",
+      "verdict": "PARTIAL",
+      "severity": "High",
+      "refutation": "The release network_security_config.xml permits cleartext only for localhost/127.0.0.1/10.0.2.2/10.0.3.2, while the login screen still advertises http://<lanIp>:3000 (dev_login.dart:248-249) and the Dart guard api.dart:92 (isPrivateLanHost allows 10/8, 192.168/16, 172.16/12) passes such hosts — so the OS network stack blocks a real self-hosted LAN shop IP before the request leaves the device. The finding's named deployment model (release APK -> self-hosted LAN shop over HTTP) still fails out-of-the-box; the operator must hand-edit the NSC XML and rebuild per shop IP. Loopback/emulator defaults and error surfacing are fixed, and the CIDR limitation is documented, but the core production scenario is resolved only by a manual operator step, not a code-level fix."
+    },
+    {
+      "id": "SYS-MOB-005",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "The mobile client now holds abandoned carts (pos_charge_flow.dart:53-61 POST /pos/carts/:id/hold), but that only relabels 'open' rows to 'held' — the rows still accumulate unbounded because the pruner that expires open/held carts (CartPrunerService, cart-pruner.service.ts:22) remains gated on CART_PRUNE_ENABLED which is still `false` in .env.production.example:184, and the claimed owner-checklist step is absent from docs/Deployment-Runbook.md (grep returns 0 matches). The retention pass (admin-audit.service.ts pos_prune_terminal_carts) only deletes terminal completed/expired rows, never held ones, so the finding's 'pos_carts grows without bound' impact persists in a default production deployment."
+    },
+    {
+      "id": "SYS-ADM-008",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "The tier-3 admin spec grew from 3 to 6 tests (sign-in, lifecycle, reject/restore, metrics, billing/plan/dunning at t3-admin.spec.ts:319), but the finding's recommendation named five weightiest flows: dispute-remedy refund, content ban suspending the shop, user block + blocked-login, audit CSV export, and the cross-origin support deep link. None of those has browser coverage — the spec's own header (t3-admin.spec.ts:9-13) explicitly concedes they 'remain vitest/API-suite-only' and are recorded as follow-up needing seeded fixtures. The remediation log itself labels this 'ADM-004 partial', so the finding is only partially closed."
+    },
+    {
+      "id": "SYS-DEP-003",
+      "verdict": "PARTIAL",
+      "severity": "Medium",
+      "refutation": "Release-build gate, APK artifact and signing story are fixed (ci.yml:492-524 flutter build apk --release gated on signing secrets + APK artifact upload; release.yml:221-248 downloads and attaches the APK, includes it in SHA256SUMS.txt at release.yml:297; signing story documented in apps/mobile/README.md:30-63). However the SBOM sub-item was not implemented: the SBOM step is still `syft dir:. --exclude './.git/**' -o spdx-json=release/sbom.spdx.json` (release.yml:288) with no pubspec.lock input and no Dart cataloger, so the mobile dependency graph remains invisible to the supply-chain record as the finding described."
+    },
+    {
+      "id": "SYS-TST-011",
+      "verdict": "PARTIAL",
+      "severity": "Medium",
+      "refutation": "Only the first half of the recommendation landed. The finding's core gap was 'No single test replays the Dart-serialized payload against the live API', but no API-side suite POSTs the fixture to a live ephemeral checkout: a repo-wide grep for 'offline_checkout_replay_payload' matches only apps/mobile/test/offline_checkout_payload_golden_test.dart:35 — the apps/api side has no reference to the fixture (the SYS2-TST-006 comment in the Dart test claiming 'the API-side contract suite POSTs this exact file' is unbacked). apps/mobile also still has no integration_test/ directory or integration_test dev-dependency (pubspec.yaml). Consequence: a field-shape drift on the API side (e.g. renaming SingleCheckoutDto.redeem_points) still passes every gate, because the Dart test only validates the fixture against a hand-ported Dart copy of the DTO, never the real DTO through a live API."
+    },
+    {
+      "id": "SYS-UX-014",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "Mobile half fixed: pos_screen.dart:579-587 renders l10n.taxGstRate(_singleAppliedTaxRateBps) or neutral taxGst, with _singleAppliedTaxRateBps resolving the actual cart rate (pos_screen.dart:90-100). Dashboard half NOT fixed: apps/web-dashboard/src/lib/i18n/en.ts:130 'pos.taxLine': 'Tax (17% GST): +{amount}' and ur.ts:131 still hardcode 17%, and PosScreen.tsx:643 renders it unchanged. A tenant with a 0%/18% rate still sees a dashboard POS tax line claiming 17% while charging the real rate — exactly the finding's impact on the web-dashboard platform."
+    },
+    {
+      "id": "SYS-UX-016",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "The 001-071→074 drift was updated, but only to a new hardcoded number, not the version-agnostic form or the drift-check the recommendation required. Current ledger ends at 081 (apps/api/migrations contains 081*.sql; migration 081 added in 6d44b26). PROJECT.md:78 still hardcodes '001..078' and docs/Deployment-Runbook.md:102 still says '(ledger currently at 078)', while docs/README.md:32 correctly reads '001-081'. The same prose-drift class has resurfaced (078 vs 081)."
+    },
+    {
+      "id": "SYS2-ADM-003",
+      "verdict": "REFUTED",
+      "severity": "Low",
+      "refutation": "The release gate was never extended to the dashboard origin. .github/workflows/release.yml:96-113 still hardcodes the needle 'http://localhost:3000/api/v1' inside check_bundle and invokes it only for PROD_NEXT_API_BASE / PROD_VITE_API_URL; there is no grep for 'http://localhost:3003' anywhere in the workflow (the only occurrence of the string is the fallback itself at release.yml:84). apps/web-admin/src/lib/support-session.ts:5 still bakes DASHBOARD_ORIGIN = VITE_DASHBOARD_URL ?? 'http://localhost:3003'. A production tag with VITE_API_URL set but VITE_DASHBOARD_URL unset still ships 'Open Shop Dashboard' links pointing at localhost:3003 with no gate to catch it — the exact failure the finding described."
+    },
+    {
+      "id": "SYS2-ADM-004",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "Only the billing/subscription slice landed: tests/e2e/tier3/t3-admin.spec.ts:319 adds a tier-3 billing lifecycle test (plan create/deactivate, shop plan change, dunning pass + audit row), raising the spec from 3 to 5 test blocks. The remaining recommended specs — dispute-remedy refund, content ban, user block, CSV export, and the admin-side support-session deep link — are still absent (no spec references run-dunning, /admin/reports/:id/remedy, /admin/users, audit-log.csv or support-session), and the gap is recorded only as an execution-log follow-up (REMEDIATION_EXECUTION_LOG.md:255), not as an accepted owner decision in DECISIONS_AND_ASSUMPTIONS.md."
+    },
+    {
+      "id": "SYS2-TST-006",
+      "verdict": "PARTIAL",
+      "severity": "Medium",
+      "refutation": "The API-side half is still absent. grep for offline_checkout_replay_payload / 'flutter-pos' / 'replay_payload' across apps/api and tests/e2e returns nothing; the fixture's only consumer remains apps/mobile/test/offline_checkout_payload_golden_test.dart:35. The golden test's header (apps/mobile/test/offline_checkout_payload_golden_test.dart:8-12) falsely claims 'the API-side contract suite (apps/api) POSTs this exact file to a live ephemeral checkout after seeding var-1/var-2' — no such suite exists. A SingleCheckoutDto field rename still passes every API gate, so cross-language drift stays only half closed."
+    },
+    {
+      "id": "SYS2-UX-001",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "The hardcoded count drifted again instead of taking the durable fix. Migrations now run to 081 (apps/api/migrations/081_plans_admin_write_grants.sql) and docs/README.md:32 says 'migrations 001-081', but PROJECT.md:78 still says '001..078' and docs/Deployment-Runbook.md:102 still says 'ledger currently at 078'. The fix only bumped 074->078 and did not replace the number with a schema_migrations ledger reference as the recommendation offered, so the docs disagree again (078 vs 081)."
+    },
+    {
+      "id": "SYS2-UX-003",
+      "verdict": "PARTIAL",
+      "severity": "Low",
+      "refutation": "The docs still disagree with each other and with reality. docs/README.md:60/70-73 still says 175/49/144/34 suites (untouched); TEST_READY.md:10/19/21/22 says 339/121/192/71; docs/Release-Notes.md:41 says 339 but :48-50 still says dashboard 180/admin 57/storefront 100 (stale); docs/Deployment-Runbook.md:259-260 still says e2e(290)/challenger(59)/financial(14)/prod-auth(10). Commit 748b50b aligned only TEST_READY + the Release-Notes API line; README's matrix and the remaining Release-Notes/Runbook counts were never updated."
+    }
+  ]
+}
