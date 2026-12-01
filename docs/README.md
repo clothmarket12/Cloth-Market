@@ -33,7 +33,7 @@ pnpm install
 pnpm --filter @clothmarket/api migrate:super
 
 # 4. Start the API
-pnpm --filter @clothmarket/api dev:api   # or: cd apps/api && pnpm start:dev
+pnpm dev:api   # or: cd apps/api && pnpm start:dev
 
 # 5. Start the web apps (separate terminals)
 cd apps/web-storefront && pnpm dev        # :3001

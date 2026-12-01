@@ -99,7 +99,7 @@ contains the `http://localhost:3000/api/v1` fallback.
 
 ```bash
 cd apps/api
-NODE_ENV=production pnpm migrate:super   # applies all pending migrations (ledger currently at 074), checksum-verified
+NODE_ENV=production pnpm migrate:super   # applies all pending migrations (ledger currently at 078), checksum-verified
 ```
 
 - Migrations are immutable once applied (checksum ledger,

@@ -75,7 +75,7 @@
 - `apps/api/src/modules/catalog/`: Products, variants, categories, media upload.
 - `apps/api/src/modules/returns/`: Return requests management.
 - `apps/api/src/modules/shipping/`: Shipping providers, pickup codes, tracking.
-- `apps/api/migrations/`: SQL migration files (currently `001`..`074`; see the ledger in schema_migrations).
+- `apps/api/migrations/`: SQL migration files (currently `001`..`078`; the authoritative ledger is the schema_migrations table).
 - `apps/mobile/lib/`: Flutter screens, offline queue, models, widgets, services.
 - `apps/mobile/test/`: Flutter widget & unit tests.
 - `apps/web-dashboard/src/`: Merchant dashboard screens and components.
