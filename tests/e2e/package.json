@@ -6,7 +6,9 @@
   "scripts": {
     "lint": "tsc --noEmit",
     "test:harness": "node --test harness/harness.test.ts",
-    "test:prod-smoke": "node scripts/storefront-prod-smoke.ts",
+    "test:prod-smoke": "node scripts/storefront-prod-smoke.ts && node scripts/consoles-prod-smoke.ts",
+    "test:prod-smoke:storefront": "node scripts/storefront-prod-smoke.ts",
+    "test:prod-smoke:consoles": "node scripts/consoles-prod-smoke.ts",
     "test:list": "playwright test --list",
     "test:list:check": "node scripts/assert-no-empty-projects.mjs",
     "test": "playwright test"

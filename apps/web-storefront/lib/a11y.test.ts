@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import Notice from '../app/components/Notice';
+import Notice, { LiveStatus } from '../app/components/Notice';
 
 // SYS-UX-001 / SYS-UX-011: storefront async feedback must be exposed to AT and
 // identity inputs must carry autocomplete tokens. There is no DOM test runner
@@ -40,6 +40,13 @@ describe('shared Notice live-region semantics (SYS-UX-001)', () => {
     expect((el.props as { className?: string }).className).toBe('notice err');
     expect((el.props as { id?: string }).id).toBe('checkout-error');
   });
+
+  it('LiveStatus renders an off-screen polite live region (SYS2-SF-004)', () => {
+    const el = LiveStatus({ children: 'Cart (2)' });
+    expect((el.props as { className?: string }).className).toBe('sr-only');
+    expect((el.props as Record<string, unknown>)['aria-live']).toBe('polite');
+    expect((el.props as Record<string, unknown>)['aria-atomic']).toBe('true');
+  });
 });
 
 describe('storefront a11y wiring (SYS-UX-001)', () => {
@@ -71,10 +78,13 @@ describe('storefront a11y wiring (SYS-UX-001)', () => {
     expect(account).toContain('autoComplete="email"');
   });
 
-  it('cart-count changes are announced politely (SYS-UX-001)', () => {
+  it('cart-count changes are announced via the shared live region (SYS-UX-001 / SYS2-SF-004)', () => {
     for (const file of [shop, product]) {
-      expect(file).toContain('aria-live="polite"');
-      expect(file).toContain('aria-atomic="true"');
+      // SYS2-SF-004: the exported LiveStatus is adopted instead of a second,
+      // divergent inline aria-live span.
+      expect(file).toContain('import Notice, { LiveStatus }');
+      expect(file).toMatch(/<LiveStatus>\{t\('nav\.cart'/);
+      expect(file).not.toMatch(/<span aria-live="polite" aria-atomic="true">/);
     }
   });
 
@@ -95,13 +105,23 @@ describe('document outline (SYS-UX-010)', () => {
   });
 });
 
-describe('manual marketplace submit keeps the URL price cap (SYS-SF-005)', () => {
+describe('manual marketplace submit keeps the URL price cap (SYS-SF-005 / SYS2-SF-002)', () => {
+  const search = readFileSync(
+    new URL('../app/components/MarketplaceSearch.tsx', import.meta.url),
+    'utf8'
+  );
+
   it('passes the URL-derived maxPricePaisa through instead of null', () => {
-    const search = readFileSync(
-      new URL('../app/components/MarketplaceSearch.tsx', import.meta.url),
-      'utf8'
-    );
-    expect(search).toMatch(/onSubmit[\s\S]*?void search\(q, city, maxPricePaisa\)/);
+    expect(search).toMatch(/onSubmit[\s\S]*?applySearch\(q, city, maxPricePaisa\)/);
+    expect(search).toMatch(/search\(queryText\.trim\(\), cityText\.trim\(\), priceCap\)/);
     expect(search).not.toMatch(/setMaxPricePaisa\(null\);\s*void search\(q, city, null\)/);
+  });
+
+  it('mirrors the executed query back into the URL (router.replace)', () => {
+    expect(search).toContain('marketplaceQueryString');
+    expect(search).toMatch(/router\.replace\(nextHref, \{ scroll: false \}\)/);
+    // An active cap is visible and removable (no invisible filter).
+    expect(search).toMatch(/maxPricePaisa !== null[\s\S]*?t\('search\.priceCap'/);
+    expect(search).toMatch(/onClick=\{clearPriceCap\}/);
   });
 });

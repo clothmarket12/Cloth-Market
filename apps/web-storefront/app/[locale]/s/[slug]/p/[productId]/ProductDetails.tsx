@@ -1,7 +1,7 @@
 'use client';
 
 import LocaleLink from '@/app/components/LocaleLink';
-import Notice from '@/app/components/Notice';
+import Notice, { LiveStatus } from '@/app/components/Notice';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../../components/LangToggle';
 import CardImage from '../../../../../components/CardImage';
@@ -90,9 +90,11 @@ export default function ProductDetails(props: {
           <LocaleLink href="/">{t('nav.shops')}</LocaleLink>
           <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</LocaleLink>
           <LocaleLink href={'/s/' + encodeURIComponent(slug) + '/checkout'}>
-            {/* SYS-UX-001: announce cart-count changes on add-to-cart. */}
-            <span aria-live="polite" aria-atomic="true">{t('nav.cart', { count: cartCount })}</span>
+            {t('nav.cart', { count: cartCount })}
           </LocaleLink>
+          {/* SYS-UX-001 / SYS2-SF-004: announce cart-count changes on
+              add-to-cart via the shared off-screen live region. */}
+          <LiveStatus>{t('nav.cart', { count: cartCount })}</LiveStatus>
           <LangToggle />
         </nav>
       </header>

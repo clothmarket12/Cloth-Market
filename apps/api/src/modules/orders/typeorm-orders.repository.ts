@@ -67,6 +67,17 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
     });
   }
 
+  // SYS2-backend-api-006: exact points awarded at sale (see migration 080).
+  async setLoyaltyEarnedPoints(tenantId: string, orderId: string, points: number): Promise<void> {
+    await withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      await em.query(
+        'UPDATE orders SET loyalty_earned_points = $1 WHERE id = $2::uuid AND tenant_id = $3',
+        [Math.max(0, Math.floor(points)), orderId, tenantId]
+      );
+    });
+  }
+
   private orderToRecord(o: OrderEntity, returned?: Map<string, number>): OrderRecord {
     return {
       id: o.id,
@@ -103,6 +114,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       commissionPaisa: o.commissionPaisa ?? undefined,
       loyaltyRedeemedPaisa: o.loyaltyRedeemedPaisa ?? 0,
       loyaltyRedeemedPoints: o.loyaltyRedeemedPoints ?? null,
+      loyaltyEarnedPoints: o.loyaltyEarnedPoints ?? null,
       createdBy: o.createdBy ?? undefined,
       createdAt: o.createdAt.toISOString()
     };
@@ -635,34 +647,74 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   }
 
   async restoreOrderItems(tenantId: string, orderId: string, items: { variantId: string; qty: number }[]): Promise<void> {
+    if (items.length === 0) return;
     await withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
+      // SYS2-PERF-002: batch the return-ledger writes. The old loop issued a
+      // SELECT ... FOR UPDATE + apply_order_item_return() per line (2N
+      // round trips) while the sibling stock restore in the same flow was a
+      // single unnest write. Lock every candidate line in one statement, then
+      // apply all increments in one INSERT ... ON CONFLICT DO UPDATE. The
+      // order_item_returns trigger (migration 038) still enforces the
+      // returned_qty <= sold bound for every row and raises QTY_EXCEEDS, so
+      // the DB-008 fail-closed backstop is unchanged.
+      const rows: { id: string; variant_id: string }[] = await em.query(
+        `SELECT id::text AS id, variant_id::text AS variant_id
+           FROM order_items
+          WHERE order_id = $1 AND tenant_id = $2 AND variant_id = ANY($3::uuid[])
+          ORDER BY variant_id, created_at ASC, id ASC
+          FOR UPDATE`,
+        [orderId, tenantId, items.map((i) => i.variantId)]
+      );
+      const lineByVariant = new Map<string, string>();
+      for (const r of rows) if (!lineByVariant.has(r.variant_id)) lineByVariant.set(r.variant_id, r.id);
+      // Aggregate by line: repeated variants in one request accumulate exactly
+      // like the old sequential apply calls, and one line can never appear
+      // twice in the same ON CONFLICT statement.
+      const qtyByLine = new Map<string, number>();
       for (const item of items) {
-        const itemRows: { id: string; qty: number }[] = await em.query(
-          'SELECT id::text AS id, qty FROM order_items WHERE order_id = $1 AND tenant_id = $2 AND variant_id = $3 FOR UPDATE',
-          [orderId, tenantId, item.variantId]
+        const lineId = lineByVariant.get(item.variantId);
+        if (!lineId) throw new Error('LINE_NOT_FOUND');
+        qtyByLine.set(lineId, (qtyByLine.get(lineId) ?? 0) + item.qty);
+      }
+      const lineIds = [...qtyByLine.keys()];
+      const qtys = [...qtyByLine.values()];
+      try {
+        const applied: { returned_qty: number }[] = await em.query(
+          `WITH input AS (
+             SELECT * FROM unnest($2::uuid[], $3::int[]) AS d(item_id, qty)
+           ),
+           applied AS (
+             INSERT INTO order_item_returns (order_item_id, tenant_id, returned_qty, updated_at)
+             SELECT item_id, $1, qty, now() FROM input
+             ON CONFLICT (order_item_id)
+             DO UPDATE SET returned_qty = order_item_returns.returned_qty + EXCLUDED.returned_qty,
+                           updated_at = now()
+             RETURNING order_item_id, returned_qty
+           )
+           SELECT returned_qty FROM applied`,
+          [tenantId, lineIds, qtys]
         );
-        if (!itemRows || itemRows.length === 0) {
-          throw new Error('LINE_NOT_FOUND');
+        if (!applied || applied.length !== lineIds.length) {
+          // Fail closed: every requested line must produce a ledger row.
+          throw new Error('QTY_EXCEEDS');
         }
-        // DB-008: single writer — the SQL function validates the bound for
-        // BOTH the INSERT and the UPDATE branch and raises QTY_EXCEEDS
-        // instead of silently doing nothing.
-        try {
-          const returned: { returned_qty: number }[] = await em.query(
-            'SELECT apply_order_item_return($1, $2, $3) AS returned_qty',
-            [itemRows[0].id, tenantId, item.qty]
-          );
-          if (!returned || returned.length === 0) {
-            // Fail closed: the function either returns a row or raises.
-            throw new Error('QTY_EXCEEDS');
-          }
-        } catch (err) {
-          if (err instanceof Error && err.message.includes('QTY_EXCEEDS')) {
-            throw new Error('QTY_EXCEEDS');
-          }
-          throw err;
+        // Mirror the ledger value onto order_items in one statement (the
+        // apply_order_item_return function used to do this per row).
+        await em.query(
+          `UPDATE order_items i
+              SET returned_qty = r.returned_qty
+             FROM order_item_returns r
+            WHERE r.order_item_id = i.id
+              AND i.order_id = $1 AND i.tenant_id = $2
+              AND i.id = ANY($3::uuid[])`,
+          [orderId, tenantId, lineIds]
+        );
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('QTY_EXCEEDS')) {
+          throw new Error('QTY_EXCEEDS');
         }
+        throw err;
       }
     });
   }

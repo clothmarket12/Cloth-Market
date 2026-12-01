@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseMarketplaceParams } from './marketplace-params';
+import { marketplaceQueryString, parseMarketplaceParams } from './marketplace-params';
 
 const parse = (qs: string) => parseMarketplaceParams(new URLSearchParams(qs));
 
@@ -33,5 +33,44 @@ describe('parseMarketplaceParams (AUD-C4-018)', () => {
     expect(parse('max_price=abc').maxPricePaisa).toBeNull();
     expect(parse('max_price=-5').maxPricePaisa).toBe(-5);
     expect(parse('max_price=-5').present).toBe(true);
+  });
+});
+
+// SYS2-SF-002: a manual submit must mirror the executed query back into the
+// URL, and clearing the price cap must drop max_price from it.
+describe('marketplaceQueryString (SYS2-SF-002)', () => {
+  it('serializes q/city/max_price in a canonical order', () => {
+    expect(
+      marketplaceQueryString({ q: 'kurta', city: 'Lahore', maxPricePaisa: 200000 })
+    ).toBe('q=kurta&city=Lahore&max_price=200000');
+  });
+
+  it('trims inputs and omits empty values', () => {
+    expect(marketplaceQueryString({ q: '  Lawn ', city: '  ', maxPricePaisa: null })).toBe('q=Lawn');
+    expect(marketplaceQueryString({ q: '', city: 'Karachi', maxPricePaisa: null })).toBe(
+      'city=Karachi'
+    );
+    expect(marketplaceQueryString({ q: '', city: '', maxPricePaisa: null })).toBe('');
+  });
+
+  it('omits a non-positive cap so clearing the filter removes max_price', () => {
+    expect(marketplaceQueryString({ q: 'Lawn', city: '', maxPricePaisa: 0 })).toBe('q=Lawn');
+    expect(marketplaceQueryString({ q: 'Lawn', city: '', maxPricePaisa: -5 })).toBe('q=Lawn');
+  });
+
+  it('round-trips through parseMarketplaceParams', () => {
+    const qs = marketplaceQueryString({ q: 'kameez', city: 'Multan', maxPricePaisa: 50000 });
+    expect(parseMarketplaceParams(new URLSearchParams(qs))).toEqual({
+      q: 'kameez',
+      city: 'Multan',
+      maxPricePaisa: 50000,
+      present: true
+    });
+  });
+
+  it('encodes special characters', () => {
+    expect(marketplaceQueryString({ q: 'a&b c', city: '', maxPricePaisa: null })).toBe(
+      'q=a%26b+c'
+    );
   });
 });

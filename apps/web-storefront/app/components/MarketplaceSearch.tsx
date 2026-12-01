@@ -2,11 +2,12 @@
 
 import LocaleLink from '@/app/components/LocaleLink';
 import Notice from '@/app/components/Notice';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE, formatPaisa, isTimeoutError, timeoutSignal } from '@/lib/api';
 import { Ltr, useI18n } from '@/lib/i18n';
-import { parseMarketplaceParams } from '@/lib/marketplace-params';
+import { localizeHref } from '@/lib/locale-href';
+import { marketplaceQueryString, parseMarketplaceParams } from '@/lib/marketplace-params';
 import CardImage from './CardImage';
 
 interface Result {
@@ -21,7 +22,8 @@ interface Result {
 }
 
 export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const [q, setQ] = useState(initialQuery);
   const [city, setCity] = useState('');
@@ -110,16 +112,52 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
     setError('');
   }, [searchParams, search]);
 
+  // SYS2-SF-002: the URL is authoritative in BOTH directions. A manual submit
+  // mirrors the executed q/city/max_price back with router.replace so reload,
+  // Back/Forward and a shared link reproduce the results actually shown. When
+  // the URL already matches, run the request directly (no navigation).
+  const applySearch = useCallback(
+    (queryText: string, cityText: string, priceCap: number | null) => {
+      const nextQs = marketplaceQueryString({
+        q: queryText,
+        city: cityText,
+        maxPricePaisa: priceCap
+      });
+      const nextHref = localizeHref(lang, nextQs ? '/?' + nextQs : '/');
+      const currentQs = searchParams.toString();
+      const currentHref = localizeHref(lang, currentQs ? '/?' + currentQs : '/');
+      if (nextHref === currentHref) {
+        void search(queryText.trim(), cityText.trim(), priceCap);
+        return;
+      }
+      // The searchParams effect runs the request once the URL updates.
+      router.replace(nextHref, { scroll: false });
+    },
+    [lang, router, search, searchParams]
+  );
+
+  // SYS2-SF-002: clear an active cap from the URL (and therefore the results)
+  // using the URL's own q/city, so unsubmitted typing is not executed.
+  const clearPriceCap = useCallback(() => {
+    const params = parseMarketplaceParams(searchParams);
+    const nextQs = marketplaceQueryString({
+      q: params.q,
+      city: params.city,
+      maxPricePaisa: null
+    });
+    router.replace(localizeHref(lang, nextQs ? '/?' + nextQs : '/'), { scroll: false });
+  }, [lang, router, searchParams]);
+
   return (
     <div>
       <form
         className="search-row"
         onSubmit={(e) => {
           e.preventDefault();
-          // SYS-SF-005: the URL is authoritative. Pass the max_price parsed
-          // from the URL through (null when absent) instead of silently
-          // dropping the active cap on a manual search.
-          void search(q, city, maxPricePaisa);
+          // SYS-SF-005: pass the URL-parsed max_price through (null when
+          // absent) instead of dropping the active cap on a manual search.
+          // SYS2-SF-002: and mirror the executed query back into the URL.
+          applySearch(q, city, maxPricePaisa);
         }}
       >
         <input
@@ -138,6 +176,18 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
           {busy ? t('search.searching') : t('search.submit')}
         </button>
       </form>
+      {/* SYS2-SF-002: make an active price cap visible and removable — the
+          results and the URL must not be filtered by an invisible constraint. */}
+      {maxPricePaisa !== null && maxPricePaisa > 0 && (
+        <div className="row" style={{ marginTop: 10, gap: 8, alignItems: 'center' }}>
+          <span className="badge info">
+            {t('search.priceCap', { price: formatPaisa(maxPricePaisa) })}
+          </span>
+          <button type="button" className="btn small ghost" onClick={clearPriceCap}>
+            {t('search.removeCap')}
+          </button>
+        </div>
+      )}
       {error && (
         <Notice
           kind="warn"
@@ -145,7 +195,7 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
           style={{ marginTop: 14, alignItems: 'center', justifyContent: 'space-between' }}
         >
           <span>{error}</span>
-          <button type="button" className="btn small ghost" onClick={() => void search(q, city, maxPricePaisa)}>
+          <button type="button" className="btn small ghost" onClick={() => applySearch(q, city, maxPricePaisa)}>
             {t('common.retry')}
           </button>
         </Notice>

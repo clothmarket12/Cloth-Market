@@ -9,7 +9,18 @@ name: Mutation testing
 # score is reported but does not fail the job. Set `break` to a committed
 # minimum once a stable baseline exists (the clear-text report prints the
 # score); a broken Stryker run or a failing unit suite still fails the job.
+#
+# SYS2-TST-008: the workflow had never executed, so a broken Stryker config
+# would only have surfaced on the next weekly cron. A scoped `mutation-sample`
+# job now runs on push/PR (a mutation RANGE over the pure discount-threshold
+# function) so the command-runner config + vitest/ts-node test command are
+# exercised on every change; the full money-module pass stays scheduled/on
+# demand. Record the first full dispatch score as the baseline before setting
+# thresholds.break.
 on:
+  push:
+    branches: [main, master]
+  pull_request:
   schedule:
     # Sundays 04:00 UTC (an hour after the restore drill).
     - cron: '0 4 * * 0'
@@ -17,8 +28,45 @@ on:
 permissions:
   contents: read
 jobs:
+  mutation-sample:
+    # SYS2-TST-008: fast liveness/config smoke on every push/PR. Mutates ONE
+    # range (selectApplicableDiscount, apps/api/src/modules/pos/pricing.ts
+    # lines 26-35) instead of the four money files, so it finishes in minutes
+    # while still proving the command-runner config, the shared-vitest +
+    # ts-node unit command and the in-place mutation cycle work end to end.
+    # thresholds.break stays null (config); the clear-text reporter prints the
+    # sample score.
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    name: Stryker sample (config smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # Action refs are SHA-pinned (see .github/workflows/ci.yml header).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build
+      - name: Run scoped mutation sample (discount threshold)
+        working-directory: apps/api
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-test-jwt-secret-0123456789abcdef0123456789abcdef
+        # No `--` separator: pnpm 11 forwards it literally to the script, which
+        # makes Stryker read "--mutate" as a config file. Args after the
+        # script name go straight to `stryker run --inPlace`.
+        run: pnpm test:mutation --mutate "src/modules/pos/pricing.ts:32-35" --reporters clear-text
+
   mutation:
     name: Stryker (money modules)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

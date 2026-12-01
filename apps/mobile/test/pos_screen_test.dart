@@ -569,4 +569,212 @@ void main() {
     expect(voidIdem[0], isNotEmpty);
     expect(voidIdem[0], voidIdem[1]); // retry reused the same key
   });
+
+  testWidgets('SYS2-MOB-001: a business-conflict charge abandons the server cart',
+      (WidgetTester tester) async {
+    final log = <String>[];
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' && path.endsWith('/products')) {
+        return http.Response(
+            jsonEncode({'data': [productJson], 'meta': {'total': 1}}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/carts')) {
+        return http.Response(jsonEncode({'id': 'cart-1'}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/items')) {
+        return http.Response(jsonEncode({'totalPaisa': 150000}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/hold')) {
+        log.add('HOLD');
+        return http.Response(jsonEncode({'id': 'cart-1', 'status': 'held'}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/checkout')) {
+        // 409 business conflict (not a 5xx): never queued, but the fresh cart
+        // created for this attempt must still be released.
+        return http.Response(
+            jsonEncode({
+              'code': 'STOCK_INSUFFICIENT',
+              'message': 'Not enough stock'
+            }),
+            409,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"not found"}', 404,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await searchAndAdd(tester);
+    await tester.ensureVisible(find.text('Exact'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exact'));
+    await tester.pumpAndSettle();
+    final charge = chargeButton();
+    await tester.ensureVisible(charge);
+    await tester.pumpAndSettle();
+    await tester.tap(charge);
+    await tester.pumpAndSettle();
+
+    expect(log, ['HOLD']);
+    expect(find.textContaining('Not enough stock'), findsOneWidget);
+    // A business conflict is NOT queued for offline replay.
+    expect(pendingSales.items, isEmpty);
+  });
+
+  testWidgets(
+      'SYS2-MOB-003/CON-001: a fractional percent discount is rounded at parse time so the payload matches the displayed total',
+      (WidgetTester tester) async {
+    final discountValues = <int>[];
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' && path.endsWith('/products')) {
+        return http.Response(
+            jsonEncode({'data': [productJson], 'meta': {'total': 1}}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/carts')) {
+        return http.Response(jsonEncode({'id': 'cart-1'}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/items')) {
+        return http.Response(jsonEncode({'totalPaisa': 150000}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/discount')) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        discountValues.add((body['value'] as num).toInt());
+        return http.Response('{}', 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/checkout')) {
+        // 150000 subtotal at the rounded 13% = 130500 net (taxClass zero).
+        return http.Response(
+            jsonEncode({
+              'order': {
+                'id': 'o-1',
+                'number': 'ORD-2026-00001',
+                'totalPaisa': 130500,
+                'status': 'paid',
+              },
+              'invoice': {
+                'id': 'i-1',
+                'number': 'INV-2026-00001',
+                'totalPaisa': 130500,
+              },
+              'total_paisa': 130500,
+              'change_due_paisa': 0,
+            }),
+            200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"not found"}', 404,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await searchAndAdd(tester);
+
+    // Discount field is the second TextField (search, value, phone, received).
+    await tester.enterText(find.byType(TextField).at(1), '12.5');
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Exact'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exact'));
+    await tester.pumpAndSettle();
+    final charge = chargeButton();
+    await tester.ensureVisible(charge);
+    await tester.pumpAndSettle();
+
+    // 13% (rounded at parse) of 150000 = 19500 discount -> 130500 total, and
+    // the charge label is exactly the total the payload will be built from.
+    expect(find.textContaining('Charge Rs 1,305.00'), findsOneWidget);
+
+    await tester.tap(charge);
+    await tester.pumpAndSettle();
+
+    expect(discountValues, [13]);
+    // Display and committed total agree -> no mismatch warning, no false
+    // PRICE_CHANGED path later.
+    expect(find.text('Sale complete'), findsOneWidget);
+    expect(find.textContaining('Warning: the server recorded'), findsNothing);
+  });
+
+  testWidgets(
+      'SYS2-MOB-002: a committed total that differs from the client net raises a warning',
+      (WidgetTester tester) async {
+    api.client = checkoutMock(
+      checkoutBody: {
+        'order': {
+          'id': 'o-1',
+          'number': 'ORD-2026-00001',
+          'totalPaisa': 149000,
+          'status': 'paid',
+        },
+        'invoice': {
+          'id': 'i-1',
+          'number': 'INV-2026-00001',
+          'totalPaisa': 149000,
+        },
+        'total_paisa': 149000,
+        'change_due_paisa': 0,
+      },
+    );
+
+    await searchAndAdd(tester);
+    await tester.ensureVisible(find.text('Exact'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exact'));
+    await tester.pumpAndSettle();
+    final charge = chargeButton();
+    await tester.ensureVisible(charge);
+    await tester.pumpAndSettle();
+    await tester.tap(charge);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sale complete'), findsOneWidget);
+    expect(find.textContaining('Warning: the server recorded'), findsOneWidget);
+    // The warning names both the committed total and the client net.
+    expect(find.textContaining('at Rs 1,490.00'), findsOneWidget);
+    expect(find.textContaining('received totals Rs 1,500.00'), findsOneWidget);
+  });
+
+  test('SYS2-MOB-002: loadTaxClasses refreshes stale data but is TTL-throttled',
+      () async {
+    // A unique tenant makes the freshness stamp start empty regardless of the
+    // other tests that ran against the global ApiClient.
+    api.tenantId = 'ttl-refresh-tenant';
+    var calls = 0;
+    api.client = MockClient((request) async {
+      if (request.method == 'GET' &&
+          request.url.path.endsWith('/pos/tax-classes')) {
+        calls += 1;
+        return http.Response(
+            jsonEncode({
+              'tax_classes': [
+                {'code': 'std', 'rate_bps': 500},
+              ]
+            }),
+            200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{}', 404,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await api.loadTaxClasses();
+    expect(calls, 1);
+    expect(api.taxClasses.single.rateBps, 500);
+
+    // Tab activation inside the TTL window reuses the cached classes.
+    await api.loadTaxClasses();
+    expect(calls, 1);
+
+    // force bypasses the window (explicit refresh / tenant change).
+    await api.loadTaxClasses(force: true);
+    expect(calls, 2);
+  });
 }

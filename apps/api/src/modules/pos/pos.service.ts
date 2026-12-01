@@ -136,11 +136,45 @@ export class PosService {
     return cart;
   }
 
-  private async saveCartToDb(cart: Cart): Promise<void> {
+  /**
+   * Persist a cart. `requireStatuses` is the SYS2-DB-003 mutation guard: cart
+   * MUTATION endpoints (add item, discount, customer, hold, resume) must not
+   * trust the status their earlier plain SELECT observed. They pass the
+   * statuses the transition is legal from; the write is a guarded UPDATE that
+   * matches zero rows (-> 409 CART_COMPLETED) once a concurrent checkout has
+   * claimed ('completing') or completed the cart. Checkout's own final
+   * 'completed' write and cart creation stay unconditional.
+   */
+  private async saveCartToDb(cart: Cart, opts?: { requireStatuses?: Cart['status'][] }): Promise<void> {
     if (!this.dataSource?.isInitialized) return; // no-DB/dev mode: the in-memory Map is the store
+    const requireStatuses = opts?.requireStatuses;
     try {
       await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', cart.tenantId]);
+        if (requireStatuses && requireStatuses.length > 0) {
+          const guardedRaw: unknown = await em.query(
+            `UPDATE pos_carts
+                SET status = $3, lines = $4::jsonb, customer_phone = $5, discount = $6::jsonb, updated_at = now()
+              WHERE id = $1::uuid AND tenant_id = $2::uuid AND status = ANY($7::text[])
+              RETURNING id`,
+            [
+              cart.id,
+              cart.tenantId,
+              cart.status,
+              JSON.stringify(cart.lines),
+              cart.customerPhone ?? null,
+              cart.discount ? JSON.stringify(cart.discount) : null,
+              requireStatuses
+            ]
+          );
+          const guardedRows = Array.isArray((guardedRaw as unknown[])?.[0])
+            ? ((guardedRaw as unknown[])[0] as unknown[])
+            : (guardedRaw as unknown[]);
+          if (!Array.isArray(guardedRows) || guardedRows.length === 0) {
+            throw new HttpException('CART_COMPLETED', 409);
+          }
+          return;
+        }
         await em.query(
           `INSERT INTO pos_carts (id, tenant_id, device_id, status, lines, customer_phone, discount, created_by, created_at, updated_at)
            VALUES ($1::uuid, $2::uuid, $3, $4, $5::jsonb, $6, $7::jsonb, $8, $9::timestamptz, now())
@@ -164,6 +198,10 @@ export class PosService {
         );
       });
     } catch (err) {
+      // SYS2-DB-003: a guard rejection (the cart is no longer open/held) is a
+      // client-visible 409, NOT a storage failure — rethrow before the 503
+      // mapping and leave the cart object intact.
+      if (err instanceof HttpException) throw err;
       // APIDB-020: DB persistence is the production default, so a failed save is
       // an infrastructure error, not a silent success. Remove the memory ghost
       // (in DB mode the Map is never read back) and surface 503 problem+json so
@@ -332,7 +370,8 @@ export class PosService {
     }
     const taxClasses = await this.getTenantTaxClasses(tenantId);
     this.withComputedTotals(cart, taxClasses);
-    await this.saveCartToDb(cart);
+    // SYS2-DB-003: never resurrect a cart a concurrent checkout has claimed/completed.
+    await this.saveCartToDb(cart, { requireStatuses: ['open'] });
     return cart;
   }
 
@@ -368,7 +407,7 @@ export class PosService {
     cart.discount = { type, value, reason };
     const taxClasses = await this.getTenantTaxClasses(tenantId);
     this.withComputedTotals(cart, taxClasses);
-    await this.saveCartToDb(cart);
+    await this.saveCartToDb(cart, { requireStatuses: ['open'] });
     return cart;
   }
 
@@ -380,7 +419,7 @@ export class PosService {
     await this.customers.upsertByPhone(tenantId, { phone: normalized });
     const taxClasses = await this.getTenantTaxClasses(tenantId);
     this.withComputedTotals(cart, taxClasses);
-    await this.saveCartToDb(cart);
+    await this.saveCartToDb(cart, { requireStatuses: ['open'] });
     return cart;
   }
 
@@ -389,7 +428,8 @@ export class PosService {
     if (cart.status === 'open') cart.status = 'held';
     const taxClasses = await this.getTenantTaxClasses(tenantId);
     this.withComputedTotals(cart, taxClasses);
-    await this.saveCartToDb(cart);
+    // Idempotent for an already-held cart, but never for a completed one.
+    await this.saveCartToDb(cart, { requireStatuses: ['open', 'held'] });
     return cart;
   }
 
@@ -398,7 +438,8 @@ export class PosService {
     if (cart.status === 'held') cart.status = 'open';
     const taxClasses = await this.getTenantTaxClasses(tenantId);
     this.withComputedTotals(cart, taxClasses);
-    await this.saveCartToDb(cart);
+    // Idempotent for an already-open cart, but never for a completed one.
+    await this.saveCartToDb(cart, { requireStatuses: ['held', 'open'] });
     return cart;
   }
 
@@ -739,6 +780,10 @@ export class PosService {
           const earned = loyaltyCfg.enabled ? Math.floor(totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(tenantId, phone, earned, 'earn_order', cartId);
+            // SYS2-backend-api-006: persist the exact award so a later
+            // cancel/void/return claws back this count, not a reconstruction
+            // at a possibly-changed divisor.
+            await this.orders.setLoyaltyEarnedPoints(tenantId, order.id, earned);
           }
         }
 
@@ -1160,7 +1205,8 @@ export class PosService {
         isFullReturn,
         customerPhone: order.customerSnapshot?.phone,
         loyaltyRedeemedPaisa: order.loyaltyRedeemedPaisa ?? 0,
-        loyaltyRedeemedPoints: order.loyaltyRedeemedPoints ?? null
+        loyaltyRedeemedPoints: order.loyaltyRedeemedPoints ?? null,
+        loyaltyEarnedPoints: order.loyaltyEarnedPoints ?? null
       });
       const result = { credit_note: note, restored: true };
       if (nsKey) {

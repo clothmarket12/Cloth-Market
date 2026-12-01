@@ -70,6 +70,8 @@ describe('web-admin App', () => {
     render(<App />);
 
     expect(await screen.findByText('ClothMarket · Admin')).toBeTruthy();
+    // SYS2-UX-004: the shell now exposes a page-level h1 (visually hidden).
+    expect(await screen.findByRole('heading', { level: 1, name: 'ClothMarket — Platform admin' })).toBeTruthy();
     expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
   });
 
@@ -120,7 +122,11 @@ describe('web-admin App', () => {
       planId: null,
       owner: { name: 'Ayesha Owner', phone: '+923001112222', email: null },
       counts: { products: 2, orders: 3, invoices: 3, customers: 1 },
-      settings: { city: 'Lahore', phone: '', address: '', tax_classes: [], invoice_prefix: 'INV' }
+      settings: { city: 'Lahore', phone: '', address: '', tax_classes: [], invoice_prefix: 'INV' },
+      // SYS2-ADM-002: the detail now renders the pending payment reference.
+      subscriptionStatus: 'pending_payment',
+      subscriptionPaymentRef: 'PAY-REF-123',
+      subscriptionRequestedAt: '2026-11-20T00:00:00Z'
     };
     const supportCode = '9f3c2a1b8d7e6f5041322110aabbccdd';
     let supportMints = 0;
@@ -161,6 +167,10 @@ describe('web-admin App', () => {
     expect(await screen.findByText(/Dispute investigation/)).toBeTruthy();
     expect(await screen.findByText(/Ayesha Owner · \+923001112222/)).toBeTruthy();
     expect(await screen.findByText('Products')).toBeTruthy();
+    // SYS2-ADM-002: the pending payment ref + requested time are visible.
+    expect(await screen.findByText('PAY-REF-123')).toBeTruthy();
+    expect(screen.getByText(/Payment ref:/)).toBeTruthy();
+    expect(screen.getByText(/20 Nov 2026, 05:00 am PKT/)).toBeTruthy();
     // The scoped token NEVER appears in the console DOM.
     expect(view.container.innerHTML).not.toContain('scoped_token');
     expect(view.container.innerHTML).not.toContain('support_token=');
@@ -887,6 +897,127 @@ describe('adm-13/14/21 UX + a11y', () => {
     expect(screen.getByRole('button', { name: 'Open workspace' }).hasAttribute('disabled')).toBe(true);
     resolveApprove(jsonResponse(200, {}));
     await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Working…' }).length).toBe(0));
+  });
+
+  it('SYS2-ADM-001: lifecycle buttons are enabled only for the server-accepted source state', async () => {
+    shopsMock([
+      shopFixture({ id: 'shop-p', name: 'Pending Shop', status: 'pending' }),
+      shopFixture({ id: 'shop-a', name: 'Approved Shop', status: 'approved' }),
+      shopFixture({ id: 'shop-s', name: 'Suspended Shop', status: 'suspended' }),
+      shopFixture({ id: 'shop-d', name: 'Deleted Shop', status: 'deleted' })
+    ]);
+    render(<App />);
+    await screen.findByText('Pending Shop');
+    const rowFor = (name: string) => screen.getByText(name).closest('tr') as HTMLElement;
+    const button = (row: HTMLElement, name: string) =>
+      within(row).getByRole('button', { name }) as HTMLButtonElement;
+
+    // pending: Approve + Reject enabled; Suspend (approved-only) disabled.
+    const pending = rowFor('Pending Shop');
+    expect(button(pending, 'Approve').disabled).toBe(false);
+    expect(button(pending, 'Reject').disabled).toBe(false);
+    expect(button(pending, 'Suspend').disabled).toBe(true);
+    expect(within(pending).queryByRole('button', { name: 'Restore' })).toBeNull();
+
+    // approved: Suspend only; Approve (pending-only) disabled, no Reject.
+    const approved = rowFor('Approved Shop');
+    expect(button(approved, 'Approve').disabled).toBe(true);
+    expect(button(approved, 'Suspend').disabled).toBe(false);
+    expect(within(approved).queryByRole('button', { name: 'Reject' })).toBeNull();
+
+    // suspended: Reactivate only.
+    const suspended = rowFor('Suspended Shop');
+    expect(button(suspended, 'Reactivate').disabled).toBe(false);
+    expect(button(suspended, 'Suspend').disabled).toBe(true);
+
+    // deleted: Restore only; Approve/Suspend (wrong source state) disabled.
+    const deleted = rowFor('Deleted Shop');
+    expect(button(deleted, 'Restore').disabled).toBe(false);
+    expect(button(deleted, 'Approve').disabled).toBe(true);
+    expect(button(deleted, 'Suspend').disabled).toBe(true);
+  });
+
+  it('SYS2-ADM-001: Reject POSTs /reject with the reason for a pending shop', async () => {
+    let rejectBody: unknown;
+    shopsMock([shopFixture()], async (input, init) => {
+      const url = String(input);
+      if (url.includes('/admin/shops/shop-1/reject') && init?.method === 'POST') {
+        rejectBody = JSON.parse(String(init.body));
+        return jsonResponse(200, {});
+      }
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Reject shop "Shop One"');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    const input = (await screen.findByRole('textbox', { name: 'Input value' })) as HTMLInputElement;
+    // The server default is pre-filled; the operator can override it.
+    expect(input.value).toBe('Rejected during onboarding review');
+    fireEvent.change(input, { target: { value: 'Spam onboarding' } });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(rejectBody).toEqual({ reason: 'Spam onboarding' }));
+  });
+
+  it('SYS2-ADM-001: Restore POSTs /restore for a deleted shop without prompting', async () => {
+    let restored = false;
+    shopsMock([shopFixture({ status: 'deleted' })], async (input, init) => {
+      const url = String(input);
+      if (url.includes('/admin/shops/shop-1/restore') && init?.method === 'POST') {
+        restored = true;
+        return jsonResponse(200, {});
+      }
+      throw new Error('unexpected fetch: ' + url + ' ' + (init?.method ?? 'GET'));
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Restore shop "Shop One"');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(restored).toBe(true));
+    expect(screen.queryByRole('textbox', { name: 'Input value' })).toBeNull();
+  });
+
+  it('SYS2-ADM-002: Verify payment names the payment ref in its confirm dialog', async () => {
+    const shop = shopFixture({
+      status: 'approved',
+      subscriptionCycle: 'monthly',
+      subscriptionStatus: 'pending_payment'
+    });
+    const detail = {
+      ...shop,
+      owner: null,
+      counts: { products: 0, orders: 0, invoices: 0, customers: 0 },
+      settings: { city: '', phone: '', address: '', tax_classes: [], invoice_prefix: 'INV' },
+      subscriptionPaymentRef: 'PAY-XYZ-9',
+      subscriptionRequestedAt: '2026-11-21T00:00:00Z'
+    };
+    let verifyCalls = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/admin/shops/shop-1/subscription/verify') && method === 'POST') {
+        verifyCalls += 1;
+        return jsonResponse(201, {});
+      }
+      if (url.includes('/admin/shops/shop-1') && method === 'GET') return jsonResponse(200, detail);
+      if (url.includes('/admin/shops') && method === 'GET') return jsonResponse(200, pageOf([shop]));
+      if (url.includes('/admin/plans')) return jsonResponse(200, []);
+      if (url.includes('/admin/audit-log')) return jsonResponse(200, emptyPage());
+      if (url.includes('/admin/outbox')) return jsonResponse(200, { stats: [], stuck: 0, recent: [] });
+      throw new Error('unexpected fetch: ' + url + ' ' + method);
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByText('💳 Billing'));
+    // The row is enriched from the detail endpoint, so the ref is visible.
+    expect(await screen.findByText(/PAY-XYZ-9/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify payment' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('PAY-XYZ-9');
+    expect(dialog.textContent).toContain('21 Nov 2026, 05:00 am PKT');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(verifyCalls).toBe(1));
   });
 
   it('adm-12: the subscribe modal requires a reason when replacing an active subscription', async () => {

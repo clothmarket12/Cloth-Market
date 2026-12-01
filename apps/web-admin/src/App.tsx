@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { logoutAdminSession, setSessionExpiredHandler } from './lib/session';
 import { api } from './lib/api';
+import { runShopLifecycleAction } from './lib/shop-lifecycle';
 import { openSupportDashboardTab } from './lib/support-session';
 import { dateInputToPktIso } from './lib/dates';
 import { safeStorageGet, safeStorageSet } from './lib/safeStorage';
@@ -28,6 +29,7 @@ import type {
   PlatformKpis,
   PromptRequest,
   Shop,
+  ShopLifecycleAction,
   ShopListResponse,
   SupportLink,
   Tab
@@ -282,49 +284,19 @@ export default function App() {
   // adm-14: lifecycle actions are confirmed (naming the shop and the
   // consequence), a suspension reason is REQUIRED, and the in-flight action
   // disables every other action button (single-flight via shopBusy).
-  const act = async (id: string, action: 'approve' | 'suspend' | 'reactivate', name: string) => {
-    const verb = action === 'approve' ? 'Approve' : action === 'suspend' ? 'Suspend' : 'Reactivate';
-    if (
-      !(await askConfirm(
-        verb +
-          ' shop "' +
-          name +
-          '"?' +
-          (action === 'approve'
-            ? ' The shop goes live immediately.'
-            : action === 'reactivate'
-              ? ' The shop becomes live again.'
-              : '')
-      ))
-    ) {
-      return;
-    }
-    setShopBusy(id);
-    try {
-      let body: unknown;
-      if (action === 'suspend') {
-        const rawReason = await askPrompt('Suspension reason (recorded in the audit log):');
-        // F-41: cancelling the prompt returns null — abort instead of suspending the shop!
-        if (rawReason === null) return;
-        // adm-14 review fix: an empty reason is rejected — the audit log must
-        // record WHY a shop was suspended.
-        const reason = rawReason.trim();
-        if (!reason) {
-          setError('A suspension reason is required.');
-          return;
-        }
-        body = { reason };
-      }
-      await api('/admin/shops/' + id + '/' + action, 'POST', body);
-      await refresh();
-      // adm-25: keep the open workspace in sync with lifecycle actions.
-      if (workspace && workspace.shop.id === id) void loadShopDetail(id);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setShopBusy(null);
-    }
-  };
+  // SYS2-ADM-001: action names map 1:1 to the six server endpoints, each of
+  // which is guarded to ONE source state (INVALID_TRANSITION otherwise) — the
+  // tab only enables a button when the shop is in that source state.
+  const act = (id: string, action: ShopLifecycleAction, name: string) =>
+    runShopLifecycleAction({
+      id,
+      action,
+      name,
+      askConfirm,
+      askPrompt,
+      setShopBusy,
+      setError
+    });
 
   const loadShopDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
@@ -463,6 +435,9 @@ export default function App() {
         </div>
       </aside>
       <main className="content">
+        {/* SYS2-UX-004: the document outline needs a page-level heading; the
+            tab title below stays an h2 so section headings keep their level. */}
+        <h1 className="sr-only">ClothMarket — Platform admin</h1>
         <div className="page-head">
           <h2>{tab === 'shops' ? (workspace ? 'Shop workspace — ' + workspace.shop.name : 'Shops') : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : tab === 'reports' ? 'Reports' : tab === 'ops' ? 'Ops' : 'Settings'}</h2>
           <button className="btn ghost" onClick={() => { void refresh(); if (workspace) void loadShopDetail(workspace.shop.id); reloadRef.current?.(); }}>Refresh</button>

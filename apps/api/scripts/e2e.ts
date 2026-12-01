@@ -228,6 +228,26 @@ async function ensureTenants(): Promise<void> {
     [TENANT]
   );
 
+  // SYS2-DB-007 gate: the storefront checkout sections run against the DEMO
+  // tenant, but the billing sections (which run FIRST in shard order) leave
+  // cancelled rows behind — tenant_subscription_state then returns
+  // 'cancelled' and every /s/demo-shop/checkout 403s. Mirror the TENANT
+  // seeding above: keep existing active/trial/dunning rows on Pro, and only
+  // INSERT a fresh active row when none exists. Never reactivate cancelled
+  // rows — multiple cancelled rows are legal, but TWO active rows would trip
+  // the subscriptions_one_active_idx partial unique index.
+  await client.query(
+    `UPDATE subscriptions SET plan_id = '10000000-0000-4000-8000-000000000004'
+      WHERE tenant_id = '11111111-1111-4111-8111-111111111111' AND status IN ('trial', 'active', 'dunning')`
+  );
+  await client.query(
+    `INSERT INTO subscriptions (tenant_id, plan_id, cycle, status, current_period_end)
+     SELECT '11111111-1111-4111-8111-111111111111', '10000000-0000-4000-8000-000000000004', 'monthly', 'active', now() + interval '1 year'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM subscriptions WHERE tenant_id = '11111111-1111-4111-8111-111111111111' AND status IN ('trial', 'active', 'dunning')
+     )`
+  );
+
   // F-024 coverage: seed a scratch tenant on Free Trial with exactly 50
   // products so section 6 can assert the 51st is rejected. Idempotent: the
   // scratch tenant's products never gain orders, so a plain DELETE is safe.

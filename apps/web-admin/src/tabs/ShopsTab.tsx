@@ -3,6 +3,7 @@ import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import { API, boundedFetch, buildAdminHeaders } from '../lib/session';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
 import { SupportLinkNotice } from './SupportLinkNotice';
+import { ShopRowActions } from './ShopRowActions';
 import type {
   AdminShopDetail,
   AuditEntry,
@@ -10,6 +11,7 @@ import type {
   Plan,
   PlatformKpis,
   Shop,
+  ShopLifecycleAction,
   SupportLink,
   Workspace
 } from '../types';
@@ -58,7 +60,7 @@ export default function ShopsTab(props: {
   loadMoreShops: () => Promise<void>; loadMoreAudit: () => Promise<void>;
   buildAuditPath: (cursor?: string | null, format?: 'json' | 'csv') => string;
   loadShopDetail: (id: string) => Promise<void>;
-  act: (id: string, action: 'approve' | 'suspend' | 'reactivate', name: string) => Promise<void>;
+  act: (id: string, action: ShopLifecycleAction, name: string) => Promise<void>;
   openWorkspace: (shop: Shop) => Promise<void>;
   closeWorkspace: () => void;
   openDashboardTab: (shop: Shop, tab: string) => Promise<void>;
@@ -144,13 +146,21 @@ export default function ShopsTab(props: {
         City: {props.shopDetail.settings.city || '—'} · Phone: {props.shopDetail.settings.phone || '—'} · Address: {props.shopDetail.settings.address || '—'} · Invoice prefix: {props.shopDetail.settings.invoice_prefix}
       </p>
       <h3>Subscription</h3>
-      <p className="small">
-        {props.shopDetail.planName}{props.shopDetail.subscriptionCycle ? ' · ' + props.shopDetail.subscriptionCycle : ''}{props.shopDetail.subscriptionStatus ? ' · ' + props.shopDetail.subscriptionStatus : ''}
-      </p>
+      <p className="small">{props.shopDetail.planName}{props.shopDetail.subscriptionCycle ? ' · ' + props.shopDetail.subscriptionCycle : ''}{props.shopDetail.subscriptionStatus ? ' · ' + props.shopDetail.subscriptionStatus : ''}</p>
+      {/* SYS2-ADM-002: a pending payment must show WHAT is being verified so
+          "Verify payment" is not a blind activation. */}
+      {props.shopDetail.subscriptionStatus === 'pending_payment' && (
+        <p className="small">
+          Payment ref: <b>{props.shopDetail.subscriptionPaymentRef ?? '—'}</b> · Requested:{' '}
+          {props.shopDetail.subscriptionRequestedAt ? formatPktDateTime(props.shopDetail.subscriptionRequestedAt) : '—'}
+        </p>
+      )}
       <div className="search-row" style={{ marginTop: 8 }}>
-        <button className="btn small" disabled={props.shopBusy !== null || (props.shopDetail?.status ?? workspace.shop.status) === 'approved'} onClick={() => void props.act(workspace.shop.id, 'approve', workspace.shop.name)}>{props.shopBusy === workspace.shop.id ? 'Working…' : 'Approve'}</button>{' '}
-        <button className="btn small warn" disabled={props.shopBusy !== null || (props.shopDetail?.status ?? workspace.shop.status) === 'suspended'} onClick={() => void props.act(workspace.shop.id, 'suspend', workspace.shop.name)}>{props.shopBusy === workspace.shop.id ? 'Working…' : 'Suspend'}</button>{' '}
+        <button className="btn small" disabled={props.shopBusy !== null || (props.shopDetail?.status ?? workspace.shop.status) !== 'pending'} onClick={() => void props.act(workspace.shop.id, 'approve', workspace.shop.name)}>{props.shopBusy === workspace.shop.id ? 'Working…' : 'Approve'}</button>{' '}
+        {(props.shopDetail?.status ?? workspace.shop.status) === 'pending' && <button className="btn small warn" disabled={props.shopBusy !== null} onClick={() => void props.act(workspace.shop.id, 'reject', workspace.shop.name)}>{props.shopBusy === workspace.shop.id ? 'Working…' : 'Reject'}</button>}{' '}
+        <button className="btn small warn" disabled={props.shopBusy !== null || (props.shopDetail?.status ?? workspace.shop.status) !== 'approved'} onClick={() => void props.act(workspace.shop.id, 'suspend', workspace.shop.name)}>{props.shopBusy === workspace.shop.id ? 'Working…' : 'Suspend'}</button>{' '}
         <button className="btn small" disabled={props.shopBusy !== null || (props.shopDetail?.status ?? workspace.shop.status) !== 'suspended'} onClick={() => void props.act(workspace.shop.id, 'reactivate', workspace.shop.name)}>{props.shopBusy === workspace.shop.id ? 'Working…' : 'Reactivate'}</button>{' '}
+        {(props.shopDetail?.status ?? workspace.shop.status) === 'deleted' && <button className="btn small" disabled={props.shopBusy !== null} onClick={() => void props.act(workspace.shop.id, 'restore', workspace.shop.name)}>{props.shopBusy === workspace.shop.id ? 'Working…' : 'Restore'}</button>}{' '}
         <button className="btn small" disabled={props.shopBusy !== null} onClick={() => setSubscribeModal({ shop: workspace.shop })}>Subscribe / change plan</button>
       </div>
     </div>
@@ -260,18 +270,8 @@ export default function ShopsTab(props: {
               )}
             </td>
             <td>
-              <button className="btn small" disabled={props.shopBusy !== null || s.status === 'approved'} onClick={() => void props.act(s.id, 'approve', s.name)}>
-                {props.shopBusy === s.id ? 'Working…' : 'Approve'}
-              </button>{' '}
-              <button className="btn small warn" disabled={props.shopBusy !== null || s.status === 'suspended'} onClick={() => void props.act(s.id, 'suspend', s.name)}>
-                {props.shopBusy === s.id ? 'Working…' : 'Suspend'}
-              </button>{' '}
-              <button className="btn small" disabled={props.shopBusy !== null || s.status !== 'suspended'} onClick={() => void props.act(s.id, 'reactivate', s.name)}>
-                {props.shopBusy === s.id ? 'Working…' : 'Reactivate'}
-              </button>{' '}
-              <button className="btn small" disabled={props.shopBusy !== null} onClick={() => void props.openWorkspace(s)}>
-                Open workspace
-              </button>
+              <ShopRowActions s={s} shopBusy={props.shopBusy} act={props.act} />
+              <button className="btn small" disabled={props.shopBusy !== null} onClick={() => void props.openWorkspace(s)}>Open workspace</button>
             </td>
           </tr>
         ))}

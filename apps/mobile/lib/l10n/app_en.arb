@@ -144,6 +144,13 @@
       "change": {"type": "String"}
     }
   },
+  "saleTotalMismatch": "Warning: the server recorded this sale at {committed}, but the cash received totals {expected}. Check the change given and the shop tax/discount settings.",
+  "@saleTotalMismatch": {
+    "placeholders": {
+      "committed": {"type": "String"},
+      "expected": {"type": "String"}
+    }
+  },
   "newSale": "New sale",
   "offlineSaleSaved": "No connection — sale saved offline. It will sync automatically.",
   "managerPinRequired": "Manager PIN required",

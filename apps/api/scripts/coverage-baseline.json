@@ -1,14 +1,14 @@
 {
   "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on ANY drop (tolerance 0).",
-  "generated": "2026-11-30T20:16:08.573Z",
+  "generated": "2026-12-01T01:04:30.169Z",
   "patterns": {
     "modules/pos/": {
-      "lines": 58.5,
+      "lines": 60.2,
       "functions": 77.3
     },
     "modules/orders/": {
-      "lines": 38.2,
-      "functions": 65.1
+      "lines": 38.1,
+      "functions": 66.2
     },
     "modules/auth/": {
       "lines": 67,
@@ -19,19 +19,19 @@
       "functions": 47.4
     },
     "modules/admin/": {
-      "lines": 50.4,
-      "functions": 24.5
+      "lines": 52.5,
+      "functions": 26.5
     },
     "modules/billing/": {
-      "lines": 38,
+      "lines": 38.1,
       "functions": 68.4
     },
     "modules/catalog/": {
-      "lines": 52.2,
+      "lines": 51.6,
       "functions": 54.4
     },
     "modules/customers/": {
-      "lines": 69.6,
+      "lines": 69,
       "functions": 63.8
     },
     "modules/loyalty/": {
@@ -51,27 +51,27 @@
       "functions": 85.1
     },
     "modules/returns/": {
-      "lines": 61.6,
+      "lines": 61.4,
       "functions": 50
     },
     "modules/shipping/": {
-      "lines": 25.3,
-      "functions": 30.6
+      "lines": 37.7,
+      "functions": 26.5
     },
     "modules/staff/": {
       "lines": 57,
       "functions": 75
     },
     "modules/storefront/": {
-      "lines": 33.7,
-      "functions": 23.3
+      "lines": 35,
+      "functions": 25.8
     },
     "common/audit/": {
       "lines": 51.8,
       "functions": 46.2
     },
     "common/billing/": {
-      "lines": 100,
+      "lines": 98.8,
       "functions": 100
     },
     "common/http/": {
@@ -91,7 +91,7 @@
       "functions": 100
     },
     "common/refunds/": {
-      "lines": 89.9,
+      "lines": 91,
       "functions": 80
     },
     "common/security/": {

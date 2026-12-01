@@ -1,23 +1,39 @@
-// SYS-TST-011: cross-platform offline money-path contract.
+// SYS-TST-011 / SYS2-TST-006: cross-platform offline money-path contract.
 //
 // The offline queue replays a queued sale with POST /pos/checkout. The API's
 // SingleCheckoutDto (apps/api/src/modules/pos/dto/pos.dto.ts) is the contract
 // authority; this test pins the EXACT JSON shape the Dart serializer emits
-// against a committed golden fixture, so a field rename/drift on either side
-// fails CI instead of surfacing in a merchant's shop.
+// against a committed golden fixture, so a field rename/drift fails CI instead
+// of surfacing in a merchant's shop.
+//
+// SYS2-TST-006: the fixture is the SINGLE source of truth both sides consume —
+// the API-side contract suite (apps/api) POSTs this exact file to a live
+// ephemeral checkout after seeding var-1/var-2. The tests below therefore also
+// enforce that the fixture is a VALID SingleCheckoutDto (integer qty /
+// amountPaisa / discount value, allowed discount type, phone shape), so a
+// hand-edit here cannot silently produce something the server rejects.
 //
 // Deliberately asserted:
 //   - items carry only variantId + qty (the server re-resolves price/tax/
 //     stock; sending unitPricePaisa would be ignored at best, misleading at
 //     worst),
 //   - payments carry only method + amountPaisa,
-//   - optional discount/customer are omitted when absent.
+//   - optional discount/customer are omitted when absent,
+//   - every numeric DTO field is a JSON integer (class-validator @IsInt
+//     rejects `10.0`), and the percent discount is a whole number.
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:clothmarket_mobile/offline_queue.dart';
+
+// packages/shared/src/contracts.ts PHONE_PATTERN — the DTO's phone gate.
+final RegExp _phonePattern = RegExp(r'^\+?[0-9\s-]{10,18}$');
+
+Map<String, dynamic> _fixture() => jsonDecode(
+      File('test/golden/offline_checkout_replay_payload.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
 
 PendingSale _sale({
   Map<String, dynamic>? discount,
@@ -60,11 +76,7 @@ void main() {
       customerPhone: '+923001234567',
     ));
 
-    final fixture = jsonDecode(
-      File('test/golden/offline_checkout_replay_payload.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-
-    expect(payload, equals(fixture));
+    expect(payload, equals(_fixture()));
   });
 
   test('golden: optional discount/customer are omitted, never null', () {
@@ -85,5 +97,57 @@ void main() {
     }
     // Top-level keys are exactly the DTO surface.
     expect(payload.keys.toSet(), {'device_id', 'items', 'payments'});
+  });
+
+  test('SYS2-TST-006: the committed fixture is a valid SingleCheckoutDto', () {
+    final fixture = _fixture();
+
+    // device_id: optional string, but when present must be a string.
+    expect(fixture['device_id'], isA<String>());
+
+    // items: @IsArray @ArrayMinSize(1) of AddItemDto (variantId string,
+    // @IsInt @Min(1) qty). The golden does not send barcode/sku.
+    final items = (fixture['items'] as List).cast<Map<String, dynamic>>();
+    expect(items, isNotEmpty);
+    for (final item in items) {
+      expect(item['variantId'], isA<String>());
+      expect(item['qty'], isA<int>(), reason: 'qty must be a JSON int');
+      expect(item['qty'] as int, greaterThanOrEqualTo(1));
+      expect(item.keys.toSet(), {'variantId', 'qty'});
+    }
+
+    // discount: DiscountDto — type in {percent,amount}, @IsInt @Min(0) value.
+    final discount = fixture['discount'] as Map<String, dynamic>?;
+    expect(discount, isNotNull);
+    expect(const {'percent', 'amount'}, contains(discount!['type']));
+    expect(discount['value'], isA<int>(),
+        reason: 'percent value must be a whole JSON int');
+    expect(discount['value'] as int, greaterThanOrEqualTo(0));
+
+    // customer: CheckoutCustomerDto — optional phone matching PHONE_PATTERN.
+    final customer = fixture['customer'] as Map<String, dynamic>?;
+    expect(customer, isNotNull);
+    expect(_phonePattern.hasMatch(customer!['phone'] as String), isTrue);
+
+    // payments: @IsArray @ArrayMinSize(1) of PaymentLineDto (cash, int >= 0).
+    final payments = (fixture['payments'] as List).cast<Map<String, dynamic>>();
+    expect(payments, isNotEmpty);
+    for (final p in payments) {
+      expect(p['method'], 'cash');
+      expect(p['amountPaisa'], isA<int>(),
+          reason: 'amountPaisa must be a JSON int');
+      expect(p['amountPaisa'] as int, greaterThanOrEqualTo(0));
+      expect(p.keys.toSet(), {'method', 'amountPaisa'});
+    }
+  });
+
+  test('SYS2-TST-006: the fixture round-trips without changing integer types',
+      () {
+    final fixture = _fixture();
+    final encoded = jsonEncode(fixture);
+    // A serialized double would appear as `10.0` / `450000.0`; class-validator
+    // @IsInt rejects those. Pin the wire shape so the API consumer sees ints.
+    expect(encoded, isNot(contains('.0')));
+    expect(jsonDecode(encoded), equals(fixture));
   });
 }

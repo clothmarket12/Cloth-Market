@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -16,7 +17,14 @@ import 'pos_charge_flow.dart';
 /// W1/W2 from docs/Wireframes.md: scan-first POS with cart, tax, PIN elevation,
 /// offline catalog fallback, and queued sales conflict resolution.
 class PosScreen extends StatefulWidget {
-  const PosScreen({super.key});
+  const PosScreen({super.key, this.refreshSignal, this.tabIndex = 0});
+
+  /// SYS2-MOB-002: notified whenever the shell switches tabs. The POS is kept
+  /// alive in the IndexedStack, so a one-shot initState tax-class fetch goes
+  /// stale when an admin edits rates mid-session; refresh when this tab
+  /// becomes active again (the ApiClient TTL throttles the actual request).
+  final ValueListenable<int>? refreshSignal;
+  final int tabIndex;
 
   @override
   State<PosScreen> createState() => _PosScreenState();
@@ -102,23 +110,47 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
   // F-31: Parse decimal rupee amounts properly instead of rejecting fractional input.
   int get _receivedPaisa => ((double.tryParse(_received.text.trim()) ?? 0) * 100).round();
 
+  /// SYS2-MOB-003 / SYS2-CON-001: normalize the discount at INPUT time so the
+  /// displayed totals, the cart-discount payload and the offline queue all use
+  /// ONE value. Percent values are rounded to a whole percent (the server's
+  /// DiscountDto is @IsInt and applies exactly the integer it receives) and
+  /// clamped to 0..100 like the dashboard; rupee amounts stay fractional and
+  /// non-negative. Rounding here — not at payload-build time — removes the
+  /// display-vs-committed drift for 12.5%-style input.
+  double _normalizeDiscount(double raw, String type) =>
+      type == 'percent' ? raw.clamp(0, 100).roundToDouble() : max(0, raw);
+
   @override
   void initState() {
     super.initState();
+    widget.refreshSignal?.addListener(_onTabActivated);
     // cs-01: load tenant tax classes so displayed totals/change match the
     // recorded order (shared defaults until the fetch resolves).
-    api.loadTaxClasses().then((_) {
-      if (mounted) setState(() {});
-    });
+    _refreshTaxClasses();
   }
 
   @override
   void dispose() {
+    widget.refreshSignal?.removeListener(_onTabActivated);
     _search.dispose();
     _customer.dispose();
     _received.dispose();
     _discount.dispose();
     super.dispose();
+  }
+
+  /// SYS2-MOB-002: re-fetch the tenant tax classes when the POS tab becomes
+  /// active again (the ApiClient TTL throttles the request), so a mid-session
+  /// rate edit cannot leave displayed totals drifting from checkout pricing.
+  void _onTabActivated() {
+    if (widget.refreshSignal?.value != widget.tabIndex) return;
+    _refreshTaxClasses();
+  }
+
+  void _refreshTaxClasses() {
+    api.loadTaxClasses().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   void _invalidateIdempotencyKey() {
@@ -336,6 +368,13 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
           await enqueueOfflineSale(idem, payments, verifiedElevationToken);
           return;
         }
+        // SYS2-MOB-001: business-conflict failures (INVALID_PAYMENT 400,
+        // STOCK_INSUFFICIENT / PRODUCT_UNAVAILABLE 409, tenant/subscription
+        // 403) never commit, but every retry creates a FRESH server cart
+        // (the POST /pos/carts above) that the checkout catch leaves 'open'.
+        // Release the open row before surfacing the error so repeated failed
+        // attempts cannot accumulate stranded pos_carts rows.
+        await abandonServerCart(serverCartId);
         setState(() => _error = e.toString());
       } else {
         // Network-level failure (timeout / dropped connection): the checkout
@@ -559,7 +598,13 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
                 ],
                 onChanged: (v) {
                   _invalidateIdempotencyKey();
-                  setState(() => _discountType = v ?? 'percent');
+                  final type = v ?? 'percent';
+                  setState(() {
+                    // Re-normalize the current field text for the new unit.
+                    _discountType = type;
+                    _discountValue = _normalizeDiscount(
+                        double.tryParse(_discount.text.trim()) ?? 0, type);
+                  });
                 },
               ),
             ),
@@ -575,7 +620,16 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
                     border: const OutlineInputBorder()),
                 onChanged: (v) {
                   _invalidateIdempotencyKey();
-                  setState(() => _discountValue = double.tryParse(v) ?? 0);
+                  final parsed = double.tryParse(v.trim()) ?? 0;
+                  setState(
+                      () => _discountValue = _normalizeDiscount(parsed, _discountType));
+                  // Mirror the dashboard: an out-of-range percent is written
+                  // back as 100 so the field cannot show a value the totals
+                  // ignored. Do NOT rewrite on rounding alone — intermediate
+                  // keystrokes while typing "12.5" round and would be eaten.
+                  if (_discountType == 'percent' && parsed > 100) {
+                    _discount.text = '100';
+                  }
                 },
               ),
             ),

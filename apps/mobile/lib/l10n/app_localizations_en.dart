@@ -218,6 +218,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String saleTotalMismatch(String committed, String expected) {
+    return 'Warning: the server recorded this sale at $committed, but the cash received totals $expected. Check the change given and the shop tax/discount settings.';
+  }
+
+  @override
   String get newSale => 'New sale';
 
   @override

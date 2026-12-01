@@ -125,9 +125,14 @@ export default function ReturnsScreen() {
 
   return (
     <div>
+      {/* SYS2-UX-004: this screen previously had no heading at all; match the
+          sibling screens' h2 titles. */}
+      <h2>{t('returns.title')}</h2>
       {isOwner && !canMutate && <ReadOnlyBanner />}
       <div className="search-row" style={{ marginBottom: 14 }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+        {/* SYS2-UX-005: like the sibling filters, the select needs an
+            accessible name. */}
+        <select aria-label={t('returns.statusFilter')} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
           <option value="pending">{t('returns.pending')}</option>
           <option value="approved">{t('returns.approved')}</option>
           <option value="rejected">{t('returns.rejected')}</option>
@@ -135,8 +140,10 @@ export default function ReturnsScreen() {
         </select>
         <button className="btn" onClick={() => void load()}>{busy ? t('common.loading') : t('common.refresh')}</button>
       </div>
-      {error && <p className="error">{error}</p>}
-      {notice && <p className="ok">{notice}</p>}
+      {/* SYS2-UX-005: return-resolution failures/confirmations are announced
+          live, matching CatalogScreen's role=alert/status convention. */}
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="ok" role="status">{notice}</p>}
       {rows.length === 0 && !busy && <p className="muted">{t('returns.noRequests')}</p>}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
         {rows.map((r) => (

@@ -696,6 +696,35 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
     });
   }
 
+  // SYS2-PERF-001: low-stock alerts are threshold-crossing events, not a
+  // per-adjustment echo. Returns true only when this write moved the variant
+  // from above the threshold to at/below it, OR when the variant is already
+  // low and no low_stock notification for that SKU was created in the last
+  // 24h (cooldown). Repeat sales of an already-low SKU therefore write no
+  // notification and no outbox row inside the checkout transaction.
+  private async shouldNotifyLowStock(
+    em: import('typeorm').EntityManager,
+    tenantId: string,
+    sku: string,
+    threshold: number,
+    postStock: number,
+    preStock: number
+  ): Promise<boolean> {
+    if (threshold <= 0 || postStock > threshold) return false;
+    if (preStock > threshold) return true; // genuine crossing
+    const rows: { one: number }[] = await em.query(
+      `SELECT 1 AS one
+         FROM notifications
+        WHERE tenant_id = $1
+          AND template = 'low_stock'
+          AND payload->>'sku' = $2
+          AND created_at > now() - interval '24 hours'
+        LIMIT 1`,
+      [tenantId, sku]
+    );
+    return !rows || rows.length === 0;
+  }
+
   // DB-007 (6.30) single-writer invariant: variants.stock may only change
   // through createVariant (initial stock), adjustStock (this method — the
   // only negative-stock override path, PIN-gated by the caller) and
@@ -746,7 +775,10 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         })
       );
       const after = rows[0];
-      if (after.low_stock_threshold > 0 && after.stock <= after.low_stock_threshold) {
+      // SYS2-PERF-001: notify on the threshold CROSSING (previous stock was
+      // above, new stock is at/below), not on every adjustment of an
+      // already-low item. pre-state = post-state minus the applied delta.
+      if (await this.shouldNotifyLowStock(em, tenantId, after.sku, after.low_stock_threshold, after.stock, after.stock - delta)) {
         await this.notifications.send({
           tenantId,
           channel: 'in_app',
@@ -823,7 +855,13 @@ export class TypeOrmCatalogRepository extends CatalogRepository {
         ]
       );
       for (const u of updated) {
-        if (u.low_stock_threshold > 0 && u.stock <= u.low_stock_threshold) {
+        // SYS2-PERF-001: reserveForCheckout (POS + storefront) lands here for
+        // every sale, so a per-sale notification on an already-low variant
+        // wrote two rows inside every checkout transaction. Notify only when
+        // this batch crosses the threshold (pre-state recovered from the
+        // summed delta); repeats within 24h are suppressed.
+        const preStock = u.stock - (merged.get(u.id) ?? 0);
+        if (await this.shouldNotifyLowStock(em, tenantId, u.sku, u.low_stock_threshold, u.stock, preStock)) {
           await this.notifications.send({
             tenantId,
             channel: 'in_app',

@@ -119,6 +119,10 @@ describe('App ?tab= routing (dash-20)', () => {
     window.history.replaceState({}, '', '?tab=catalog');
     renderApp();
     expect(await screen.findByRole('heading', { name: 'Catalog' })).toBeTruthy();
+    // SYS2-UX-004: the shell now provides a page-level h1 above the screens.
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'ClothMarket — Shop Dashboard' })
+    ).toBeTruthy();
   });
 
   it('falls back to Today for an unknown ?tab=', async () => {

@@ -302,14 +302,17 @@ jobs:
           pnpm test:financial
           pnpm test:financial-selfcheck
           pnpm test:prod-auth
-          # SYS-TST-009: live-boot observability check. The main API above is
-          # booted without the observability flags, so boot a second instance
-          # with METRICS_ENABLED=true and a throwaway SENTRY_DSN and assert the
-          # observability surface is actually wired: /api/v1/metrics answers
-          # 200 with the request counter + latency p99 and increments after a
-          # request. A bootstrap regression (controller unregistered, Sentry
-          # init moved, middleware ordering changed) fails this step.
-          PORT=3100 METRICS_ENABLED=true SENTRY_DSN='http://public@sentry.invalid/1' node dist/main.js &
+          # SYS-TST-009 + SYS2-TST-007: live-boot observability check. The main
+          # API above is booted without the observability flags, so boot a
+          # second instance with METRICS_ENABLED=true and a throwaway
+          # SENTRY_DSN and assert the observability surface is actually wired:
+          # /api/v1/metrics answers 200 with the request counter + latency p99
+          # and increments after a request, AND the boot log carries the
+          # Sentry-initialized marker. captureError() is a silent no-op when
+          # the SDK is uninitialized, so without the marker a regression that
+          # removed initSentry() from main.ts would stay invisible.
+          obs_log="${RUNNER_TEMP:-/tmp}/obs-boot.log"
+          PORT=3100 METRICS_ENABLED=true SENTRY_DSN='http://public@sentry.invalid/1' node dist/main.js >"$obs_log" 2>&1 &
           obs_pid=$!
           obs_ok=0
           for attempt in $(seq 1 30); do
@@ -318,12 +321,14 @@ jobs:
           done
           if [ "$obs_ok" != "1" ]; then
             echo "SYS-TST-009: observability instance failed to become healthy"
+            cat "$obs_log" 2>/dev/null || true
             kill $obs_pid 2>/dev/null || true
             exit 1
           fi
           metrics_before=$(curl -sf http://localhost:3100/api/v1/metrics || true)
-          echo "$metrics_before" | grep -q '^clothmarket_http_requests_total ' || { echo "SYS-TST-009: metrics counter missing (METRICS_ENABLED not wired)"; kill $obs_pid 2>/dev/null || true; exit 1; }
-          echo "$metrics_before" | grep -q '^clothmarket_http_request_duration_p99_seconds ' || { echo "SYS-TST-009: latency p99 metric missing (SYS-TST-008 regression)"; kill $obs_pid 2>/dev/null || true; exit 1; }
+          echo "$metrics_before" | grep -q '^clothmarket_http_requests_total ' || { echo "SYS-TST-009: metrics counter missing (METRICS_ENABLED not wired)"; cat "$obs_log" 2>/dev/null || true; kill $obs_pid 2>/dev/null || true; exit 1; }
+          echo "$metrics_before" | grep -q '^clothmarket_http_request_duration_p99_seconds ' || { echo "SYS-TST-009: latency p99 metric missing (SYS-TST-008 regression)"; cat "$obs_log" 2>/dev/null || true; kill $obs_pid 2>/dev/null || true; exit 1; }
+          grep -q '"event":"boot","sentry":"initialized"' "$obs_log" || { echo "SYS2-TST-007: Sentry init boot marker missing (initSentry moved or env-gating inverted)"; cat "$obs_log" 2>/dev/null || true; kill $obs_pid 2>/dev/null || true; exit 1; }
           before_count=$(echo "$metrics_before" | awk '/^clothmarket_http_requests_total /{print $2}')
           curl -sf http://localhost:3100/api/v1/health >/dev/null
           after_count=$(curl -sf http://localhost:3100/api/v1/metrics | awk '/^clothmarket_http_requests_total /{print $2}')
@@ -435,7 +440,12 @@ jobs:
       # ephemeral database + API (port 3000 matches the API_BASE baked into
       # the CI storefront build) + `next start`, asserts SSR output, the ISR
       # cache HIT, and one full revalidate=60 cycle.
-      - name: Production-mode storefront smoke (ISR + SSR)
+      # SYS2-TST-004: `test:prod-smoke` now also runs consoles-prod-smoke.ts,
+      # serving the built dashboard/admin dist/ via `vite preview` and
+      # asserting the shell, production CSP, login render and an API roundtrip
+      # against an ephemeral production-mode API. The prod bundles built by
+      # this job are no longer exercised only by dev servers.
+      - name: Production-mode smoke (storefront ISR + dashboard/admin dists)
         run: pnpm --dir tests/e2e test:prod-smoke
       # qa-13 (6.14): publish Playwright failure artifacts (traces + failure
       # screenshots land in tests/e2e/test-results only on failure). Runs on
@@ -480,6 +490,7 @@ jobs:
       #   ANDROID_KEYSTORE_BASE64  (base64 of android/app/clothmarket-release.jks)
       #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
       - name: Flutter release build gate (apk)
+        id: mobile-release
         working-directory: apps/mobile
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -489,6 +500,7 @@ jobs:
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "::warning title=Mobile release gate skipped::ANDROID_KEYSTORE_BASE64 is not configured; skipping 'flutter build apk --release'. Add the signing secrets to enable this gate (see apps/mobile/README.md)."
+            echo "built=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/clothmarket-release.jks
@@ -496,3 +508,19 @@ jobs:
             "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" > android/key.properties
           flutter build apk --release
           sha256sum build/app/outputs/flutter-apk/app-release.apk | tee app-release.apk.sha256
+          echo "built=true" >> "$GITHUB_OUTPUT"
+      - name: Upload signed release APK + checksum (SYS2-DEP-002)
+        # The APK and its sha256 used to die with the runner. On a v* tag the
+        # release job downloads this artifact from the tag's CI run and
+        # attaches it to the GitHub Release (joining SHA256SUMS.txt). Absent
+        # when the signing secrets are not configured: the gate step above
+        # skips with built=false, so this step is a no-op instead of failing.
+        if: steps.mobile-release.outputs.built == 'true'
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: mobile-release-apk-${{ github.sha }}
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+            apps/mobile/app-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 90

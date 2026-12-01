@@ -7,6 +7,7 @@ import 'api.dart';
 import 'deep_links.dart';
 import 'l10n/app_localizations.dart';
 import 'locale.dart';
+import 'observability/redaction.dart';
 import 'screens/dev_login.dart';
 import 'screens/home_shell.dart';
 
@@ -38,6 +39,11 @@ void main() async {
       (options) {
         options.dsn = _sentryDsn;
         options.tracesSampleRate = 0.1;
+        // SYS2-SEC-001: carry the API's observability redaction standard to
+        // the client — emails and 10+ digit runs are masked in message,
+        // exception, stack, extra, tags and breadcrumbs before send, so PII
+        // interpolated into an error cannot leave the device raw.
+        options.beforeSend = (event, hint) => redactSentryEvent(event);
       },
       appRunner: () => runApp(ClothMarketApp(locale: locale, signedIn: hasSavedSession))
     );

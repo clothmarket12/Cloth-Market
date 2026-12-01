@@ -43,5 +43,17 @@ describe('SEC-002 dashboard CSP', () => {
     expect(config).toContain('VITE_API_URL');
     expect(config).toContain("frame-ancestors 'none'");
     expect(config).toContain('Content-Security-Policy');
+    // SYS2-ADM-005: the preview server (vite preview) must also send the
+    // framing-deny headers; production static hosts get the shipped snippet.
+    expect(config).toContain('configurePreviewServer');
+    expect(config).toContain('X-Frame-Options');
+  });
+
+  it('ships a dist/_headers snippet that denies framing on static hosts (SYS2-ADM-005)', () => {
+    const headersPath = resolve(process.cwd(), 'public/_headers');
+    expect(existsSync(headersPath), 'public/_headers not found').toBe(true);
+    const headers = readFileSync(headersPath!, 'utf-8');
+    expect(headers).toContain("frame-ancestors 'none'");
+    expect(headers).toContain('X-Frame-Options: DENY');
   });
 });

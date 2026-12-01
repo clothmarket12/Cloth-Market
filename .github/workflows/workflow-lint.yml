@@ -5,6 +5,11 @@ name: Workflow lint
 on:
   push:
     branches: [main, master]
+    # SYS2-TST-002: lint/audit the workflow set on tag pushes too, so a
+    # published tag's provenance includes the workflow-lint gate. These jobs
+    # use no dependency cache, so the tag-trigger cache-poisoning guard is not
+    # needed here.
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:

@@ -146,6 +146,35 @@ cd apps/web-storefront && pnpm start
 #   nginx -> <release>/app/dashboard/dist and <release>/app/admin/dist
 ```
 
+### Clickjacking headers for the static consoles (SYS2-ADM-005)
+
+The dashboard and admin consoles hold long-lived (30-day) refresh JWTs in
+localStorage, so they must never be frameable. Vite's **dev and preview**
+servers set `Content-Security-Policy: …; frame-ancestors 'none'` and
+`X-Frame-Options: DENY`, but the production artifacts are plain `dist/`
+directories and the shipped `<meta>` CSP cannot express `frame-ancestors`.
+The static host therefore MUST add the headers itself:
+
+```nginx
+# dashboard: <release>/app/dashboard/dist, admin: <release>/app/admin/dist
+location / {
+  add_header Content-Security-Policy "frame-ancestors 'none'" always;
+  add_header X-Frame-Options "DENY" always;
+  try_files $uri /index.html;
+}
+```
+
+Both bundles also ship a `dist/_headers` file (copied from `public/_headers`)
+with the same two headers for Netlify/Cloudflare-Pages-style static hosts;
+use the equivalent project config for Vercel or any other host. A policy that
+contains only `frame-ancestors` is enforced separately from the `<meta>` CSP,
+so it narrows framing without loosening script/style rules. Verify after each
+deploy:
+
+```bash
+curl -sI https://<admin-host>/ | grep -i -E 'content-security-policy|x-frame-options'
+```
+
 Storefront release payload (AUD-C3-005): the release tarball ships `.next`,
 `package.json`, `next.config.ts` AND `lib/`. `next.config.ts` imports
 `./lib/image-host` and `./lib/security-headers`, and `next start` runs Next's
@@ -240,14 +269,29 @@ Workflows run on push/PR (security also weekly):
    static analysis; warnings fail
 9. `drill` (.github/workflows/restore-drill.yml, weekly + manual) — migrations
    → pg_dump → pg_restore into a scratch DB → row-count parity → API health
+10. `mutation-sample` (.github/workflows/mutation.yml, push/PR) — a scoped
+    Stryker mutation range over the discount-threshold function, so the
+    mutation tooling and its command-runner config are exercised on every
+    change (SYS2-TST-008); the full money-module pass stays weekly/on demand
+    (`mutation` job).
 
 A failed health wait, test suite, browser tier, audit finding, secret finding,
 CodeQL upload, workflow lint, or restore drill fails the pipeline.
 
-CI also runs on `v*` tag pushes (SYS-TST-001): tagging a release runs the full
-gate battery on the tagged commit, so a published artifact always corresponds
-to a SHA that passed lint/test/e2e/browser/security gates — not to an
-unverified tag commit.
+CI also runs on `v*` tag pushes (SYS-TST-001 / SYS2-TST-002): `ci.yml`,
+`security.yml`, `workflow-lint.yml` and `codeql.yml` all trigger for the tagged
+commit. Tag runs never read or write the shared pnpm dependency cache (the
+setup-node cache is expression-disabled on non-branch refs), so a tag cannot
+poison what branch runs consume.
+
+Release publication is ORDERED after that battery (SYS2-TST-001 /
+SYS2-DEP-001). Before packaging, `release.yml` polls the latest run of each of
+those four workflows for the tag SHA and aborts unless all concluded
+`success`; the publish step also stays behind the localhost bundle gate. An
+ungated publish is therefore impossible without an explicit, documented
+action: setting the repository variable `RELEASE_SKIP_CI_GATE=true` warns and
+records the bypass in the run summary. Treat it as break-glass recovery only
+(never for a red gate) and unset it immediately afterwards.
 
 The `build` job verifies the repository-root `SHA256SUMS.txt` integrity
 manifest over `.github/agents`, `.github/skills` and the repository metadata
@@ -318,10 +362,15 @@ Release artifacts are reproducible and attached to a GitHub Release:
 
 1. Tag: `git tag v1.2.3 && git push origin v1.2.3`.
 2. `.github/workflows/release.yml` installs from the frozen lockfile, builds,
+   waits for the tag's CI battery to be green (SYS2-TST-001 gate above), then
    packages per-app tarballs (API incl. migrations, storefront `.next`, admin/
    dashboard `dist`), generates an SPDX SBOM with pinned syft, writes
    `SHA256SUMS.txt`, uploads artifacts, and creates the Release.
-   A manual `workflow_dispatch` run builds artifacts without publishing.
+   When the mobile job produced one, the signed `app-release.apk` is
+   downloaded from the tag's CI run and attached as
+   `clothmarket-mobile-<tag>.apk`, covered by `SHA256SUMS.txt` (SYS2-DEP-002).
+   A manual `workflow_dispatch` run builds artifacts without publishing or
+   gating on CI (it is the dry-run path; see the first-tag checklist below).
 
    **Production repository variables** (Settings > Secrets and variables >
    Actions > Variables; set them BEFORE the first production tag):
@@ -355,7 +404,9 @@ Release artifacts are reproducible and attached to a GitHub Release:
    Migrations run from `releases/<tag>/deps/apps/api`.
    The dashboard/admin payloads are static builds: serve them with any static
    server (nginx, or `pnpm exec serve`) pointed at
-   `releases/<tag>/app/{dashboard,admin}/dist`.
+   `releases/<tag>/app/{dashboard,admin}/dist`. Whatever the server, it must
+   send the framing-deny headers from §5 (SYS2-ADM-005) — `pnpm exec serve`
+   does NOT, so only use it behind a reverse proxy that adds them.
    `deploy.yml` wires the same script behind the `production` Environment
    (approval required); without `DEPLOY_HOST` it is a documented no-op.
 4. Rollback: `bash scripts/rollback-release.sh <previous-tag>` (code only), or
@@ -372,6 +423,43 @@ Release artifacts are reproducible and attached to a GitHub Release:
    signing, SSH transport for `DEPLOY_HOST`, provider-specific restart
    automation, and the Environment/branch-protection configuration (admin
    checklist in §8). Do not fake these; the runbook is the source of truth.
+
+### First tag: dry run and smoke checklist (SYS2-DEP-003)
+
+No tag existed when the release path was built, so every tag-only branch (the
+`cache: ''` expression on `ref_type=tag`, the release gate, the localhost
+bundle gate, the reproducible tarballs, syft SBOM, `SHA256SUMS.txt`, the
+publish path, the mobile artifact) had never executed. Exercise it once before
+the first real production tag:
+
+1. **Dry-run packaging without publishing** (safe, no tag):
+   `gh workflow run release.yml --ref master` (or Actions → Release → Run
+   workflow). Confirm the build succeeds, `release/` contains the tarballs +
+   `sbom.spdx.json` + `SHA256SUMS.txt`, and the run uploads the `release-*`
+   artifact. Nothing is published and the CI gate does not apply (both are
+   tag-only), so this validates packaging/SBOM/reproducibility only.
+2. **Disposable smoke tag** (exercises the actual tag path, then remove it):
+   `git tag v0.0.0-rc0-smoke && git push origin v0.0.0-rc0-smoke`. Watch
+   `gh run list --commit "$(git rev-parse v0.0.0-rc0-smoke)"`. Verify:
+   - `ci.yml`, `security.yml`, `workflow-lint.yml`, `codeql.yml` all ran on
+     the tag (cache disabled for that ref) and concluded success;
+   - `release.yml` waited for them (the gate step's summary says PASSED) and
+     only then created the Release;
+   - the Release asset list includes the four tarballs, `sbom.spdx.json`,
+     `SHA256SUMS.txt`, and — if Android signing secrets are configured —
+     `clothmarket-mobile-v0.0.0-rc0-smoke.apk`;
+   - `sha256sum -c SHA256SUMS.txt` passes against the downloaded assets.
+   Clean up: `gh release delete v0.0.0-rc0-smoke --yes` and
+   `git push origin :refs/tags/v0.0.0-rc0-smoke` (this is a real tag push;
+   remove it only after the checks above).
+3. **Mutation baseline (SYS2-TST-008):** `gh workflow run mutation.yml`, then
+   read the clear-text score from the run log and record it. With a stable
+   baseline, set `thresholds.break` in `apps/api/stryker.conf.json` to the
+   committed minimum (a later change sets it; the sample job keeps the config
+   exercised in the meantime).
+4. Only after 1–3 pass: set the production repository variables (§9.2), push
+   the real `vX.Y.Z` tag, and confirm the gate summary before approving the
+   deploy.
 
 ## 10. Known limitations (see docs/Release-Notes.md)
 

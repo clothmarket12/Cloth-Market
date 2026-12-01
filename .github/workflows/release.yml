@@ -16,6 +16,17 @@ name: Release
 # workflow_dispatch build stays runnable for smoke-testing. A release gate
 # fails the tag build if a bundle that was given a production API origin still
 # contains the localhost fallback.
+#
+# SYS2-TST-001 / SYS2-DEP-001: publication is ORDERED after the tag CI battery.
+# A v* tag starts ci.yml, security.yml, workflow-lint.yml and codeql.yml
+# concurrently with this workflow; before packaging/publishing, the gate step
+# below polls the tag SHA's latest run of each required workflow and aborts
+# unless all concluded success. Together with the localhost bundle gate above,
+# a Release is only published when the SHA passed the gates AND the build is
+# coherent. Documented bypass (owner-only): set the repository variable
+# RELEASE_SKIP_CI_GATE=true. It publishes an UNGATED build and is recorded in
+# the run summary; use it only to recover from a gate stuck on unrelated
+# infrastructure, never for a RED gate.
 on:
   push:
     tags:
@@ -28,10 +39,15 @@ jobs:
   artifacts:
     name: Build release artifacts
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The SYS2-TST-001 gate waits for the tag CI battery (ci/security/lint/
+    # codeql) before publishing, so this job must outlive a full CI run.
+    timeout-minutes: 75
     permissions:
       # Create the GitHub Release and upload assets on tag pushes.
       contents: write
+      # Read the tag CI runs and download the mobile APK artifact produced by
+      # ci.yml's mobile job for the same SHA.
+      actions: read
     env:
       SYFT_VERSION: 1.57.2
       # sha256 of syft_1.57.2_linux_amd64.tar.gz from the release's
@@ -98,6 +114,139 @@ jobs:
           fi
           echo "release gate: no localhost API fallback in client bundles that had a production origin"
 
+      - name: "Release gate: tag CI battery must be green (all required workflows)"
+        # SYS2-TST-001 / SYS2-DEP-001: the localhost bundle gate above proves
+        # the build is coherent; this gate proves the tagged SHA PASSED the
+        # gates. The tag push starts the required workflows concurrently with
+        # this job, so poll their latest run for this exact SHA and abort
+        # unless every conclusion is 'success'. A red/incomplete battery never
+        # reaches packaging, artifact upload or `gh release create`.
+        #
+        # BYPASS (documented, owner-only): repository variable
+        # RELEASE_SKIP_CI_GATE=true. It warns and records the bypass in the
+        # run summary, then publishes an UNGATED build. Never use it for a RED
+        # gate — only to recover from a gate stuck on unrelated infrastructure.
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_SHA: ${{ github.sha }}
+          TAG_NAME: ${{ github.ref_name }}
+          SKIP_CI_GATE: ${{ vars.RELEASE_SKIP_CI_GATE }}
+          GATE_TIMEOUT_SECONDS: "3600"
+          POLL_SECONDS: "30"
+        run: |
+          set -euo pipefail
+
+          if [ "$SKIP_CI_GATE" = "true" ]; then
+            echo "::warning title=Release CI gate bypassed::RELEASE_SKIP_CI_GATE=true — $TAG_NAME is being published WITHOUT a green tag CI verdict."
+            {
+              echo "### Release CI gate: BYPASSED"
+              echo ""
+              echo "RELEASE_SKIP_CI_GATE=true — \`$TAG_NAME\` (\`$TAG_SHA\`) was published without waiting for the tag CI battery."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Workflows whose tag-triggered runs gate a release (SYS2-TST-002).
+          workflows=(ci.yml security.yml workflow-lint.yml codeql.yml)
+          deadline=$(( $(date +%s) + GATE_TIMEOUT_SECONDS ))
+
+          while :; do
+            pending=()
+            failed=()
+            ci_run_id=""
+            for wf in "${workflows[@]}"; do
+              # Latest run for this exact commit, whatever ref triggered it:
+              # a green run on the same SHA proves the gates ran on the SHA.
+              latest=$(gh run list --workflow "$wf" --commit "$TAG_SHA" --limit 100 \
+                --json databaseId,status,conclusion,createdAt \
+                --jq 'sort_by(.createdAt) | last // {} | [(.databaseId // 0 | tostring), (.status // ""), (.conclusion // "")] | @tsv' \
+                2>/dev/null || true)
+              IFS=$'\t' read -r run_id status conclusion <<< "$latest"
+
+              if [ -z "${run_id:-}" ] || [ "$run_id" = "0" ] || [ -z "${status:-}" ]; then
+                pending+=("$wf (not started)")
+                continue
+              fi
+              if [ "$status" != "completed" ]; then
+                pending+=("$wf ($status)")
+                continue
+              fi
+              if [ "$conclusion" != "success" ]; then
+                failed+=("$wf=$conclusion run=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${run_id}")
+                continue
+              fi
+              if [ "$wf" = "ci.yml" ]; then
+                ci_run_id="$run_id"
+              fi
+            done
+
+            if [ "${#failed[@]}" -gt 0 ]; then
+              echo "::error title=Release gate failed::The tag CI battery is RED for $TAG_NAME ($TAG_SHA)."
+              printf 'RED: %s\n' "${failed[@]}" >&2
+              {
+                echo "### Release CI gate: FAILED"
+                echo ""
+                printf -- '- %s\n' "${failed[@]}"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+
+            if [ "${#pending[@]}" -eq 0 ]; then
+              echo "All required workflows are green for $TAG_NAME ($TAG_SHA)."
+              {
+                echo "### Release CI gate: PASSED"
+                echo ""
+                echo "ci.yml, security.yml, workflow-lint.yml and codeql.yml all concluded success for \`$TAG_SHA\`."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "CI_RUN_ID=$ci_run_id" >> "$GITHUB_ENV"
+              exit 0
+            fi
+
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error title=Release gate timed out::No green tag CI verdict for $TAG_NAME ($TAG_SHA) within ${GATE_TIMEOUT_SECONDS}s."
+              printf 'Still pending: %s\n' "${pending[@]}" >&2
+              {
+                echo "### Release CI gate: TIMED OUT"
+                echo ""
+                printf -- '- pending: %s\n' "${pending[@]}"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+
+            echo "Waiting for tag CI: ${pending[*]}"
+            sleep "$POLL_SECONDS"
+          done
+
+      - name: "Download mobile release APK from the gated tag CI run (when built)"
+        # SYS2-DEP-002: the mobile job computes app-release.apk + its sha256 but
+        # used to discard both with the runner. The APK now rides the tag's CI
+        # run artifact and is attached to the GitHub Release (and to
+        # SHA256SUMS.txt). It is absent when the Android signing secrets are
+        # not configured — the mobile job skips the build in that case, so a
+        # missing artifact is a warning, not a release failure.
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CI_RUN_ID:-}" ]; then
+            echo "::warning title=Mobile APK not attached::no green ci.yml run id recorded; skipping the mobile payload."
+            exit 0
+          fi
+          mkdir -p release
+          if gh run download "$CI_RUN_ID" --name "mobile-release-apk-${GITHUB_SHA}" --dir release/mobile; then
+            apk=$(find release/mobile -type f -name 'app-release.apk' | head -n 1 || true)
+            if [ -n "$apk" ]; then
+              cp "$apk" "release/clothmarket-mobile-${GITHUB_REF_NAME}.apk"
+              echo "mobile APK attached as clothmarket-mobile-${GITHUB_REF_NAME}.apk"
+            else
+              echo "::warning title=Mobile APK missing::the artifact downloaded but contains no app-release.apk."
+            fi
+          else
+            echo "::warning title=Mobile APK not attached::the tag CI run has no mobile-release-apk artifact (Android signing secrets not configured); the Release ships without a mobile payload."
+          fi
+
       - name: Package per-app payloads
         run: |
           set -euo pipefail
@@ -141,7 +290,16 @@ jobs:
       - name: Checksums
         run: |
           cd release
-          sha256sum ./*.tar.gz ./*.spdx.json | tee SHA256SUMS.txt
+          # SYS2-DEP-002: the mobile APK (when present) is covered too. nullglob
+          # keeps the array free of a literal './*.apk' entry on builds without
+          # signing secrets.
+          shopt -s nullglob
+          files=(./*.tar.gz ./*.spdx.json ./*.apk)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "ERROR: no release artifacts to checksum" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" | tee SHA256SUMS.txt
 
       - name: Upload build artifacts (always, including workflow_dispatch)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -152,13 +310,19 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release (tag pushes only)
+        # SYS2-TST-001 / SYS2-DEP-001: reaches publish only after BOTH gates
+        # passed (localhost bundle gate AND the green tag CI battery); any red
+        # gate fails the job earlier.
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          FILES=(release/*.tar.gz release/sbom.spdx.json release/SHA256SUMS.txt)
+          # SYS2-DEP-002: *.apk joins the Release when the mobile job produced
+          # one; nullglob keeps the array clean when it did not.
+          shopt -s nullglob
+          FILES=(release/*.tar.gz release/sbom.spdx.json release/SHA256SUMS.txt release/*.apk)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${FILES[@]}" --clobber
           else

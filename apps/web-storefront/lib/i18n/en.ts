@@ -69,6 +69,8 @@ export const en: Messages = {
   'search.noResults': 'No items found across shops.',
   'search.results': 'Search results',
   'search.viewOn': 'View on {name}',
+  'search.priceCap': 'Price up to {price}',
+  'search.removeCap': 'Remove price filter',
 
   // Shop directory
   'dir.shopsIn': 'Shops in {city}',
@@ -134,8 +136,12 @@ export const en: Messages = {
   'account.sendFailed': 'Could not send code',
   'account.invalidCode': 'Invalid or expired code',
   'account.shop': 'Shop',
+  'account.shopLoading': 'Loading shops…',
+  'account.shopPlaceholder': 'Select a shop',
+  'account.shopRequired': 'Choose the shop you ordered from first.',
+  'account.shopFallback': 'Could not load the shop list — enter the shop slug instead.',
   'account.phoneLabel': 'Phone',
-  'account.slugPh': 'demo-shop',
+  'account.slugPh': 'e.g. lahore-threads',
   'account.phonePh': '03XXXXXXXXX',
   'account.sending': 'Sending…',
   'account.sendCode': 'Send code',
@@ -196,7 +202,6 @@ export const en: Messages = {
   'checkout.priceUpdated': 'Cart prices were updated to match the latest shop prices.',
   'checkout.quoteFailed': 'Could not verify cart prices. Please retry before placing your order.',
   'checkout.zonesFailed': 'Could not load delivery zones',
-  'checkout.zonesRetry': 'Unable to load delivery zones. Please retry before placing your order.',
   'checkout.dataRetry': 'Unable to load checkout details. Please retry before placing your order.',
   'checkout.deliveryDetails': 'Delivery details',
   'checkout.name': 'Name',
@@ -208,13 +213,21 @@ export const en: Messages = {
   'checkout.zonesLoading': 'Loading delivery zones…',
   'checkout.standardDelivery': 'Standard delivery',
   'checkout.selectZone': 'Select a delivery zone',
-  'checkout.zoneDays': '{city} ({days}d) — {price}',
   'checkout.daysShort': 'd',
   'checkout.freeAbove': ' · free above {price}',
   'checkout.phoneInvalid': 'Please enter a valid 11-digit Pakistani phone number (e.g. 03001234567).',
   'checkout.placeFailed': 'Could not place your order. Please check your details and try again.',
   'checkout.network':
     'Network error while placing order. Your cart is safe — click Place COD order to retry.',
+  'checkout.maybePlaced':
+    "We couldn't confirm whether your order was placed — the connection dropped before we heard back. Your cart is safe. Click Place COD order to retry: the same order reference is reused, so an identical retry won't create a second order. If you change the cart, phone or address first, we'll ask you to confirm a new order.",
+  'checkout.keyReused':
+    'A previous attempt with these details was already submitted from this page, so we did not create another order. Check the order status first; start a new order only if the earlier attempt did not go through.',
+  'checkout.attemptPhone': 'Last attempt was for {phone}.',
+  'checkout.checkStatus': 'Check order status',
+  'checkout.startNewOrder': 'Start a new order',
+  'checkout.newOrderWarning':
+    'You chose to start a new order. If the earlier attempt also went through, the shop may receive two orders — check the tracking page and contact the shop to cancel the duplicate.',
   'checkout.codTitle': 'Cash on delivery',
   'checkout.codSub': 'Pay the rider when it arrives — most popular',
   'checkout.summary': 'Order summary',

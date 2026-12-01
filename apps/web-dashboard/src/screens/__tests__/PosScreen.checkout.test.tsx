@@ -123,6 +123,28 @@ describe('PosScreen atomic checkout (dash-09)', () => {
     expect(screen.getByRole('button', { name: /Charge Rs 0.00/ })).toBeTruthy();
   });
 
+  it('SYS2-CON-002: rounds a fractional percent at parse time so preview and payload agree', async () => {
+    renderPos();
+    await addProductToCart();
+    fireEvent.change(screen.getByLabelText('Discount value'), { target: { value: '12.5' } });
+    // The shared calculator (the preview total) uses the SAME rounded integer
+    // the payload sends: 12.5% → 13% → Rs 130.00 off Rs 1,000.00.
+    expect(screen.getByText(/Discount: −Rs 130\.00/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Charge Rs 870\.00/ })).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('Cash received (Rs)'), { target: { value: '1000' } });
+    fireEvent.click(screen.getByRole('button', { name: /Charge/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes('/pos/checkout'))).toBe(true));
+    const body = JSON.parse(String(lastCheckoutCall().init.body));
+    // The server's DiscountDto is @IsInt(): a raw 12.5 would 400 here.
+    expect(body.discount).toEqual({ type: 'percent', value: 13 });
+  });
+
+  it('SYS2-UX-005: the product variant selector has an accessible name', async () => {
+    renderPos();
+    await addProductToCart();
+    expect(screen.getByLabelText('Product variant')).toBeTruthy();
+  });
+
   it('cs-11: non-cash tenders are disabled (cash-only server contract); cash stays the default', async () => {
     renderPos();
     await addProductToCart();

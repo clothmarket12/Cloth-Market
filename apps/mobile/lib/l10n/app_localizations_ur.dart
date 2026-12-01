@@ -218,6 +218,11 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String saleTotalMismatch(String committed, String expected) {
+    return 'انتباہ: سرور نے یہ فروخت $committed پر ریکارڈ کی ہے، لیکن وصول شدہ نقد کی کل رقم $expected ہے۔ دی گئی واپسی اور دکان کی ٹیکس/رعایت ترتیبات چیک کریں۔';
+  }
+
+  @override
   String get newSale => 'نئی فروخت';
 
   @override

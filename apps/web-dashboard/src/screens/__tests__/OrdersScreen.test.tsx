@@ -309,6 +309,39 @@ describe('OrdersScreen (dash-10)', () => {
     expect(screen.getByRole('alert').textContent).toContain('Request timed out');
   });
 
+  it('SYS2-SEC-002: staff COD recording elevates via the PIN prompts after a 403 PIN_REQUIRED', async () => {
+    localStorage.clear();
+    setRoleToken('staff');
+    let codAttempts = 0;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/orders?')) return jsonResponse(200, { data: [{ ...ORDER, status: 'shipped' }], meta: { total: 1 } });
+      if (url.includes('/orders/' + ORDER_ID + '/cod-delivered')) {
+        codAttempts += 1;
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        if (headers['x-elevation-token'] === 'elev-9') return jsonResponse(200, {});
+        return jsonResponse(403, { code: 'PIN_REQUIRED', message: 'Staff PIN required' });
+      }
+      if (url.includes('/auth/pin/verify')) return jsonResponse(200, { elevation_token: 'elev-9' });
+      return jsonResponse(200, {});
+    });
+    renderScreen();
+    await screen.findByText('ORD-2026-000123');
+    fireEvent.click(screen.getByRole('button', { name: 'COD delivered' }));
+    // COD amount prompt first.
+    fireEvent.change(await screen.findByRole('textbox', { name: 'COD collected (Rs):' }), { target: { value: '1500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    // 403 -> manager phone prompt (session-prefilled) -> PIN prompt -> retry.
+    await screen.findByRole('textbox', { name: 'Manager phone for PIN verification:' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Enter 4–6 digit Manager PIN:' }), { target: { value: '1234' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(codAttempts).toBe(2));
+    const codCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/cod-delivered'));
+    const retryHeaders = (codCalls[1][1] as RequestInit).headers as Record<string, string>;
+    expect(retryHeaders['x-elevation-token']).toBe('elev-9');
+  });
+
   it('AUD-C1-037: a scoped support session shows the read-only banner and hides order mutations', async () => {
     localStorage.clear();
     setRoleToken('owner', true);

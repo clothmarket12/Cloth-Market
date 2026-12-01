@@ -1,0 +1,12 @@
+# SYS2-ADM-005: the shop dashboard can store a 30-day refresh token in
+# localStorage, so the static host MUST refuse framing. Vite's dev/preview
+# middleware sets these headers, but the production dist/ served by a static
+# host does not inherit them. This file is copied to dist/ by Vite and is
+# honored by Netlify/Cloudflare-Pages-style static hosts; nginx users must add
+# the equivalent `add_header` lines (see docs/Deployment-Runbook.md §5).
+#
+# A policy containing only frame-ancestors is valid and is enforced separately
+# from the <meta> CSP, so it cannot loosen the shipped script/style policy.
+/*
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Frame-Options: DENY

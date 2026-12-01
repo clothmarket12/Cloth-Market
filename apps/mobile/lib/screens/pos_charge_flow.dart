@@ -114,8 +114,15 @@ mixin PosChargeFlowMixin<T extends StatefulWidget> on State<T> {
     final order = co['order'] as Map<String, dynamic>;
     final invoice = co['invoice'] as Map<String, dynamic>;
     final change = (co['change_due_paisa'] as num?)?.toInt() ?? 0;
-    // Compute the fallback total BEFORE the cart is cleared below.
-    final totalPaid = (order['totalPaisa'] as num?)?.toInt() ?? chargeNetTotal;
+    // Compute the client net and the fallback total BEFORE the cart is cleared.
+    final clientNet = chargeNetTotal;
+    final totalPaid = (order['totalPaisa'] as num?)?.toInt() ?? clientNet;
+    // SYS2-MOB-002: the server re-prices at checkout from CURRENT tax/variant
+    // data. If an admin edited rates mid-session, the committed total silently
+    // differs from what the cashier collected (the delta is booked as change).
+    // Mirror the offline _reconcileCommittedTotal with a visible warning.
+    final committed = committedCheckoutTotal(co) ?? totalPaid;
+    final totalMismatch = committed != clientNet;
     if (!mounted) return;
     clearChargeState();
     final l10n = AppLocalizations.of(context)!;
@@ -124,13 +131,27 @@ mixin PosChargeFlowMixin<T extends StatefulWidget> on State<T> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(l10n.saleComplete),
-        content: Text(
-          l10n.saleCompleteBody(
-            order['number'].toString(),
-            invoiceNumber,
-            formatPaisa(totalPaid),
-            formatPaisa(change),
-          ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              l10n.saleCompleteBody(
+                order['number'].toString(),
+                invoiceNumber,
+                formatPaisa(totalPaid),
+                formatPaisa(change),
+              ),
+            ),
+            if (totalMismatch) ...[
+              const SizedBox(height: 12),
+              Text(
+                l10n.saleTotalMismatch(
+                    formatPaisa(committed), formatPaisa(clientNet)),
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+              ),
+            ],
+          ],
         ),
         actions: [
           // mob-25: void the just-rung invoice (manager PIN elevation),

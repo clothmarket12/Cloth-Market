@@ -98,6 +98,12 @@ async function bootstrap() {
     // would stop the web apps on :3001/:3002/:3003 from rendering images.
     setHeaders: (res: { setHeader: (name: string, value: string) => void }) => {
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      // SYS2-PERF-003 / SYS-PERF-010: upload URLs are storageKey-addressed
+      // (content never changes in place), so they are safe to cache forever.
+      // In LOCAL_MEDIA_UPLOAD_ENABLED deployments /uploads is the live product
+      // image origin; without this header every catalog view re-validated each
+      // image. Mirrors the marketplace controller's immutable pattern.
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     }
   });
   // DB-001: in production, refuse to boot while any platform admin exists

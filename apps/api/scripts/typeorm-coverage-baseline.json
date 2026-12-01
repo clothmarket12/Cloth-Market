@@ -1,31 +1,31 @@
 {
   "note": "SYS-TST-003: per-file floors for the TypeORM persistence layer, measured by instrumenting repo-parity:typeorm with c8. Regenerate via `ts-node scripts/typeorm-coverage-ratchet.ts --update`.",
-  "generated": "2026-11-30T19:23:46.058Z",
+  "generated": "2026-12-01T01:05:58.069Z",
   "tolerance": 3,
   "patterns": {
     "billing/typeorm-billing.repository.ts": {
-      "lines": 0,
-      "functions": 0
+      "lines": 98.93,
+      "functions": 100
     },
     "catalog/typeorm-catalog.repository.ts": {
-      "lines": 59.15,
-      "functions": 50
+      "lines": 61.6,
+      "functions": 51.61
     },
     "customers/typeorm-customer.repository.ts": {
-      "lines": 0,
-      "functions": 0
+      "lines": 85.76,
+      "functions": 94.73
     },
     "loyalty/typeorm-loyalty.repository.ts": {
-      "lines": 0,
-      "functions": 0
+      "lines": 95.63,
+      "functions": 100
     },
     "orders/typeorm-orders.repository.ts": {
-      "lines": 48.85,
-      "functions": 51.16
+      "lines": 50.89,
+      "functions": 52.27
     },
     "shipping/typeorm-shipping.repository.ts": {
-      "lines": 0,
-      "functions": 0
+      "lines": 46.35,
+      "functions": 65
     }
   }
 }

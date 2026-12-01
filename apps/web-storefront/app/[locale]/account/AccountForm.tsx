@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
 import { Ltr, useI18n } from '@/lib/i18n';
 import { accountTrackHref } from '@/lib/account-track';
+import { isTenantSlug, resolveTenantSlug, ShopOption } from '@/lib/account-tenant';
 import {
   API_BASE,
   CustomerAuthError,
@@ -34,8 +35,11 @@ function badgeClass(status: string): string {
 
 export default function AccountForm() {
   const { t } = useI18n();
-  const [slug, setSlug] = useState('demo-shop');
-  const [shops, setShops] = useState<{ slug: string; shop_name: string }[]>([]);
+  // SYS2-SF-003: no hardcoded tenant. The slug starts empty and send-code is
+  // disabled until a shop is chosen (or the sole shop is auto-selected).
+  const [slug, setSlug] = useState('');
+  const [shops, setShops] = useState<ShopOption[]>([]);
+  const [shopsLoaded, setShopsLoaded] = useState(false);
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [step, setStep] = useState<'request' | 'code' | 'signed-in'>('request');
@@ -95,7 +99,9 @@ export default function AccountForm() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const savedSlug = localStorage.getItem(SLUG_KEY);
-      if (savedSlug) setSlug(savedSlug);
+      // SYS2-SF-003: a remembered slug was earned by a successful sign-in, so
+      // it is a candidate — never a hardcoded default.
+      if (savedSlug) setSlug(resolveTenantSlug(savedSlug, []));
     }
     // Probe the cookie session unconditionally — a 401/403 falls back to the
     // 'request' step silently (the cookie is not readable from JS).
@@ -103,11 +109,14 @@ export default function AccountForm() {
     fetch(API_BASE + '/marketplace/shops', { signal: timeoutSignal() })
       .then((r) => (r.ok ? r.json() : []))
       .then((rows) => {
-        if (Array.isArray(rows) && rows.length > 0) {
-          setShops(rows as { slug: string; shop_name: string }[]);
-        }
+        const list = Array.isArray(rows) ? (rows as ShopOption[]) : [];
+        if (list.length > 0) setShops(list);
+        // SYS2-SF-003: keep the remembered slug only while it is a real shop;
+        // auto-select a sole shop and force a choice when several exist.
+        setSlug((current) => resolveTenantSlug(current, list));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setShopsLoaded(true));
   }, [loadMe]);
 
   useEffect(() => {
@@ -117,6 +126,11 @@ export default function AccountForm() {
   }, [resendCooldown]);
 
   async function sendCode() {
+    // SYS2-SF-003: authenticate against a real shop, never a fallback tenant.
+    if (!isTenantSlug(slug)) {
+      setError(t('account.shopRequired'));
+      return;
+    }
     const normPhone = normalizePhone(phone);
     if (!PHONE_NORMALIZED_PATTERN.test(normPhone)) {
       setError(t('account.phoneInvalid'));
@@ -517,13 +531,29 @@ export default function AccountForm() {
       >
         <label className="field">
           {t('account.shop')}
-          {shops.length > 0 ? (
+          {!shopsLoaded ? (
+            // SYS2-SF-003: never show an editable/prefilled slug while the
+            // shop list is still loading.
+            <select
+              disabled
+              aria-busy="true"
+              value=""
+              style={{ padding: '10px 13px', borderRadius: 'var(--r-sm)', border: '1px solid var(--line)' }}
+            >
+              <option value="">{t('account.shopLoading')}</option>
+            </select>
+          ) : shops.length > 0 ? (
             <select
               value={slug}
               disabled={step === 'code'}
               onChange={(e) => setSlug(e.target.value)}
               style={{ padding: '10px 13px', borderRadius: 'var(--r-sm)', border: '1px solid var(--line)' }}
             >
+              {/* SYS2-SF-003: an explicit choice — the select can no longer hold
+                  a value that matches no option. */}
+              <option value="" disabled>
+                {t('account.shopPlaceholder')}
+              </option>
               {shops.map((s) => (
                 <option key={s.slug} value={s.slug}>
                   {s.shop_name} ({s.slug})
@@ -531,14 +561,24 @@ export default function AccountForm() {
               ))}
             </select>
           ) : (
+            // Explicit fallback only when the live list could not be loaded.
             <input
               value={slug}
               disabled={step === 'code'}
-              onChange={(e) => setSlug(e.target.value)}
+              onChange={(e) => setSlug(e.target.value.toLowerCase().trim())}
               placeholder={t('account.slugPh')}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              aria-describedby="account-shop-fallback"
             />
           )}
         </label>
+        {shopsLoaded && shops.length === 0 && (
+          <p className="muted" id="account-shop-fallback" style={{ margin: '-4px 0 0' }}>
+            {t('account.shopFallback')}
+          </p>
+        )}
         <label className="field">
           {t('account.phoneLabel')}
           <input
@@ -553,7 +593,11 @@ export default function AccountForm() {
           />
         </label>
         {step === 'request' ? (
-          <button type="submit" className="btn" disabled={busy || !phone.trim() || !slug.trim()}>
+          <button
+            type="submit"
+            className="btn"
+            disabled={busy || !phone.trim() || !isTenantSlug(slug)}
+          >
             {busy ? t('account.sending') : t('account.sendCode')}
           </button>
         ) : (

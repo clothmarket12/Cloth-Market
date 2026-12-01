@@ -186,6 +186,17 @@ export async function runOrdersRepoContract(
     assert.equal(await repo.tryClaimCheckout(T1, key2, hash), true, 'released key can be reclaimed');
   });
 
+  await check('orders parity: the awarded-points field round-trips (SYS2-backend-api-006)', async () => {
+    const T1 = randomUUID();
+    await opts.ensureTenants?.([T1]);
+    const repo = makeRepo();
+    const o = await repo.addOrder(makeOrder(T1));
+    assert.equal(o.loyaltyEarnedPoints ?? null, null, 'a new order carries no persisted award');
+    await repo.setLoyaltyEarnedPoints(T1, o.id, 25);
+    const after = await repo.findOrder(T1, o.id);
+    assert.equal(after?.loyaltyEarnedPoints, 25, 'the exact sale-time award is persisted for reversals');
+  });
+
   await check('orders parity: report() and salesAggregates() are tenant-scoped', async () => {
     // Fresh tenants per case (the TypeORM backend persists scratch tenants
     // across cases, so shared ids would leak residue into the assertions).

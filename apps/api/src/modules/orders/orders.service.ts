@@ -162,6 +162,23 @@ export class OrdersService {
     return Math.floor(paisa / cfg.paisaPerPoint);
   }
 
+  /**
+   * SYS2-backend-api-006: points to claw back on a reversal. Prefer the exact
+   * count persisted at sale (migration 080); legacy rows (column NULL) fall
+   * back to the old paisa/current-rate reconstruction.
+   */
+  private async earnedPointsToClawBack(
+    tenantId: string,
+    order: { loyaltyEarnedPoints?: number | null },
+    reversalPaisa: number
+  ): Promise<number> {
+    if (typeof order.loyaltyEarnedPoints === 'number' && Number.isFinite(order.loyaltyEarnedPoints)) {
+      return Math.max(0, Math.floor(order.loyaltyEarnedPoints));
+    }
+    const cfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+    return Math.floor(Math.max(0, reversalPaisa) / cfg.earnDivisorPaisa);
+  }
+
   // BR-05/BR-11 / F-25 / P4-H03: cancelling an order restores only the unreturned portion
   // of deducted/reserved stock, marks the lines restored, and reverses customer spend/loyalty.
   async cancel(
@@ -245,8 +262,9 @@ export class OrdersService {
         const unrefundedPaisa = paidToRefund;
         await this.customers?.reverseOnRefund(tenantId, phone, unrefundedPaisa, true);
         if (unrefundedPaisa > 0) {
-          const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
-          const points = Math.floor(unrefundedPaisa / loyaltyCfg.earnDivisorPaisa);
+          // SYS2-backend-api-006: exact sale-time earn when persisted; legacy
+          // rows use the current tenant divisor.
+          const points = await this.earnedPointsToClawBack(tenantId, order, unrefundedPaisa);
           if (points > 0) {
             await this.loyalty?.clawback(tenantId, phone, points, 'order_cancelled', order.id);
           }
@@ -337,8 +355,8 @@ export class OrdersService {
           const phone = order.customerSnapshot?.phone;
           if (phone) {
             await this.customers?.reverseOnRefund(tenantId, phone, priorPaidPaisa, true);
-            const loyaltyCfg = (await this.loyalty?.getConfig(tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
-            const points = Math.floor(priorPaidPaisa / loyaltyCfg.earnDivisorPaisa);
+            // SYS2-backend-api-006: exact sale-time earn when persisted.
+            const points = await this.earnedPointsToClawBack(tenantId, order, priorPaidPaisa);
             if (points > 0) {
               await this.loyalty?.clawback(tenantId, phone, points, 'invoice_voided', order.id);
             }

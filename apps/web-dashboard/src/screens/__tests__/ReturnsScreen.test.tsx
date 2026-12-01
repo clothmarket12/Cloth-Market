@@ -1,5 +1,5 @@
 // cs-05: ReturnsScreen renders timestamps in PKT via the shared formatter.
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../lib/i18n';
 import ReturnsScreen from '../ReturnsScreen';
@@ -85,5 +85,59 @@ describe('ReturnsScreen (cs-05)', () => {
     expect(screen.getByText('Kurta')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Approve (refund)' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+  });
+
+  it('SYS2-UX-005: the status filter has an accessible name and a heading', async () => {
+    apiMock.mockResolvedValue({ data: [] } as never);
+    render(
+      <I18nProvider>
+        <ReturnsScreen />
+      </I18nProvider>
+    );
+    expect(await screen.findByRole('heading', { level: 2, name: 'Returns' })).toBeTruthy();
+    expect(screen.getByLabelText('Filter returns by status')).toBeTruthy();
+  });
+
+  it('SYS2-UX-005: load failures are announced as an alert', async () => {
+    apiMock.mockRejectedValue(new Error('Returns API down'));
+    render(
+      <I18nProvider>
+        <ReturnsScreen />
+      </I18nProvider>
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Returns API down');
+  });
+
+  it('SYS2-UX-005: a resolution confirmation is announced as a live status', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith('/returns?')) {
+        return {
+          data: [
+            {
+              id: 'r-1',
+              order_number: 'ORD-1',
+              customer_phone: '03001234567',
+              reason: 'Damaged',
+              requested_qty: 1,
+              status: 'pending',
+              resolution: null,
+              created_at: '2026-11-15T10:00:00Z',
+              item_name: 'Kurta',
+              sku: 'K-1'
+            }
+          ]
+        } as never;
+      }
+      return {} as never;
+    });
+    render(
+      <I18nProvider>
+        <ReturnsScreen />
+      </I18nProvider>
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve (refund)' }));
+    const status = await screen.findByRole('status');
+    expect(status.textContent).toContain('Return approved.');
   });
 });

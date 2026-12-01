@@ -26,6 +26,8 @@ const urStrings = {
 
   /* ---------- App shell ---------- */
   'app.brand': 'کلاتھ مارکیٹ · دکان',
+  // SYS2-UX-004: page-level heading for the shell (visually hidden).
+  'app.pageTitle': 'کلاتھ مارکیٹ — دکان ڈیش بورڈ',
   'app.ownerName': 'Ayesha Owner',
   'app.demoShopName': 'ڈیمو کپڑوں کی دکان',
   'app.switchShop': 'دکان تبدیل کریں',
@@ -120,6 +122,7 @@ const urStrings = {
   'pos.title': 'اسکین کریں اور بیچیں',
   'pos.searchPlaceholder': 'نام یا ایس کے یو تلاش کریں (بارکوڈ اسکینر یہاں ٹائپ کرے گا)',
   'pos.variantOption': '{label} — {price} ({stock})',
+  'pos.variantLabel': 'پروڈکٹ ویرینٹ',
   'pos.cart': 'ٹوکری',
   'pos.subtotal': 'ذیلی کل: {amount}',
   'pos.discountPercent': 'رعایت %',
@@ -358,6 +361,8 @@ const urStrings = {
   'orders.detailClose': 'بند کریں',
 
   /* ---------- Returns ---------- */
+  'returns.title': 'واپسیاں',
+  'returns.statusFilter': 'واپسیاں حیثیت کے مطابق فلٹر کریں',
   'returns.pending': 'زیر التوا',
   'returns.approved': 'منظور شدہ',
   'returns.rejected': 'مسترد شدہ',

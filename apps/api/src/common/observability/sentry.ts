@@ -10,7 +10,7 @@
 // a human (6.25 recommendedDecision).
 
 import type * as SentryModule from '@sentry/node';
-import { redactString, redactValue } from './json-log';
+import { logJson, redactString, redactValue } from './json-log';
 
 export interface SentryInitResult {
   initialized: boolean;
@@ -47,6 +47,11 @@ export function initSentry(
     tracesSampleRate: parseTracesSampleRate(env.SENTRY_TRACES_SAMPLE_RATE)
   });
   activeModule = mod;
+  // SYS2-TST-007: make the telemetry init observable. captureError() is a
+  // silent no-op while the SDK is uninitialized, so CI could not tell a live
+  // Sentry wiring from a regression that removed initSentry(). The live-boot
+  // check greps this structured boot line (`"sentry":"initialized"`).
+  logJson('info', 'boot', { event: 'boot', sentry: 'initialized' });
   return { initialized: true, module: mod };
 }
 

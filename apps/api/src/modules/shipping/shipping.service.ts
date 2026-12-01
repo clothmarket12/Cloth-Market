@@ -398,6 +398,8 @@ export class ShippingService {
           const earned = loyaltyCfg.enabled ? Math.floor(codAmountPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(tenantId, phone, earned, 'earn_order', order.id);
+            // SYS2-backend-api-006: persist the exact award for rate-change-safe clawbacks.
+            await this.orders.setLoyaltyEarnedPoints(tenantId, order.id, earned);
           }
         }
 
@@ -522,6 +524,8 @@ export class ShippingService {
           const earned = loyaltyCfg.enabled ? Math.floor(existing.totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {
             await this.loyalty.earn(tenantId, phone, earned, 'earn_order', order.id);
+            // SYS2-backend-api-006: persist the exact award for rate-change-safe clawbacks.
+            await this.orders.setLoyaltyEarnedPoints(tenantId, order.id, earned);
           }
         }
 

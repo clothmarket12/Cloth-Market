@@ -49,6 +49,11 @@ export interface OrderRecord {
    * rows: reversal paths fall back to loyaltyRedeemedPaisa / current rate.
    */
   loyaltyRedeemedPoints?: number | null;
+  /**
+   * SYS2-backend-api-006: exact points awarded by the sale. NULL/undefined on
+   * legacy rows: reversal paths reconstruct from paisa at the current rate.
+   */
+  loyaltyEarnedPoints?: number | null;
   createdBy?: string;
   createdAt: string;
 }
@@ -106,6 +111,8 @@ export abstract class OrdersRepository {
   abstract setLoyaltyRedeemedPaisa(tenantId: string, orderId: string, paisa: number): Promise<void>;
   /** SYS-API-002: persist the exact point count debited at checkout. */
   abstract setLoyaltyRedeemedPoints(tenantId: string, orderId: string, points: number): Promise<void>;
+  /** SYS2-backend-api-006: persist the exact point count awarded at sale. */
+  abstract setLoyaltyEarnedPoints(tenantId: string, orderId: string, points: number): Promise<void>;
   abstract addInvoice(invoice: InvoiceRecord): Promise<InvoiceRecord>;
   abstract addCreditNote(note: CreditNoteRecord): Promise<CreditNoteRecord>;
   abstract listOrders(

@@ -23,3 +23,26 @@ export function parseMarketplaceParams(params: SearchParamSource): MarketplacePa
   const maxPricePaisa = Number(params.get('max_price') ?? 0) || null;
   return { q, city, maxPricePaisa, present: Boolean(q || city || maxPricePaisa) };
 }
+
+/**
+ * SYS2-SF-002: serialize the executed search back into a canonical query
+ * string so a manual submit can `router.replace` it into the address bar
+ * (reload/back/share then reproduce exactly what the customer saw). Values are
+ * trimmed and a non-positive cap is omitted, matching what the fetch sends and
+ * what parseMarketplaceParams treats as "absent".
+ */
+export function marketplaceQueryString(input: {
+  q: string;
+  city: string;
+  maxPricePaisa: number | null;
+}): string {
+  const params = new URLSearchParams();
+  const q = input.q.trim();
+  if (q) params.set('q', q);
+  const city = input.city.trim();
+  if (city) params.set('city', city);
+  if (input.maxPricePaisa && input.maxPricePaisa > 0) {
+    params.set('max_price', String(input.maxPricePaisa));
+  }
+  return params.toString();
+}

@@ -32,7 +32,16 @@ export interface AdminShopDetail {
   planName: string;
   subscriptionCycle?: string;
   subscriptionStatus?: string;
+  // SYS2-ADM-002: the shop-detail API exposes the captured payment reference
+  // and the pending-subscription request time; the console renders them so
+  // "Verify payment" is never a blind action.
+  subscriptionPaymentRef?: string | null;
+  subscriptionRequestedAt?: string | null;
 }
+
+// SYS2-ADM-001: the six lifecycle endpoints each accept ONE source state.
+// The console action names map 1:1 to the POST paths.
+export type ShopLifecycleAction = 'approve' | 'reject' | 'suspend' | 'reactivate' | 'restore';
 
 export interface AuditEntry {
   actor: string;

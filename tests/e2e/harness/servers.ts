@@ -43,6 +43,13 @@ export interface StorefrontProdOptions {
   timeoutMs?: number;
 }
 
+export interface ConsoleProdOptions {
+  /** Workspace app directory name, e.g. 'web-dashboard' or 'web-admin'. */
+  appDirName: 'web-dashboard' | 'web-admin';
+  port?: number;
+  timeoutMs?: number;
+}
+
 export interface RunningWebServers {
   store: RunningServer;
   dash: RunningServer;
@@ -341,6 +348,34 @@ function spawnViteDev(appDir: string, port: number, env: NodeJS.ProcessEnv): Chi
   });
 }
 
+// SYS2-TST-004: production-mode twin of spawnViteDev — `vite preview` serves
+// the built dist/ exactly as a static deploy would (minified assets, built
+// index.html incl. the injected production CSP meta, no on-demand compile).
+function spawnVitePreview(appDir: string, port: number, env: NodeJS.ProcessEnv): ChildProcess {
+  const viteBin = path.join(appDir, 'node_modules', 'vite', 'bin', 'vite.js');
+  if (fs.existsSync(viteBin)) {
+    return spawn(
+      process.execPath,
+      [viteBin, 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1'],
+      {
+        cwd: appDir,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe']
+      }
+    );
+  }
+  return spawn(
+    'pnpm',
+    ['exec', 'vite', 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1'],
+    {
+      cwd: appDir,
+      env,
+      shell: process.platform === 'win32',
+      stdio: ['ignore', 'pipe', 'pipe']
+    }
+  );
+}
+
 export function buildWebServerUrlsAndEnv(
   opts: {
     apiUrl: string;
@@ -549,6 +584,55 @@ export async function startStorefrontProd(opts: StorefrontProdOptions): Promise<
     child: storeChild,
     getLogs: storeLogs,
     stop: () => stopProcessTree(storeChild)
+  };
+}
+
+/**
+ * SYS2-TST-004: serves a built console (dashboard/admin) in PRODUCTION mode
+ * with `vite preview --strictPort`. The dist/ assets are exactly what a static
+ * deploy ships, so a prod-only breakage (tree-shaken module, minifier issue,
+ * broken preview routing, production CSP meta) fails this smoke instead of
+ * only the dev-server tier suites.
+ */
+export async function startConsoleProd(opts: ConsoleProdOptions): Promise<RunningServer> {
+  const repoRoot = getRepoRoot();
+  const appDir = path.join(repoRoot, 'apps', opts.appDirName);
+  const indexHtml = path.join(appDir, 'dist', 'index.html');
+
+  if (!fs.existsSync(indexHtml)) {
+    throw new Error(
+      `Production console build not found at ${path.join(appDir, 'dist')}. ` +
+        `Run "pnpm --filter @clothmarket/${opts.appDirName} build" first.`
+    );
+  }
+
+  const port = opts.port ?? (await allocateFreePort());
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_WEB_TIMEOUT_MS;
+  const url = buildLocalUrl(port, '', '127.0.0.1');
+
+  const child = spawnVitePreview(appDir, port, { ...process.env });
+  const logs = attachLogRing(child);
+
+  try {
+    await waitForHttpReady(
+      `${url}/`,
+      child,
+      logs,
+      (s) => s >= 200 && s < 500,
+      timeoutMs,
+      `apps/${opts.appDirName} (vite preview)`
+    );
+  } catch (err) {
+    await stopProcessTree(child);
+    throw err;
+  }
+
+  return {
+    port,
+    url,
+    child,
+    getLogs: logs,
+    stop: () => stopProcessTree(child)
   };
 }
 

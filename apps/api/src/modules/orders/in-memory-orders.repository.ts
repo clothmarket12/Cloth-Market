@@ -500,6 +500,12 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     if (o) o.loyaltyRedeemedPoints = Math.max(0, Math.floor(points));
   }
 
+  // SYS2-backend-api-006: exact points awarded at sale (parity with TypeORM).
+  async setLoyaltyEarnedPoints(tenantId: string, orderId: string, points: number): Promise<void> {
+    const o = this.orders.find((x) => x.id === orderId && x.tenantId === tenantId);
+    if (o) o.loyaltyEarnedPoints = Math.max(0, Math.floor(points));
+  }
+
   async setPaidPaisa(tenantId: string, orderId: string, paidPaisa: number): Promise<OrderRecord | undefined> {
     const order = await this.findOrder(tenantId, orderId);
     if (order) order.paidPaisa = paidPaisa;

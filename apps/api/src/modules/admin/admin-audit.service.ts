@@ -55,10 +55,14 @@ async outboxStuck(olderThanMinutes = 5): Promise<number> {
     return Number(rows?.[0]?.n ?? 0);
   }
 
-async runRetentionPass(): Promise<{ outbox: number; notifications: number; audit: number; auth: number }> {
-    if (!this.dataSource) return { outbox: 0, notifications: 0, audit: 0, auth: 0 };
+async runRetentionPass(): Promise<{ outbox: number; notifications: number; audit: number; auth: number; carts: number }> {
+    if (!this.dataSource) return { outbox: 0, notifications: 0, audit: 0, auth: 0, carts: 0 };
     const outbox = await this.dataSource.query('SELECT prune_outbox_events() AS n');
     const notifications = await this.dataSource.query('SELECT prune_read_notifications() AS n');
+    // SYS2-DB-005: terminal POS carts ('completed'/'expired') were never
+    // pruned; each sale left a permanent jsonb-heavy row. 063 only flips
+    // stale open/held carts to 'expired'. 90 days mirrors the outbox window.
+    const carts = await this.dataSource.query('SELECT pos_prune_terminal_carts() AS n');
     // adm-19 (6.48): the audit window is a typed platform setting. The default
     // (730 days) preserves the BR-03 two-year rule from migration 058.
     const days = this.parseRetentionDays(await this.shops.getPlatformSettingValue('audit.retention_days'));
@@ -77,7 +81,8 @@ async runRetentionPass(): Promise<{ outbox: number; notifications: number; audit
       outbox: Number(outbox?.[0]?.n ?? 0),
       notifications: Number(notifications?.[0]?.n ?? 0),
       audit: Number(audit?.[0]?.n ?? 0),
-      auth
+      auth,
+      carts: Number(carts?.[0]?.n ?? 0)
     };
   }
 

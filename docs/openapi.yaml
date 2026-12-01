@@ -714,8 +714,14 @@ paths:
     post:
       tags: [Shipping]
       summary: Mark delivered and record COD collection (FR-SHP-003)
+      description: >-
+        Records the COD collection: a payment row, paid_paisa, platform
+        commission and loyalty points are computed from cod_amount_paisa.
+        Money-path authorization applies (SYS2-SEC-002) — owner/manager, or a
+        staff request with a valid X-Elevation-Token.
       parameters:
         - { $ref: "#/components/parameters/OrderId" }
+        - { $ref: "#/components/parameters/PosElevation" }
       requestBody:
         required: true
         content:
@@ -730,6 +736,10 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Order" }
+        "400": { description: COD_AMOUNT_REQUIRED, NOT_COD_ORDER, COD_EXCEEDS_TOTAL }
+        "403": { description: PIN_REQUIRED (owner/manager role or X-Elevation-Token required to record a collection) }
+        "404": { description: ORDER_NOT_FOUND }
+        "409": { description: INVALID_TRANSITION }
   /orders/{orderId}/pack-list:
     get:
       tags: [Shipping]
@@ -1152,8 +1162,12 @@ paths:
                   minimum: 0
                   description: >-
                     Loyalty points to redeem as an order discount (FR-CRM-005).
-                    Balance-checked (409 INSUFFICIENT_POINTS) and capped at
-                    ceil(total / PAISA_PER_POINT).
+                    Requires the verified customer session for this phone
+                    (401 CUSTOMER_AUTH_REQUIRED) and an enabled program
+                    (400 LOYALTY_DISABLED). Balance-checked
+                    (409 INSUFFICIENT_POINTS) and capped at
+                    ceil(total / paisaPerPoint), using the SHOP's configured
+                    paisaPerPoint (not the legacy 100-paisa constant).
                 expected_total_paisa:
                   type: integer
                   minimum: 0
@@ -1183,7 +1197,44 @@ paths:
                     type: string
                     description: Unguessable per-order tracking token (F-035-TOKEN)
                   trackUrl: { type: string }
-        "409": { description: PRICE_CHANGED (with fresh quote), PRODUCT_UNAVAILABLE, STOCK_INSUFFICIENT, CHECKOUT_IN_PROGRESS, IDEMPOTENCY_KEY_REUSED }
+        "400": { description: LOYALTY_DISABLED (redeem_points sent while the shop's loyalty program is disabled) }
+        "401": { description: CUSTOMER_AUTH_REQUIRED (redeem_points needs the verified customer session for this phone) }
+        "403": { description: SUBSCRIPTION_INACTIVE (the shop's paid period ended, is suspended, cancelled-past-period or pending verification) }
+        "409": { description: PRICE_CHANGED (with fresh quote), PRODUCT_UNAVAILABLE, STOCK_INSUFFICIENT, INSUFFICIENT_POINTS, CHECKOUT_IN_PROGRESS, IDEMPOTENCY_KEY_REUSED }
+        "503": { description: SUBSCRIPTION_CHECK_UNAVAILABLE (the subscription state could not be verified; fail-closed) }
+  /s/{slug}/checkout/{key}/status:
+    get:
+      tags: [Storefront (public)]
+      summary: Probe a checkout idempotency key (ambiguous-failure recovery)
+      description: >-
+        Read-only status for a checkout Idempotency-Key issued on this shop.
+        The storefront uses it after a lost response to decide whether the
+        order already committed before re-submitting. The key is an
+        unguessable client-generated token, so no session is required.
+      security: []
+      parameters:
+        - { $ref: "#/components/parameters/Slug" }
+        - name: key
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+          description: The Idempotency-Key supplied to POST /s/{slug}/checkout
+      responses:
+        "200":
+          description: Probe result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, completed]
+                properties:
+                  status: { type: string, enum: [completed, in_progress, not_found] }
+                  completed: { type: boolean }
+                  receipt:
+                    nullable: true
+                    description: The stored checkout response when status is completed (order, invoice, totals)
+        "400": { description: INVALID_IDEMPOTENCY_KEY }
+        "404": { description: SHOP_NOT_FOUND }
   /track/{orderNumber}:
     get:
       tags: [Storefront (public)]
@@ -1299,6 +1350,7 @@ paths:
       summary: Approve a return request; records the BR-05 ledger and optionally restocks
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/PosElevation" }
       requestBody:
         content:
           application/json:
@@ -1320,6 +1372,7 @@ paths:
       summary: Reject a return request
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: "#/components/parameters/PosElevation" }
       requestBody:
         content:
           application/json:
@@ -3013,11 +3066,16 @@ components:
         same key replays the original response instead of re-executing; a
         reused key with a different payload is rejected 409 IDEMPOTENCY_KEY_REUSED.
     PosElevation:
-      name: X-Pos-Elevation
+      name: X-Elevation-Token
       in: header
       required: false
       schema: { type: string }
-      description: "Elevation token from /auth/pin/verify; required when thresholds are exceeded (BR-10)"
+      description: >-
+        Single-use elevation token from /auth/pin/verify (pos_sensitive
+        purpose). Required for staff (non owner/manager) on money-path
+        mutations: stock adjust, POS return, invoice void, POS checkout,
+        returns approve/reject, paid-order cancel and COD collection
+        recording (BR-10).
   schemas:
     Error:
       type: object

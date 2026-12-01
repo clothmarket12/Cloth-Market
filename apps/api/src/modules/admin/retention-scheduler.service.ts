@@ -53,7 +53,7 @@ export class RetentionSchedulerService implements OnApplicationBootstrap, OnAppl
    * DB outages and retry on the next tick; failures are logged as the
    * alerting signal.
    */
-  async runOnce(): Promise<{ outbox: number; notifications: number; audit: number; auth: number } | null> {
+  async runOnce(): Promise<{ outbox: number; notifications: number; audit: number; auth: number; carts: number } | null> {
     if (this.running) return null; // single-flight: a slow pass must not pile up
     this.running = true;
     try {
@@ -65,12 +65,13 @@ export class RetentionSchedulerService implements OnApplicationBootstrap, OnAppl
         resource: 'maintenance/retention',
         after: { ...result, scheduled: true }
       });
-      if (result.outbox > 0 || result.notifications > 0 || result.audit > 0 || result.auth > 0) {
+      if (result.outbox > 0 || result.notifications > 0 || result.audit > 0 || result.auth > 0 || result.carts > 0) {
         logJson('info', '[retention] scheduled pass', {
           outbox: result.outbox,
           notifications: result.notifications,
           audit: result.audit,
-          auth: result.auth
+          auth: result.auth,
+          carts: result.carts
         });
       }
       return result;

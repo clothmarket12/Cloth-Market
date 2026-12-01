@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
 import PlanFormModal from '../modals/PlanFormModal';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
-import type { DunningResult, Plan, PlatformKpis, Shop } from '../types';
+import type { AdminShopDetail, DunningResult, Plan, PlatformKpis, Shop } from '../types';
 
 // Billing tab (ARCH-008): plan catalogue, dunning pass, shop subscriptions.
 // Plans/shops/kpis stay in the shell (shared with other tabs); the tab owns
@@ -32,16 +32,66 @@ export default function BillingTab(props: {
   // adm-08: console wiring for the overdue-subscription lifecycle.
   const [dunningBusy, setDunningBusy] = useState(false);
   const [dunningResult, setDunningResult] = useState<DunningResult | null>(null);
+  // SYS2-ADM-002: the shops LIST does not carry the payment reference, so
+  // enrich pending_payment rows from the shop-detail endpoint. The fetched
+  // detail is what the Verify-payment confirm dialog names.
+  const [paymentDetails, setPaymentDetails] = useState<Record<string, AdminShopDetail>>({});
+  const fetchedPaymentRefs = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    let cancelled = false;
+    for (const shop of props.shops) {
+      if (shop.subscriptionStatus !== 'pending_payment' || fetchedPaymentRefs.current.has(shop.id)) continue;
+      fetchedPaymentRefs.current.add(shop.id);
+      void (api('/admin/shops/' + shop.id) as Promise<AdminShopDetail>)
+        .then((detail) => {
+          if (!cancelled) setPaymentDetails((prev) => ({ ...prev, [shop.id]: detail }));
+        })
+        .catch(() => {
+          // Best effort — the Verify confirm re-fetches and surfaces errors.
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [props.shops]);
 
   // adm-09: platform KPI cards read /admin/kpis (SQL aggregate) instead of
   // client-side math over the (now paginated) shops page.
   const mrrPaisa = props.kpis?.mrr_paisa ?? null;
 
   // dash-08: verify a shop's captured payment and activate the pending plan.
-  // (Payment detail display, incl. the payment_ref, is deferred to item 2.3.)
-  const verifySubscription = async (id: string) => {
+  // SYS2-ADM-002: load the shop detail first and name the payment reference
+  // (and request time) in the confirm dialog — activating a paid plan must not
+  // be a blind action where a mistyped/fraudulent ref passes unnoticed.
+  const verifySubscription = async (shop: Shop) => {
+    let detail = paymentDetails[shop.id];
+    if (!detail) {
+      try {
+        detail = (await api('/admin/shops/' + shop.id)) as AdminShopDetail;
+        setPaymentDetails((prev) => ({ ...prev, [shop.id]: detail as AdminShopDetail }));
+      } catch (e) {
+        props.setError(e instanceof Error ? e.message : String(e));
+        return;
+      }
+    }
+    const ref = detail.subscriptionPaymentRef ?? '—';
+    const requested = detail.subscriptionRequestedAt
+      ? formatPktDateTime(detail.subscriptionRequestedAt)
+      : '—';
+    const ok = await props.askConfirm(
+      'Verify payment for "' +
+        shop.name +
+        '" and activate ' +
+        detail.planName +
+        '? Payment ref: ' +
+        ref +
+        ' · requested ' +
+        requested +
+        '.'
+    );
+    if (!ok) return;
     try {
-      await api('/admin/shops/' + id + '/subscription/verify', 'POST');
+      await api('/admin/shops/' + shop.id + '/subscription/verify', 'POST');
       await props.refresh();
     } catch (e) {
       props.setError(e instanceof Error ? e.message : String(e));
@@ -203,7 +253,15 @@ export default function BillingTab(props: {
             <td>
               <button className="btn small" disabled={props.shopBusy !== null} onClick={() => setSubscribeModal({ shop: s })}>Subscribe / change plan</button>{' '}
               {s.subscriptionStatus === 'pending_payment' && (
-                <button className="btn small" style={{ marginLeft: 6 }} disabled={props.shopBusy !== null} onClick={() => void verifySubscription(s.id)}>Verify payment</button>
+                <>
+                  <button className="btn small" style={{ marginLeft: 6 }} disabled={props.shopBusy !== null} onClick={() => void verifySubscription(s)}>Verify payment</button>
+                  <div className="small muted" style={{ marginTop: 4 }}>
+                    Payment ref: {paymentDetails[s.id]?.subscriptionPaymentRef ?? '—'} · Requested:{' '}
+                    {paymentDetails[s.id]?.subscriptionRequestedAt
+                      ? formatPktDateTime(paymentDetails[s.id].subscriptionRequestedAt as string)
+                      : '—'}
+                  </div>
+                </>
               )}{' '}
               <button
                 className="btn small warn"

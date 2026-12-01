@@ -294,7 +294,12 @@ export default function PosScreen() {
   // (dash-09, same <=100 rule as pos.service.ts checkoutDirect).
   // AUD-C3-025: amount discounts are parsed straight from the rupee text;
   // percent values stay numeric but are only used for a rate (never money).
-  const discountValueNum = Number(discount.value) || 0;
+  // SYS2-CON-002: the server's DiscountDto takes an INTEGER percent. Round at
+  // parse time so the preview total and the checkout payload use the SAME
+  // value — 12.5% is charged/displayed as 13% instead of a previewed 12.5%
+  // that the API rejects with 400 (the mobile client rounds the payload).
+  const parsedDiscount = Number(discount.value) || 0;
+  const discountValueNum = discount.type === 'percent' ? Math.round(parsedDiscount) : parsedDiscount;
   const discountHundredths = discount.value.trim() === '' ? 0 : toHundredths(discount.value);
   const amountDiscountPaisa = Number.isFinite(discountHundredths) ? discountHundredths : 0;
   const totals = posTotals(
@@ -567,7 +572,9 @@ export default function PosScreen() {
                 <h3>{p.name}</h3>
                 <span className="price">{variant ? <Ltr>{formatPaisa(variant.pricePaisa)}</Ltr> : ''}</span>
                 {variant && (
-                  <select value={variant.id} onChange={(e) => setSelected({ ...selected, [p.id]: e.target.value })}>
+                  // SYS2-UX-005: the per-product variant picker had no
+                  // accessible name (the discount select next to it does).
+                  <select aria-label={t('pos.variantLabel')} value={variant.id} onChange={(e) => setSelected({ ...selected, [p.id]: e.target.value })}>
                     {p.variants.map((v) => (
                       <option key={v.id} value={v.id}>
                         {t('pos.variantOption', { label: [v.size, v.color].filter(Boolean).join(' · '), price: formatPaisa(v.pricePaisa), stock: String(v.stock) })}

@@ -6,6 +6,15 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../components/LangToggle';
 import { accountTrackHref } from '@/lib/account-track';
+import {
+  attemptForFailure,
+  checkoutRecoveryHref,
+  CheckoutAttempt,
+  classifyCheckoutFailure,
+  idempotencyKeyAfterFailure,
+  idempotencyKeyForEdit,
+  isAmbiguousFailure
+} from '@/lib/checkout-recovery';
 import { Ltr, useI18n } from '@/lib/i18n';
 import { CartLine, clearCart, loadCart, saveCart, updateCartQty } from '@/lib/cart';
 import {
@@ -70,6 +79,13 @@ export default function CheckoutClient() {
   const [quoteError, setQuoteError] = useState('');
   // SYS-UX-002: bumping this re-runs the quote effect after a retryable error.
   const [quoteReload, setQuoteReload] = useState(0);
+  // SYS2-SF-001: an attempt whose outcome we could not confirm (lost response,
+  // 5xx, in-flight claim, or a reused key). While set, the Idempotency-Key is
+  // never regenerated — a changed payload surfaces an explicit warning instead
+  // of silently creating a second order.
+  const [ambiguous, setAmbiguous] = useState<CheckoutAttempt | null>(null);
+  // Set only after the customer explicitly acknowledges starting a new order.
+  const [newOrderIntent, setNewOrderIntent] = useState(false);
 
   const loadCheckoutData = useCallback(async () => {
     if (!slug) return;
@@ -205,7 +221,10 @@ export default function CheckoutClient() {
 
   const changeQty = (variantId: string, qty: number) => {
     setCart(updateCartQty(variantId, qty, slug));
-    setIdemKey(crypto.randomUUID());
+    // SYS2-SF-001: do NOT mint a new key while an attempt is unresolved — the
+    // changed payload then surfaces IDEMPOTENCY_KEY_REUSED (an explicit
+    // warning) instead of creating a second order.
+    setIdemKey((key) => idempotencyKeyForEdit(ambiguous, key, () => crypto.randomUUID()));
   };
 
   const normalizedPhone = normalizePhone(phone);
@@ -219,7 +238,17 @@ export default function CheckoutClient() {
     setOtpCode('');
     setDevCode(undefined);
     setLoyaltyError('');
-    setIdemKey(crypto.randomUUID()); // payload (redeem_points) changes
+    // payload (redeem_points) changes; SYS2-SF-001 applies as in changeQty.
+    setIdemKey((key) => idempotencyKeyForEdit(ambiguous, key, () => crypto.randomUUID()));
+  };
+
+  // SYS2-SF-001: the customer explicitly accepted that a previous attempt may
+  // have succeeded. Only now is a fresh key minted for the new order.
+  const startNewOrder = () => {
+    setIdemKey(crypto.randomUUID());
+    setAmbiguous(null);
+    setNewOrderIntent(true);
+    setError('');
   };
 
   const requestLoyaltyOtp = async () => {
@@ -271,6 +300,8 @@ export default function CheckoutClient() {
     }
     setBusy(true);
     setError('');
+    // The acknowledged new-order intent is now being acted on.
+    setNewOrderIntent(false);
     try {
       const res = await fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/checkout', {
         method: 'POST',
@@ -288,8 +319,9 @@ export default function CheckoutClient() {
           ...(quote ? { expected_total_paisa: quote.totalPaisa } : {}),
           ...(loyalty.effectivePoints > 0 ? { redeem_points: loyalty.effectivePoints } : {})
         }),
-        // AUD-C1-019: a stalled submit must resolve (the catch below maps it
-        // to checkout.network) rather than pin the button on 'Placing...'.
+        // AUD-C1-019: a stalled submit must resolve (the catch below turns it
+        // into the SYS2-SF-001 recovery warning) rather than pin the button on
+        // 'Placing...'.
         signal: timeoutSignal()
       });
       const body = await res.json().catch(() => ({}));
@@ -313,6 +345,16 @@ export default function CheckoutClient() {
           setError('');
           return; // stays on the form; customer re-confirms the new total
         }
+        // SYS2-SF-001: classify BEFORE touching the key. A lost response,
+        // 5xx, in-flight claim or a reused key means an order may already
+        // exist; keep the key and surface the recovery warning. Minting a new
+        // key here is what silently created a duplicate order.
+        const kind = classifyCheckoutFailure(res.status, code);
+        if (isAmbiguousFailure(kind)) {
+          setAmbiguous(attemptForFailure(idemKey, normalizedPhone, kind));
+          setError('');
+          return;
+        }
         const msg =
           typeof body?.detail === 'string'
             ? body.detail
@@ -320,12 +362,8 @@ export default function CheckoutClient() {
               ? body.message
               : t('checkout.placeFailed');
         setError(msg);
-        // F-066: Preserve Idempotency-Key on 409 CHECKOUT_IN_PROGRESS, 429, and 5xx so retry deduplicates.
-        const preserveKey =
-          code === 'CHECKOUT_IN_PROGRESS' || res.status === 429 || res.status >= 500;
-        if (!preserveKey) {
-          setIdemKey(crypto.randomUUID());
-        }
+        // F-066 (now via the shared helper): preserve the key on 429 too.
+        setIdemKey((key) => idempotencyKeyAfterFailure(kind, key, () => crypto.randomUUID()));
         return;
       }
       setOrder({
@@ -335,11 +373,14 @@ export default function CheckoutClient() {
       });
       // AUD-C2-018: clearCart is failure-safe (returns false instead of
       // throwing), so a storage failure can never redirect this confirmed
-      // order into the catch's checkout.network error state.
+      // order into the catch's SYS2-SF-001 recovery state.
       clearCart(slug);
     } catch {
-      // Network failure / timeout: preserve idemKey so retry does not create a duplicate order!
-      setError(t('checkout.network'));
+      // SYS2-SF-001: the request may have reached the server even though the
+      // response was lost. Keep the key (a retry replays the order) and warn
+      // the customer instead of inviting a silent duplicate.
+      setAmbiguous(attemptForFailure(idemKey, normalizedPhone, 'network'));
+      setError('');
     } finally {
       setBusy(false);
     }
@@ -420,6 +461,37 @@ export default function CheckoutClient() {
       {priceNotice && (
         <Notice kind="info" role="status" style={{ marginBottom: 16 }}>
           <span>{priceNotice}</span>
+        </Notice>
+      )}
+
+      {/* SYS2-SF-001: the previous submit's outcome is unknown (or the key
+          proves an earlier attempt existed). Surface the context and make
+          checking/re-submitting explicit instead of silently duplicating. */}
+      {ambiguous && (
+        <Notice kind="warn" role="alert" style={{ marginBottom: 16 }}>
+          <div style={{ display: 'grid', gap: 8 }}>
+            <span>
+              {ambiguous.kind === 'key_reused'
+                ? t('checkout.keyReused')
+                : t('checkout.maybePlaced')}
+            </span>
+            <span className="muted">
+              {t('checkout.attemptPhone', { phone: ambiguous.phone })}
+            </span>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <LocaleLink className="btn small ghost" href={checkoutRecoveryHref(slug)}>
+                {t('checkout.checkStatus')}
+              </LocaleLink>
+              <button type="button" className="btn small" onClick={startNewOrder}>
+                {t('checkout.startNewOrder')}
+              </button>
+            </div>
+          </div>
+        </Notice>
+      )}
+      {newOrderIntent && !ambiguous && (
+        <Notice kind="info" role="status" style={{ marginBottom: 16 }}>
+          <span>{t('checkout.newOrderWarning')}</span>
         </Notice>
       )}
 
@@ -593,7 +665,10 @@ export default function CheckoutClient() {
                     value={redeemPoints || ''}
                     onChange={(e) => {
                       setRedeemPoints(e.target.value);
-                      setIdemKey(crypto.randomUUID()); // payload changes with redemption
+                      // payload changes with redemption; SYS2-SF-001 applies.
+                      setIdemKey((key) =>
+                        idempotencyKeyForEdit(ambiguous, key, () => crypto.randomUUID())
+                      );
                     }}
                   />
                 </label>

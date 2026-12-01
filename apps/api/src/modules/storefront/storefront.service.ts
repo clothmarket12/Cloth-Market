@@ -121,6 +121,37 @@ export class StorefrontService {
     return shop.tenantId;
   }
 
+  /**
+   * SYS2-storefront-SF-001 support: public, read-only probe for one checkout
+   * idempotency key. A storefront client whose checkout response was lost
+   * (network drop / tab closed) can ask whether the key already committed
+   * before deciding to re-submit. Selecting the shop by slug scopes the lookup
+   * to that tenant; the key itself is an unguessable client-generated token,
+   * so no session is required (same posture as the other /s/:slug routes).
+   */
+  async checkoutStatus(
+    slug: string,
+    key: string
+  ): Promise<{ status: 'completed' | 'in_progress' | 'not_found'; completed: boolean; receipt: unknown }> {
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(key)) {
+      throw new HttpException(
+        { code: 'INVALID_IDEMPOTENCY_KEY', message: 'Idempotency key is not a valid token' },
+        400
+      );
+    }
+    const shop = await this.resolveShop(slug);
+    if (this.orders.getCheckoutStatus) {
+      const res = await this.orders.getCheckoutStatus(shop.tenantId, key);
+      return { status: res.status, completed: res.status === 'completed', receipt: res.response ?? null };
+    }
+    const replay = await this.orders.getCheckoutReplay(shop.tenantId, key);
+    return {
+      status: replay ? 'completed' : 'not_found',
+      completed: Boolean(replay),
+      receipt: replay ?? null
+    };
+  }
+
   // F-01: Do not leak internal `tenantId` UUID on the public GET /s/:slug response.
   async shopInfo(slug: string): Promise<unknown> {
     const { tenantId, taxClasses, ...publicShop } = await this.resolveShop(slug);

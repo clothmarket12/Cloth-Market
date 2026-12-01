@@ -2,7 +2,16 @@
 // ephemeral servers. qa-06: tier3 was declared in playwright.config.ts but had
 // zero specs, so approvals/audit/outbox had no browser coverage. Covers OTP+TOTP
 // sign-in and sign-out, shop approval/suspension with durable audit entries,
-// and the outbox/ops tabs.
+// the outbox/ops tabs, and — SYS2-TST-005 / SYS2-ADM-004 — the money-adjacent
+// Billing tab: plan create/deactivate visible on the public catalogue, an
+// admin-driven shop plan change asserted through the API, and the on-demand
+// dunning pass with its audit row.
+//
+// SYS2-ADM-004 residual coverage (recorded, not silently dropped): dispute
+// remedy/refund, content ban, user block + blocked-login, audit CSV export and
+// the support deep link remain vitest/API-suite-only. They need seeded order/
+// report fixtures that do not exist in the browser harness yet; add them as
+// follow-up tier3 specs rather than claiming the whole finding closed.
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { ApiClient } from '../harness/api-client.ts';
@@ -13,7 +22,7 @@ import {
   E2E_PLATFORM_ADMIN_TOTP_SECRET,
   seedOtpChallenge
 } from '../harness/db.ts';
-import { uniquePhone, uniqueSlug } from '../fixtures/builders.ts';
+import { createApprovedShop, uniquePhone, uniqueSlug } from '../fixtures/builders.ts';
 
 test.setTimeout(240_000);
 
@@ -192,6 +201,85 @@ test.describe('t3-admin', () => {
     expect(shops.data.data.find((s) => s.id === shopId)?.status).toBe('approved');
   });
 
+  // SYS2-ADM-001: the console's three-button model used to offer transitions
+  // the guarded API rejects with 409 (Suspend on pending; Approve on deleted),
+  // and reject/restore had zero console callers. This covers the two repaired
+  // workflows and the disabled-state guarantees.
+  test('rejects a pending shop and restores a deleted shop', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl, forceFresh: true });
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+
+    const shopName = `T3 Reject Shop ${Date.now().toString(36).toUpperCase()}`;
+    const ownerPhone = uniquePhone('0303');
+    const otpReq = await client.post<{ expiresIn: number; devCode?: string }>(
+      '/auth/otp/request',
+      { phone: ownerPhone, purpose: 'shop_register' }
+    );
+    let otpCode: string | undefined = otpReq.data?.devCode;
+    if (!otpCode) {
+      otpCode = '654321';
+      await seedOtpChallenge(state.superUrl, ownerPhone, 'shop_register', otpCode);
+    }
+    const reg = await client.post<{ tenant_id?: string; id?: string }>('/shops/register', {
+      slug: uniqueSlug('t3reject'),
+      name: shopName,
+      city: 'Karachi',
+      owner_phone: ownerPhone,
+      owner_name: 'T3 Owner',
+      code: otpCode
+    });
+    expect(reg.status).toBe(201);
+    const shopId = reg.data.tenant_id ?? reg.data.id;
+    expect(shopId).toBeTruthy();
+
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    const row = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    // Suspend requires 'approved'; on a pending shop it must be disabled so
+    // the operator never fires a guaranteed 409.
+    await expect(row.getByRole('button', { name: 'Suspend' })).toBeDisabled();
+    await expect(row.getByRole('button', { name: 'Approve' })).toBeEnabled();
+
+    // Reject = POST /reject (pending-only). The reason prompt is pre-filled.
+    await row.getByRole('button', { name: 'Reject' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByText('Rejection reason (recorded in the audit log):')).toBeVisible();
+    await page.getByLabel('Input value').fill('Spam onboarding');
+    await page.getByRole('button', { name: 'OK' }).click();
+    await expect(row.getByText('suspended', { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    // Soft-delete through the API, then restore from the Deleted filter.
+    const del = await admin.client.post(`/admin/shops/${shopId}/delete`, { reason: 'T3 restore case' });
+    expect(del.status).toBeLessThan(300);
+
+    await page.getByRole('button', { name: 'Deleted', exact: true }).click();
+    const deletedRow = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
+    await expect(deletedRow).toBeVisible({ timeout: 30_000 });
+    await expect(deletedRow.getByText('deleted', { exact: true })).toBeVisible();
+    // Approve/Suspend are invalid from 'deleted'; Restore is the only action.
+    await expect(deletedRow.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    await expect(deletedRow.getByRole('button', { name: 'Suspend' })).toBeDisabled();
+    await deletedRow.getByRole('button', { name: 'Restore' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+
+    // The restored shop leaves the Deleted filter; confirm it is approved.
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    const restoredRow = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
+    await expect(restoredRow.getByText('approved', { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    const shops = await admin.client.request<{ data: Array<{ id: string; status: string }> }>(
+      'GET',
+      '/admin/shops',
+      { query: { include_deleted: true } }
+    );
+    expect(shops.data.data.find((s) => s.id === shopId)?.status).toBe('approved');
+  });
+
   test('outbox and ops tabs render live metrics', async ({ page }) => {
     const state = loadRuntimeState();
     const client = new ApiClient(state.apiUrl);
@@ -215,5 +303,91 @@ test.describe('t3-admin', () => {
     });
     await expect(page.getByRole('heading', { name: 'API health' })).toBeVisible();
     await expect(page.getByText(/status: ok/)).toBeVisible({ timeout: 30_000 });
+  });
+
+  // SYS2-TST-005 / SYS2-ADM-004: the Billing tab owns plan CRUD, shop
+  // subscriptions and the dunning pass. Everything is exercised through the
+  // console (not a shortcut API call) and then asserted on the API side.
+  test('billing tab creates/deactivates a plan, changes a shop plan and runs dunning', async ({
+    page
+  }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl, forceFresh: true });
+    // A freshly approved shop has no subscription yet; the admin console's
+    // Subscribe form therefore skips the cancellation-reason field.
+    const shop = await createApprovedShop(client, {
+      superUrl: state.superUrl,
+      adminClient: admin.client
+    });
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await page.getByRole('button', { name: /Billing/ }).click();
+    await expect(page.getByRole('heading', { name: 'Billing' })).toBeVisible({ timeout: 60_000 });
+
+    // ---- adm-10: create a plan through the PlanFormModal ----
+    const planName = `T3 Billing Plan ${Date.now().toString(36).toUpperCase()}`;
+    await page.getByRole('button', { name: 'New plan' }).click();
+    const planDialog = page.getByRole('dialog', { name: 'New plan' });
+    await expect(planDialog).toBeVisible({ timeout: 15_000 });
+    await planDialog.getByLabel('Plan name').fill(planName);
+    await planDialog.getByLabel('Monthly (Rs)').fill('1500');
+    await planDialog.getByLabel('Yearly (Rs)').fill('15000');
+    await planDialog.getByLabel('Commission (%)').fill('2');
+    await planDialog.getByRole('button', { name: 'Save' }).click();
+    await expect(planDialog).toBeHidden({ timeout: 30_000 });
+
+    const plansRes = await admin.client.get<Array<{ id: string; name: string; active: boolean }>>(
+      '/admin/plans'
+    );
+    expect(plansRes.status).toBe(200);
+    const plan = plansRes.data.find((p) => p.name === planName);
+    if (!plan) throw new Error(`created plan '${planName}' missing from GET /admin/plans`);
+    expect(plan.active).toBe(true);
+
+    // ---- adm-12: assign the plan to the shop from the console ----
+    const shopRow = page.locator('tr', { hasText: shop.name });
+    await expect(shopRow).toBeVisible({ timeout: 60_000 });
+    await shopRow.getByRole('button', { name: 'Subscribe / change plan' }).click();
+    const subscribeDialog = page.getByRole('dialog', { name: `Subscribe ${shop.name}` });
+    await expect(subscribeDialog).toBeVisible({ timeout: 15_000 });
+    await subscribeDialog.getByLabel('Plan').selectOption({ label: planName });
+    await subscribeDialog.getByRole('button', { name: 'Subscribe' }).click();
+    await expect(subscribeDialog).toBeHidden({ timeout: 30_000 });
+    await expect(shopRow.getByText(planName)).toBeVisible({ timeout: 30_000 });
+
+    const detailRes = await admin.client.get<{
+      planName: string;
+      subscriptionStatus: string | null;
+    }>(`/admin/shops/${shop.shopId}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.data.planName).toBe(planName);
+    expect(detailRes.data.subscriptionStatus).toBe('active');
+
+    // ---- adm-10: deactivating removes it from the PUBLIC catalogue ----
+    const planRow = page.locator('.tablewrap').first().locator('tr', { hasText: planName });
+    await planRow.getByRole('button', { name: 'Deactivate' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(planRow.getByText('inactive', { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    const publicPlans = await client.get<Array<{ id: string }>>('/plans');
+    expect(publicPlans.status).toBe(200);
+    expect(publicPlans.data.some((p) => p.id === plan.id)).toBe(false);
+
+    // ---- adm-08: on-demand dunning pass + audit trail ----
+    await page.getByRole('button', { name: 'Run dunning pass' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByText(/Last run .*→ dunning/)).toBeVisible({ timeout: 60_000 });
+
+    const auditRes = await admin.client.get<{ data: Array<{ action: string }> }>(
+      '/admin/audit-log',
+      { query: { action: 'admin.billing.dunning_run', limit: 5 } }
+    );
+    expect(auditRes.status).toBe(200);
+    expect(auditRes.data.data.some((e) => e.action === 'admin.billing.dunning_run')).toBe(
+      true
+    );
   });
 });

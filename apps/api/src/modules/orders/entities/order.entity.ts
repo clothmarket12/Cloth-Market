@@ -76,6 +76,14 @@ export class OrderEntity {
   @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
   loyaltyRedeemedPoints!: number | null;
 
+  /**
+   * SYS2-backend-api-006: exact points AWARDED by this order's sale. NULL on
+   * legacy rows (reversal falls back to paisa / the current earn rate); new
+   * awards always write it so a divisor change cannot skew the clawback.
+   */
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
+  loyaltyEarnedPoints!: number | null;
+
   @Column({ type: 'uuid', nullable: true })
   createdBy!: string | null;
 

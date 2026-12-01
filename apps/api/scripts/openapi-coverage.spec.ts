@@ -50,6 +50,8 @@ interface AppRoute {
   where: string; // file:line
   method: string; // lower-case HTTP verb
   statusCode: string; // effective success code (@HttpCode or the Nest default)
+  // SYS2-backend-api-003: the handler reads @Headers('x-elevation-token').
+  readsElevation: boolean;
 }
 
 // --- Layer A input: every controller-decorated route, with completeness guards ---
@@ -106,7 +108,33 @@ function scanControllers(): AppRoute[] {
           break;
         }
       }
-      routes.push({ key: method + '|' + PREFIX + normalized, where: file + ':' + lineno, method: method.toLowerCase(), statusCode });
+      // SYS2-backend-api-003: remember whether this handler reads the
+      // PIN-elevation header, so Layer F can assert the documented header name
+      // matches the code (X-Elevation-Token, never the legacy X-Pos-Elevation).
+      let readsElevation = false;
+      for (let look = idx + 1; look < Math.min(idx + 40, lines.length); look++) {
+        const paramLine = lines[look];
+        if (/@(Get|Post|Patch|Put|Delete|Head|Options|All)\s*\(/.test(paramLine) || /@Controller\s*\(/.test(paramLine)) break;
+        if (/@Headers\(\s*(['"])x-elevation-token\1/.test(paramLine)) {
+          readsElevation = true;
+          break;
+        }
+        // End of the parameter list: the closing ") {" line or a single-line
+        // signature (checked after the @Headers match above).
+        if (
+          /^\s*\)\s*\{/.test(paramLine) ||
+          /^\s*(?:public |private |protected )?(?:async )?\w+\([^)]*\)\s*\{/.test(paramLine)
+        ) {
+          break;
+        }
+      }
+      routes.push({
+        key: method + '|' + PREFIX + normalized,
+        where: file + ':' + lineno,
+        method: method.toLowerCase(),
+        statusCode,
+        readsElevation
+      });
     });
   }
   check('scan: every @Controller and method decorator could be parsed', parseFailures.length === 0, parseFailures);
@@ -141,6 +169,7 @@ const PUBLIC_EMPTY: Record<string, true> = {
   'GET|/s/{slug}/products': true,
   'GET|/s/{slug}/products/{productId}': true,
   'POST|/s/{slug}/checkout': true,
+  'GET|/s/{slug}/checkout/{key}/status': true,
   'POST|/s/{slug}/cart/quote': true,
   'GET|/track/{orderNumber}': true,
   'GET|/track/by-token/{token}': true,
@@ -384,6 +413,50 @@ function layerFIdempotencyHeaders(): void {
   );
 }
 
+// --- Layer F (header names): every handler that reads x-elevation-token must
+//     have that exact header documented on its operation, and the stale
+//     X-Pos-Elevation name must not reappear (SYS2-backend-api-003).
+
+function layerFElevationHeaders(appRoutes: AppRoute[]): void {
+  console.log('--- Layer F: elevation header names match controller reads (SYS2-backend-api-003) ---');
+  const doc: any = load(fs.readFileSync(OPENAPI_PATH, 'utf8'));
+  const paths: Record<string, any> = doc.paths ?? {};
+  let checked = 0;
+  for (const r of appRoutes) {
+    if (!r.readsElevation) continue;
+    const specPath = r.key.slice(r.key.indexOf(PREFIX) + PREFIX.length);
+    const op = paths[specPath]?.[r.method];
+    if (!op) continue; // Layer A already reports undocumented routes
+    checked += 1;
+    const headers = headerParameters(op, doc).filter((h) => /^x-elevation-token$/i.test(h.name ?? ''));
+    check(
+      'elevation: ' + r.key.replace('|', ' ') + ' documents X-Elevation-Token',
+      headers.length === 1,
+      headerParameters(op, doc).map((h) => h.name)
+    );
+    if (headers[0]) {
+      check(
+        'elevation: ' + r.key.replace('|', ' ') + ' X-Elevation-Token is optional (owner/manager bypasses the PIN)',
+        headers[0].required === false,
+        headers[0].required
+      );
+    }
+  }
+  check('elevation: at least one controller route reads x-elevation-token (sanity)', checked > 0, checked);
+
+  const stale: string[] = [];
+  for (const [specPath, methods] of Object.entries(paths) as [string, any][]) {
+    for (const m of HTTP_METHODS) {
+      const op = methods?.[m];
+      if (!op) continue;
+      for (const h of headerParameters(op, doc)) {
+        if (/^x-pos-elevation$/i.test(h.name ?? '')) stale.push(m.toUpperCase() + ' ' + specPath);
+      }
+    }
+  }
+  check('elevation: no operation documents the stale X-Pos-Elevation header', stale.length === 0, stale);
+}
+
 // --- Main ---
 
 function main(): void {
@@ -403,6 +476,7 @@ function main(): void {
   layerDQueryWhitelists();
   layerEStatusCodes(appRoutes);
   layerFIdempotencyHeaders();
+  layerFElevationHeaders(appRoutes);
 
   console.log('\n' + appRoutes.length + ' controller routes vs ' + specOps.size + ' openapi operations');
   console.log(passed + ' passed, ' + failed + ' failed');

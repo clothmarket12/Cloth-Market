@@ -20,7 +20,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
 import { createServer as createNetServer } from 'node:net';
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
 // qa-15: AppModule is imported DYNAMICALLY after the env block below —
@@ -138,12 +138,24 @@ async function main(): Promise<void> {
   process.env.CORS_ORIGINS = 'http://localhost:3001';
 
   // Clear rate-limit state for the test phone so repeated runs stay green.
+  // SYS2-SF-001: also resolve the seed user's approved shop slug for the
+  // public checkout-status probe (bypassed tenant auth, like other /s/ routes).
+  let probeSlug: string | null = null;
   const db = new Client({ connectionString: SUPER_URL ?? DATABASE_URL });
   await db.connect();
   try {
     const rows = await db.query('SELECT phone FROM users WHERE phone = $1 OR phone = $2', [PHONE, PHONE_LOCAL]);
     check('seed user exists (migration 023)', rows.rowCount === 1, rows.rowCount);
     if (rows.rowCount !== 1) return;
+    const slugRows = await db.query(
+      `SELECT t.slug FROM users u
+         JOIN role_assignments ra ON ra.user_id = u.id
+         JOIN tenants t ON t.id = ra.tenant_id
+        WHERE (u.phone = $1 OR u.phone = $2) AND t.status = 'approved' AND t.deleted_at IS NULL
+        LIMIT 1`,
+      [PHONE, PHONE_LOCAL]
+    );
+    probeSlug = slugRows.rows[0]?.slug ?? null;
     await db.query('DELETE FROM otp_rate_windows WHERE phone = $1 OR phone = $2', [PHONE, PHONE_LOCAL]);
     await db.query('DELETE FROM otp_challenges WHERE phone = $1 OR phone = $2', [PHONE, PHONE_LOCAL]);
   } finally {
@@ -219,6 +231,22 @@ async function main(): Promise<void> {
     // 5. Same endpoint rejects anonymous callers (dev headers are disabled).
     const anonRes = await fetch(BASE + '/auth/pin/status');
     check('protected endpoint 401 without token', anonRes.status === 401, anonRes.status);
+
+    // 5b. SYS2-SF-001: the storefront checkout-status probe is public (no
+    // dev headers) and reads like the other /s/:slug routes.
+    if (probeSlug) {
+      const probeRes = await fetch(`${BASE}/s/${probeSlug}/checkout/${randomUUID()}/status`);
+      const probeJson = await probeRes.json().catch(() => ({}));
+      check(
+        'public checkout-status probe: 200 without auth, not_found for an unused key',
+        probeRes.status === 200 && probeJson.status === 'not_found' && probeJson.completed === false,
+        { status: probeRes.status, body: probeJson }
+      );
+      const overlong = await fetch(`${BASE}/s/${probeSlug}/checkout/${'x'.repeat(200)}/status`);
+      check('public checkout-status probe: over-long key is 400 (not an error 500)', overlong.status === 400, overlong.status);
+    } else {
+      console.log('  · checkout-status probe skipped (no approved seed tenant)');
+    }
 
     // 6. Refresh rotation.
     const refRes = await fetch(BASE + '/auth/refresh', {

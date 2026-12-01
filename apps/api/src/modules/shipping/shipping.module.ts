@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from '../auth/auth.module';
 import { BillingModule } from '../billing/billing.module';
 import { CustomersModule } from '../customers/customers.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
@@ -25,6 +26,8 @@ const dbEnabled = !!process.env.DATABASE_URL;
     LoyaltyModule,
     NotificationsModule,
     IntegrationsModule,
+    // SYS2-SEC-002: PinService for the shared money-path gate (COD recording).
+    AuthModule,
     ...(dbEnabled ? [TypeOrmModule.forFeature([ShippingZoneEntity, ShipmentEntity, CourierProviderEntity])] : [])
   ],
   controllers: [ShippingController, FulfillmentController],

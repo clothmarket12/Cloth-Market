@@ -22,6 +22,13 @@ class ApiClient {
   /// unioned into it, so it must not grow without limit).
   static const int kMaxCachedCatalog = 200;
 
+  /// SYS2-MOB-002: freshness window for the tenant tax classes that drive the
+  /// displayed POS totals. Longer than [tabRefreshWindow]: tax config edits
+  /// are rare and each refresh is a network hop, but an unbounded session
+  /// cache let a mid-session rate edit drift the displayed total from the
+  /// server's checkout re-price.
+  static const Duration taxClassesRefreshWindow = Duration(minutes: 5);
+
   http.Client? _client;
   http.Client get client => _client ??= http.Client();
   set client(http.Client? c) => _client = c;
@@ -38,6 +45,13 @@ class ApiClient {
   /// defaults; loadTaxClasses() replaces it with the tenant config (persisted
   /// per tenant so offline sales keep the same rates).
   List<TaxClassConfig> taxClasses = defaultTaxClasses;
+
+  /// SYS2-MOB-002: when the last tax-class fetch succeeded/finished, and the
+  /// tenant it belongs to (cleared implicitly on tenant switch by the tenant
+  /// comparison). Throttles tab-activation refreshes to
+  /// [taxClassesRefreshWindow].
+  DateTime? _taxClassesRefreshedAt;
+  String? _taxClassesRefreshedForTenant;
 
   /// mob-15: invoked once per dead session when a request hits a 401 that no
   /// refresh could rescue (the tokens are cleared by [tryRefreshToken]).
@@ -655,7 +669,17 @@ class ApiClient {
   /// falls back to the shared defaults), so the stale persisted classes are
   /// cleared and the shared defaults restored; the persisted cache is only
   /// consulted when the fetch FAILS (offline).
-  Future<void> loadTaxClasses() async {
+  Future<void> loadTaxClasses({bool force = false}) async {
+    // SYS2-MOB-002: honor a per-tenant freshness window so POS tab activation
+    // refreshes stale rates without hammering the API on every switch. `force`
+    // bypasses it (tests / explicit refresh).
+    final refreshedAt = _taxClassesRefreshedAt;
+    if (!force &&
+        refreshedAt != null &&
+        _taxClassesRefreshedForTenant == tenantId &&
+        DateTime.now().difference(refreshedAt) < taxClassesRefreshWindow) {
+      return;
+    }
     var fetched = false;
     try {
       final data = await get('/pos/tax-classes');
@@ -679,6 +703,12 @@ class ApiClient {
       }
     } catch (_) {
       // fall through to the persisted cache (offline)
+    } finally {
+      // Stamp on every completed attempt (success, empty answer, or offline
+      // fallback) so a tab-switch storm cannot thrash the endpoint. The tenant
+      // tag makes a switch ignore the previous tenant's stamp.
+      _taxClassesRefreshedAt = DateTime.now();
+      _taxClassesRefreshedForTenant = tenantId;
     }
     if (fetched) return; // non-array body — keep the defaults
     final cached = await loadCachedTaxClasses();

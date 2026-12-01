@@ -224,7 +224,8 @@ export class ReturnsService {
             isFullReturn: Number(remRows[0]?.remaining ?? 1) <= 0,
             customerPhone: req.customer_phone,
             loyaltyRedeemedPaisa: order?.loyaltyRedeemedPaisa ?? 0,
-            loyaltyRedeemedPoints: order?.loyaltyRedeemedPoints ?? null
+            loyaltyRedeemedPoints: order?.loyaltyRedeemedPoints ?? null,
+            loyaltyEarnedPoints: order?.loyaltyEarnedPoints ?? null
           });
           await this.orders.setPaidPaisa(tenantId, req.order_id, Math.max(0, paid - refundAmountPaisa));
         }

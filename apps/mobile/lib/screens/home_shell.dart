@@ -169,7 +169,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       body: IndexedStack(
         index: _index,
         children: [
-          const PosScreen(),
+          PosScreen(refreshSignal: _tab, tabIndex: 0),
           StockScreen(refreshSignal: _tab, tabIndex: 1, searchSeed: _stockSearchSeed),
           OrdersScreen(refreshSignal: _tab, tabIndex: 2, searchSeed: _ordersSearchSeed),
           ReturnsScreen(refreshSignal: _tab, tabIndex: 3),

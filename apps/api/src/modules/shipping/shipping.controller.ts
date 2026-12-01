@@ -1,8 +1,24 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  HttpCode,
+  HttpException,
+  Inject,
+  Optional,
+  Param,
+  Patch,
+  Post,
+  UseGuards
+} from '@nestjs/common';
 import { IsArray, IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Min } from 'class-validator';
 import { AuditService } from '../../common/audit/audit.service';
+import { assertMoneyPathAuthorized } from '../../common/tenant/money-path-auth';
 import { OwnerGuard } from '../../common/tenant/owner.guard';
 import { requireTenant } from '../../common/tenant/tenant-context';
+import { PinService } from '../auth/pin.service';
 import { ShippingRepository } from './shipping.repository';
 import { ShippingService } from './shipping.service';
 
@@ -267,7 +283,13 @@ export class ShippingController {
 
 @Controller('orders')
 export class FulfillmentController {
-  constructor(private readonly service: ShippingService, private readonly audit: AuditService) {}
+  constructor(
+    private readonly service: ShippingService,
+    private readonly audit: AuditService,
+    // SYS2-SEC-002: COD collection recording is a money path — same
+    // owner/manager-or-PIN model as cancel/returns/voids.
+    @Optional() @Inject(PinService) private readonly pin?: PinService
+  ) {}
 
   @Post(':orderId/fulfill')
   // APIDB-013: openapi.yaml documents 200; Nest's POST default of 201 breaks strict clients.
@@ -300,12 +322,26 @@ export class FulfillmentController {
   @Post(':orderId/cod-delivered')
   // APIDB-013: openapi.yaml documents 200; Nest's POST default of 201 breaks strict clients.
   @HttpCode(200)
-  async codDelivered(@Param('orderId') orderId: string, @Body() dto: CodDeliveredDto) {
+  async codDelivered(
+    @Param('orderId') orderId: string,
+    @Body() dto: CodDeliveredDto,
+    @Headers('x-elevation-token') elevationToken?: string
+  ) {
     const ctx = requireTenant();
     const amount = dto.cod_amount_paisa ?? dto.collected_paisa;
     if (amount === undefined || amount === null) {
       throw new HttpException({ code: 'COD_AMOUNT_REQUIRED', message: 'cod_amount_paisa is required' }, 400);
     }
+    // SYS2-SEC-002: recording a COD collection writes a payment row, sets
+    // paid_paisa, computes commission and awards loyalty points from a
+    // client-supplied amount. It is the last money-recording endpoint outside
+    // the shared SYS-API-010 gate; require owner/manager (or a single-use PIN
+    // elevation) exactly like cancel/returns/void. The gate covers the whole
+    // endpoint so passing 0 cannot be used to under-record a collection.
+    await assertMoneyPathAuthorized(this.pin, ctx, elevationToken, {
+      field: 'pin',
+      action: 'record a COD collection'
+    });
     const result = await this.service.codDelivered(ctx.tenantId, orderId, amount, ctx.userId);
     this.audit.record({
       actor: ctx.userId,

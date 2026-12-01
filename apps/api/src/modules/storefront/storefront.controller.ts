@@ -78,6 +78,14 @@ export class StorefrontController {
     );
   }
 
+  // SYS2-storefront-SF-001: public probe for one checkout's idempotency key.
+  // Lets the storefront recover from an ambiguous failure by asking whether
+  // the key already committed instead of warning-only. Read-only, no body.
+  @Get('s/:slug/checkout/:key/status')
+  checkoutStatus(@Param('slug') slug: string, @Param('key') key: string) {
+    return this.storefront.checkoutStatus(slug, key);
+  }
+
   // F-035-TOKEN: tracking by unguessable per-order token (no phone/number in URL).
   @Get('track/by-token/:token')
   trackByToken(@Param('token') token: string) {

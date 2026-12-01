@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import OrderDetailDrawer from '../components/OrderDetailDrawer';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
-import { api, formatPaisa } from '../lib/api';
+import { api, formatPaisa, getActiveTenantId, getStoredUserPhone } from '../lib/api';
 import type { Order } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { toHundredths } from '../lib/decimal';
@@ -132,7 +132,27 @@ export default function OrdersScreen() {
       codAmountPaisa = toHundredths(amount);
     }
     try {
-      await api('/orders/' + id + '/cod-delivered', 'POST', { cod_amount_paisa: codAmountPaisa });
+      try {
+        await api('/orders/' + id + '/cod-delivered', 'POST', { cod_amount_paisa: codAmountPaisa });
+      } catch (e) {
+        // SYS2-SEC-002: the endpoint is money-path gated (owner/manager pass
+        // directly; staff get 403 PIN_REQUIRED). Elevate once and retry.
+        const code = e instanceof Error && 'code' in (e as object) ? String((e as { code?: unknown }).code ?? '') : '';
+        if (code !== 'PIN_REQUIRED') throw e;
+        const phone = await prompt(t('common.managerPhonePrompt'), getStoredUserPhone());
+        if (phone === null) return;
+        const pin = await prompt(t('common.managerPinPrompt'), '');
+        if (!pin) return;
+        const v = await api<{ elevation_token: string }>('/auth/pin/verify', 'POST', {
+          phone,
+          pin,
+          purpose: 'pos_sensitive',
+          tenant_id: getActiveTenantId()
+        });
+        await api('/orders/' + id + '/cod-delivered', 'POST', { cod_amount_paisa: codAmountPaisa }, {
+          'x-elevation-token': v.elevation_token
+        });
+      }
       refresh();
     } catch (e) {
       reportError(e);

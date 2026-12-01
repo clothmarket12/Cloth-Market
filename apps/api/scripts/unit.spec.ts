@@ -4346,6 +4346,39 @@ async function runUnitTests(): Promise<void> {
     }
   });
 
+  await check('SYS2-DB-005: retention pass prunes terminal POS carts (90-day window)', async () => {
+    const { AdminAuditService } = await import('../src/modules/admin/admin-audit.service');
+    const queries: string[] = [];
+    const fakeDs = {
+      query: async (sql: string) => {
+        queries.push(sql);
+        if (sql.includes('pos_prune_terminal_carts')) return [{ n: '7' }];
+        return [{ n: '0' }];
+      }
+    };
+    const svc = new AdminAuditService(
+      {} as never,
+      { getPlatformSettingValue: async () => null } as never,
+      fakeDs as never
+    );
+    const result = await svc.runRetentionPass();
+    assert.ok(queries.some((q) => q.includes('SELECT pos_prune_terminal_carts() AS n')));
+    assert.equal(result.carts, 7);
+  });
+
+  await check('SYS2-PERF-003/004: uploads are immutable-cached; customer list tiebreaker matches the 078 index', () => {
+    const mainSrc = readFileSync(resolve(__dirname, '..', 'src', 'main.ts'), 'utf8');
+    assert.ok(
+      mainSrc.includes("res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')"),
+      'the /uploads static handler sets an immutable Cache-Control header'
+    );
+    const custSrc = readFileSync(resolve(__dirname, '..', 'src', 'modules', 'customers', 'typeorm-customer.repository.ts'), 'utf8');
+    assert.ok(
+      /\.orderBy\('c\.totalSpentPaisa', 'DESC'\)\s*\n\s*\.addOrderBy\('c\.id', 'ASC'\)/.test(custSrc),
+      'listCustomers requests (totalSpentPaisa DESC, id ASC) — the 078 index order'
+    );
+  });
+
   // DB-020 (4.22): sequence allocation happens at document insert, after stock locks.
   await check('DB-020: POS checkout allocates the order number at document insert, after stock locks', async () => {
     const events: string[] = [];
@@ -4687,6 +4720,94 @@ async function runUnitTests(): Promise<void> {
         'AUD-C4-011: a full POS return flips payments to refunded'
       );
     }
+  });
+
+  await check('SYS2-backend-api-006: full reversals claw the persisted award; partial reverses stay proportional', async () => {
+    const TENANT = '00000000-0000-4000-8000-00000000a6e1';
+    const PHONE = '03001112255';
+    const buildSvc = () => {
+      const orders = new InMemoryOrdersRepository();
+      const customers = new InMemoryCustomerRepository();
+      const loyalty = new InMemoryLoyaltyRepository();
+      const svc = new RefundAccountingService(
+        orders,
+        customers,
+        loyalty,
+        { dispatch: async () => undefined } as unknown as WebhooksService
+      );
+      return { orders, customers, loyalty, svc };
+    };
+
+    // FULL return: 25 points were awarded when the divisor was 40; the shop
+    // later raises the divisor to 100 (current-rate math would claw only 10).
+    {
+      const { customers, loyalty, svc } = buildSvc();
+      await customers.upsertByPhone(TENANT, { phone: PHONE, name: 'Award' });
+      await customers.touchOnOrder(TENANT, PHONE, 100000);
+      loyalty.setConfig(TENANT, { enabled: true, earnDivisorPaisa: 100, paisaPerPoint: 100, expiryDays: null });
+      await loyalty.earn(TENANT, PHONE, 25, 'earn_order'); // awarded at the sale-time rate
+      await svc.applyRefund({
+        tenantId: TENANT,
+        orderId: '11111111-1111-4111-8111-111111111161',
+        orderNumber: 'ORD-AWARD',
+        invoiceNumber: 'INV-AWARD',
+        amountPaisa: 100000,
+        refundMethod: 'original',
+        clawbackReason: 'return_refund',
+        isFullReturn: true,
+        customerPhone: PHONE,
+        loyaltyRedeemedPaisa: 0,
+        loyaltyEarnedPoints: 25
+      });
+      const claw = (await loyalty.history(TENANT, PHONE)).find((e) => e.reason === 'return_refund');
+      assert.equal(claw?.delta, -25, 'full return claws the persisted award, not floor(100000/100) = 10');
+    }
+
+    // PARTIAL return: no per-line earn record — proportional current-rate math
+    // (the documented approximation) still applies.
+    {
+      const { customers, loyalty, svc } = buildSvc();
+      await customers.upsertByPhone(TENANT, { phone: PHONE, name: 'Award' });
+      await customers.touchOnOrder(TENANT, PHONE, 100000);
+      loyalty.setConfig(TENANT, { enabled: true, earnDivisorPaisa: 100, paisaPerPoint: 100, expiryDays: null });
+      await loyalty.earn(TENANT, PHONE, 25, 'earn_order');
+      await svc.applyRefund({
+        tenantId: TENANT,
+        orderId: '11111111-1111-4111-8111-111111111162',
+        orderNumber: 'ORD-AWARD2',
+        invoiceNumber: 'INV-AWARD2',
+        amountPaisa: 1000,
+        refundMethod: 'original',
+        clawbackReason: 'return_refund',
+        isFullReturn: false,
+        customerPhone: PHONE,
+        loyaltyRedeemedPaisa: 0,
+        loyaltyEarnedPoints: 25
+      });
+      const claw = (await loyalty.history(TENANT, PHONE)).find((e) => e.reason === 'return_refund');
+      assert.equal(claw?.delta, -10, 'partial return claws floor(1000 / current divisor 100) = 10');
+    }
+
+    // Cancel/void helper: persisted award wins; legacy NULL falls back.
+    const ordersRepo = new InMemoryOrdersRepository();
+    const loyalty = new InMemoryLoyaltyRepository();
+    const ordersSvc = new OrdersService(
+      ordersRepo,
+      new InMemoryCatalogRepository(),
+      new NoopUnitOfWork() as unknown as UnitOfWork,
+      new InMemoryCustomerRepository(),
+      loyalty,
+      undefined
+    );
+    const helper = (o: { loyaltyEarnedPoints?: number | null }, paisa: number) =>
+      (ordersSvc as unknown as { earnedPointsToClawBack: (t: string, o: unknown, p: number) => Promise<number> })
+        .earnedPointsToClawBack(TENANT, o, paisa);
+    assert.equal(await helper({ loyaltyEarnedPoints: 25 }, 100000), 25, 'persisted exact');
+    assert.equal(
+      await helper({ loyaltyEarnedPoints: null }, 100000),
+      10,
+      'legacy fallback uses the default EARN_DIVISOR_PAISA (10000 paisa/point)'
+    );
   });
 
   await check('AUD-C4-014: POS return request hash normalizes invoice casing so a re-typed re-entry replays', () => {
@@ -5122,6 +5243,89 @@ async function runUnitTests(): Promise<void> {
     assert.equal(webhookCalls.length, 1, 'a partial refund still emits the refunded event for the moved money');
   });
 
+  await check('SYS2-backend-api-002/005/006: dispute refund uses the tenant rate, the persisted award, and full-reversal counters', async () => {
+    const TENANT = 'eeee1111-2222-4333-8444-555566667778';
+    const ORDER_NUMBER = 'ORD-2026-000778';
+    const PHONE = '03001234567';
+    const paid = 100000;
+    const clawbacks: { points: number; reason: string }[] = [];
+    const reversals: { phone: string; paisa: number; decrement?: boolean }[] = [];
+    const redemptions: number[] = [];
+    const ordersRepo = {
+      findInvoiceByOrder: async () => undefined,
+      nextNumber: async () => 'CN-2026-000002',
+      addCreditNote: async (n: unknown) => n,
+      setPaidPaisa: async () => undefined,
+      markPaymentsRefunded: async () => undefined
+    };
+    const customersRepo = {
+      reverseOnRefund: async (_t: string, phone: string, paisa: number, decrement?: boolean) => {
+        reversals.push({ phone, paisa, decrement });
+      }
+    };
+    const loyaltyRepo = {
+      // Custom tenant economics: 1 point per 50 paisa earned, 1 point = 50 paisa redeemed.
+      getConfig: async () => ({ enabled: true, earnDivisorPaisa: 50, paisaPerPoint: 50, expiryDays: null }),
+      clawback: async (_t: string, _p: string, points: number, reason: string) => {
+        clawbacks.push({ points, reason });
+      },
+      redeemReversal: async (_t: string, _p: string, points: number) => {
+        redemptions.push(points);
+      }
+    };
+    const makeEm = () => ({
+      query: async (sql: string) => {
+        if (/FROM reports r/i.test(sql)) {
+          return [{ id: 'report-1', tenantId: TENANT, kind: 'dispute', targetType: 'order', targetId: ORDER_NUMBER, status: 'open' }];
+        }
+        if (/FROM orders o/i.test(sql)) {
+          return [{
+            id: 'order-1',
+            number: ORDER_NUMBER,
+            paidPaisa: paid,
+            customerSnapshot: { phone: PHONE },
+            loyaltyRedeemedPaisa: 400,
+            loyaltyRedeemedPoints: null,
+            // SYS2-backend-api-006: awarded at sale under a different rate —
+            // a FULL refund must claw exactly this count, not the divisor math.
+            loyaltyEarnedPoints: 777
+          }];
+        }
+        if (/UPDATE reports/i.test(sql)) return [{ tenantId: TENANT }];
+        return [];
+      }
+    });
+    const svc = new AdminCaseService(
+      ordersRepo as never,
+      {} as never,
+      customersRepo as never,
+      loyaltyRepo as never,
+      { send: async () => undefined } as never,
+      {} as never,
+      { transaction: async (cb: (em: unknown) => Promise<unknown>) => cb(makeEm()) } as never,
+      { dispatch: async () => undefined } as never
+    );
+    const call = (amount: number) =>
+      (svc as unknown as { refundDispute: (r: string, a: number, n: string | null, u: string | null) => Promise<unknown> })
+        .refundDispute('report-1', amount, null, null);
+
+    // FULL refund: the persisted sale-time award (777) wins over divisor math.
+    await call(paid);
+    assert.deepEqual(clawbacks, [{ points: 777, reason: 'dispute_refund' }], 'full refund claws the persisted award exactly');
+    assert.deepEqual(reversals[0], { phone: PHONE, paisa: paid, decrement: true }, 'full refund decrements total_orders');
+    // Legacy redeem fallback uses the SAME tenant config (400 paisa / 50 = 8 points).
+    assert.deepEqual(redemptions, [8], 'redeem reversal falls back to the tenant paisaPerPoint');
+
+    clawbacks.length = 0;
+    reversals.length = 0;
+    redemptions.length = 0;
+    // PARTIAL refund: same divisor, counter untouched.
+    await call(10000);
+    assert.deepEqual(clawbacks, [{ points: 200, reason: 'dispute_refund' }]);
+    assert.deepEqual(reversals[0], { phone: PHONE, paisa: 10000, decrement: false }, 'partial refund keeps total_orders');
+    assert.equal(redemptions.length, 0, 'partial refund does not reverse redeemed points');
+  });
+
   await check('metrics: renderMetrics emits Prometheus text with escaped route labels', () => {
     requestFinished('GET', '/api/v1/health', 200);
     const text = renderMetrics();
@@ -5296,6 +5500,29 @@ async function runUnitTests(): Promise<void> {
     assert.equal((captured as Error).message, 'boom');
     assert.equal(parseTracesSampleRate(undefined), 0.1, 'default sample rate');
     assert.equal(parseTracesSampleRate('2'), 0.1, 'out-of-range falls back');
+  });
+
+  // SYS2-TST-007: the CI live-boot check can only see an observable boot
+  // marker, because captureError() is a silent no-op while uninitialized.
+  await check('SYS2-TST-007: initSentry emits the structured boot marker the CI check greps', () => {
+    const lines: string[] = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
+    try {
+      initSentry(
+        { SENTRY_DSN: 'https://public@example.invalid/1' },
+        { init: () => undefined, setupExpressErrorHandler: () => undefined, captureException: () => undefined } as unknown as typeof SentryModuleImport
+      );
+    } finally {
+      process.stdout.write = orig;
+    }
+    assert.ok(
+      lines.some((l) => l.includes('"event":"boot","sentry":"initialized"')),
+      'boot marker present on stdout: ' + lines.join('')
+    );
   });
 
   // SYS-TST-006: Sentry capture scrubs PII from the message/stack and extra.
@@ -5797,6 +6024,53 @@ async function runUnitTests(): Promise<void> {
     );
   });
 
+  await check('SYS2-DB-003: cart mutations write through a status-guarded UPDATE and 409 after checkout', async () => {
+    const calls: string[] = [];
+    const makeDs = (rows: unknown[]) => ({
+      isInitialized: true,
+      transaction: async (cb: (em: unknown) => Promise<unknown>) =>
+        cb({
+          query: async (sql: string) => {
+            calls.push(sql);
+            return rows;
+          }
+        })
+    });
+    const deps = [
+      {} as never, {} as never, new NoopUnitOfWork() as unknown as UnitOfWork, {} as never, {} as never,
+      {} as never, {} as never, {} as never, {} as never, {} as never, {} as never
+    ] as const;
+    const cart = {
+      id: '11111111-1111-4111-8111-111111111111',
+      tenantId: 't1',
+      deviceId: 'd',
+      status: 'open' as const,
+      lines: [],
+      createdBy: 'u',
+      createdAt: new Date().toISOString()
+    };
+    const ok = new PosService(...deps, makeDs([{ id: cart.id }]) as never);
+    await (ok as unknown as { saveCartToDb: (c: typeof cart, o: { requireStatuses: ['open'] }) => Promise<void> })
+      .saveCartToDb(cart, { requireStatuses: ['open'] });
+    assert.ok(
+      calls.some((sql) => sql.includes('status = ANY($7::text[])') && sql.includes('tenant_id = $2')),
+      'guarded UPDATE carries the tenant filter and the allowed statuses'
+    );
+    const blocked = new PosService(...deps, makeDs([]) as never);
+    await assert.rejects(
+      () =>
+        (blocked as unknown as { saveCartToDb: (c: typeof cart, o: { requireStatuses: ['open'] }) => Promise<void> })
+          .saveCartToDb(cart, { requireStatuses: ['open'] }),
+      (e: any) => e instanceof HttpException && e.getStatus() === 409 && e.message === 'CART_COMPLETED',
+      'a completed cart is never resurrected and the guard 409 is not remapped to 503'
+    );
+    const src = readFileSync(resolve(__dirname, '..', 'src', 'modules', 'pos', 'pos.service.ts'), 'utf8');
+    assert.ok(
+      (src.match(/requireStatuses: \[/g) ?? []).length >= 5,
+      'addItem/applyDiscount/attachCustomer/hold/resume all pass the guard'
+    );
+  });
+
   await check('SYS-API-001: storefront shop info exposes the tenant loyalty rate', async () => {
     const { StorefrontService } = await import('../src/modules/storefront/storefront.service');
     const fakeDs: any = {
@@ -5818,9 +6092,75 @@ async function runUnitTests(): Promise<void> {
     assert.equal(info.loyalty?.paisaPerPoint, 50, 'tenant rate (not the legacy 100) is published');
   });
 
-  await check('SYS-DB-007: subscription gate blocks expired/suspended shops and fails closed on read errors', async () => {
+  await check('SYS2-SEC-002: COD collection recording requires owner/manager or a PIN elevation', async () => {
+    const { FulfillmentController } = await import('../src/modules/shipping/shipping.controller');
+    const calls: unknown[] = [];
+    const service = {
+      codDelivered: async (...args: unknown[]) => {
+        calls.push(args);
+        return { ok: true };
+      }
+    } as never;
+    const audit = { record: () => undefined } as never;
+    const pin = { checkElevationAsync: async (token?: string) => token === 'good' } as never;
+    const ctrl = new FulfillmentController(service, audit, pin);
+    const forbidden = (e: any) =>
+      e instanceof HttpException && e.getStatus() === 403 && (e.getResponse() as { code?: string }).code === 'PIN_REQUIRED';
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'staff', scoped: false }, async () => {
+      await assert.rejects(() => ctrl.codDelivered('o1', { cod_amount_paisa: 1000 } as never), forbidden);
+      await assert.rejects(() => ctrl.codDelivered('o1', { cod_amount_paisa: 1000 } as never, 'bad'), forbidden);
+      assert.deepEqual(await ctrl.codDelivered('o1', { cod_amount_paisa: 1000 } as never, 'good'), { ok: true });
+    });
+    await runWithTenant({ tenantId: 't1', userId: 'u0', role: 'owner', scoped: false }, async () => {
+      await ctrl.codDelivered('o1', { cod_amount_paisa: 1000 } as never);
+    });
+    const noPin = new FulfillmentController(service, audit, undefined);
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'manager', scoped: false }, async () => {
+      await noPin.codDelivered('o1', { cod_amount_paisa: 1000 } as never);
+    });
+    await runWithTenant({ tenantId: 't1', userId: 'u1', role: 'staff', scoped: false }, async () => {
+      await assert.rejects(() => noPin.codDelivered('o1', { cod_amount_paisa: 1000 } as never), forbidden);
+      // Missing amount stays a 400 before the authorization gate.
+      await assert.rejects(
+        () => ctrl.codDelivered('o1', {} as never),
+        (e: any) => e instanceof HttpException && e.getStatus() === 400
+      );
+    });
+    assert.equal(calls.length, 3, 'only the authorized calls reached the service');
+  });
+
+  await check('SYS2-SF-001: public storefront checkout-status probe returns {status, completed, receipt}', async () => {
+    const makeSvc = (orders: Record<string, unknown>) =>
+      new StorefrontService(
+        {} as never, orders as never, {} as never, {} as never, {} as never, {} as never, {} as never,
+        {} as never, {} as never, {} as never, {} as never, {} as never, undefined
+      );
+    const svc = makeSvc({
+      getCheckoutStatus: async (_t: string, key: string) =>
+        key === 'good-key' ? { status: 'completed', response: { order: { number: 'ORD-1' } } } : { status: 'not_found' }
+    });
+    const done = await svc.checkoutStatus('demo-shop', 'good-key');
+    assert.equal(done.completed, true);
+    assert.equal(done.status, 'completed');
+    assert.deepEqual(done.receipt, { order: { number: 'ORD-1' } });
+    const missing = await svc.checkoutStatus('demo-shop', 'other-key');
+    assert.equal(missing.completed, false);
+    assert.equal(missing.status, 'not_found');
+    await assert.rejects(
+      () => svc.checkoutStatus('demo-shop', 'bad key!'),
+      (e: any) => e instanceof HttpException && e.getStatus() === 400 && (e.getResponse() as { code?: string }).code === 'INVALID_IDEMPOTENCY_KEY'
+    );
+    await assert.rejects(() => svc.checkoutStatus('unknown-shop', 'k'), /SHOP_NOT_FOUND/);
+    // Fallback for a repository seam without getCheckoutStatus.
+    const fallback = makeSvc({ getCheckoutReplay: async () => ({ order: { number: 'ORD-2' } }) });
+    const replay = await fallback.checkoutStatus('demo-shop', 'k');
+    assert.equal(replay.completed, true);
+    assert.deepEqual(replay.receipt, { order: { number: 'ORD-2' } });
+  });
+
+  await check('SYS-DB-007 + SYS2-DB-001/002: subscription gate maps every non-ok state and fails closed', async () => {
     const { assertSubscriptionActive } = await import('../src/common/billing/subscription-gate');
-    const ds = (state: string | Error) =>
+    const ds = (state: string | null | Error) =>
       ({
         isInitialized: true,
         query: async () => {
@@ -5828,20 +6168,48 @@ async function runUnitTests(): Promise<void> {
           return [{ state }];
         }
       }) as any;
+    const inactive = (state?: string) => (e: any) => {
+      const body = e instanceof HttpException ? (e.getResponse() as { code?: string; state?: string }) : undefined;
+      return (
+        e instanceof HttpException &&
+        e.getStatus() === 403 &&
+        body?.code === 'SUBSCRIPTION_INACTIVE' &&
+        (state === undefined || body?.state === state)
+      );
+    };
     await assertSubscriptionActive(ds('ok'), 't1');
-    await assert.rejects(
-      () => assertSubscriptionActive(ds('expired'), 't1'),
-      (e: any) => e instanceof HttpException && e.getStatus() === 403 && (e.getResponse() as { code?: string }).code === 'SUBSCRIPTION_INACTIVE'
-    );
-    await assert.rejects(
-      () => assertSubscriptionActive(ds('suspended'), 't1'),
-      (e: any) => e instanceof HttpException && e.getStatus() === 403 && (e.getResponse() as { code?: string }).code === 'SUBSCRIPTION_INACTIVE'
-    );
+    await assert.rejects(() => assertSubscriptionActive(ds('expired'), 't1'), inactive('expired'));
+    await assert.rejects(() => assertSubscriptionActive(ds('suspended'), 't1'), inactive('suspended'));
+    // SYS2-DB-002: cancelled-after-grace and pending-only are distinct non-ok
+    // states (migration 079) and map to the same documented 403.
+    await assert.rejects(() => assertSubscriptionActive(ds('cancelled'), 't1'), inactive('cancelled'));
+    await assert.rejects(() => assertSubscriptionActive(ds('pending'), 't1'), inactive('pending'));
+    // Fail closed: unreadable, missing or unrecognized state is never 'ok'.
     await assert.rejects(
       () => assertSubscriptionActive(ds(new Error('db down')), 't1'),
-      (e: any) => e instanceof HttpException && e.getStatus() === 503
+      (e: any) => e instanceof HttpException && e.getStatus() === 503 && (e.getResponse() as { code?: string }).code === 'SUBSCRIPTION_CHECK_UNAVAILABLE'
     );
+    for (const bad of [null, '', 'something-new']) {
+      await assert.rejects(
+        () => assertSubscriptionActive(ds(bad), 't1'),
+        (e: any) => e instanceof HttpException && e.getStatus() === 503,
+        `state ${String(bad)} must fail closed`
+      );
+    }
     await assertSubscriptionActive(undefined, 't1'); // no DB (unit/dev) is a no-op
+  });
+
+  await check('SYS2-DB-001: migration 079 ranks the authoritative subscription row (terminal states no longer ELSE ok)', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '079_subscription_gate_terminal_states.sql'), 'utf8');
+    assert.ok(/CREATE OR REPLACE FUNCTION tenant_subscription_state/.test(sql));
+    assert.ok(/ORDER BY rank ASC, created_at DESC/.test(sql), 'latest authoritative row decides');
+    assert.ok(/WHEN rank = 3 THEN 'pending'/.test(sql), 'pending-only is not ok');
+    assert.ok(/WHEN rank = 4 THEN 'cancelled'/.test(sql), 'cancelled past its period is not ok');
+    assert.ok(/ELSE 'expired'/.test(sql), 'unknown status fails closed');
+    assert.ok(/COALESCE\(\(/.test(sql), 'no rows falls back to ok explicitly');
+    assert.ok(/CREATE OR REPLACE FUNCTION pos_prune_terminal_carts/.test(sql));
+    assert.ok(/status IN \('completed', 'expired'\)/.test(sql));
+    assert.ok(/GRANT EXECUTE ON FUNCTION pos_prune_terminal_carts\(interval\) TO clothmarket/.test(sql));
   });
 
   await check('SYS-ADM-001: dunning pass announces each affected shop and audits per tenant', async () => {

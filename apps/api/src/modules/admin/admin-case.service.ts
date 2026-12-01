@@ -8,7 +8,7 @@ import { withTx } from '../../database/tx-context';
 import { OrdersRepository } from '../orders/orders.repository';
 import { OrdersService } from '../orders/orders.service';
 import { CustomerRepository } from '../customers/customer.repository';
-import { EARN_DIVISOR_PAISA, LoyaltyRepository } from '../loyalty/loyalty.repository';
+import { DEFAULT_LOYALTY_CONFIG, LoyaltyRepository } from '../loyalty/loyalty.repository';
 import { NotificationService } from '../notifications/notifications.service';
 import { AuthService } from '../auth/auth.service';
 import { WebhooksService } from '../integrations/webhooks.service';
@@ -279,7 +279,8 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
         `SELECT o.id::text AS id, o.number, o.paid_paisa AS "paidPaisa", o.status::text AS status,
                 o.customer_snapshot AS "customerSnapshot",
                 COALESCE(o.loyalty_redeemed_paisa, 0) AS "loyaltyRedeemedPaisa",
-                o.loyalty_redeemed_points AS "loyaltyRedeemedPoints"
+                o.loyalty_redeemed_points AS "loyaltyRedeemedPoints",
+                o.loyalty_earned_points AS "loyaltyEarnedPoints"
            FROM orders o WHERE o.tenant_id = $1::uuid AND o.number = $2 FOR UPDATE`,
         [report.tenantId, report.targetId]
       );
@@ -287,6 +288,7 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
       const order = (oRows as Record<string, unknown>[])?.[0] as {
         id: string; number: string; paidPaisa: string | number; customerSnapshot: { phone?: string };
         loyaltyRedeemedPaisa: string | number; loyaltyRedeemedPoints: string | number | null;
+        loyaltyEarnedPoints: string | number | null;
       } | undefined;
       if (!order) throw new HttpException({ code: 'ORDER_NOT_FOUND', message: 'Disputed order not found' }, 404);
       const paid = Number(order.paidPaisa ?? 0);
@@ -318,8 +320,27 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
       }
       const phone = order.customerSnapshot?.phone;
       if (phone) {
-        await this.customersRepo.reverseOnRefund(report.tenantId, phone, refundPaisa);
-        const points = Math.floor(refundPaisa / EARN_DIVISOR_PAISA);
+        // SYS2-backend-api-005: a full dispute refund is the same full
+        // reversal as cancel/void/return and must decrement the customer's
+        // total_orders exactly like they do (refund-accounting passes
+        // isFullReturn, orders.service passes true). Partial refunds keep it.
+        await this.customersRepo.reverseOnRefund(report.tenantId, phone, refundPaisa, refundPaisa >= paid);
+        // SYS2-backend-api-002: the earned-points clawback must use the
+        // TENANT's earnDivisorPaisa (the same config cancel/void/returns
+        // read), not the legacy shared default. The redeemed-points side
+        // below already does; this closes the earn-side drift.
+        const loyaltyCfg = (await this.loyaltyRepo.getConfig(report.tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
+        // SYS2-backend-api-006: a FULL refund claws back the exact points the
+        // sale awarded (persisted at award time regardless of later divisor
+        // changes); a partial refund keeps the proportional reconstruction.
+        const persistedEarned =
+          order.loyaltyEarnedPoints === null || order.loyaltyEarnedPoints === undefined
+            ? null
+            : Number(order.loyaltyEarnedPoints);
+        const points =
+          refundPaisa >= paid && persistedEarned !== null && Number.isFinite(persistedEarned)
+            ? Math.max(0, Math.floor(persistedEarned))
+            : Math.floor(refundPaisa / loyaltyCfg.earnDivisorPaisa);
         if (points > 0) await this.loyaltyRepo.clawback(report.tenantId, phone, points, 'dispute_refund', order.id);
         // loy-01 parity with the returns service: a FULL refund reverses the
         // points redeemed on the order too (review fix — the plan omitted it).
@@ -330,11 +351,10 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
             order.loyaltyRedeemedPoints === null || order.loyaltyRedeemedPoints === undefined
               ? null
               : Number(order.loyaltyRedeemedPoints);
-          const cfg = storedPoints === null ? await this.loyaltyRepo.getConfig(report.tenantId) : null;
           const points =
             storedPoints !== null && Number.isFinite(storedPoints)
               ? Math.max(0, Math.floor(storedPoints))
-              : Math.floor(redeemedPaisa / (cfg?.paisaPerPoint ?? 100));
+              : Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint);
           if (redeemedPaisa > 0 || points > 0) {
             await this.loyaltyRepo.redeemReversal(report.tenantId, phone, points, order.id);
           }

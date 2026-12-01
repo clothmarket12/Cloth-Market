@@ -445,6 +445,12 @@ abstract class AppLocalizations {
     String change,
   );
 
+  /// No description provided for @saleTotalMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Warning: the server recorded this sale at {committed}, but the cash received totals {expected}. Check the change given and the shop tax/discount settings.'**
+  String saleTotalMismatch(String committed, String expected);
+
   /// No description provided for @newSale.
   ///
   /// In en, this message translates to:

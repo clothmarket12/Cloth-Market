@@ -139,7 +139,12 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
         .getRepository(CustomerEntity)
         .createQueryBuilder('c')
         .where('c.tenantId = :tenantId', { tenantId })
+        // SYS2-PERF-004: deterministic tiebreaker for OFFSET pagination.
+        // Migration 078 indexes (tenant_id, total_spent_paisa DESC, id); the
+        // query must request the same order for page boundaries to be stable
+        // when customers share a totalSpentPaisa (common at 0 spend).
         .orderBy('c.totalSpentPaisa', 'DESC')
+        .addOrderBy('c.id', 'ASC')
         .skip((p - 1) * size)
         .take(size);
       if (q) qb.andWhere('(c.name ILIKE :q OR c.phone LIKE :q)', { q: '%' + q + '%' });
@@ -193,7 +198,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
                total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
          VALUES ($1, $2, NULL, COALESCE(NULLIF($3, ''), $4), $4, NULL,
                  COALESCE($5::jsonb, '[]'::jsonb), NULL, 0, 0, NULL, now(), now())
-         ON CONFLICT (tenant_id, phone) DO UPDATE SET
+         ON CONFLICT (tenant_id, (normalize_pk_phone(phone))) DO UPDATE SET
            name = CASE WHEN $3 IS NOT NULL AND $3 <> '' THEN $3 ELSE customers.name END,
            addresses = CASE
              WHEN $5::jsonb IS NULL OR customers.addresses @> $5::jsonb THEN customers.addresses
@@ -222,7 +227,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
               (id, tenant_id, user_id, name, phone, email, addresses, notes,
                total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
          VALUES ($1, $2, NULL, $3, $4, NULL, COALESCE($5::jsonb, '[]'::jsonb), NULL, 0, 0, NULL, now(), now())
-         ON CONFLICT (tenant_id, phone) DO UPDATE SET
+         ON CONFLICT (tenant_id, (normalize_pk_phone(phone))) DO UPDATE SET
            addresses = COALESCE($5::jsonb, customers.addresses),
            archived_at = NULL,
            updated_at = now()
@@ -247,7 +252,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
                total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
          VALUES ($1, $2, NULL, COALESCE(NULLIF($3, ''), $4), $4, NULLIF($5, ''), COALESCE($6::jsonb, '[]'::jsonb),
                  NULLIF($7, ''), NULLIF($8, ''), 0, 0, NULL, now(), now())
-         ON CONFLICT (tenant_id, phone) DO NOTHING
+         ON CONFLICT DO NOTHING
          RETURNING *`,
         [randomUUID(), tenantId, input.name ?? null, phone, input.email ?? null,
          input.addresses ? JSON.stringify(input.addresses) : null, input.notes ?? null, input.city ?? null]
@@ -351,17 +356,21 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
       await this.scope(em, tenantId);
       await this.normalizePhoneVariant(em, tenantId, phone, rawPhone);
       const rows: any[] = await em.query(
+        // SYS2-TST-003: $3 (name, text) and $4 (phone, varchar) are separate
+        // parameters. Reusing one placeholder for both made PostgreSQL deduce
+        // conflicting types ("inconsistent types deduced for parameter $3"),
+        // which no gate caught while this repo had a 0% coverage floor.
         `INSERT INTO customers
               (id, tenant_id, user_id, name, phone, email, addresses, notes, city,
                total_orders, total_spent_paisa, last_order_at, created_at, updated_at)
-         VALUES ($1, $2, NULL, $3, $3, NULLIF($4, ''), '[]'::jsonb, NULL, NULLIF($5, ''), 0, 0, NULL, now(), now())
-         ON CONFLICT (tenant_id, phone) DO UPDATE SET
-           email = CASE WHEN $6 THEN NULLIF($4, '') ELSE customers.email END,
-           city  = CASE WHEN $7 THEN NULLIF($5, '') ELSE customers.city END,
+         VALUES ($1, $2, NULL, $3, $4, NULLIF($5, ''), '[]'::jsonb, NULL, NULLIF($6, ''), 0, 0, NULL, now(), now())
+         ON CONFLICT (tenant_id, (normalize_pk_phone(phone))) DO UPDATE SET
+           email = CASE WHEN $7 THEN NULLIF($5, '') ELSE customers.email END,
+           city  = CASE WHEN $8 THEN NULLIF($6, '') ELSE customers.city END,
            archived_at = NULL,
            updated_at = now()
          RETURNING *`,
-        [randomUUID(), tenantId, phone, patch.email ?? null, patch.city ?? null,
+        [randomUUID(), tenantId, phone, phone, patch.email ?? null, patch.city ?? null,
          patch.email !== undefined, patch.city !== undefined]
       );
       return this.rowToRecord(rows[0]);

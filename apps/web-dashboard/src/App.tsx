@@ -384,6 +384,9 @@ export default function App() {
         </div>
       </aside>
       <main className="content" key={user?.tenant_id ?? 'no-tenant'} ref={contentRef} tabIndex={-1}>
+        {/* SYS2-UX-004: page-level heading for the outline; each screen keeps
+            its own h2 subheading. */}
+        <h1 className="sr-only">{t('app.pageTitle')}</h1>
         {supportActive && (
           <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="small">

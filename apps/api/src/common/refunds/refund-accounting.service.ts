@@ -54,6 +54,13 @@ export interface RefundAccountingInput {
    * NULL/undefined on legacy rows → fall back to paisa / current rate.
    */
   loyaltyRedeemedPoints?: number | null;
+  /**
+   * SYS2-backend-api-006: exact points awarded by the sale
+   * (order.loyaltyEarnedPoints). A FULL return claws back this exact count;
+   * partial returns keep the paisa/current-rate proportional approximation.
+   * NULL/undefined on legacy rows → reconstruction for every return.
+   */
+  loyaltyEarnedPoints?: number | null;
 }
 
 @Injectable()
@@ -95,7 +102,18 @@ export class RefundAccountingService {
       // always return a config (in-memory returns DEFAULT when unset;
       // typeorm's parseLoyaltyConfig falls back to DEFAULT on null).
       const cfg = (await this.loyalty.getConfig(input.tenantId)) ?? DEFAULT_LOYALTY_CONFIG;
-      const points = Math.floor(input.amountPaisa / cfg.earnDivisorPaisa);
+      // SYS2-backend-api-006: a FULL return claws back the exact points the
+      // sale awarded (persisted at award time); a partial return has no
+      // per-line earn record, so it keeps the proportional paisa/current-rate
+      // approximation.
+      const persistedEarned =
+        typeof input.loyaltyEarnedPoints === 'number' && Number.isFinite(input.loyaltyEarnedPoints)
+          ? Math.max(0, Math.floor(input.loyaltyEarnedPoints))
+          : null;
+      const points =
+        input.isFullReturn && persistedEarned !== null
+          ? persistedEarned
+          : Math.floor(input.amountPaisa / cfg.earnDivisorPaisa);
       if (points > 0) {
         await this.loyalty.clawback(input.tenantId, input.customerPhone, points, input.clawbackReason, input.orderId);
       }

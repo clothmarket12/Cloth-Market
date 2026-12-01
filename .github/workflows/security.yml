@@ -6,6 +6,13 @@ name: Security
 on:
   push:
     branches: [main, master]
+    # SYS2-TST-002: tag pushes must run the security battery too, or the
+    # release provenance claim ("security gates ran on the tagged commit") is
+    # false. zizmor: ignore[cache-poisoning] — the pnpm dependency cache is
+    # DISABLED on tag refs (setup-node `cache:` is conditioned on
+    # github.ref_type == 'branch'), so a tag run can neither read nor poison
+    # the branch cache; zizmor's static check cannot evaluate the expression.
+    tags: ['v*']
   pull_request:
   schedule:
     # Weekly Monday 02:30 UTC — catches newly disclosed advisories even when
@@ -30,7 +37,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: pnpm
+          # SYS2-TST-002/zizmor cache-poisoning: tag pushes (v*) trigger this
+          # workflow now; keep them out of the shared branch dependency cache
+          # (no reads, no writes) so a tag run cannot poison what branch runs
+          # consume.
+          cache: ${{ github.ref_type == 'branch' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - name: Fail on high/critical advisories in the workspace lockfile
         # Baseline verified 2026-11-29 (4 low / 9 moderate, zero high).

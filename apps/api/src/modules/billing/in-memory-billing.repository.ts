@@ -56,7 +56,11 @@ export class InMemoryBillingRepository extends BillingRepository {
           existing.status = 'cancelled';
           existing.cancelReason = wasPending ? 'superseded' : reassignReason;
           existing.cancelledAt = pastIso;
-          if (wasPending) existing.currentPeriodEnd = pastIso;
+          // SYS2-DB-001: retire the period end for EVERY retired row (parity
+          // with the TypeORM path). A yearly -> monthly reassignment used to
+          // keep a future end on the retired row, which the request-time gate
+          // treated as paid-through grace even after the new row was suspended.
+          existing.currentPeriodEnd = pastIso;
         }
       }
     }

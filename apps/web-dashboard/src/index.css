@@ -571,6 +571,11 @@ html[lang='ur'] h1, html[lang='ur'] h2, html[lang='ur'] h3, html[lang='ur'] h4 {
 .drawer-close:focus-visible, .drawer button:focus-visible, .drawer a:focus-visible {
   outline: 2px solid var(--primary); outline-offset: 2px;
 }
+/* SYS2-UX-004: visually hidden but screen-reader-visible (the shell h1). */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
 /* ---------- Customer detail link (dash-15) ---------- */
 .link {
   background: none; border: 0; padding: 0; margin: 0;

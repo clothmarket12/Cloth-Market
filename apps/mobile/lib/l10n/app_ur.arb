@@ -60,6 +60,7 @@
   "chargeTotal": "وصول کریں {total}",
   "saleComplete": "فروخت مکمل",
   "saleCompleteBody": "آرڈر {order}\nانوائس {invoice}\nکل {total}\nواپسی {change}",
+  "saleTotalMismatch": "انتباہ: سرور نے یہ فروخت {committed} پر ریکارڈ کی ہے، لیکن وصول شدہ نقد کی کل رقم {expected} ہے۔ دی گئی واپسی اور دکان کی ٹیکس/رعایت ترتیبات چیک کریں۔",
   "newSale": "نئی فروخت",
   "offlineSaleSaved": "کوئی کنکشن نہیں — فروخت آف لائن محفوظ ہو گئی۔ یہ خود بخود سنک ہو گی۔",
   "managerPinRequired": "مینیجر پن درکار ہے",

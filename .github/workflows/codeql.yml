@@ -5,6 +5,10 @@ name: CodeQL
 on:
   push:
     branches: [main, master]
+    # SYS2-TST-002: static analysis on tag pushes too, so a published tag's
+    # provenance includes CodeQL. No dependency cache is used here, so no
+    # tag-trigger cache guard is required.
+    tags: ['v*']
   pull_request:
   schedule:
     - cron: '15 3 * * 1'

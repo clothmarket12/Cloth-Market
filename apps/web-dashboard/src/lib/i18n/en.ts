@@ -25,6 +25,8 @@ export const en = {
 
   /* ---------- App shell ---------- */
   'app.brand': 'ClothMarket · Shop',
+  // SYS2-UX-004: page-level heading for the shell (visually hidden).
+  'app.pageTitle': 'ClothMarket — Shop Dashboard',
   'app.ownerName': 'Ayesha Owner',
   'app.demoShopName': 'Demo Clothing Store',
   'app.switchShop': 'Switch shop',
@@ -119,6 +121,7 @@ export const en = {
   'pos.title': 'Scan & Sell',
   'pos.searchPlaceholder': 'Search name or SKU (barcode scanner types here)',
   'pos.variantOption': '{label} — {price} ({stock})',
+  'pos.variantLabel': 'Product variant',
   'pos.cart': 'Cart',
   'pos.subtotal': 'Subtotal: {amount}',
   'pos.discountPercent': 'Discount %',
@@ -357,6 +360,8 @@ export const en = {
   'orders.detailClose': 'Close',
 
   /* ---------- Returns ---------- */
+  'returns.title': 'Returns',
+  'returns.statusFilter': 'Filter returns by status',
   'returns.pending': 'Pending',
   'returns.approved': 'Approved',
   'returns.rejected': 'Rejected',

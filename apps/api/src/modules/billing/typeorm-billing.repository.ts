@@ -92,13 +92,18 @@ export class TypeOrmBillingRepository extends BillingRepository {
         // The immediate-activate path replaces the effective subscription AND
         // retires any stale pending request, so a later admin verify can
         // never resurrect an abandoned request.
+        // SYS2-DB-001: zero the retired row's period end too (1s in the past —
+        // clock-skew safe), mirroring the pending-supersede path below. A
+        // yearly -> monthly reassignment used to leave the retired yearly row
+        // with a future end, so the request-time gate's cancelled-grace branch
+        // could keep a later-suspended shop selling for months.
+        const past = new Date(now.getTime() - 1000);
         await em
           .getRepository(SubscriptionEntity)
           .update(
             { tenantId, status: In(['active', 'trial', 'dunning']) },
-            { status: 'cancelled', cancelReason: reassignReason, updatedAt: now }
+            { status: 'cancelled', cancelReason: reassignReason, currentPeriodEnd: past, updatedAt: now }
           );
-        const past = new Date(now.getTime() - 1000);
         await em.getRepository(SubscriptionEntity).update(
           { tenantId, status: 'pending_payment' },
           { status: 'cancelled', cancelReason: 'superseded', cancelledAt: past, currentPeriodEnd: past, updatedAt: now }
