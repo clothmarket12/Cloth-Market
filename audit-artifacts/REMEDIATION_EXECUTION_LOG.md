@@ -264,3 +264,17 @@ still recommended before the FIRST production tag (runbook §9).
 - Report: `audit-artifacts/SYSTEM_AUDIT_REPORT_v2.html` (all findings marked Fixed; six matrices; phase roadmap).
 - Commit: `37b1175` (pushed). e2e proven locally under the strict gate (147+173+148+148).
 - CI verification of the fixed tree: pending (watch on 37b1175). Known-flaky webhook backoff check may re-roll; it is green on rerun (concurrency 8/8).
+
+## POST-v2 CI STABILIZATION (2026-12-01/02) — master CI fully green
+
+The v2 tree's CI verification loop surfaced seven real defects; each was root-caused and fixed (not re-rolled):
+
+1. **billing tier dialog stayed open** — the new tier-3 billing test didn't fill the modal's required product/staff limit fields (`75bb28e`, test-side), then the plan POST 500'd in CI: `permission denied for table plans` — migration 013 only granted SELECT on plans and the admin plan CRUD writes it directly via the least-privilege app role. Migration **081** adds INSERT/UPDATE/DELETE (`6d44b26`, verified with a live app-role probe).
+2. **subscribe dialog demanded a cancellation reason** — shop registration auto-creates a Free Trial subscription (migration 023), so replacing a plan legitimately requires the reason; the test now fills it (`75bb28e`).
+3. **reject/restore + billing row locators broke strict mode** — rows were matched by `.tablewrap` order and collided with audit-log rows; all three tests now scope to the table containing the 'Shop' column header (`4988951`).
+4. **webhook backoff-gap checks flaked on poll-merged observations** — the gap assertions are now tolerant of a missed transition (per-gap slot tolerance, no shrink beyond a merged observation) while a genuinely shrinking backoff still fails (`4988951`).
+5. **consoles-prod-smoke DB-name guard** hardcoded the e2e prefix; now validates the PG identifier shape + 63-byte limit (`ada1629`).
+6. **DB-004 concurrent attach race (real bug)** — customers carry two uniqueness guards (001's raw-phone, 077's normalized-phone); a concurrent first-time upsert could be arbitrated against the non-target index while the winner's row was uncommitted → 23505/409. `upsertByPhone`/`updateAddresses` now retry the whole transaction once on 23505 (`14c9bbe`). Reproduced locally (2/8 rounds before the fix → 15/15 green after, one-row invariant held) + unit-covered (`b02b7eb`; customers module 72.6% vs floor 69%).
+7. **cross-spawn SCA advisory (GHSA-333x-w4r6-6crp)** — patching breaks execa/stryker ESM (stryker even at 10.1.1 still imports execaCommand); consumers are dev-only tools. USER-APPROVED Option A: the gate keeps the FULL-graph `pnpm audit` with a single documented `--ignore GHSA-333x-w4r6-6crp` (`7bf2466`); every other high/critical still fails CI and Dependabot keeps tracking it.
+
+**FINAL VERDICT — run 46756388871 (b02b7eb): ALL CI JOBS GREEN** — build, e2e (147+173+148+148), browser-e2e (tiers 1-4 + storefront ISR smoke + consoles-prod-smoke), mobile, clean-checkout-smoke. Companion workflows on the same push: Security ✓, Workflow lint ✓, Mutation testing ✓. **CodeQL still red: "Code scanning is not enabled for this repository"** — the repo is PRIVATE and code scanning requires GitHub Advanced Security, an owner-only repo-settings/plan toggle (recorded in the owner checklist; not code-fixable).
