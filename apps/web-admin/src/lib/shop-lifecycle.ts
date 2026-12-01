@@ -15,8 +15,9 @@ export async function runShopLifecycleAction(args: {
   askPrompt: (message: string, defaultValue: string) => Promise<string | null>;
   setShopBusy: (id: string | null) => void;
   setError: (message: string) => void;
+  onSuccess?: () => void | Promise<void>;
 }): Promise<void> {
-  const { id, action, name, askConfirm, askPrompt, setShopBusy, setError } = args;
+  const { id, action, name, askConfirm, askPrompt, setShopBusy, setError, onSuccess } = args;
   const verb =
     action === 'approve' ? 'Approve'
     : action === 'reject' ? 'Reject'
@@ -60,6 +61,9 @@ export async function runShopLifecycleAction(args: {
     else if (action === 'suspend') await api('/admin/shops/' + id + '/suspend', 'POST', body);
     else if (action === 'reactivate') await api('/admin/shops/' + id + '/reactivate', 'POST');
     else await api('/admin/shops/' + id + '/restore', 'POST');
+    // adm-13: the list/workspace must reflect the new state immediately —
+    // the shell's refresh() re-fetches shops/plans/kpis.
+    await onSuccess?.();
     setError('');
   } catch (e) {
     setError(e instanceof Error ? e.message : String(e));

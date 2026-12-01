@@ -295,7 +295,8 @@ export default function App() {
       askConfirm,
       askPrompt,
       setShopBusy,
-      setError
+      setError,
+      onSuccess: refresh
     });
 
   const loadShopDetail = useCallback(async (id: string) => {
