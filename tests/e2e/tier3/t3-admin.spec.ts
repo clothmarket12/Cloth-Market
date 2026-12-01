@@ -161,7 +161,11 @@ test.describe('t3-admin', () => {
     // shop.register audit entry's Details JSON contains the shop name, so a
     // page-wide `tr` with hasText matches both rows (strict-mode violation).
     // Scope to the first .tablewrap — the shops table.
-    const row = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
+    const shopsTable = page
+      .locator('.tablewrap')
+      .filter({ has: page.getByRole('columnheader', { name: 'Shop', exact: true }) })
+      .first();
+    const row = shopsTable.locator('tr', { hasText: shopName }).first();
     await expect(row).toBeVisible({ timeout: 30_000 });
     // exact:true — the shop name ('T3 Pending Shop …') and slug prefix
     // ('t3pending-…') both contain 'pending', so a substring match also hits
@@ -238,7 +242,11 @@ test.describe('t3-admin', () => {
     await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
     await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
 
-    const row = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
+    const shopsTable = page
+      .locator('.tablewrap')
+      .filter({ has: page.getByRole('columnheader', { name: 'Shop', exact: true }) })
+      .first();
+    const row = shopsTable.locator('tr', { hasText: shopName }).first();
     await expect(row).toBeVisible({ timeout: 30_000 });
     // Suspend requires 'approved'; on a pending shop it must be disabled so
     // the operator never fires a guaranteed 409.
@@ -258,7 +266,7 @@ test.describe('t3-admin', () => {
     expect(del.status).toBeLessThan(300);
 
     await page.getByRole('button', { name: 'Deleted', exact: true }).click();
-    const deletedRow = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
+    const deletedRow = shopsTable.locator('tr', { hasText: shopName }).first();
     await expect(deletedRow).toBeVisible({ timeout: 30_000 });
     await expect(deletedRow.getByText('deleted', { exact: true })).toBeVisible();
     // Approve/Suspend are invalid from 'deleted'; Restore is the only action.
@@ -269,7 +277,7 @@ test.describe('t3-admin', () => {
 
     // The restored shop leaves the Deleted filter; confirm it is approved.
     await page.getByRole('button', { name: 'All', exact: true }).click();
-    const restoredRow = page.locator('.tablewrap').first().locator('tr', { hasText: shopName });
+    const restoredRow = shopsTable.locator('tr', { hasText: shopName }).first();
     await expect(restoredRow.getByText('approved', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     const shops = await admin.client.request<{ data: Array<{ id: string; status: string }> }>(
@@ -367,7 +375,11 @@ test.describe('t3-admin', () => {
     expect(plan.active).toBe(true);
 
     // ---- adm-12: assign the plan to the shop from the console ----
-    const shopRow = page.locator('tr', { hasText: shop.name });
+    const billingShopsTable = page
+      .locator('.tablewrap')
+      .filter({ has: page.getByRole('columnheader', { name: 'Shop', exact: true }) })
+      .first();
+    const shopRow = billingShopsTable.locator('tr', { hasText: shop.name }).first();
     await expect(shopRow).toBeVisible({ timeout: 60_000 });
     await shopRow.getByRole('button', { name: 'Subscribe / change plan' }).click();
     const subscribeDialog = page.getByRole('dialog', { name: `Subscribe ${shop.name}` });
