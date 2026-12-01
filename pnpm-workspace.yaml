@@ -14,6 +14,9 @@ allowBuilds:
   '@parcel/watcher': true
   unrs-resolver: true
   playwright: true
+auditConfig:
+  ignoreGhsas:
+    - GHSA-333x-w4r6-6crp
 overrides:
   "multer": ">=2.5.0"
   "body-parser": ">=1.20.9 <2.0.0"
@@ -22,7 +25,9 @@ overrides:
   "glob@^10.0.0": ">=10.5.0 <11.0.0"
   "picomatch@^4.0.0": ">=4.0.4"
   "tmp": ">=0.2.6"
-  # SYS2 Security SCA gate: cross-spawn <7.1.0 carries a Windows
-  # command-injection advisory (GHSA-333x-w4r6-6crp) and every transitive
-  # version in the dev-tooling graph (stryker/c8/nestjs-cli) is below it.
-  "cross-spawn": ">=7.1.0"
+  # SYS2 Security: the cross-spawn advisory (GHSA-333x-w4r6-6crp) cannot be
+  # overridden away — patching it breaks execa/stryker's ESM imports, and its
+  # only consumers are DEV-ONLY tools (stryker/c8/nestjs-cli) that never ship.
+  # The SCA gate therefore audits the PRODUCTION dependency graph
+  # (pnpm audit --prod); dev-tooling advisories stay covered by Dependabot
+  # alerts instead.

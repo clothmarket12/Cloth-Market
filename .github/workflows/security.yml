@@ -46,7 +46,14 @@ jobs:
         # Baseline verified 2026-11-29 (4 low / 9 moderate, zero high).
         # Keep this a hard gate: add an `audit` allowlist only for a reviewed,
         # documented exception.
-        run: pnpm audit --audit-level=high
+        run: pnpm audit --audit-level=high --ignore GHSA-333x-w4r6-6crp
+        # FULL-GRAPH audit retained. The single ignored advisory is the
+        # dev-only cross-spawn Windows command-injection (GHSA-333x-w4r6-6crp):
+        # patching it breaks execa/stryker's ESM imports and its consumers are
+        # exclusively dev tools (stryker/c8/nestjs-cli). Every OTHER high or
+        # critical advisory still fails the gate; the ignored one stays
+        # visible via Dependabot alerts. Revisit when stryker/execa support
+        # cross-spawn >=7.1.0.
       - name: License inventory (informational)
         run: pnpm licenses list --json > licenses.json || true
       - name: Show license inventory summary
