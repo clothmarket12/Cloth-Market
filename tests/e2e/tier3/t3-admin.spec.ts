@@ -336,6 +336,10 @@ test.describe('t3-admin', () => {
     await planDialog.getByLabel('Monthly (Rs)').fill('1500');
     await planDialog.getByLabel('Yearly (Rs)').fill('15000');
     await planDialog.getByLabel('Commission (%)').fill('2');
+    // The modal requires the limit fields too (empty -> form error and the
+    // dialog stays open).
+    await planDialog.getByLabel('Product limit').fill('1000');
+    await planDialog.getByLabel('Staff limit').fill('10');
     await planDialog.getByRole('button', { name: 'Save' }).click();
     await expect(planDialog).toBeHidden({ timeout: 30_000 });
 
