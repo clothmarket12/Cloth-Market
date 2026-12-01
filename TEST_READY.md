@@ -7,22 +7,22 @@ All commands use pnpm (the repo is pnpm-only, `packageManager` is pinned to
 
 | Suite | Command | Result |
 | --- | --- | --- |
-| API unit | `pnpm --filter @clothmarket/api test` | 175/175 suites |
-| API e2e (dev-auth, 41 sections) | `pnpm --filter @clothmarket/api test:e2e` | 486 checks, 4 parallel CI shards |
+| API unit | `pnpm --filter @clothmarket/api test` | 339/339 suites |
+| API e2e (dev-auth, 41 sections) | `pnpm --filter @clothmarket/api test:e2e` | 616 checks, 4 serial CI shards |
 | API contract | `pnpm --filter @clothmarket/api test:contract` | 164/164 |
-| API openapi coverage | `pnpm --filter @clothmarket/api test:openapi` | 202/202 |
+| API openapi coverage | `pnpm --filter @clothmarket/api test:openapi` | 232/232 |
 | Security challenger | `pnpm --filter @clothmarket/api test:challenger` | 83/83 |
 | Financial challenger | `pnpm --filter @clothmarket/api test:financial` | 16/16 |
 | Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | CI (e2e job; needs migrated DB) |
 | Browser harness checks | `pnpm --filter @clothmarket/e2e test:harness` | 18/18 |
 | Playwright browser tiers | `pnpm --filter @clothmarket/e2e test` | tier1 API smoke; tier2 dashboard (OTP sign-in, POS sale, PIN return); tier3 admin (OTP+TOTP sign-in, shop lifecycle, outbox/ops); tier4 storefront checkout & no-JS SSR |
-| web-storefront unit | `pnpm --filter @clothmarket/web-storefront test` | 49/49 |
+| web-storefront unit | `pnpm --filter @clothmarket/web-storefront test` | 121/121 |
 | web-storefront prerender | `pnpm --filter @clothmarket/web-storefront test:prerender` | /[locale]/s/* static/ISR asserted (cms-004) |
-| web-dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 144/144 |
-| web-admin unit | `pnpm --filter @clothmarket/web-admin test` | 34/34 |
-| Flutter tests | `cd apps/mobile && flutter test` | 90/90 |
+| web-dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 192/192 |
+| web-admin unit | `pnpm --filter @clothmarket/web-admin test` | 71/71 |
+| Flutter tests | `cd apps/mobile && flutter test` | 148/148 |
 | Flutter analyze | `cd apps/mobile && flutter analyze` | no issues |
-| Env-doc drift gate | `pnpm --filter @clothmarket/api check:env` | green — 89 documented keys, templates and code in sync |
+| Env-doc drift gate | `pnpm --filter @clothmarket/api check:env` | green — 97 documented keys, templates and code in sync |
 | Dependency-usage gate | `pnpm deps:check` | green — no orphan or missing deps in any workspace package |
 
 ## Notes

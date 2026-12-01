@@ -38,7 +38,7 @@ Current baselines at HEAD (the five-cycle audit program + system audit):
 
 | Check | Result |
 | --- | --- |
-| API unit (ts-node runner) | 315 suites |
+| API unit (ts-node runner) | 339 suites |
 | API e2e (4 shards, strict validation gate) | 616 checks, 0 failed |
 | Contract / openapi | 164 / 206 |
 | Financial / challenger / prod-auth | 16 / 83 / 35 |
