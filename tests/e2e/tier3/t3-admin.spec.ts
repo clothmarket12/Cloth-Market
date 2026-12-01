@@ -340,7 +340,22 @@ test.describe('t3-admin', () => {
     // dialog stays open).
     await planDialog.getByLabel('Product limit').fill('1000');
     await planDialog.getByLabel('Staff limit').fill('10');
+    // SYS2-TST-005 CI diagnostic: capture the plan POST's status/body so a
+    // CI-only failure is self-explanatory (the dialog stays open with the
+    // server's error text when the POST rejects).
+    const planPost = page.waitForResponse(
+      (r) => r.url().includes('/api/v1/admin/plans') && r.request().method() === 'POST',
+      { timeout: 30_000 }
+    );
     await planDialog.getByRole('button', { name: 'Save' }).click();
+    let planPostInfo = 'no POST observed';
+    try {
+      const resp = await planPost;
+      planPostInfo = 'status=' + resp.status() + ' body=' + (await resp.text()).slice(0, 200);
+    } catch {
+      /* surfaced in the toBeHidden failure below */
+    }
+    console.log('plan POST:', planPostInfo);
     await expect(planDialog).toBeHidden({ timeout: 30_000 });
 
     const plansRes = await admin.client.get<Array<{ id: string; name: string; active: boolean }>>(
