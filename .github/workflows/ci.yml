@@ -342,7 +342,7 @@ jobs:
       - name: Upload API-suite failure artifacts (AUD-C1-055)
         # Keep failed-check context for red runs; green runs upload nothing.
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: api-suite-failures
           path: apps/api/ci-results
@@ -453,7 +453,7 @@ jobs:
       # needs no extra permissions.
       - name: Upload Playwright failure artifacts
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-artifacts-${{ github.run_id }}
           path: tests/e2e/test-results
@@ -516,7 +516,7 @@ jobs:
         # when the signing secrets are not configured: the gate step above
         # skips with built=false, so this step is a no-op instead of failing.
         if: steps.mobile-release.outputs.built == 'true'
-        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mobile-release-apk-${{ github.sha }}
           path: |
