@@ -185,9 +185,28 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
   // the second INSERT aborts the whole checkout transaction with 23505.
   // A single INSERT .. ON CONFLICT (tenant_id, phone) DO UPDATE makes the
   // create-or-merge decision atomically.
+  //
+  // SYS2-DB-004: customers carry TWO uniqueness guards — 001's
+  // (tenant_id, phone) and 077's (tenant_id, normalize_pk_phone(phone)).
+  // Under a concurrent first-time upsert the speculative insertion can be
+  // arbitrated against the NON-target index while the winner's row is still
+  // uncommitted, surfacing 23505 even though ON CONFLICT targets the other
+  // index. Retry the WHOLE transaction once: 23505 aborts the tx, and by
+  // then the winner has committed, so the DO UPDATE path converges on the
+  // single row.
+  private async retryOnceOn23505<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code !== '23505') throw err;
+      return await fn();
+    }
+  }
+
   async upsertByPhone(tenantId: string, input: CustomerUpsert): Promise<CustomerRecord> {
     const phone = normalizePhone(input.phone);
-    return withTx(this.dataSource, async (em) => {
+    return this.retryOnceOn23505(() => withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       // Legacy rows may store a different spelling of the same number; move
       // them onto the canonical form so the conflict target below sees them.
@@ -210,7 +229,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
         [randomUUID(), tenantId, input.name ?? null, phone, input.address ? JSON.stringify([input.address]) : null]
       );
       return this.rowToRecord(rows[0]);
-    });
+    }));
   }
 
   // FR-STF-006: replace the customer's saved addresses (address book).
@@ -219,7 +238,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
   // the same UNIQUE (tenant_id, phone) constraint.
   async updateAddresses(tenantId: string, rawPhone: string, addresses: string[]): Promise<CustomerRecord | undefined> {
     const phone = normalizePhone(rawPhone);
-    return withTx(this.dataSource, async (em) => {
+    return this.retryOnceOn23505(() => withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
       await this.normalizePhoneVariant(em, tenantId, phone, rawPhone);
       const rows: any[] = await em.query(
@@ -235,7 +254,7 @@ export class TypeOrmCustomerRepository extends CustomerRepository {
         [randomUUID(), tenantId, phone, phone, JSON.stringify(addresses)]
       );
       return this.rowToRecord(rows[0]);
-    });
+    }));
   }
 
   // cus-01: explicit create (FR-CRM-003). Duplicate phone is a 409 — a
