@@ -34,13 +34,12 @@ jobs:
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           version: 11.7.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 # zizmor: ignore[cache-poisoning] — cache is expression-disabled on tag refs (see the cache line below)
         with:
           node-version: 24
-          # SYS2-TST-002/zizmor cache-poisoning: tag pushes (v*) trigger this
-          # workflow now; keep them out of the shared branch dependency cache
-          # (no reads, no writes) so a tag run cannot poison what branch runs
-          # consume.
+          # SYS2-TST-002: keep tag runs out of the shared branch dependency
+          # cache (no reads, no writes) so a tag run cannot poison what
+          # branch runs consume.
           cache: ${{ github.ref_type == 'branch' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
       - name: Fail on high/critical advisories in the workspace lockfile
