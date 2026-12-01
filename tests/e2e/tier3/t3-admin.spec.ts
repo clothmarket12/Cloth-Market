@@ -373,6 +373,12 @@ test.describe('t3-admin', () => {
     const subscribeDialog = page.getByRole('dialog', { name: `Subscribe ${shop.name}` });
     await expect(subscribeDialog).toBeVisible({ timeout: 15_000 });
     await subscribeDialog.getByLabel('Plan').selectOption({ label: planName });
+    // /shops/register auto-creates a Free Trial subscription (migration 023),
+    // so replacing the plan requires a cancellation reason — the dialog
+    // enforces it before the POST.
+    await subscribeDialog
+      .getByLabel('Cancellation reason for the current subscription (recorded in the audit log)')
+      .fill('tier3 plan change');
     await subscribeDialog.getByRole('button', { name: 'Subscribe' }).click();
     await expect(subscribeDialog).toBeHidden({ timeout: 30_000 });
     await expect(shopRow.getByText(planName)).toBeVisible({ timeout: 30_000 });
