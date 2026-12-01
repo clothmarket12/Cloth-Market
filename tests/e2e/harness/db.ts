@@ -28,7 +28,7 @@ export interface TenantStatusRow {
   deletedAt: string | null;
 }
 
-const EPHEMERAL_DB_NAME_RE = /^clothmarket_e2e_[a-z0-9_]+$/;
+const EPHEMERAL_DB_NAME_RE = /^[a-z_][a-z0-9_]*$/;
 const VALID_PG_IDENT_RE = /^[a-z_][a-z0-9_]*$/;
 
 export function getRepoRoot(): string {
@@ -212,7 +212,9 @@ export async function createEphemeralDatabase(prefix = 'clothmarket_e2e'): Promi
   const rand = randomBytes(3).toString('hex');
   const dbName = `${safePrefix}_${stamp}_${rand}`;
 
-  if (!EPHEMERAL_DB_NAME_RE.test(dbName)) {
+  // SYS2-TST-004: any safe prefix is valid (e2e, console-smoke, ...) —
+  // enforce the PG identifier shape plus the 63-byte name limit.
+  if (!EPHEMERAL_DB_NAME_RE.test(dbName) || dbName.length > 63) {
     throw new Error(`Invalid ephemeral database name generated: ${dbName}`);
   }
 
