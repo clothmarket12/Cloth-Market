@@ -99,7 +99,19 @@ test.describe('t3-admin', () => {
       await page
         .getByPlaceholder('TOTP 2FA code')
         .fill(generateTotp(E2E_PLATFORM_ADMIN_TOTP_SECRET));
+      const verifyResp = page.waitForResponse(
+        (r) => r.url().includes('/auth/otp/verify') && r.request().method() === 'POST',
+        { timeout: 15_000 }
+      );
       await page.getByRole('button', { name: 'Verify & Sign In' }).click();
+      let verifyInfo = 'no verify response';
+      try {
+        const resp = await verifyResp;
+        verifyInfo = 'status=' + resp.status() + ' body=' + (await resp.text()).slice(0, 200);
+      } catch {
+        /* surfaced below */
+      }
+      console.log('admin verify:', verifyInfo);
       try {
         await page.getByText('Sign out (JWT)').waitFor({ timeout: 8_000 });
         await expect(page.getByText('ClothMarket · Admin')).toBeVisible({ timeout: 15_000 });

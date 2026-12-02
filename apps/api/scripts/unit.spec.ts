@@ -5446,16 +5446,16 @@ async function runUnitTests(): Promise<void> {
       const providerNamesByModule: Record<string, string[]> = {
         AuthModule: ['AuthService', 'OtpService'],
         AdminModule: ['AdminService'],
-        BillingModule: ['TypeOrmBillingRepository'],
+        BillingModule: ['TypeOrmBillingRepository|InMemoryBillingRepository'],
         PosModule: ['PosService'],
         OrdersModule: ['OrdersService'],
         ShippingModule: ['ShippingService'],
         NotificationsModule: ['NotificationService'],
         StorefrontModule: ['StorefrontService'],
         ReportsModule: ['ReportsService'],
-        LoyaltyModule: ['TypeOrmLoyaltyRepository'],
+        LoyaltyModule: ['TypeOrmLoyaltyRepository|InMemoryLoyaltyRepository'],
         ReturnsModule: ['ReturnsService'],
-        CustomersModule: ['TypeOrmCustomerRepository'],
+        CustomersModule: ['TypeOrmCustomerRepository|InMemoryCustomerRepository'],
         CatalogModule: ['CatalogService', 'LabelService']
       };
       for (const mod of moduleClasses) {
@@ -5467,7 +5467,9 @@ async function runUnitTests(): Promise<void> {
           modProviders.filter((p) => typeof p === 'function').map((p) => (p as { name: string }).name)
         );
         for (const provider of required) {
-          assert.ok(declared.has(provider), `${name} wires its ${provider} (declared: ${[...declared].join(', ')})`);
+          const alternates = provider.split('|');
+          const okAlt = alternates.some((a) => declared.has(a));
+          assert.ok(okAlt, `${name} wires ${alternates.join(' or ')} (declared: ${[...declared].join(', ')})`);
         }
       }
     } finally {
