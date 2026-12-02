@@ -163,6 +163,19 @@ export function validatePlatformSetting(key: string, rawValue: string): Platform
     };
   }
   const value = rawValue.trim();
+  return validatePlatformSettingValue(key, def, value);
+}
+
+/**
+ * Type-level validation for a declared, non-reserved setting (split out so
+ * every branch is unit-testable: the live schema currently has no writable
+ * enum/string keys, but future writable keys must keep these rules covered).
+ */
+export function validatePlatformSettingValue(
+  key: string,
+  def: PlatformSettingDefinition,
+  value: string
+): PlatformSettingValidation {
   if (value.length > MAX_SETTING_VALUE_LENGTH) {
     return { ok: false, code: 'SETTING_INVALID_VALUE', message: 'Setting value must be ≤' + MAX_SETTING_VALUE_LENGTH + ' characters.' };
   }
