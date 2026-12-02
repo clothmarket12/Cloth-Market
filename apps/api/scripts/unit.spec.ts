@@ -5456,7 +5456,7 @@ async function runUnitTests(): Promise<void> {
         LoyaltyModule: ['TypeOrmLoyaltyRepository'],
         ReturnsModule: ['ReturnsService'],
         CustomersModule: ['TypeOrmCustomerRepository'],
-        CatalogModule: ['TypeOrmCatalogRepository']
+        CatalogModule: ['CatalogService', 'LabelService']
       };
       for (const mod of moduleClasses) {
         const name = (mod as { name: string }).name;
