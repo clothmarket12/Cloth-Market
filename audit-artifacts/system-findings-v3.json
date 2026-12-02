@@ -961,7 +961,7 @@
       "commits": "1b4c7d5 + CI-stabilization follow-ups through 789886a",
       "adversarialReview": "31 CONFIRMED_FIXED, 8 PARTIAL — all 8 survivors closed",
       "onDevice": "Realme RMX3834: EN/UR sign-in, POS sale ORD-2026-003079, offline sale ORD-2026-003080 synced",
-      "ci": "CI verification in progress on 789886a (build/mobile/clean-checkout-smoke green; e2e + browser-e2e finishing)",
+      "ci": "CI run 46929359823 (789886a) — ALL FIVE JOBS GREEN: build, e2e, browser-e2e, mobile, clean-checkout-smoke",
       "verifiedLocally": "api unit 369, e2e shards 148+173+148+152, storefront 168, dashboard 208, admin 80, mobile 165, coverage ratchet + critical floors, env-drift 103, budgets 23, tier-3 browser 10/10"
     }
   }

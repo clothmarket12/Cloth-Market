@@ -300,3 +300,11 @@ All 16 survivors were then remediated (commit 3296671 + follow-ups):
 CI stabilization during verification (each root-caused): E14 reserved-key assertions + string-value PATCH; env-drift allowlist for the release-gate step variables; the settings value-validator refactored into an exported pure helper so unreachable-by-schema branches stay unit-covered (admin ratchet 52.9% ≥ 52.5%); serverFetchShops retries once; and the tier-4 no-JS SSR race — the directory's Suspense boundary resolved after the first streamed flush under CI load and shipped the content inside a hidden <template> whose swap script never runs without JavaScript; the decorative boundary was removed (e442760).
 
 **FINAL VERDICT — run 46789093275 (e442760): ALL CI JOBS GREEN** (build, e2e, browser-e2e incl. the tier-4 SSR test, mobile, clean-checkout-smoke); Security ✓, Workflow lint ✓, Mutation testing ✓. CodeQL remains the owner-only repo setting (private repo, Advanced Security not enabled).
+
+## SYSTEM AUDIT v3 — REMEDIATION COMPLETE (2026-12-02)
+
+The third full-platform audit found **39 findings (0 Critical, 1 High, 13 Medium, 25 Low)**. All 39 remediated (commit 1b4c7d5 + stabilization follow-ups through 789886a), adversarially re-verified (31 confirmed immediately, 8 partial — all 8 survivors closed), and verified on-device on the Realme RMX3834 (EN/UR sign-in, live POS sale ORD-2026-003079, offline sale ORD-2026-003080 synced after network restore). Cloudflared quick-tunnel demo URL tested against the dev API.
+
+**FINAL VERDICT — CI run 46929359823 (789886a): ALL FIVE JOBS GREEN** (build, e2e, browser-e2e incl. tiers 1-4 + both production smokes, mobile, clean-checkout-smoke). Gate-mismatch fixes along the way: TOTP-replay retry decided from the server response (401 → step-boundary wait → 201), consoles-prod-smoke + tier-3 sign-in assert the ADM-001 login card instead of the pre-auth shell, token-return extracts the tracking token from the repointed trackUrl query, DI check accepts mode-dependent repo implementations, prod-auth expects REFRESH_REUSED (SEC-003 family revocation).
+
+Report: audit-artifacts/SYSTEM_AUDIT_REPORT_v3.html · Findings: system-findings-v3.json.
