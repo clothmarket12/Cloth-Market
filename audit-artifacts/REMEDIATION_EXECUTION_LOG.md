@@ -278,3 +278,25 @@ The v2 tree's CI verification loop surfaced seven real defects; each was root-ca
 7. **cross-spawn SCA advisory (GHSA-333x-w4r6-6crp)** — patching breaks execa/stryker ESM (stryker even at 10.1.1 still imports execaCommand); consumers are dev-only tools. USER-APPROVED Option A: the gate keeps the FULL-graph `pnpm audit` with a single documented `--ignore GHSA-333x-w4r6-6crp` (`7bf2466`); every other high/critical still fails CI and Dependabot keeps tracking it.
 
 **FINAL VERDICT — run 46756388871 (b02b7eb): ALL CI JOBS GREEN** — build, e2e (147+173+148+148), browser-e2e (tiers 1-4 + storefront ISR smoke + consoles-prod-smoke), mobile, clean-checkout-smoke. Companion workflows on the same push: Security ✓, Workflow lint ✓, Mutation testing ✓. **CodeQL still red: "Code scanning is not enabled for this repository"** — the repo is PRIVATE and code scanning requires GitHub Advanced Security, an owner-only repo-settings/plan toggle (recorded in the owner checklist; not code-fixable).
+
+## ADVERSARIAL REVIEW + SURVIVOR REMEDIATION (2026-12-02)
+
+A 10-agent adversarial workflow re-verified all 298 distinct fixed findings against the tree: **282 CONFIRMED_FIXED, 13 PARTIAL, 1 REFUTED (SYS2-ADM-003), 2 UNVERIFIABLE, 0 REGRESSED** (report: audit-artifacts/ADVERSARIAL_REVIEW_REPORT.md + ADVERSARIAL_REVIEW_RESULTS.json).
+
+All 16 survivors were then remediated (commit 3296671 + follow-ups):
+- SYS2-ADM-003 (refuted): release gate now greps the dashboard localhost origin; support-session.ts + session.ts drop production localhost fallbacks.
+- AUD-C1-016: sms.gateway_url reserved:true — PATCH → 400 SETTING_RESERVED, admin read-only.
+- AUD-C3-014: dashboard idempotency key per (product|variant|delta) until committed success.
+- SYS-MOB-002 (High): release NSC / Dart guard / login-screen LAN advertisement reconciled 1:1 + README.
+- SYS-MOB-005: CART_PRUNE_ENABLED=true in .env.production.example (pruner already expires held carts).
+- SYS-ADM-008 + SYS2-ADM-004: five new tier-3 browser tests (remedy refund, content ban, user block, audit CSV, cross-origin support link).
+- SYS-DEP-003: release SBOM scans apps/mobile (dart-pubspec-lock) and merges into sbom.spdx.json.
+- SYS-TST-011 + SYS2-TST-006: e2e section 46 replays the committed offline-checkout fixture against a live checkout; Dart header corrected.
+- SYS-UX-014: dashboard tax label rate-agnostic.
+- SYS-UX-016 + SYS2-UX-001: migration ranges version-agnostic.
+- SYS2-UX-003 + SYS-UX-015: TEST_READY.md = single source of truth for suite counts.
+- AUD-C1-049/050: owner-verify steps recorded in DECISIONS_AND_ASSUMPTIONS.md.
+
+CI stabilization during verification (each root-caused): E14 reserved-key assertions + string-value PATCH; env-drift allowlist for the release-gate step variables; the settings value-validator refactored into an exported pure helper so unreachable-by-schema branches stay unit-covered (admin ratchet 52.9% ≥ 52.5%); serverFetchShops retries once; and the tier-4 no-JS SSR race — the directory's Suspense boundary resolved after the first streamed flush under CI load and shipped the content inside a hidden <template> whose swap script never runs without JavaScript; the decorative boundary was removed (e442760).
+
+**FINAL VERDICT — run 46789093275 (e442760): ALL CI JOBS GREEN** (build, e2e, browser-e2e incl. the tier-4 SSR test, mobile, clean-checkout-smoke); Security ✓, Workflow lint ✓, Mutation testing ✓. CodeQL remains the owner-only repo setting (private repo, Advanced Security not enabled).
