@@ -176,11 +176,11 @@ export function ratchetServiceFloors(
       failures.push(`${key}: absent from the fresh summary (repo-parity did not exercise it)`);
       continue;
     }
-    if (current.lines < floor.lines - baseline.tolerance) {
-      failures.push(`${key}: lines ${current.lines}% < floor ${floor.lines}% (tolerance ${baseline.tolerance})`);
+    if (current.lines < floor.lines - TOLERANCE) {
+      failures.push(`${key}: lines ${current.lines}% < floor ${floor.lines}% (tolerance ${TOLERANCE})`);
     }
-    if (current.functions < floor.functions - baseline.tolerance) {
-      failures.push(`${key}: functions ${current.functions}% < floor ${floor.functions}% (tolerance ${baseline.tolerance})`);
+    if (current.functions < floor.functions - TOLERANCE) {
+      failures.push(`${key}: functions ${current.functions}% < floor ${floor.functions}% (tolerance ${TOLERANCE})`);
     }
   }
   return failures;
@@ -225,7 +225,7 @@ export function ratchetTypeorm(
       failures.push(`${key}: absent from the fresh summary (run --update if the file moved)`);
       continue;
     }
-    if (current.lines < floors.lines - baseline.tolerance) {
+    if (current.lines < floors.lines - TOLERANCE) {
       failures.push(`${key}: lines ${current.lines}% < floor ${floors.lines}% (tolerance ${baseline.tolerance})`);
     }
     if (current.functions < floors.functions - baseline.tolerance) {
@@ -318,7 +318,7 @@ function main(): void {
     for (const f of serviceFailures) console.error('  SERVICE FLOOR FAIL: ' + f);
     process.exitCode = 1;
   } else {
-    console.log(`TypeORM coverage ratchet passed (tolerance ${baseline.tolerance}pt).`);
+    console.log(`TypeORM coverage ratchet passed (tolerance ${TOLERANCE}pt).`);
   }
 }
 

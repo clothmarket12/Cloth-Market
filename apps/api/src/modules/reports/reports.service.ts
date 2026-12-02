@@ -20,6 +20,9 @@ const COD_COLUMNS: ExportColumn[] = [
   { key: 'date', label: 'date' },
   { key: 'total_paisa', label: 'total_paisa' },
   { key: 'collected_paisa', label: 'collected_paisa' },
+  // SYS4-XSYS-004: refunds are part of the wire layout so the CSV
+  // reconciles with the JSON/dashboard net-collected figure.
+  { key: 'refunds_paisa', label: 'refunds_paisa' },
   { key: 'outstanding_paisa', label: 'outstanding_paisa' },
   { key: 'status', label: 'status' }
 ];
@@ -369,6 +372,10 @@ export class ReportsService {
         const collected = o.collectedPaisa;
         // refunds issued after collection: the collected cash was returned.
         const refunds = Math.max(0, collected - Math.max(0, o.paidPaisa));
+        // SYS4-XSYS-004: status reflects NET collected (collected minus
+        // refunds) — a delivered-then-fully-refunded order is outstanding,
+        // never 'Collected' with the refund unaccounted.
+        const netCollected = collected - refunds;
         return {
           order_number: o.number,
           source: o.source,
@@ -376,8 +383,8 @@ export class ReportsService {
           total_paisa: o.totalPaisa,
           collected_paisa: collected,
           refunds_paisa: refunds,
-          outstanding_paisa: Math.max(0, o.totalPaisa - collected),
-          status: (collected >= o.totalPaisa ? 'collected' : 'outstanding') as 'collected' | 'outstanding'
+          outstanding_paisa: Math.max(0, o.totalPaisa - netCollected),
+          status: (netCollected >= o.totalPaisa ? 'collected' : 'outstanding') as 'collected' | 'outstanding'
         };
       })
       // keep the existing sort for byte-identical JSON
@@ -404,7 +411,7 @@ export class ReportsService {
     return {
       lines: (async function* () {
         yield* csvLines(COD_COLUMNS, data);
-        yield `TOTALS,,,${totals.totalPaisa},${totals.collectedPaisa},${totals.outstandingPaisa},\r\n`;
+        yield `TOTALS,,,${totals.totalPaisa},${totals.collectedPaisa},${totals.refundsPaisa},${totals.outstandingPaisa},\r\n`;
       })()
     };
   }

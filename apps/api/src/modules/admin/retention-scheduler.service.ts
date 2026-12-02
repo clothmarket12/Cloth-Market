@@ -2,6 +2,7 @@ import { Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } f
 import { AuditService } from '../../common/audit/audit.service';
 import { logJson } from '../../common/observability/json-log';
 import { AdminService } from './admin.service';
+import { captureBackgroundError } from '../../common/observability/sentry';
 
 // DB-019 (Phase 4 item 4.21): scheduled retention pass over the append-only
 // tables — terminal outbox rows (done 7d, failed 90d), read notifications 12m
@@ -76,7 +77,7 @@ export class RetentionSchedulerService implements OnApplicationBootstrap, OnAppl
       }
       return result;
     } catch (err) {
-      logJson('error', '[retention] scheduled pass failed', { error: err instanceof Error ? err.message : String(err) });
+      captureBackgroundError(err, { scheduler: 'retention' });
       return null;
     } finally {
       this.running = false;

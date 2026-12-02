@@ -2020,8 +2020,10 @@ async function runUnitTests(): Promise<void> {
     const a = r.data[0];
     assert.equal(a.collected_paisa, 100000);
     assert.equal(a.refunds_paisa, 50000, 'collected 100000 - paid 50000');
-    assert.equal(a.outstanding_paisa, 0);
-    assert.equal(a.status, 'collected');
+    // SYS4-XSYS-004: net collected = 50000 < total 100000 — the refunded
+    // order is OUTSTANDING again, not 'Collected' with the refund ignored.
+    assert.equal(a.outstanding_paisa, 50000);
+    assert.equal(a.status, 'outstanding');
     const b = r.data[1];
     assert.equal(b.refunds_paisa, 0);
     assert.equal(b.outstanding_paisa, 20000);
@@ -2094,7 +2096,7 @@ async function runUnitTests(): Promise<void> {
     }
   });
 
-  await check('codCsvStream: 7-column rows + verbatim TOTALS footer line', async () => {
+  await check('codCsvStream: 8-column rows (incl. refunds) + verbatim TOTALS footer line', async () => {
     const repo = {
       countSalesOrders: async () => 0,
       codRows: async () => ({
@@ -2107,9 +2109,9 @@ async function runUnitTests(): Promise<void> {
     const service = new ReportsService(repo, {} as CatalogRepository);
     const body = await collectStream((await service.codCsvStream('t')).lines);
     const lines = body.trimEnd().split('\r\n');
-    assert.equal(lines[0], 'order_number,source,date,total_paisa,collected_paisa,outstanding_paisa,status');
-    assert.equal(lines[1], 'ORD-C,pos,2026-11-24 13:00,123,123,0,collected');
-    assert.equal(lines[2], 'TOTALS,,,123,45,6,');
+    assert.equal(lines[0], 'order_number,source,date,total_paisa,collected_paisa,refunds_paisa,outstanding_paisa,status');
+    assert.equal(lines[1], 'ORD-C,pos,2026-11-24 13:00,123,123,0,0,collected');
+    assert.equal(lines[2], 'TOTALS,,,123,45,0,6,');
   });
 
   await check('buildSalesPdfOffloaded returns byte-identical PDF to buildSalesPdf (worker thread)', async () => {
@@ -4453,6 +4455,15 @@ async function runUnitTests(): Promise<void> {
       console.warn = (msg: unknown) => {
         warnLogs.push(String(msg));
       };
+      // SYS4-OPS-001: the failing pass now routes through
+      // captureBackgroundError -> logJson (stdout) — capture that surface.
+      const origStdoutWrite = process.stdout.write.bind(process.stdout);
+      process.stdout.write = ((chunk: string | Uint8Array) => {
+        const line = String(chunk);
+        warnLogs.push(line);
+        errorLogs.push(line);
+        return true;
+      }) as unknown as typeof process.stdout.write;
       const svc = new NotificationsRetentionSchedulerService(
         { record: () => undefined } as unknown as AuditService,
         {
@@ -4468,6 +4479,7 @@ async function runUnitTests(): Promise<void> {
       assert.ok(errorLogs.some((e) => e.includes('db down')));
       const result = await svc.runOnce(); // direct call must not throw
       assert.equal(result, null);
+      process.stdout.write = origStdoutWrite;
     } finally {
       global.setInterval = origSetInterval;
       console.error = origError;
