@@ -308,3 +308,11 @@ The third full-platform audit found **39 findings (0 Critical, 1 High, 13 Medium
 **FINAL VERDICT — CI run 46929359823 (789886a): ALL FIVE JOBS GREEN** (build, e2e, browser-e2e incl. tiers 1-4 + both production smokes, mobile, clean-checkout-smoke). Gate-mismatch fixes along the way: TOTP-replay retry decided from the server response (401 → step-boundary wait → 201), consoles-prod-smoke + tier-3 sign-in assert the ADM-001 login card instead of the pre-auth shell, token-return extracts the tracking token from the repointed trackUrl query, DI check accepts mode-dependent repo implementations, prod-auth expects REFRESH_REUSED (SEC-003 family revocation).
 
 Report: audit-artifacts/SYSTEM_AUDIT_REPORT_v3.html · Findings: system-findings-v3.json.
+
+## SYSTEM AUDIT v4 — REMEDIATION COMPLETE (2026-12-02/03)
+
+The fourth full-platform audit found **37 findings (0 Critical, 2 High, 12 Medium, 23 Low)**. All 37 remediated (commit eca1d4f + stabilization follow-ups through 9ece4b4): the two Highs (admin dispute-refund commission snapshot + void/cancel commission reversal), plans moved behind SECURITY DEFINER functions with the write-grant rollback (migration 085), the admin-role enum removed (086), invoice composition persisted (087), scoped-session guards, sessionStorage refresh tokens, privileged-refresh TTL, mobile camera/phone/discount/redaction fixes, console Bdi/status-label/RBAC fixes, and the CI gate hardenings (monotonic --update, Stryker break=70, mutation score 86.96, zero-check finish guard, moderate-SCA allowlist).
+
+**FINAL VERDICT — CI run 46983015246 (9ece4b4): ALL FIVE JOBS GREEN** (build, e2e, browser-e2e incl. tiers 1-4 + both production smokes, mobile, clean-checkout-smoke).
+
+Report: audit-artifacts/SYSTEM_AUDIT_REPORT_v4.html · Findings: system-findings-v4.json.

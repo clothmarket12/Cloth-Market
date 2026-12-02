@@ -1,881 +1,963 @@
 {
- "findings": [
-  {
-   "id": "SYS4-FIN-001",
-   "severity": "High",
-   "classification": "Confirmed Issue",
-   "category": "financial-integrity/commission-reversal",
-   "platform": "Backend API + Database",
-   "location": "apps/api/src/modules/admin/admin-case.service.ts:304-308 (refundDispute); apps/api/src/modules/orders/typeorm-orders.repository.ts:1372-1401 (reverseCommission)",
-   "problem": "The admin dispute-refund path over-reverses platform commission on every PARTIAL refund because it re-reads the already-mutated paid_paisa as the reversal basis. This is the exact defect the FIN-001 fix (commit 742e435) claimed to close, but the fix was applied only to the returns/POS paths and missed the admin dispute-refund path.",
-   "evidence": "admin-case.service.ts:304 calls setPaidPaisa(report.tenantId, order.id, Math.max(0, paid - refundPaisa)) FIRST, then line 308 calls reverseCommission?.(report.tenantId, order.id, refundPaisa) with NO collectedPaisa argument. reverseCommission (typeorm-orders.repository.ts:1392-1397) computes basis = collectedPaisa if provided, else paid>0 ? paid : max(total,1), where paid is Number(o.paid_paisa ?? 0) re-read AFTER setPaidPaisa. Concrete: paid_paisa=10000, commission_paisa=1000, partial refund 4000 -> setPaidPaisa writes 6000 -> reversal=round(1000*4000/6000)=667 instead of correct 400 (267 paisa over-reversed). Verified: refund-accounting.service.ts:105 passes collectedPaisa as 4th arg; admin-case.service.ts:308 passes only 3 args.",
-   "impact": "Every partial admin dispute refund permanently under-charges the shop platform commission (over-reversal grows as the refund approaches full paid amount). The monthly statement (reports.service.ts reads o.commissionPaisa) locks a wrong post-refund figure, and commission_reversals records an inflated negative adjustment. Platform revenue is systematically overstated in favor of the shop on the admin dispute path.",
-   "rootCause": "The FIN-001 remediation added a collectedPaisa pre-refund snapshot parameter to reverseCommission and threaded it through RefundAccountingService (returns/POS), but AdminCaseService.refundDispute was not updated: it still calls reverseCommission with the legacy 3-argument signature and relies on the fallback that reads the mutable paid_paisa column after it has already been reduced.",
-   "recommendation": "Capture the pre-refund collected amount in refundDispute (the paid variable at admin-case.service.ts:294 is already that value) and pass it as the 4th argument: reverseCommission?.(report.tenantId, order.id, refundPaisa, paid). Add a unit test asserting a partial dispute refund reverses exactly round(commission * refundPaisa / paid)."
+  "findings": [
+    {
+      "id": "SYS4-FIN-001",
+      "severity": "High",
+      "classification": "Confirmed Issue",
+      "category": "financial-integrity/commission-reversal",
+      "platform": "Backend API + Database",
+      "location": "apps/api/src/modules/admin/admin-case.service.ts:304-308 (refundDispute); apps/api/src/modules/orders/typeorm-orders.repository.ts:1372-1401 (reverseCommission)",
+      "problem": "The admin dispute-refund path over-reverses platform commission on every PARTIAL refund because it re-reads the already-mutated paid_paisa as the reversal basis. This is the exact defect the FIN-001 fix (commit 742e435) claimed to close, but the fix was applied only to the returns/POS paths and missed the admin dispute-refund path.",
+      "evidence": "admin-case.service.ts:304 calls setPaidPaisa(report.tenantId, order.id, Math.max(0, paid - refundPaisa)) FIRST, then line 308 calls reverseCommission?.(report.tenantId, order.id, refundPaisa) with NO collectedPaisa argument. reverseCommission (typeorm-orders.repository.ts:1392-1397) computes basis = collectedPaisa if provided, else paid>0 ? paid : max(total,1), where paid is Number(o.paid_paisa ?? 0) re-read AFTER setPaidPaisa. Concrete: paid_paisa=10000, commission_paisa=1000, partial refund 4000 -> setPaidPaisa writes 6000 -> reversal=round(1000*4000/6000)=667 instead of correct 400 (267 paisa over-reversed). Verified: refund-accounting.service.ts:105 passes collectedPaisa as 4th arg; admin-case.service.ts:308 passes only 3 args.",
+      "impact": "Every partial admin dispute refund permanently under-charges the shop platform commission (over-reversal grows as the refund approaches full paid amount). The monthly statement (reports.service.ts reads o.commissionPaisa) locks a wrong post-refund figure, and commission_reversals records an inflated negative adjustment. Platform revenue is systematically overstated in favor of the shop on the admin dispute path.",
+      "rootCause": "The FIN-001 remediation added a collectedPaisa pre-refund snapshot parameter to reverseCommission and threaded it through RefundAccountingService (returns/POS), but AdminCaseService.refundDispute was not updated: it still calls reverseCommission with the legacy 3-argument signature and relies on the fallback that reads the mutable paid_paisa column after it has already been reduced.",
+      "recommendation": "Capture the pre-refund collected amount in refundDispute (the paid variable at admin-case.service.ts:294 is already that value) and pass it as the 4th argument: reverseCommission?.(report.tenantId, order.id, refundPaisa, paid). Add a unit test asserting a partial dispute refund reverses exactly round(commission * refundPaisa / paid).",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-FIN-002",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "financial-integrity/commission-reversal",
+      "platform": "Backend API + Database",
+      "location": "apps/api/src/modules/orders/orders.service.ts:287-388 (voidInvoice); contrast apps/api/src/common/refunds/refund-accounting.service.ts:105",
+      "problem": "Voiding the sale invoice of a DELIVERED online order fully refunds the customer (credit note, payments refunded, spend/loyalty reversed) and transitions the order to 'returned', but never calls reverseCommission, so the order keeps 100% of the commission written at delivery. Same FIN-001 'refunds reduce commission' (BR-16) gap, left open on the invoice-void path.",
+      "evidence": "voidInvoice: line 345 setPaidPaisa(0), line 346 markPaymentsRefunded, line 318 captures priorPaidPaisa, lines 349-354 emit order.refunded, lines 356-369 reverse spend/loyalty, line 371 targetStatus = delivered ? 'returned' : 'cancelled'. Verified: no reverseCommission call anywhere in voidInvoice (lines 287-388). Commission written at delivery for non-POS in shipping.service.ts:491-508 (codDelivered) and :625-636 (verifyPickup). RefundAccountingService.applyRefund (refund-accounting.service.ts:105) does call reverseCommission, so returns/POS are covered; only void is not.",
+      "impact": "A shop that voids a delivered online order's invoice (legitimate PIN-elevated correction) is charged commission on a fully-refunded sale, inflating platform commission on the statement. commission_paisa is never corrected and no commission_reversals row is written for this path.",
+      "rootCause": "The FIN-001 fix added commission reversal to the shared refund-accounting service and to the admin dispute path, but the invoice-void (and order-cancel) money block in OrdersService — which predates and duplicates the refund-accounting logic — was not extended with the reverseCommission call.",
+      "recommendation": "Add reverseCommission?.(tenantId, order.id, priorPaidPaisa, priorPaidPaisa) inside the voidInvoice refund block before setPaidPaisa, using the pre-zeroed priorPaidPaisa captured at orders.service.ts:318, and mirror it in cancel() for symmetry. Add a test covering void-of-delivered-online-order commission reversal.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-SEC-001",
+      "severity": "Low",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "least-privilege/database-grants",
+      "platform": "Backend API + Database",
+      "location": "apps/api/migrations/081_plans_admin_write_grants.sql; apps/api/migrations/001_initial_schema.sql:44-54; apps/api/migrations/013_least_privilege_grants.sql; apps/api/migrations/070_least_privilege_app_role.sql",
+      "problem": "Migration 081 grants INSERT/UPDATE/DELETE on the RLS-less plans table (commission_bps, commission_cap_paisa, prices, limits, active) to the shared clothmarket app role. That role (inherited by clothmarket_app) is the single DB login used for EVERY request — tenant and platform-admin alike — so the read-only platform-table boundary migration 013 established for plans is now broken.",
+      "evidence": "081_plans_admin_write_grants.sql:9 'GRANT INSERT, UPDATE, DELETE ON plans TO clothmarket;' (verified). 013_least_privilege_grants.sql classed plans as platform table with SELECT only. 070 grants clothmarket TO clothmarket_app; database.module.ts connects the whole API as that role. plans has no RLS policy (unlike subscriptions, forced RLS in 024). Admin plan writes use the same dataSource.query on the app connection (admin-plan.service.ts), gated only by requireAdmin.",
+      "impact": "No confirmed SQL-injection path today, but this removes defense-in-depth: any future injection or mis-scoped query in a tenant request could silently modify global commission_bps/cap/prices because RLS does not protect plans and the app role holds write privileges. It is the only platform financial table (besides subscriptions/tenant_sequences) the tenant-serving role can write.",
+      "rootCause": "Admin plan CRUD was implemented as direct SQL on the shared least-privilege app role instead of through a SECURITY DEFINER function (the pattern already used for platform_list_shops, platform_run_dunning, platform_moderate_target), forcing the grant to be widened for the whole role.",
+      "recommendation": "Move createPlan/updatePlan into a SECURITY DEFINER function (e.g. platform_upsert_plan) so the app role keeps only SELECT on plans, then drop the INSERT/UPDATE/DELETE grants. At minimum, document the change and add a test asserting the app role cannot write plans without going through the admin function.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-API-001",
+      "severity": "Low",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "data-consistency/date-handling",
+      "platform": "Backend API + Database",
+      "location": "apps/api/src/modules/pos/pos.service.ts:1266-1272 (zReport); apps/api/src/modules/pos/pos.controller.ts:163-165",
+      "problem": "The POS Z-report endpoint parses its from/to query parameters with a raw new Date(from) (UTC midnight for a bare YYYY-MM-DD), unlike every other report surface (/reports/* and GET /orders) which expands bare dates through the PKT-aware getPktDayRange. A bare date therefore produces a window shifted -5h relative to the other surfaces.",
+      "evidence": "pos.service.ts:1266-1272 uses new Date(from) for explicitly supplied from/to, while the default branch is PKT-anchored (getPktDayRange()). Same class as SYS3-API-005, fixed for reports.service.window() and orders listOrders but not for zReport. Controller accepts from/to as unvalidated strings with no DTO. No live web/mobile consumer of /pos/z-report found (only e2e/unit tests), so the discrepancy is currently latent.",
+      "impact": "If the mobile POS or a future dashboard sends bare YYYY-MM-DD to /pos/z-report, the Z-report 'today' totals anchor to UTC midnight (05:00 PKT) rather than the PKT day boundary used by KPI/report surfaces, causing a 5-hour mismatch for the same logical day.",
+      "rootCause": "zReport retains the pre-fix new Date(from) parsing that was centralized into getPktDayRange for the other surfaces during the SYS3-API-005 remediation; the POS aggregate path was not included.",
+      "recommendation": "Reuse reports.service.window() logic in zReport — expand bare YYYY-MM-DD via getPktDayRange and reject invalid/inverted ranges. Add a regression test that zReport('2026-12-01','2026-12-01') matches ReportsService.kpis for the same inputs.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-WEB-001",
+      "severity": "High",
+      "classification": "Confirmed Issue",
+      "category": "correctness",
+      "platform": "Website (web-storefront) + API",
+      "location": "apps/web-storefront/app/components/MarketplaceSearch.tsx:226; apps/api/src/modules/storefront/marketplace.controller.ts:36; apps/api/migrations/060_marketplace_search_keyset.sql:33",
+      "problem": "Every price in the marketplace search results renders as 'Rs 0.00' instead of the real price. The marketplace_search SQL function declares price_paisa as bigint; node-postgres returns int8 as strings, but the controller returns raw rows without converting, and the storefront's formatPaisa uses strict Number.isFinite (no string coercion), so a numeric string collapses to the zero fallback.",
+      "evidence": "MarketplaceSearch.tsx:226 renders formatPaisa(r.price_paisa) with no coercion. marketplace.controller.ts:36 returns this.dataSource.query('SELECT * FROM marketplace_search(...)') raw. Migration 060:33 declares price_paisa bigint (verified). format.ts:11 'if (!Number.isFinite(paisa)) return 'Rs 0.00'' — Number.isFinite('250000') is false. Verified: no global pg setTypeParser/parseInt8 override exists (grep found none); the codebase elsewhere converts bigint via entity bigintNumber transformers (variant.entity.ts, order.entity.ts) or ::text casts. marketplace_search is the outlier.",
+      "impact": "The primary cross-shop discovery feature on the homepage shows every product at Rs 0.00, misleading shoppers and breaking the core purpose of the storefront. Affects the featured search surface for every visitor with no console error.",
+      "rootCause": "Cross-surface type-contract drift: the API exposes a bigint column un-cast in a raw SELECT * projection (unlike all other catalog/shipping read paths that cast ::text or use an entity transformer), and the storefront format helper relies on strict numeric typing with no runtime coercion.",
+      "recommendation": "In marketplace.controller.ts (search), map raw rows and coerce price_paisa: Number(r.price_paisa) (and/or cast price_paisa::text in the SQL, matching the catalog repository pattern), or add a defensive Number(...) coercion in MarketplaceSearch before formatPaisa. Add a unit test asserting a non-zero render when price_paisa arrives as a string.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-WEB-002",
+      "severity": "Medium",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "cross-component-coupling",
+      "platform": "Website (web-storefront)",
+      "location": "apps/web-storefront/app/[locale]/page.tsx:37-41; apps/web-storefront/app/components/MarketplaceSearch.tsx:92-113; apps/web-storefront/lib/marketplace-params.ts:21-24",
+      "problem": "The ?city= query parameter has two different, uncoordinated consumers, so a directory-only filter link also triggers an unadvertised marketplace product search. The server page treats city as a shop-directory filter only, but the client MarketplaceSearch URL effect treats any of q/city/max_price as a trigger and fires /marketplace/search, injecting a product grid above the directory.",
+      "evidence": "page.tsx:38-41 resolves city and passes it to the shop directory only (per cms-008 comment). HomeClient.tsx:59 renders the bento link href='/?city=Lahore#shops'. marketplace-params.ts:21-24 includes city in present: Boolean(q || city || maxPricePaisa). MarketplaceSearch.tsx:92-113 runs search(params.q, params.city, params.maxPricePaisa) whenever params.present is true, so /?city=Lahore#shops fires a marketplace product search in addition to filtering the directory.",
+      "impact": "Clicking a city-scoped directory link performs an extra marketplace-search API call and renders an unexpected 'Search results' section above the shop directory the user intended to reach. At minimum wasted API fan-out and confusing content injection.",
+      "rootCause": "The city parameter was added to parseMarketplaceParams for marketplace search while simultaneously being resolved server-side for the shop directory, creating two owners for the same URL parameter with no shared contract.",
+      "recommendation": "Decide and document a single owner for ?city=. If directory-only, exclude city from parseMarketplaceParams.present (or have MarketplaceSearch ignore city); if combined is intended, update the page comment and ensure the injected search results do not appear above an anchored directory view (or add an explicit 'searching by city' state).",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-WEB-003",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "error-handling-consistency",
+      "platform": "Website (web-storefront)",
+      "location": "apps/web-storefront/app/[locale]/s/[slug]/checkout/page.tsx:21-23; apps/web-storefront/app/[locale]/s/[slug]/checkout/CheckoutClient.tsx:101-131",
+      "problem": "A checkout URL for a nonexistent shop slug returns HTTP 200 with a retryable error banner instead of a 404, unlike the shop and product pages which call notFound() for a missing shop. getShop(slug) throws 'SHOP_NOT_FOUND', but loadCheckoutData's Promise.all catch collapses every failure into the generic retryable zonesError.",
+      "evidence": "checkout/page.tsx:21-23 renders CheckoutClient with no existence check or notFound(). CheckoutClient.tsx:101-106 does Promise.all([fetch(zones), getShop(slug)]) and catches everything as setZonesError(t('checkout.dataRetry')) with a Retry button. Contrast app/[locale]/s/[slug]/page.tsx:81-82 which does if (shopRes.status === 'not_found') notFound().",
+      "impact": "A typo'd or stale shop slug in a checkout deep link shows a misleading, permanently-retryable error page (200) rather than a 404; retrying never succeeds. SEO negligible (checkout noindex); UX/consistency issue.",
+      "rootCause": "The checkout client treats 'shop not found' and 'API unreachable' as the same failure class because it uses a single try/catch around a Promise.all of independent loads and never inspects the thrown error message/status.",
+      "recommendation": "Distinguish SHOP_NOT_FOUND from transient failure (catch getShop separately and render a non-retryable not-found state with a back-to-shops link, or resolve the shop server-side and notFound() on 404, mirroring the shop page).",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-SEC-002",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "RBAC UI vs server permissions / read-only support-session invariant",
+      "platform": "web-dashboard + api",
+      "location": "apps/web-dashboard/src/screens/SecurityScreen.tsx:421-459; apps/api/src/modules/admin/admin.controller.ts:776-808 (POST /shops/register)",
+      "problem": "The Merchant Onboarding card (Request OTP + Register shop) is rendered with active buttons during scoped read-only support sessions and for non-owner staff, and the underlying POST /shops/register endpoint has no authentication or scoped-token guard, so a 'read-only' support session can perform a real write (register a brand-new shop).",
+      "evidence": "SecurityScreen.tsx:421-459 renders the card at top level with no scoped/canMutate wrapper, while sibling mutation panels are gated ({canMutate && ...} at 351, {canSetPin && ...} at 329). registerNewShop() POSTs to /shops/register. Verified: admin.controller.ts:780-781 @Post('register') has no @UseGuards(OwnerGuard) (the import is used only at line 868) and does not call resolveIdentityFromCaller, so a scoped token is ignored and registration succeeds.",
+      "impact": "Violates the 'read-only support access' contract the rest of the dashboard enforces. An operator viewing a shop's read-only support dashboard can create a new tenant (pending approval or auto-approved when shop.auto_approve is on) — an unexpected side effect from a 'read-only' view. No privilege escalation, but the read-only enforcement surface is incomplete.",
+      "rootCause": "The Merchant Onboarding panel was added (F-16) without the scoped/canMutate gate applied to other panels in the AUD-C1-037 hardening pass; the public /shops/register endpoint was never included in scoped-token default-deny.",
+      "recommendation": "Wrap the Merchant Onboarding card in {!scoped && (...)} (or canMutate) and decide whether non-owner staff should see it. For defense-in-depth, reject scoped tokens on POST /shops/register (call resolveIdentityFromCaller / check ctx.scoped, as resolvePhone does in auth.controller.ts:556-563).",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-DSH-001",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "RBAC UI vs server permissions",
+      "platform": "web-dashboard + api",
+      "location": "apps/web-dashboard/src/screens/SecurityScreen.tsx:281-327; apps/api/src/modules/auth/auth.controller.ts:556-563",
+      "problem": "The 2FA status/enroll/disable card renders with active controls during a scoped read-only support session, but the server rejects every one of those calls with 403 TOKEN_SCOPE_INVALID — the UI shows controls that can never succeed in that mode.",
+      "evidence": "SecurityScreen.tsx renders the 2FA card unconditionally (enable button at 299, disable card at 318-327) with no scoped/canMutate gate. Server resolvePhone() (auth.controller.ts:556-563) throws TOKEN_SCOPE_INVALID when caller.scoped === true, covering status/enroll/disable/verify.",
+      "impact": "In a read-only support session the operator sees empty editable phone field plus Check status / Enable 2FA / Disable 2FA; every click fails with a generic 403. Confusing UX and incomplete read-only rendering; the security boundary itself holds.",
+      "rootCause": "The server hardened 2FA endpoints against scoped tokens (P4-H02) but the dashboard screen was not updated to hide the panel the way it hides other mutation panels.",
+      "recommendation": "Hide (or clearly disable with the read-only banner) the 2FA card when scoped is true, mirroring canSetPin/canMutate gating already used on the same screen.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-DSH-002",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "Input validation / money path",
+      "platform": "web-dashboard",
+      "location": "apps/web-dashboard/src/screens/OrdersScreen.tsx:130-137; apps/api/src/modules/shipping/shipping.controller.ts:326-328",
+      "problem": "The COD 'Mark delivered' amount prompt is not validated before POST: a cleared or non-numeric (or 3-decimal) input makes toHundredths return NaN, JSON.stringify serializes NaN to null, and the request fails with a raw developer-facing server message instead of inline guidance.",
+      "evidence": "OrdersScreen.tsx:133-136 prompts for amount then codAmountPaisa = toHundredths(amount) with no Number.isFinite/>0 check. Dashboard toHundredths (lib/decimal.ts:24-32) returns NaN for '', 'abc', or 3-decimal input. api POST { cod_amount_paisa: NaN } stringifies to null; server throws COD_AMOUNT_REQUIRED (400). The admin ReportsTab refund does validate (ReportsTab.tsx:118-125), so the surfaces are asymmetric.",
+      "impact": "No silent money corruption (server safely rejects null), but the operator gets a developer-facing 'cod_amount_paisa is required' error with no indication their typed amount was invalid.",
+      "rootCause": "The COD path was updated to decimal-string parsing (AUD-C3-025) but never gained the finite/positive validation that the refund and stock-adjust paths received.",
+      "recommendation": "After toHundredths(amount), add if (!Number.isFinite(codAmountPaisa) || codAmountPaisa < 0) { setError(...); return; } before POSTing, matching ReportsTab.tsx:118-125.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-ADM-001",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "Defensive rendering / empty state",
+      "platform": "web-admin",
+      "location": "apps/web-admin/src/tabs/ReportsTab.tsx:281-287 (Refund/Cancel order buttons) and 113,129",
+      "problem": "The dispute remedy buttons 'Refund' and 'Cancel order' render for every kind === 'dispute' case even when the case has no order target (e.g. a shop-level dispute), producing a 0-rupee refund prefill and an empty order number in the cancel confirmation.",
+      "evidence": "ReportsTab.tsx:281-287 renders Refund/Cancel whenever reportDetail.kind === 'dispute' with no check on reportDetail.target?.order. The refund handler uses const paid = d.target?.order?.paidPaisa ?? 0 (prefills '0.00', then validation rejects 'Enter a positive refund amount.'); the cancel handler confirms 'Cancel order ' + (d.target?.order?.number ?? ''). CaseTarget (types.ts:189-194) also allows product or shop targets.",
+      "impact": "For a dispute without an order, the operator sees unusable Refund/Cancel-order actions that either error out misleadingly or POST an order-less cancel. Cosmetic/robustness gap only — no incorrect money movement.",
+      "rootCause": "The dispute branch assumes every dispute targets an order, but CaseTarget also allows a product or shop target, and the UI does not branch on the target before showing order-specific remedies.",
+      "recommendation": "Only render Refund/Cancel order when reportDetail.target?.order is present; otherwise show a muted 'no order target' note, matching the reportDetail.target?.order && <OrderCaseBlock ...> guard at line 243.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-ADM-002",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "RBAC UI vs server permissions",
+      "platform": "web-admin",
+      "location": "apps/web-admin/src/tabs/UsersTab.tsx:126-131; apps/api/src/modules/admin/admin.controller.ts:651-654",
+      "problem": "The Users tab renders an active Block button for every listed user including the signed-in operator's own account, but the server rejects self-block with 400 CANNOT_BLOCK_SELF — the UI does not reflect the server's guard.",
+      "evidence": "UsersTab.tsx:126-131 renders Block/Unblock for every row with no self-identification. Server admin.controller.ts:651-654: if (dto.status === 'blocked' && ctx.userId === userId) throw CANNOT_BLOCK_SELF (400).",
+      "impact": "If the platform admin's own account appears in the user list, clicking Block surfaces a 400 'You cannot block your own account' instead of the button being disabled/omitted. Minor UI/server mismatch; no security impact.",
+      "rootCause": "The server added the self-block guard without a corresponding UI hint, and the Users tab does not know which row is ctx.userId.",
+      "recommendation": "Expose the caller's user id to the Users tab and disable/hide the Block button for that row, matching how SettingsScreen disables self-demote/self-delete (SettingsScreen.tsx:150,172).",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-ADM-003",
+      "severity": "Low",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "i18n / bidi & RTL accessibility",
+      "platform": "web-admin",
+      "location": "apps/web-admin/src/App.tsx and tabs (e.g. ShopsTab.tsx:263-267, ReportsTab.tsx:228-232)",
+      "problem": "The admin console has no i18n layer and no <html lang>/dir or bidi isolation, while the dashboard fully localizes en/ur with RTL (i18n.tsx sets documentElement.dir='rtl' for ur, 646/646 key parity). Admin renders user-supplied Urdu text (suspension reasons, shop names, customer names, report reasons) inside a fixed LTR document with no <bdi>/<Ltr> wrapper.",
+      "evidence": "web-admin has no i18n module (all strings hardcoded English, e.g. ShopsTab.tsx:264 and ReportsTab.tsx:232 render user text as plain text). The dashboard provides <Ltr> (bidi.tsx) and sets document.documentElement.lang/dir (i18n.tsx:45-46). Admin has no equivalent.",
+      "impact": "Urdu/RTL user content (reasons, names, addresses, phone numbers mixed with RTL) can scramble digit runs and phone numbers in the admin console, hurting readability for the Urdu-speaking merchant base. Operator-facing chrome English-only is acceptable, but bidi isolation of user data is a concrete a11y gap.",
+      "rootCause": "The admin console was never brought into the dashboard's i18n/bidi system (out of scope of prior passes focused on the merchant-facing dashboard).",
+      "recommendation": "At minimum, wrap user-supplied free-text and phone/identifier fields in a bidi-isolated component (<bdi> or a Ltr equivalent) and set an explicit lang attribute on the admin root. Confirm with the owner whether English-only operator chrome is an explicit product decision.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-DSH-003",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "Filter coverage / cross-surface order status",
+      "platform": "web-dashboard + api",
+      "location": "apps/web-dashboard/src/screens/OrdersScreen.tsx:73-96 (statusLabel) vs 218-227 (status filter select)",
+      "problem": "Order statuses introduced by the admin dispute remedy — 'refunded' and 'dispute_refund' — are displayed in rows and in the drawer but are missing from the dashboard's status filter dropdown, so a shop cannot filter orders by those statuses.",
+      "evidence": "OrdersScreen.tsx statusLabel handles case 'refunded' (line 91) and case 'dispute_refund' (line 89), but the filter select (218-227) lists only pending/confirmed/processing/shipped/delivered/returned/cancelled. The API /orders?status= accepts an arbitrary status string, so the omission is purely a UI filter gap.",
+      "impact": "After an admin dispute remedy refunds an order, the shop owner sees the order as 'refunded'/'dispute_refund' but cannot narrow the list to those orders; they must page through all orders. Cross-surface status divergence.",
+      "rootCause": "The dispute/refund statuses were added to the order status enum and label map, but the dashboard filter select was never extended to include them.",
+      "recommendation": "Add refunded and dispute_refund options to the OrdersScreen status filter select (and verify storefront/mobile surfaces expose the same filter options for parity).",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-CI-001",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "Release gate / deploy coherence (build-time env)",
+      "platform": "web-admin + web-dashboard + ci",
+      "location": ".github/workflows/release.yml:99-125",
+      "problem": "The release gate's localhost-API-URL check for the dashboard and admin bundles runs only if [ -n \"$PROD_VITE_API_URL\" ] (i.e. only when the operator already set the repo variable), so a v* tag pushed without VITE_API_URL set silently ships admin+dashboard bundles hard-wired to http://localhost:3000/api/v1 and the gate does not fail.",
+      "evidence": "release.yml:120-123 wraps the API-URL check in if [ -n \"$PROD_VITE_API_URL\" ] with no IS_TAG condition. Contrast 124-126 which forces the dashboard-origin check on IS_TAG=true. The build step falls back to http://localhost:3000/api/v1 when the var is unset; the dashboard API constant (lib/api.ts:4) has no PROD guard unlike admin (session.ts:15-17).",
+      "impact": "A tag release published without VITE_API_URL set produces admin and dashboard bundles whose API origin is localhost, breaking both consoles in production; the gate designed to catch this (SYS-DEP-001) is skipped precisely in the failure case.",
+      "rootCause": "The API-URL gate condition was written as [ -n \"$PROD_VITE_API_URL\" ] (only check when a production value was supplied) rather than forcing on IS_TAG as the dashboard-origin check does.",
+      "recommendation": "Change the API-URL gate to force on tags: if [ \"$IS_TAG\" = \"true\" ] || [ -n \"$PROD_VITE_API_URL\" ]; then check_bundle dashboard ...; check_bundle admin ...; fi (and same for PROD_NEXT_API_BASE/storefront at line 117), so an unset production API origin fails the release.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-MOB-001",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "offline-queue/validation-cross-surface",
+      "platform": "Mobile (Flutter)",
+      "location": "apps/mobile/lib/screens/pos_charge_flow.dart:90-99; apps/mobile/lib/offline_queue.dart:51-60; apps/api/src/modules/pos/dto/pos.dto.ts:60-70",
+      "problem": "A POS sale queued offline carrying a customer phone that does not satisfy the API's PHONE_PATTERN can never be replayed, and the dead-letter resolution UI offers no way to edit or remove the phone, so the sale is permanently stranded (only action is discard-with-audit).",
+      "evidence": "POS customer field is free text with no client validation (pos_screen.dart:656-663); enqueueOfflineSale persists it verbatim (pos_charge_flow.dart:98). buildCheckoutReplayPayload emits it unchecked (offline_queue.dart:57-58). The API DTO validates @Matches(PHONE_PATTERN) (pos.dto.ts:63) where PHONE_PATTERN=/^\\+?[0-9\\s-]{10,18}$/ (contracts.ts:104). A phone like '0345' 400s on replay, syncNow marks the sale 'failed', and the Modify Items dialog can edit only items/qty/payments — never customerPhone.",
+      "impact": "Money-path data-integrity strand: a sale whose cash was already collected cannot commit and must be discarded/re-keyed, losing the automatic order/invoice record. The online path is recoverable (invalid phone 400s the /pos/carts/:id/customer call and the cashier clears the field); the offline path has no equivalent recovery.",
+      "rootCause": "Customer phone is validated only at replay time (server DTO) rather than at capture time (client), and the dead-letter resolution UI was designed for item/stock/PIN conflicts but not payload-field (customer) conflicts.",
+      "recommendation": "Validate the phone at POS capture time (reuse PHONE_PATTERN client-side, or normalize/trim before enqueue) and/or add a customer-phone edit field to the dead-letter Modify Items flow so a stranded phone can be corrected without discarding the sale.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-MOB-002",
+      "severity": "Medium",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "permissions/camera",
+      "platform": "Mobile (Flutter) - Android",
+      "location": "apps/mobile/lib/screens/pos_screen.dart:719-739 (ScannerScreen); apps/mobile/android/app/src/main/AndroidManifest.xml:2; apps/mobile/pubspec.yaml",
+      "problem": "The barcode scanner declares the CAMERA permission in the manifest but never requests the Android runtime permission (API 23+), and the MobileScanner widget has no errorBuilder, so scanning is likely to fail (blank/error) on Android 6+ devices until the user grants the permission manually in system settings.",
+      "evidence": "AndroidManifest.xml:2 declares android.permission.CAMERA; there is no permission_handler dependency, no requestPermissions/Permission. call in lib/ or android/, and MainActivity.kt is stock. ScannerScreen mounts MobileScanner(onDetect: ...) with no errorBuilder (pos_screen.dart:726-736).",
+      "impact": "The primary POS input path (barcode scanning) is non-functional out of the box on the majority of Android devices; cashiers see a stuck/blank scanner with no guidance, blocking checkout throughput.",
+      "rootCause": "mobile_scanner 7.x reports a permissionDenied error rather than requesting CAMERA itself; the app relies on the manifest declaration alone, which only covers pre-API-23 install-time grants.",
+      "recommendation": "Add a runtime permission request (permission_handler or equivalent) before opening ScannerScreen, and add MobileScanner.errorBuilder to show a localized 'camera permission required' state with a settings deep-link.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-MOB-003",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "offline-queue/money-path",
+      "platform": "Mobile (Flutter)",
+      "location": "apps/mobile/lib/screens/pos_charge_flow.dart:90-97 vs apps/mobile/lib/screens/pos_screen.dart:82-93",
+      "problem": "The offline replay derives the rupee-amount discount from the double chargeDiscountValue (via double.tryParse) rather than the exact integer _discountAmountPaisa, so a comma-formatted amount discount (e.g. '1,500') is displayed and applied on the online path but silently dropped from the offline replay.",
+      "evidence": "pos_screen.dart parses the amount discount exactly and comma-aware: _discountAmountPaisa uses parsePaisaFromDecimalString (82-86) and _discountPaisa clamps it (93); online charge sends the exact integer (324-326). The offline enqueue derives from double: 'value': chargeDiscountType == 'percent' ? chargeDiscountValue.round() : (chargeDiscountValue * 100).round() (pos_charge_flow.dart:93-95), gated on chargeDiscountValue > 0 where chargeDiscountValue = _normalizeDiscount(double.tryParse(v) ?? 0, ...) (pos_screen.dart:640-642). double.tryParse('1,500') returns null -> 0, so the offline discount object is omitted.",
+      "impact": "A queued sale with a comma-formatted amount discount replays at the full (undiscounted) price; SYS-MOB-001 reconciliation then flags it PRICE_CHANGED and strands it for manual reconciliation even though the cashier entered a valid discount. Online and offline diverge for the same input.",
+      "rootCause": "Two discount derivations exist: the exact string->paisa parse for display/online, and a separate double-based derivation for the offline queue; they diverge on inputs the exact parser explicitly supports (commas).",
+      "recommendation": "Make enqueueOfflineSale use the exact _discountAmountPaisa (or pass the already-normalized paisa value) instead of chargeDiscountValue * 100, so display, online charge and offline replay all commit the same discount integer.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-MOB-004",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "lifecycle/use-build-context-synchronously",
+      "platform": "Mobile (Flutter)",
+      "location": "apps/mobile/lib/screens/pos_screen.dart:199-207, 277-294; apps/mobile/lib/screens/dev_login.dart:130-131, 167-168",
+      "problem": "Several async handlers dereference BuildContext (via AppLocalizations.of(context) / ScaffoldMessenger.of(context)) after an await without a mounted guard, which throws 'Looking up a deactivated widget's ancestor' / 'setState after dispose' if the widget is disposed during the await.",
+      "evidence": "pos_screen.dart _searchProducts catch awaits api.loadCachedCatalog (199) then calls AppLocalizations.of(context)!.offlineCatalog inside setState (203); _scan catch awaits (278) then ScaffoldMessenger.of(context).showSnackBar(... AppLocalizations.of(context)!.unknownBarcode) (289-291). dev_login.dart _requestOtp/_verifyOtpAndContinue call _errorMessage(e) -> AppLocalizations.of(context) in the catch after await api.post (130-131, 167-168).",
+      "impact": "Rare (screens live in an IndexedStack and are disposed on logout/close), but a pending network call completing after sign-out/close produces an uncaught framework exception; with Sentry enabled this ships a crash event for a benign race.",
+      "rootCause": "These handlers predate the use_build_context_synchronously lint discipline; no mounted guard is applied after the await before context use.",
+      "recommendation": "Capture final l10n = AppLocalizations.of(context)! (and messenger) synchronously before the await, or add if (!mounted) return; guards before the post-await context/setState uses.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-MOB-005",
+      "severity": "Low",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "security/pii-redaction",
+      "platform": "Mobile (Flutter)",
+      "location": "apps/mobile/lib/observability/redaction.dart:51-131 (redactSentryEvent)",
+      "problem": "The Sentry beforeSend redaction scrubs message, exceptions (type/value/stack), extra, tags and breadcrumbs, but does not scrub the event's request object (SentryRequest.queryString/headers/cookies) or contexts, leaving a PII exfiltration path if request capture or a request-bearing event is ever enabled.",
+      "evidence": "redactSentryEvent processes event.message, event.exceptions, event.extra, event.tags, event.breadcrumbs (redaction.dart:52-128) but never touches event.request or event.contexts. The API counterpart documents the full-surface standard (message/exception/stack/extra/tags/breadcrumbs) with no request handling.",
+      "impact": "Today the app uses the plain http package with no Sentry HTTP instrumentation, so no request payloads are captured; if captureFailedRequests / an HTTP integration is ever added, phone numbers in query strings or auth headers would leave the device unredacted.",
+      "rootCause": "The redaction port mirrored only the message/exception/context-scrub of the API's sentry.ts and did not cover the SentryRequest subtree, which is not exercised by the current transport.",
+      "recommendation": "Extend redactSentryEvent to null/scrub event.request (queryString, headers, cookies, url) and audit event.contexts for free-form values, applying redactSensitiveString to any string field there.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-MOB-006",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "resource-leak/temp-files",
+      "platform": "Mobile (Flutter)",
+      "location": "apps/mobile/lib/widgets/invoice_actions.dart:34-37",
+      "problem": "Each invoice receipt download writes a PDF to the app temporary directory and never deletes it, so the temp directory accumulates one PDF per shared/printed receipt for the lifetime of the install.",
+      "evidence": "final dir = await getTemporaryDirectory(); final file = File('${dir.path}/invoice-...pdf'); await file.writeAsBytes(bytes, flush: true); (invoice_actions.dart:34-37); no file.delete() or cleanup call anywhere in the file, and the file is handed to the share sheet but never removed.",
+      "impact": "On a busy POS device this steadily consumes storage (no functional breakage given temp files are OS-clearable, but unbounded growth within the app sandbox).",
+      "rootCause": "The share flow was written as write-then-share with no finally/cleanup step after the share completes.",
+      "recommendation": "Delete the temp PDF in a finally (or after SharePlus returns) so the temp directory does not grow unbounded.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-MOB-007",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "ux/silent-noop",
+      "platform": "Mobile (Flutter)",
+      "location": "apps/mobile/lib/screens/pos_screen.dart:213-244 (_add) and 276-294 (_scan)",
+      "problem": "Scanning or selecting a product whose status is not 'active' (draft/archived) fails silently — _add returns without any feedback — so the cashier sees nothing happen and no reason why.",
+      "evidence": "_add begins with if (product.status != 'active') return; (pos_screen.dart:218); _scan tries /barcodes/lookup then falls back to cache and calls _add (272-285); the non-active case produces no SnackBar/dialog (the only SnackBar in _scan is unknownBarcode for a not-found barcode, 289-293).",
+      "impact": "A cashier scanning a draft/archived SKU gets a dead scan with no explanation, inviting repeat scans and confusion; the guard is correct (server would reject the sale) but the UX is empty.",
+      "rootCause": "The active-only defense-in-depth guard (SYS-MOB-004) was added to _add without a corresponding user-facing message for the non-active branch.",
+      "recommendation": "Surface a localized 'this product is not available for sale (draft/archived)' SnackBar when _add declines a non-active product.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-SEC-003",
+      "severity": "Low",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "role-boundary / tenant-isolation",
+      "platform": "API (tenant middleware + DB enum)",
+      "location": "apps/api/src/common/tenant/tenant.middleware.ts:152-163; apps/api/migrations/001_initial_schema.sql:13",
+      "problem": "The tenant role_name enum still contains 'admin' (001: CREATE TYPE role_name AS ENUM ('owner','staff','admin','customer')), but request dispatch routes ANY resolved context whose role is 'admin' into the platform-admin lane. That lane (enforceAdminStatus) only accepts is_platform_admin=true, so a tenant user who ever carries a role_assignment of 'admin' is rejected with 403 ADMIN_ACCESS_REVOKED on every tenant endpoint (full lockout). The SYS-ADM-006 comment claiming enforceTenantStatus re-syncs the live role is unreachable for this role because the role==='admin' branch short-circuits before enforceTenantStatus runs.",
+      "evidence": "tenant.middleware.ts:152-163: if (resolved.role === 'admin') { enforceAdminStatus(...); return; } ... enforceTenantStatus(...) vs line 226 ctx.role = m.active_role, and enforceAdminStatus line 270 ok = !!u && u.status !== 'blocked' && u.is_platform_admin === true. No application code path creates a role='admin' assignment today (staff.controller.ts restricts to ['staff','manager','owner']), so the defect is latent; the enum value and the 'admin' branches in owner.guard.ts:10, money-path-auth.ts:18 and pos.controller.ts:170 remain as a trap.",
+      "impact": "Availability only (fail-closed, no privilege escalation): a user whose role_assignments row is ever 'admin' becomes unable to reach any tenant endpoint. The misleading SYS-ADM-006 comment hides a dispatch inconsistency, and the residual 'admin' value keeps privileged role branches alive in three authorization helpers.",
+      "rootCause": "The platform-admin lane is still dispatched on the legacy enum string role==='admin' rather than solely on the DB-backed is_platform_admin claim, while the dead 'admin' value was never removed from role_name; the re-sync fix was placed in a path the dispatch makes unreachable for that value.",
+      "recommendation": "Drop 'admin' from the role_name enum (migrate any legacy rows to 'owner') and key the platform-admin dispatch exclusively on payload.is_platform_admin === true, so role==='admin' in a tenant JWT can never select the admin-status lane.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-SEC-004",
+      "severity": "Medium",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "secret-handling / token-storage",
+      "platform": "web-admin + web-dashboard (vs web-storefront BFF)",
+      "location": "apps/web-admin/src/lib/session.ts:16-17; apps/web-dashboard/src/lib/api.ts:9; apps/api/src/modules/auth/auth.service.ts:421",
+      "problem": "The two highest-privilege web surfaces persist BOTH the access token and the long-lived refresh token in localStorage, while the customer-facing storefront already moved its JWT to an httpOnly SameSite cookie via a BFF. A same-origin XSS on either SPA (or a compromised build-time dependency) can therefore exfiltrate a 30-day session credential directly.",
+      "evidence": "session.ts:16-17 ADMIN_TOKEN_KEY='cm-admin-token' and ADMIN_REFRESH_KEY='cm-admin-refresh'; api.ts:9 REFRESH_KEY='cm-dashboard-refresh' with safeStorageGet('cm-dashboard-token'). auth.service.ts:421 expiresAtMs = Date.now() + 30*24*60*60*1000 (30-day refresh). The storefront (lib/session.ts) sets cm_session as HttpOnly; SameSite=Lax; Secure and never stores the JWT in localStorage. Partial mitigation: web-admin ships script-src 'self' CSP and React auto-escaping, but that does not eliminate the storage exposure.",
+      "impact": "If XSS or a supply-chain compromise executes script on the admin console or dashboard, an attacker can steal a 30-day refresh token and impersonate a platform admin or shop owner across token rotations. The surface with the MOST privilege currently has the WEAKEST token-storage posture.",
+      "rootCause": "The admin console and dashboard remain classic bearer-token SPAs (tokens in JS-reachable storage) while the storefront was re-architected around a BFF keeping the token in an httpOnly cookie; the BFF pattern was not extended to the higher-privilege apps.",
+      "recommendation": "Serve web-admin and web-dashboard through a thin BFF (like the storefront /account BFF) that stores refresh tokens in httpOnly SameSite Secure cookies and exchanges them server-side for short-lived access tokens; or, if the SPA pattern is retained, shorten the refresh-token TTL for those surfaces and add refresh-reuse/device-alert telemetry.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-SEC-005",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "xss / csp",
+      "platform": "web-storefront",
+      "location": "apps/web-storefront/lib/security-headers.ts:44-49",
+      "problem": "The customer-facing storefront ships its Content-Security-Policy as Content-Security-Policy-Report-Only (not enforced) and the script directive is script-src 'self' 'unsafe-inline'. The CSP provides zero blocking of script injection today — it only delivers violation reports to /api/csp-report.",
+      "evidence": "security-headers.ts:44-49 sets Content-Security-Policy-Report-Only with csp beginning default-src 'self', script-src 'self' 'unsafe-inline'... (documented as a deliberate Phase 4 choice to avoid regressing the ISR/static contract). Other hardening headers (nosniff, X-Frame-Options DENY, HSTS, Referrer-Policy) ARE enforced.",
+      "impact": "The storefront (which handles guest PII, addresses and order tracking) has no active XSS mitigation from CSP; the report-only policy plus unsafe-inline means a single injection flaw is fully exploitable with no browser-side backstop.",
+      "rootCause": "Documented trade-off: an enforced nonce-based CSP would force dynamic rendering of every page and regress the ISR/static contract, so enforcement was deferred to a collect-then-tighten loop.",
+      "recommendation": "Promote the storefront CSP to enforced once the violation collector shows no violations, and eliminate 'unsafe-inline' from script-src via nonces or hashes; at minimum remove 'unsafe-inline' and keep Report-Only only for the nonce migration window.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-OPS-001",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "observability",
+      "platform": "API (backend)",
+      "location": "apps/api/src/common/observability/sentry.ts:89; apps/api/src/modules/notifications/outbox.service.ts:192,216; apps/api/src/modules/integrations/webhooks.service.ts:273,527,542; apps/api/src/modules/admin/dunning-scheduler.service.ts:runOnce",
+      "problem": "Background/non-HTTP failure paths are not wired into Sentry and there is no global unhandledRejection/uncaughtException safety net. captureError() is called ONLY from ProblemFilter (the HTTP path), while the outbox worker, webhook delivery/disable logic, and the dunning/retention schedulers log failures with plain console.error/warn or logJson but never ship to Sentry.",
+      "evidence": "grep captureError shows the only production call sites are common/http/problem.filter.ts:97 and :133. grep unhandledRejection|uncaughtException|process.on( over apps/api/src returns NONE. outbox.service.ts:192 console.error('[outbox] poll failed:'), :216 console.error('[outbox] giving up...') (plain text, bypassing json-log redaction AND Sentry); webhooks.service.ts:273/527/542 console.error; dunning-scheduler runOnce catch does logJson but never captureError.",
+      "impact": "Outbox retry exhaustion, webhook auto-disable events, and dunning pass failures (money-adjacent) are invisible to the configured Sentry alerting channel. A recurring dunning/webhook failure would alert no one via the primary channel, and the plain console.error messages bypass the PII redaction every HTTP-path log goes through.",
+      "rootCause": "Sentry integration was added only for the request/response surface. Background workers, which run detached from any HTTP request, were never given a capture path, and no process-level unhandledRejection/uncaughtException handler exists.",
+      "recommendation": "Add a small captureBackgroundError(err, context) wrapper (calls captureError when initialized) and invoke it from the outbox give-up/poll-failed, webhook enqueue/result-tracking/owner-notify, and scheduler catch blocks. Optionally register process.on('unhandledRejection'/'uncaughtException') in main.ts. Convert the outbox/webhooks plain console.* calls to logJson so redaction applies uniformly.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-TST-001",
+      "severity": "Medium",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "coverage-ratchet",
+      "platform": "CI/CD",
+      "location": "apps/api/scripts/coverage-ratchet.ts:284-335; apps/api/scripts/coverage-baseline.json",
+      "problem": "The coverage ratchet is not monotonic for non-critical modules. pnpm test:coverage:update (the documented refresh workflow) rewrites every pattern floor from the current run with no downward guard, so a developer can delete test cases, re-baseline the floor DOWN, and CI passes. Only the 6 criticalMinimums patterns are protected; the other ~24 module/common patterns can be lowered arbitrarily.",
+      "evidence": "coverage-ratchet.ts:284-335 --update branch writes patterns: next (line 329) with only MIN_SUMMARY_FILES and zeroFloorRefusals guards — neither blocks a legitimate downward re-baseline. criticalMinimums lists only tenant/orders/billing/loyalty/refunds/audit. The baseline note still claims 'fails CI on ANY drop (tolerance 0)' while the code now uses PLATFORM_VARIANCE_TOLERANCE_PT=1 (line 222) — stale documentation.",
+      "impact": "The 'coverage can only move up' invariant is an illusion outside the 6 critical paths. Non-critical money-adjacent and control-plane code (admin, integrations/webhooks, shipping, storefront, reports, catalog, notifications, staff, public-api) can silently lose test coverage and the gate stays green.",
+      "rootCause": "The ratchet is self-referential: it trusts the fresh measurement as the new floor. criticalMinimums (SYS3-TST-003) only anchored the highest-value money/tenant paths.",
+      "recommendation": "Treat --update as a PR-reviewed operation: remove it from package.json scripts and require a verify-only CI job, or add a --lower flag that refuses downward changes unless a reviewer-approved --force is passed and the drop is explained. Update the baseline note to reflect the actual 1pt tolerance.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-TST-002",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "mutation-testing",
+      "platform": "CI/CD",
+      "location": "apps/api/stryker.conf.json:thresholds.break=null; .github/workflows/mutation.yml:659-693",
+      "problem": "Mutation testing of the money modules has no enforcement: stryker.conf.json sets thresholds.break: null, so a surviving mutant (a logic bug the unit suite cannot distinguish from correct behavior) in pricing/tax/refund/loyalty never fails CI. The push/PR mutation-sample job is a config smoke test and the full money-module pass is schedule/dispatch-only; both are informational by design.",
+      "evidence": "stryker.conf.json: thresholds { high: 80, low: 60, break: null }. mutation.yml header states 'thresholds.break is null, so a low score is reported but does not fail the job' and 'Record the first full dispatch score as the baseline before setting thresholds.break'. No commit has set a break value; the sample job runs test:mutation on a single range with no pass/fail criterion.",
+      "impact": "The Stryker infrastructure was added to catch untested money-path logic (SYS-TST-010), but a mutant surviving in discount-threshold, tax proration, refund ratios, or loyalty points ships green. The exact-total challenger assertions mitigate but do not close this gap for every branch Stryker mutates.",
+      "rootCause": "Tooling was rolled out informational-first with the intent to record a baseline then set a break threshold; the follow-up (setting thresholds.break) was never completed.",
+      "recommendation": "Run one full pnpm test:mutation dispatch, record the clear-text score, and commit a thresholds.break (e.g. 70-80) so surviving mutants in the money modules fail the scheduled/on-demand job; consider failing the push/PR sample when the single-range score drops.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-TST-003",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "file-budget",
+      "platform": "monorepo (web/api)",
+      "location": "scripts/file-budgets.json:scan; scripts/check-file-budgets.mjs:walkFiles",
+      "problem": "The file-budget 'scan' (auto-detection of unbudgeted oversized files) only covers the mobile Dart directories. Web admin/dashboard/storefront and the API have no unbudgeted-file scan — a new oversized component/service is caught only if it is already in the explicit files list.",
+      "evidence": "file-budgets.json scan array contains only apps/mobile/lib/screens and apps/mobile/lib/widgets. check-file-budgets.mjs runs walkFiles exclusively over scanDirs (the mobile dirs); web/api surfaces are protected only by the hand-maintained files array (a new path must be manually added).",
+      "impact": "The ARCH-008 complexity-budget guarantee is enforced only for mobile and hand-listed files. A new 2000-line admin tab, dashboard page, or API service can be introduced without a budget entry and the CI gate remains green, defeating the ratchet intent.",
+      "rootCause": "The scan mechanism was added for the mobile surface (AUD-C4-030) but never extended to the web apps or API, which rely on a finite explicit list.",
+      "recommendation": "Add scan entries for apps/web-admin/src/tabs, apps/web-admin/src/modals, apps/web-dashboard/src, apps/web-storefront/app (and optionally apps/api/src/modules with a per-file threshold), with extensions ['.tsx','.ts'] so unbudgeted web/api files fail like mobile files.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-CI-002",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "dependency-audit",
+      "platform": "CI/CD",
+      "location": ".github/workflows/security.yml:1268",
+      "problem": "The SCA gate only fails on high/critical advisories (pnpm audit --audit-level=high). Moderate and low advisories — 9 moderate and 4 low as of the recorded baseline — are never gated, and a newly disclosed moderate advisory in a production dependency will not fail CI or the release gate.",
+      "evidence": "security.yml:1268 pnpm audit --audit-level=high --ignore GHSA-333x-w4r6-6crp with comment 'Baseline verified 2026-11-29 (4 low / 9 moderate, zero high)'. The release gate polls only ci/security/workflow-lint/codeql conclusions, so a moderate advisory still lets a v* tag publish.",
+      "impact": "Moderate-severity advisories (often real, exploitable-under-certain-conditions vulnerabilities in production dependencies) are invisible to the automated gate. The 9 currently-unexamined moderates were never individually triaged, only counted.",
+      "rootCause": "The threshold was set at high to avoid noise; the moderate population was documented but never added as an explicit allowlist with per-advisory justification.",
+      "recommendation": "Either lower the gate to --audit-level=moderate (with a reviewed allowlist for the 9 existing moderates), or add a periodic/PR job that lists moderate advisories and requires each to be individually triaged with justification, as GHSA-333x-w4r6-6crp was.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-TST-004",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "coverage-ratchet",
+      "platform": "API (backend)",
+      "location": "apps/api/scripts/typeorm-coverage-ratchet.ts:34; apps/api/scripts/typeorm-coverage-baseline.json",
+      "problem": "The TypeORM (SQL persistence) coverage ratchet uses a 3-percentage-point tolerance, three times looser than the in-memory ratchet's 1pt tolerance. A real regression in the SQL layer can slip through: e.g. orders/typeorm-orders.repository.ts is floored at lines 50.89%, so a genuine ~3pt drop (a newly added untested WHERE/tenant filter) still passes.",
+      "evidence": "typeorm-coverage-ratchet.ts:34 const TOLERANCE = 3; applied at lines 116-120. The committed baseline has tolerance: 3 with floors such as orders/typeorm-orders.repository.ts lines 50.89, catalog/typeorm-catalog.repository.ts 61.6, shipping/typeorm-shipping.repository.ts 46.35.",
+      "impact": "This is the layer that moves money in production (SQL/query-building where a wrong WHERE clause or missing tenant filter is the exact failure mode SYS-TST-003 was created to catch). A 3pt tolerance on a ~50% base means a ~6% relative drop in the SQL money layer ships green.",
+      "rootCause": "The tolerance was sized for data-dependent branch variance between runs, but 3pt is coarse for low-coverage files where every point is a meaningful block of unexercised SQL.",
+      "recommendation": "Tighten the TypeORM tolerance to 1pt (aligning with the in-memory ratchet's 1pt platform-variance decision) and re-verify stability; if flakiness appears, fix the underlying data-dependence rather than widening the tolerance.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-TST-005",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "test-harness",
+      "platform": "API (backend)",
+      "location": "apps/api/scripts/lib/check.ts:finish(); apps/api/scripts/coverage-baseline.json",
+      "problem": "Two weak spots in the test gates: (1) the unit runner's finish() only fails when failed > 0 — a run where every check is accidentally skipped or the registration loop stops would print 'All 0 unit test suites passed' and exit 0; (2) several boot/media surfaces sit at zero function coverage (common/media functions 0, src/app.module.ts functions 0, src/health.controller.ts lines 22) so the ratchet cannot detect a further regression there.",
+      "evidence": "lib/check.ts finish(): if (state.failed > 0) exit 1; else console.log('All ' + state.passed + ' unit test suites passed') — no passed === 0 guard. coverage-baseline.json has common/media functions:0, src/app.module.ts functions:0, src/health.controller.ts lines:22 (documented 'conscious baseline').",
+      "impact": "A silent loss of test registration (botched runUnitTests refactor or removed run*Specs call) would not fail pnpm test; it is only caught indirectly by the coverage ratchet. The media/app.module/health surfaces have no function-coverage floor, so wiring regressions (dropped controller binding, broken media config) are not coverage-gated.",
+      "rootCause": "finish() reports failures but does not assert a minimum assertion count; the zero floors are deliberate baselines for boot-exercised files with no alternative gate protecting their function coverage.",
+      "recommendation": "Add a minimum-assertion guard to finish() (fail when passed === 0) and to the other createChecker consumers; for the zero-function-floor files, keep asserting the boot-smoke / observability live-boot checks that exercise app.module, health.controller and media config at runtime.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-TST-006",
+      "severity": "Low",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "coverage-gap",
+      "platform": "API (backend)",
+      "location": "apps/api/package.json (test:coverage, test:coverage:typeorm); apps/api/scripts/typeorm-coverage-ratchet.ts:summarizeTypeorm",
+      "problem": "Service-layer code paths that only execute against the live Postgres — unique-constraint (23505) / FK-violation handling, RLS-dependent branches, transactional races — have no coverage floor. The unit coverage run uses in-memory seams, and the typeorm coverage run instruments ONLY files matching typeorm-*.repository.ts; the e2e/contract/challenger/financial suites that exercise these DB-dependent branches are not c8-instrumented.",
+      "evidence": "package.json test:coverage = c8 over scripts/unit.spec.ts (in-memory); test:coverage:typeorm = c8 over scripts/repo-parity-typeorm.spec.ts; summarizeTypeorm filters if (!/typeorm-.*\\.repository\\.ts$/.test(normalized)) continue. Services (orders.service.ts, billing.service.ts) are excluded. test:e2e/test:challenger/test:financial/test:concurrency run with no c8 wrapper. Commit 5c51ca6 concedes 'the new lines live in DB-backed flows the unit run cannot reach'.",
+      "impact": "Regression-prone DB branches in the orchestration layer (how a 23505 or failed RLS read maps to problem+json, or how a commission over/under-reversal persists) are covered behaviorally by e2e assertions but have no ratcheted floor, so a silently-removed test would not be caught by either coverage gate.",
+      "rootCause": "The two coverage ratchets were scoped to the pure-logic/in-memory surface and the repository files, leaving the service-orchestration-with-live-DB surface uninstrumented because e2e/challenger suites boot a real server (harder to c8-wrap).",
+      "recommendation": "Add a third lightweight instrumented run (c8 over test:challenger-financial or a focused DB-branch service suite) and ratchet the service files' critical DB branches, or fold those branches into the existing typeorm instrumented suite.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-XSYS-001",
+      "severity": "Medium",
+      "classification": "Confirmed Issue",
+      "category": "cross-platform-consistency / money-document-reconciliation",
+      "platform": "API + storefront + dashboard + mobile (invoice PDF)",
+      "location": "apps/api/src/modules/orders/invoice-pdf.ts:127-158; apps/api/src/modules/orders/entities/invoice.entity.ts:23-35; apps/api/src/modules/orders/orders.service.ts:109-118",
+      "problem": "The customer-facing invoice PDF never prints a shipping or discount row, so its line items + tax do not reconcile to the grand total. For every storefront order (shipping included unless free-shipping threshold met) and every discounted POS order (percent/amount discount or loyalty redemption), the printed document's numbers do not add up: sum(unit price x qty) + tax != TOTAL.",
+      "evidence": "invoice.entity.ts stores only totalPaisa and taxBreakdown (no subtotal/discount/shipping). orders.service.ts:109-118 calls addInvoice with only totalPaisa and taxBreakdown. invoice-pdf.ts:127-133 renders each line at gross unitPricePaisa * item.qty; 142-150 renders full taxBreakdown; 153-158 renders TOTAL = inv.totalPaisa (post-discount). storefront.service.ts:401 computes totalPaisa = subtotal + tax + shipping and :585 stores discountPaisa = loyaltyRedeemedPaisa. The order record and dashboard drawer DO track subtotal/discount/tax/shipping/total, so the invoice and the order disagree on the composition of the same total.",
+      "impact": "A customer (or accountant) reading the invoice cannot reproduce the charged total from the line items and tax shown. For a storefront COD order the invoice total is higher than items+tax by exactly shipping; for a discounted/loyalty-redeemed POS order it is lower by exactly the discount. Financial-document correctness defect.",
+      "rootCause": "The invoice data model (InvoiceEntity/addInvoice/InvoicePdfData) was designed to carry only totalPaisa + taxBreakdown and never extended with subtotal/discount/shipping when discounts (FR-CRM-005 loyalty, POS discount) and storefront shipping were added.",
+      "recommendation": "Extend the invoice record to persist subtotalPaisa, discountPaisa, shippingPaisa (nullable for legacy rows) and add corresponding rows to invoice-pdf.ts (Discount, Delivery/Shipping) so items + tax + shipping - discount = grand total. Migrate/backfill existing invoices or render legacy invoices without the new rows.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-XSYS-002",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "cross-platform-consistency / entity-lifecycle-actor-identity",
+      "platform": "API + storefront + dashboard",
+      "location": "apps/api/src/modules/orders/orders.controller.ts:144; apps/api/src/modules/storefront/storefront.service.ts:593; apps/api/src/modules/admin/admin-case.service.ts:370; apps/web-dashboard/src/components/OrderDetailDrawer.tsx:328",
+      "problem": "The order timeline by actor field is inconsistent across surfaces: the storefront writes the literal string 'customer', while every staff/admin transition writes a raw user UUID. The dashboard renders ev.by verbatim with no name resolution, so shop staff see an opaque UUID next to timeline entries while storefront entries show 'customer'.",
+      "evidence": "storefront.service.ts:593 timeline: [{ status: 'pending', at: now, by: 'customer' }]; orders.controller.ts:144 transition(..., ctx.userId, ...) (UUID); admin-case.service.ts:370 appends by: actorUuid ?? undefined; OrderDetailDrawer.tsx:328 renders {ev.by ? <span>{ev.by}</span> : null} directly. No code path resolves userId to a display name (the storefront track endpoint deliberately strips by).",
+      "impact": "Staff-facing order detail shows raw user UUIDs as the actor of every status change, unreadable and inconsistent with the 'customer' label. It undermines the audit value of the timeline and mixes two actor encodings in one field.",
+      "rootCause": "The by field is overloaded: it holds a human-readable actor label in the storefront checkout path and an opaque internal user id in the tenant/staff/admin paths, and the dashboard renders it without resolving user ids to names.",
+      "recommendation": "Either resolve ctx.userId to a display name/role when building the timeline (or in the dashboard via a staff lookup), or standardize the field to a structured actor { id?, kind, label } and render label. At minimum stop printing a bare UUID in OrderDetailDrawer when the id cannot be resolved.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-XSYS-003",
+      "severity": "Low",
+      "classification": "Confirmed Issue",
+      "category": "cross-platform-consistency / terminology",
+      "platform": "admin console vs dashboard",
+      "location": "apps/web-admin/src/tabs/ShopsTab.tsx:146,260-261; apps/web-dashboard/src/lib/i18n/en.ts:489-495,557-561",
+      "problem": "The admin console renders shop lifecycle statuses and subscription statuses as raw lowercase DB tokens (e.g. 'pending_payment', 'dunning', 'suspended', 'deleted', 'approved'), while the dashboard localizes the same enum values into human labels ('Payment pending', 'Payment due', 'Suspended', 'Active', 'Approved'). The same entity status is presented inconsistently across the two staff surfaces.",
+      "evidence": "ShopsTab.tsx:146 prints subscriptionStatus raw, :260-261 prints s.status raw, :149 renders 'pending_payment'. Dashboard i18n provides billing.status.pending_payment: 'Payment pending', dunning: 'Payment due', suspended: 'Suspended' (en.ts:557-561) and localized order statuses (489-495).",
+      "impact": "Operators using the admin console see internal enum strings with no localization, while the shop owner sees translated labels for the same lifecycle state. Terminology/lifecycle inconsistency between the two operator surfaces.",
+      "rootCause": "The admin console was built with raw-value passthrough for shop/subscription status and never wired the same label/localization maps the dashboard uses (labels.ts / i18n).",
+      "recommendation": "Add a status/localization map in web-admin mirroring the dashboard's labels.ts and i18n keys for shop status (pending/approved/suspended/deleted) and subscription status (trial/active/dunning/suspended/cancelled/pending_payment), and render labels instead of raw tokens.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    },
+    {
+      "id": "SYS4-XSYS-004",
+      "severity": "Low",
+      "classification": "Potential Risk / Requires Validation",
+      "category": "cross-platform-consistency / cod-money-path",
+      "platform": "API + dashboard",
+      "location": "apps/api/src/modules/reports/reports.service.ts:331-340,356-368; apps/web-dashboard/src/components/CodSummary.tsx:12-26",
+      "problem": "The COD reconciliation report computes a refunds_paisa figure server-side (collected minus post-refund paid_paisa) but no client surface displays it, and the per-row status is derived only from collected >= total_paisa. A delivered COD order later fully refunded therefore still renders as 'Collected' with outstanding 0, while the actually-refunded cash is only present in a JSON field nothing renders.",
+      "evidence": "reports.service.ts:359 refunds = max(0, collected - max(0, o.paidPaisa)); :368 status: collected >= totalPaisa ? 'collected' : 'outstanding'; :331-340 codReport totals drop refundsPaisa; :15 documents the COD CSV as 'deliberately excluding refunds_paisa'. CodSummary.tsx defines CodRow/CodTotals without refunds_paisa and the table renders only collected/outstanding.",
+      "impact": "The COD reconciliation table's 'Collected' total overstates the shop's retained COD cash whenever a delivered COD order is subsequently refunded, because the refund dimension is computed but never surfaced. Whether this is a real defect or a deliberate 'collection vs delivery' scope decision needs product confirmation.",
+      "rootCause": "The report deliberately scopes COD reconciliation to collection-vs-delivery and excludes refunds from the CSV wire layout; refunds_paisa is still computed (used nowhere in the JSON totals or the dashboard table), creating dead data and a UI that cannot distinguish collected-and-retained from collected-and-refunded.",
+      "recommendation": "Confirm the intended scope with product. If the table should reflect net retained COD cash, surface refunds_paisa (a 'Refunded' column and net collected KPI) in CodSummary and include it in totals/CSV; if the exclusion stands, stop computing/returning the unused refunds_paisa to avoid implying a refund-aware reconciliation the UI never shows.",
+      "status": "Fixed",
+      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+    }
+  ],
+  "executiveSummary": "Third full-platform audit (SYS4) of ClothMarket synthesized from 7 dimension auditors: backend API+DB, web storefront, dashboard, admin console, mobile Flutter, security/tenant, and CI-CD/observability, plus a cross-platform consistency pass. 37 findings survived verification and re-numbering; none were invented and no duplicates required merging (the two FIN-001 survivors are distinct code paths, kept separate). Severity: 0 Critical, 2 High, 12 Medium, 23 Low; 26 Confirmed, 11 Potential Risk / Requires Validation. The two Highs are both re-verified against source: SYS4-FIN-001 (admin dispute partial refund over-reverses commission because refundDispute mutates paid_paisa before the 3-arg reverseCommission call — the returns/POS fix was never applied here) and SYS4-WEB-001 (marketplace_search returns an un-cast bigint price_paisa, and formatPaisa's strict Number.isFinite collapses the string to 'Rs 0.00' on the primary discovery surface). Dominant themes: residual financial-integrity gaps, least-privilege/RBAC drift (plans write grants, unguarded shop register, localStorage refresh tokens), and CI/coverage gates that are weaker than their documentation claims (non-monotonic ratchet, null mutation break, 3pt TypeORM tolerance). No Critical/data-loss or confirmed privilege-escalation defect was found.",
+  "sections": {
+    "criticalHigh": "No Critical findings. Two High, both re-verified against source. SYS4-FIN-001: refundDispute (admin-case.service.ts:304-308) writes setPaidPaisa before calling reverseCommission with the legacy 3-arg signature, so a partial refund re-reads the reduced paid_paisa and over-reverses commission (10000->refund 4000 reverses 667 instead of 400). SYS4-WEB-001: /marketplace/search returns a raw SELECT * where price_paisa is bigint (string in node-postgres, no global parser override), and formatPaisa's Number.isFinite rejects it, rendering 'Rs 0.00' on the homepage discovery grid.",
+    "bugsCrashes": "Confirmed correctness bugs: SYS4-FIN-001 (commission over-reversal on partial dispute refund), SYS4-FIN-002 (voided delivered order keeps full commission), SYS4-WEB-001 (every marketplace price renders Rs 0.00), SYS4-API-001 (Z-report bare-date window is UTC-shifted vs PKT). Crash/exception risk: SYS4-MOB-004 (post-await BuildContext use without mounted guard -> rare uncaught framework exception). No data-loss or crash-on-main-path bugs found.",
+    "brokenWorkflows": "SYS4-WEB-001 (price display broken on discovery). SYS4-WEB-003 (checkout for missing shop returns 200 with a permanently-retryable banner instead of 404). SYS4-DSH-002 (COD 'Mark delivered' amount unvalidated -> NaN serializes to null -> raw 400). SYS4-ADM-001 (Refund/Cancel-order buttons render for order-less disputes). SYS4-ADM-002 (self-block button surfaces a 400). SYS4-MOB-007 (silent noop when scanning a non-active SKU). SYS4-MOB-002 (barcode scanner lacks runtime CAMERA request on Android 6+). SYS4-CI-001 (release gate skips the localhost-API check exactly when VITE_API_URL is unset).",
+    "deadCode": "SYS4-SEC-003: the dead 'admin' value remains in the role_name enum and three authorization helpers, and the SYS-ADM-006 re-sync path is unreachable for it (a latent full-lockout trap). SYS4-XSYS-004: refunds_paisa is computed in the COD report but rendered nowhere (dead JSON data). SYS4-FIN-001/FIN-002: reverseCommission's legacy collectedPaisa fallback branch is the only remaining dead 3-arg caller path once the two fixes land. No fully dead feature/route/link was identified.",
+    "missingFeatures": "SYS4-DSH-003: 'refunded'/'dispute_refund' statuses exist in the enum and label map but are absent from the dashboard status filter. SYS4-ADM-003: admin console has no bidi/i18n isolation for Urdu user content (dashboard has full en/ur + RTL). SYS4-MOB-002: no runtime CAMERA permission request and no MobileScanner errorBuilder. SYS4-OPS-001: background workers lack a Sentry capture path and there is no process-level unhandledRejection/uncaughtException net.",
+    "crossPlatformConflicts": "SYS4-WEB-002 (?city= has two uncoordinated owners: shop-directory server-side and marketplace search client-side). SYS4-XSYS-001 (invoice PDF omits shipping/discount so items+tax != total, while the order record tracks them). SYS4-XSYS-002 (timeline 'by' mixes literal 'customer' with raw user UUIDs). SYS4-XSYS-003 (admin prints raw DB tokens where dashboard prints localized labels). SYS4-XSYS-004 (COD 'Collected' overstates retained cash; refunds computed but hidden). SYS4-MOB-003 (online vs offline POS discount diverge on comma-formatted amounts). SYS4-API-001 (Z-report day boundary disagrees with KPI/orders surfaces).",
+    "authSecurity": "SYS4-SEC-001: migration 081 grants INSERT/UPDATE/DELETE on the RLS-less plans table to the shared clothmarket app role, breaking migration 013's read-only boundary. SYS4-SEC-002: Merchant Onboarding card renders during read-only support sessions AND POST /shops/register has no guard, so a 'read-only' session can create a shop. SYS4-DSH-001: 2FA card renders in read-only but every action 403s. SYS4-SEC-004: admin+dashboard keep 30-day refresh tokens in localStorage while the storefront uses an httpOnly BFF cookie (privilege inversion). SYS4-SEC-005: storefront CSP is Report-Only with 'unsafe-inline' (no blocking). SYS4-SEC-003: dead 'admin' role enum value selects the platform-admin lane. SYS4-MOB-005: Sentry redaction misses event.request/contexts. SYS4-CI-002: SCA gate ignores moderate/low advisories.",
+    "apiDatabase": "SYS4-FIN-001/FIN-002 (reverseCommission at the DB layer: mutated-read basis on dispute, absent on invoice-void). SYS4-WEB-001 (raw SELECT * exposes un-cast bigint; all other read paths use ::text casts or entity bigint transformers). SYS4-API-001 (raw new Date(from) vs PKT getPktDayRange). SYS4-SEC-001 (plans write grants to the app role with no RLS). SYS4-SEC-003 (role_name enum + tenant-middleware dispatch keyed on the legacy string).",
+    "dataIntegrity": "SYS4-FIN-001 (over-reversed commission and inflated commission_reversals row). SYS4-FIN-002 (commission_paisa never corrected on a voided delivered order). SYS4-API-001 (Z-report totals can disagree with KPIs for the same PKT day). SYS4-MOB-001 (offline sale with an invalid customer phone is permanently stranded and must be discarded). SYS4-MOB-003 (offline replay drops a comma-formatted discount, replaying at full price). SYS4-XSYS-001 (invoice numbers do not reconcile to the charged total). SYS4-XSYS-004 (COD 'Collected' overstates retained cash after refunds).",
+    "performance": "Only two concrete items: SYS4-MOB-006 (unbounded temp-PDF accumulation per receipt on the POS device) and SYS4-WEB-002 (extra marketplace-search API fan-out triggered by directory-only city links). No runtime hot-path or N+1 regression was identified; the CI/coverage findings are quality gates, not runtime performance.",
+    "offlineSync": "SYS4-MOB-001: an offline POS sale whose customer phone fails the server PHONE_PATTERN can never replay and the dead-letter UI offers no phone edit (discard-with-audit only). SYS4-MOB-003: the offline discount derivation (double.tryParse) diverges from the exact paisa parse used online, dropping comma-formatted discounts on replay. SYS4-MOB-002: the barcode scanner (the primary offline capture input) lacks runtime CAMERA permission on Android.",
+    "uxA11y": "SYS4-ADM-003 (no bidi isolation for Urdu/RTL user content in the admin console — digit-run/phone-number scrambling risk). SYS4-WEB-003 (misleading retry banner instead of 404). SYS4-DSH-002 (developer-facing 'cod_amount_paisa is required' instead of inline guidance). SYS4-ADM-001 (unusable Refund/Cancel for order-less disputes). SYS4-ADM-002 (active self-block button). SYS4-MOB-007 (silent noop on non-active SKU scan). SYS4-DSH-001 (controls that always 403 in read-only). SYS4-XSYS-002 (bare UUID in the staff timeline).",
+    "seo": "No material new SEO finding. SYS4-WEB-003 is negligible (checkout is noindex). SYS4-WEB-001 degrades content correctness on the discovery surface (price accuracy) but is a display bug rather than an indexation/structured-data issue. The storefront CSP (SYS4-SEC-005) is a security concern, not SEO. No sitemap/meta/canonical issues surfaced in this pass.",
+    "testingGaps": "SYS4-TST-001 (coverage ratchet non-monotonic outside the 6 criticalMinimums; --update can lower floors). SYS4-TST-002 (Stryker thresholds.break=null — surviving money-module mutants never fail). SYS4-TST-003 (file-budget auto-scan covers only mobile Dart dirs). SYS4-TST-004 (TypeORM ratchet uses 3pt tolerance vs 1pt elsewhere). SYS4-TST-005 (unit runner exits 0 when zero suites pass; zero function-coverage floors for media/app.module/health). SYS4-TST-006 (DB-backed service branches in e2e/challenger/financial suites are not c8-instrumented). SYS4-CI-002 (SCA gate ignores moderate/low advisories).",
+    "architectureDebt": "SYS4-SEC-001 (admin plan writes bypass the SECURITY DEFINER pattern, widening the shared app role). SYS4-SEC-004 (highest-privilege SPAs still use localStorage bearer tokens while the lower-privilege storefront was moved to an httpOnly BFF). SYS4-XSYS-001 (invoice data model lacks subtotal/discount/shipping, forcing the PDF to misrepresent totals). SYS4-OPS-001 (observability wired only to the HTTP request path). SYS4-TST-006 (coverage ratchets scoped to in-memory + repository files, leaving service orchestration uninstrumented). SYS4-XSYS-002 (the 'by' timeline field overloaded between label and id).",
+    "designOptimizations": "SYS4-ADM-003 (add bidi-isolated rendering for user-supplied text as a design/a11y refinement). SYS4-XSYS-002 (replace the overloaded string 'by' with a structured actor and render a label). SYS4-ADM-001 (branch dispute remedy UI on target?.order type before showing order actions). SYS4-XSYS-003 (a single shared status-label map to end raw-token passthrough). SYS4-MOB-007 (add a non-active SKU feedback state).",
+    "featureOptimizations": "SYS4-DSH-003 (add refunded/dispute_refund filter options). SYS4-XSYS-004 (surface or drop refunds_paisa after a product decision on COD net-retained scope). SYS4-MOB-002 (add a camera-permission request + error state). SYS4-MOB-001 (add a customer-phone edit to the dead-letter dialog). SYS4-CI-002 (triage the 9 moderate advisories individually). SYS4-DSH-001/ADM-002 (hide/disable controls the server will refuse, closing UI/server parity).",
+    "roadmap": "Phase 0: SYS4-WEB-001 and SYS4-FIN-001 (the two production-visible/money defects). Phase 1: SYS4-FIN-002, SYS4-SEC-002. Phase 2: SYS4-SEC-004, SYS4-SEC-005, SYS4-SEC-001, SYS4-SEC-003. Phase 3: SYS4-OPS-001, SYS4-CI-001, SYS4-TST-001/002/003, SYS4-CI-002. Phase 4: SYS4-XSYS-001..004, SYS4-WEB-002, SYS4-API-001. Phase 5: SYS4-MOB-001..007. Phase 6: SYS4-DSH-001/002/003, SYS4-ADM-001/002/003, SYS4-TST-004/005/006, SYS4-WEB-003. Full detail in phases."
   },
-  {
-   "id": "SYS4-FIN-002",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "financial-integrity/commission-reversal",
-   "platform": "Backend API + Database",
-   "location": "apps/api/src/modules/orders/orders.service.ts:287-388 (voidInvoice); contrast apps/api/src/common/refunds/refund-accounting.service.ts:105",
-   "problem": "Voiding the sale invoice of a DELIVERED online order fully refunds the customer (credit note, payments refunded, spend/loyalty reversed) and transitions the order to 'returned', but never calls reverseCommission, so the order keeps 100% of the commission written at delivery. Same FIN-001 'refunds reduce commission' (BR-16) gap, left open on the invoice-void path.",
-   "evidence": "voidInvoice: line 345 setPaidPaisa(0), line 346 markPaymentsRefunded, line 318 captures priorPaidPaisa, lines 349-354 emit order.refunded, lines 356-369 reverse spend/loyalty, line 371 targetStatus = delivered ? 'returned' : 'cancelled'. Verified: no reverseCommission call anywhere in voidInvoice (lines 287-388). Commission written at delivery for non-POS in shipping.service.ts:491-508 (codDelivered) and :625-636 (verifyPickup). RefundAccountingService.applyRefund (refund-accounting.service.ts:105) does call reverseCommission, so returns/POS are covered; only void is not.",
-   "impact": "A shop that voids a delivered online order's invoice (legitimate PIN-elevated correction) is charged commission on a fully-refunded sale, inflating platform commission on the statement. commission_paisa is never corrected and no commission_reversals row is written for this path.",
-   "rootCause": "The FIN-001 fix added commission reversal to the shared refund-accounting service and to the admin dispute path, but the invoice-void (and order-cancel) money block in OrdersService — which predates and duplicates the refund-accounting logic — was not extended with the reverseCommission call.",
-   "recommendation": "Add reverseCommission?.(tenantId, order.id, priorPaidPaisa, priorPaidPaisa) inside the voidInvoice refund block before setPaidPaisa, using the pre-zeroed priorPaidPaisa captured at orders.service.ts:318, and mirror it in cancel() for symmetry. Add a test covering void-of-delivered-online-order commission reversal."
+  "matrices": {
+    "feature": [
+      {
+        "Feature": "Marketplace search pricing",
+        "Surface": "web-storefront + API",
+        "Status": "Broken (all Rs 0.00)",
+        "Finding": "SYS4-WEB-001"
+      },
+      {
+        "Feature": "Commission reversal (returns/POS)",
+        "Surface": "API",
+        "Status": "Correct (collectedPaisa passed)",
+        "Finding": "SYS4-FIN-001"
+      },
+      {
+        "Feature": "Commission reversal (admin dispute)",
+        "Surface": "API",
+        "Status": "Over-reverses partial refunds",
+        "Finding": "SYS4-FIN-001"
+      },
+      {
+        "Feature": "Commission reversal (invoice void)",
+        "Surface": "API",
+        "Status": "Missing entirely",
+        "Finding": "SYS4-FIN-002"
+      },
+      {
+        "Feature": "POS Z-report date window",
+        "Surface": "API",
+        "Status": "UTC-shifted for bare dates",
+        "Finding": "SYS4-API-001"
+      },
+      {
+        "Feature": "Checkout deep-link 404",
+        "Surface": "storefront",
+        "Status": "200 + retry banner",
+        "Finding": "SYS4-WEB-003"
+      },
+      {
+        "Feature": "Marketplace city filter",
+        "Surface": "storefront",
+        "Status": "Dual-owner parameter",
+        "Finding": "SYS4-WEB-002"
+      },
+      {
+        "Feature": "Merchant onboarding (support session)",
+        "Surface": "dashboard + API",
+        "Status": "Ungated UI + unguarded route",
+        "Finding": "SYS4-SEC-002"
+      },
+      {
+        "Feature": "2FA self-service (support session)",
+        "Surface": "dashboard",
+        "Status": "UI/server mismatch (403)",
+        "Finding": "SYS4-DSH-001"
+      },
+      {
+        "Feature": "COD Mark delivered validation",
+        "Surface": "dashboard",
+        "Status": "Missing",
+        "Finding": "SYS4-DSH-002"
+      },
+      {
+        "Feature": "Dispute remedy buttons",
+        "Surface": "admin",
+        "Status": "Renders for order-less disputes",
+        "Finding": "SYS4-ADM-001"
+      },
+      {
+        "Feature": "User block (self)",
+        "Surface": "admin",
+        "Status": "Not disabled",
+        "Finding": "SYS4-ADM-002"
+      },
+      {
+        "Feature": "Order status filter",
+        "Surface": "dashboard",
+        "Status": "Missing refunded/dispute_refund",
+        "Finding": "SYS4-DSH-003"
+      },
+      {
+        "Feature": "POS barcode scan",
+        "Surface": "mobile",
+        "Status": "No runtime CAMERA request",
+        "Finding": "SYS4-MOB-002"
+      },
+      {
+        "Feature": "POS offline replay (phone)",
+        "Surface": "mobile",
+        "Status": "Strandable sale",
+        "Finding": "SYS4-MOB-001"
+      },
+      {
+        "Feature": "POS discount (offline)",
+        "Surface": "mobile",
+        "Status": "Comma input dropped",
+        "Finding": "SYS4-MOB-003"
+      },
+      {
+        "Feature": "Invoice PDF composition",
+        "Surface": "API + customer",
+        "Status": "No shipping/discount rows",
+        "Finding": "SYS4-XSYS-001"
+      }
+    ],
+    "workflow": [
+      {
+        "Workflow": "Partial dispute refund",
+        "Path": "admin-case.service",
+        "Status": "Over-reverses commission",
+        "Finding": "SYS4-FIN-001"
+      },
+      {
+        "Workflow": "Invoice void (delivered)",
+        "Path": "orders.service",
+        "Status": "Commission not reversed",
+        "Finding": "SYS4-FIN-002"
+      },
+      {
+        "Workflow": "Marketplace search render",
+        "Path": "controller -> UI",
+        "Status": "Price renders zero",
+        "Finding": "SYS4-WEB-001"
+      },
+      {
+        "Workflow": "Checkout load",
+        "Path": "page -> client",
+        "Status": "No 404 for missing shop",
+        "Finding": "SYS4-WEB-003"
+      },
+      {
+        "Workflow": "POS offline sync/replay",
+        "Path": "offline_queue",
+        "Status": "Invalid phone strands sale",
+        "Finding": "SYS4-MOB-001"
+      },
+      {
+        "Workflow": "POS scan add-to-cart",
+        "Path": "pos_screen",
+        "Status": "Silent noop",
+        "Finding": "SYS4-MOB-007"
+      },
+      {
+        "Workflow": "Release (v* tag)",
+        "Path": "release.yml",
+        "Status": "localhost bundle can ship",
+        "Finding": "SYS4-CI-001"
+      },
+      {
+        "Workflow": "Coverage re-baseline",
+        "Path": "coverage-ratchet",
+        "Status": "Non-monotonic",
+        "Finding": "SYS4-TST-001"
+      },
+      {
+        "Workflow": "Z-report generation",
+        "Path": "pos.service",
+        "Status": "UTC vs PKT boundary",
+        "Finding": "SYS4-API-001"
+      }
+    ],
+    "api": [
+      {
+        "Endpoint/Surface": "/marketplace/search",
+        "Method": "GET",
+        "Issue": "bigint price_paisa returned as string",
+        "Finding": "SYS4-WEB-001"
+      },
+      {
+        "Endpoint/Surface": "POST /shops/register",
+        "Method": "POST",
+        "Issue": "No auth/scoped guard",
+        "Finding": "SYS4-SEC-002"
+      },
+      {
+        "Endpoint/Surface": "/pos/z-report",
+        "Method": "GET",
+        "Issue": "Raw new Date(from) parse",
+        "Finding": "SYS4-API-001"
+      },
+      {
+        "Endpoint/Surface": "reverseCommission (repository)",
+        "Method": "DB",
+        "Issue": "Fallback reads mutated paid_paisa",
+        "Finding": "SYS4-FIN-001"
+      },
+      {
+        "Endpoint/Surface": "voidInvoice (service)",
+        "Method": "service",
+        "Issue": "No reverseCommission call",
+        "Finding": "SYS4-FIN-002"
+      },
+      {
+        "Endpoint/Surface": "marketplace ?city=",
+        "Method": "query",
+        "Issue": "Two uncoordinated consumers",
+        "Finding": "SYS4-WEB-002"
+      },
+      {
+        "Endpoint/Surface": "2FA status/enroll/disable",
+        "Method": "POST",
+        "Issue": "403 for scoped; UI ungated",
+        "Finding": "SYS4-DSH-001"
+      }
+    ],
+    "permission": [
+      {
+        "Role/Actor": "clothmarket app role",
+        "Surface": "plans table",
+        "Gap": "Write grants, no RLS",
+        "Finding": "SYS4-SEC-001"
+      },
+      {
+        "Role/Actor": "Scoped support token",
+        "Surface": "POST /shops/register",
+        "Gap": "Not rejected (write allowed)",
+        "Finding": "SYS4-SEC-002"
+      },
+      {
+        "Role/Actor": "Scoped support token",
+        "Surface": "dashboard Merchant card",
+        "Gap": "Rendered with active buttons",
+        "Finding": "SYS4-SEC-002"
+      },
+      {
+        "Role/Actor": "Scoped support token",
+        "Surface": "dashboard 2FA card",
+        "Gap": "Rendered; server 403s",
+        "Finding": "SYS4-DSH-001"
+      },
+      {
+        "Role/Actor": "Tenant role 'admin'",
+        "Surface": "tenant middleware",
+        "Gap": "Dead enum value locks out",
+        "Finding": "SYS4-SEC-003"
+      },
+      {
+        "Role/Actor": "Platform admin",
+        "Surface": "own user row",
+        "Gap": "Block button active",
+        "Finding": "SYS4-ADM-002"
+      },
+      {
+        "Role/Actor": "Non-owner staff",
+        "Surface": "Merchant onboarding",
+        "Gap": "Visibility undecided",
+        "Finding": "SYS4-SEC-002"
+      }
+    ],
+    "entityState": [
+      {
+        "Entity": "Order",
+        "Transition": "delivered -> returned (void)",
+        "Issue": "Commission kept",
+        "Finding": "SYS4-FIN-002"
+      },
+      {
+        "Entity": "Order",
+        "Transition": "dispute partial refund",
+        "Issue": "Commission over-reversed",
+        "Finding": "SYS4-FIN-001"
+      },
+      {
+        "Entity": "Order",
+        "Transition": "refunded / dispute_refund",
+        "Issue": "Not filterable in dashboard",
+        "Finding": "SYS4-DSH-003"
+      },
+      {
+        "Entity": "Order timeline",
+        "Transition": "by actor field",
+        "Issue": "'customer' vs raw UUID",
+        "Finding": "SYS4-XSYS-002"
+      },
+      {
+        "Entity": "Shop/subscription status",
+        "Transition": "admin render",
+        "Issue": "Raw DB tokens",
+        "Finding": "SYS4-XSYS-003"
+      },
+      {
+        "Entity": "POS sale (offline)",
+        "Transition": "failed replay",
+        "Issue": "Stranded, no phone edit",
+        "Finding": "SYS4-MOB-001"
+      },
+      {
+        "Entity": "role_name enum",
+        "Transition": "'admin' value",
+        "Issue": "Dead trap",
+        "Finding": "SYS4-SEC-003"
+      },
+      {
+        "Entity": "Invoice PDF",
+        "Transition": "items + tax",
+        "Issue": "!= grand total",
+        "Finding": "SYS4-XSYS-001"
+      },
+      {
+        "Entity": "COD report",
+        "Transition": "collected vs refunded",
+        "Issue": "refunds hidden",
+        "Finding": "SYS4-XSYS-004"
+      }
+    ],
+    "crossSystem": [
+      {
+        "Pair": "storefront vs API (price)",
+        "Divergence": "bigint string vs number contract",
+        "Finding": "SYS4-WEB-001"
+      },
+      {
+        "Pair": "dashboard vs admin (status labels)",
+        "Divergence": "localized vs raw tokens",
+        "Finding": "SYS4-XSYS-003"
+      },
+      {
+        "Pair": "online vs offline POS (discount)",
+        "Divergence": "comma dropped offline",
+        "Finding": "SYS4-MOB-003"
+      },
+      {
+        "Pair": "storefront vs staff (timeline by)",
+        "Divergence": "customer vs UUID",
+        "Finding": "SYS4-XSYS-002"
+      },
+      {
+        "Pair": "returns/POS vs admin dispute (commission)",
+        "Divergence": "collected snapshot vs mutated read",
+        "Finding": "SYS4-FIN-001"
+      },
+      {
+        "Pair": "admin+dashboard vs storefront (tokens)",
+        "Divergence": "localStorage vs httpOnly BFF",
+        "Finding": "SYS4-SEC-004"
+      },
+      {
+        "Pair": "Z-report vs KPI/reports (date)",
+        "Divergence": "UTC vs PKT boundary",
+        "Finding": "SYS4-API-001"
+      },
+      {
+        "Pair": "directory vs marketplace (city param)",
+        "Divergence": "dual consumer",
+        "Finding": "SYS4-WEB-002"
+      }
+    ]
   },
-  {
-   "id": "SYS4-SEC-001",
-   "severity": "Low",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "least-privilege/database-grants",
-   "platform": "Backend API + Database",
-   "location": "apps/api/migrations/081_plans_admin_write_grants.sql; apps/api/migrations/001_initial_schema.sql:44-54; apps/api/migrations/013_least_privilege_grants.sql; apps/api/migrations/070_least_privilege_app_role.sql",
-   "problem": "Migration 081 grants INSERT/UPDATE/DELETE on the RLS-less plans table (commission_bps, commission_cap_paisa, prices, limits, active) to the shared clothmarket app role. That role (inherited by clothmarket_app) is the single DB login used for EVERY request — tenant and platform-admin alike — so the read-only platform-table boundary migration 013 established for plans is now broken.",
-   "evidence": "081_plans_admin_write_grants.sql:9 'GRANT INSERT, UPDATE, DELETE ON plans TO clothmarket;' (verified). 013_least_privilege_grants.sql classed plans as platform table with SELECT only. 070 grants clothmarket TO clothmarket_app; database.module.ts connects the whole API as that role. plans has no RLS policy (unlike subscriptions, forced RLS in 024). Admin plan writes use the same dataSource.query on the app connection (admin-plan.service.ts), gated only by requireAdmin.",
-   "impact": "No confirmed SQL-injection path today, but this removes defense-in-depth: any future injection or mis-scoped query in a tenant request could silently modify global commission_bps/cap/prices because RLS does not protect plans and the app role holds write privileges. It is the only platform financial table (besides subscriptions/tenant_sequences) the tenant-serving role can write.",
-   "rootCause": "Admin plan CRUD was implemented as direct SQL on the shared least-privilege app role instead of through a SECURITY DEFINER function (the pattern already used for platform_list_shops, platform_run_dunning, platform_moderate_target), forcing the grant to be widened for the whole role.",
-   "recommendation": "Move createPlan/updatePlan into a SECURITY DEFINER function (e.g. platform_upsert_plan) so the app role keeps only SELECT on plans, then drop the INSERT/UPDATE/DELETE grants. At minimum, document the change and add a test asserting the app role cannot write plans without going through the admin function."
+  "totals": {
+    "critical": 0,
+    "high": 2,
+    "medium": 12,
+    "low": 23,
+    "brokenWorkflows": 8,
+    "deadWorkflows": 0,
+    "deadFeaturesCode": 0,
+    "deadLinksRoutesScreens": 0,
+    "missingFeatures": 3,
+    "apiIssues": 1,
+    "dataIssues": 5,
+    "securityIssues": 8,
+    "performanceIssues": 1,
+    "crossSystemConflicts": 5,
+    "testingGaps": 6
   },
-  {
-   "id": "SYS4-API-001",
-   "severity": "Low",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "data-consistency/date-handling",
-   "platform": "Backend API + Database",
-   "location": "apps/api/src/modules/pos/pos.service.ts:1266-1272 (zReport); apps/api/src/modules/pos/pos.controller.ts:163-165",
-   "problem": "The POS Z-report endpoint parses its from/to query parameters with a raw new Date(from) (UTC midnight for a bare YYYY-MM-DD), unlike every other report surface (/reports/* and GET /orders) which expands bare dates through the PKT-aware getPktDayRange. A bare date therefore produces a window shifted -5h relative to the other surfaces.",
-   "evidence": "pos.service.ts:1266-1272 uses new Date(from) for explicitly supplied from/to, while the default branch is PKT-anchored (getPktDayRange()). Same class as SYS3-API-005, fixed for reports.service.window() and orders listOrders but not for zReport. Controller accepts from/to as unvalidated strings with no DTO. No live web/mobile consumer of /pos/z-report found (only e2e/unit tests), so the discrepancy is currently latent.",
-   "impact": "If the mobile POS or a future dashboard sends bare YYYY-MM-DD to /pos/z-report, the Z-report 'today' totals anchor to UTC midnight (05:00 PKT) rather than the PKT day boundary used by KPI/report surfaces, causing a 5-hour mismatch for the same logical day.",
-   "rootCause": "zReport retains the pre-fix new Date(from) parsing that was centralized into getPktDayRange for the other surfaces during the SYS3-API-005 remediation; the POS aggregate path was not included.",
-   "recommendation": "Reuse reports.service.window() logic in zReport — expand bare YYYY-MM-DD via getPktDayRange and reject invalid/inverted ranges. Add a regression test that zReport('2026-12-01','2026-12-01') matches ReportsService.kpis for the same inputs."
+  "verdict": "Partially Audited — 7 dimensions covered backend API+DB, web storefront, dashboard, admin console, mobile Flutter, security/tenant and CI/CD/observability, plus cross-platform consistency, and the two High findings were re-verified against source. Gaps: no dedicated public-API/third-party consumer dimension, no load/performance profiling or SEO/accessibility audit beyond incidental items, and 11 findings remain 'Potential Risk / Requires Validation' (latent or runtime-dependent paths — e.g. SYS4-MOB-002 camera permission, SYS4-SEC-003 role enum, SYS4-SEC-004 token storage, SYS4-SEC-001 plans grants) that static review cannot fully confirm without production traffic/crash telemetry or a live Postgres.",
+  "phases": {
+    "phase0": "No Critical defects. Immediate (production-visible/money): SYS4-WEB-001 — coerce price_paisa to Number (and/or cast ::text) in /marketplace/search; one-line fix restoring the homepage price display. SYS4-FIN-001 — pass the pre-refund `paid` value as the 4th arg to reverseCommission in refundDispute, plus a regression test asserting round(commission*refund/paid).",
+    "phase1": "SYS4-FIN-002 — add reverseCommission?.(tenantId, order.id, priorPaidPaisa, priorPaidPaisa) inside voidInvoice before setPaidPaisa (and mirror in cancel), with a void-of-delivered test. SYS4-SEC-002 — gate the Merchant Onboarding card behind {!scoped && ...} and reject scoped tokens on POST /shops/register (resolveIdentityFromCaller).",
+    "phase2": "Security hardening: SYS4-SEC-004 — move admin/dashboard refresh tokens to an httpOnly BFF cookie or shorten TTL + add reuse telemetry. SYS4-SEC-005 — promote storefront CSP to enforced and remove 'unsafe-inline'. SYS4-SEC-001 — move plan writes into a SECURITY DEFINER function and drop the app-role INSERT/UPDATE/DELETE grants. SYS4-SEC-003 — drop 'admin' from role_name and dispatch platform-admin solely on is_platform_admin.",
+    "phase3": "CI/observability gates: SYS4-OPS-001 — captureBackgroundError from outbox/webhook/scheduler catch blocks + process-level handlers + logJson conversion. SYS4-CI-001 — force the release API-URL gate on IS_TAG. SYS4-TST-002 — record a baseline and set thresholds.break. SYS4-TST-003 — extend file-budget scan to web/api dirs. SYS4-TST-001 — make --update monotonic/review-gated and fix the stale tolerance note. SYS4-CI-002 — gate moderate advisories or triage each individually.",
+    "phase4": "Cross-platform consistency: SYS4-XSYS-001 — add subtotal/discount/shipping to the invoice model and PDF (with backfill). SYS4-XSYS-002 — structured actor or name resolution in the timeline. SYS4-XSYS-003 — status label map in web-admin. SYS4-XSYS-004 — product decision on COD refunds_paisa then surface or drop. SYS4-WEB-002 — single owner for ?city=. SYS4-API-001 — reuse getPktDayRange in zReport.",
+    "phase5": "Mobile fixes: SYS4-MOB-001 — validate/normalize phone at capture and add a dead-letter phone edit. SYS4-MOB-002 — runtime CAMERA request + MobileScanner errorBuilder. SYS4-MOB-003 — use exact _discountAmountPaisa in enqueueOfflineSale. SYS4-MOB-004 — mounted guards before post-await context use. SYS4-MOB-005 — extend Sentry redaction to event.request/contexts. SYS4-MOB-006 — delete temp PDF in a finally. SYS4-MOB-007 — feedback SnackBar for non-active SKUs.",
+    "phase6": "Low/tech-debt cleanup: SYS4-DSH-001 (hide 2FA card when scoped), SYS4-DSH-002 (validate COD amount), SYS4-DSH-003 (add refunded/dispute_refund filter options), SYS4-ADM-001 (branch dispute remedies on target.order), SYS4-ADM-002 (disable self-block), SYS4-ADM-003 (bidi isolation in admin), SYS4-TST-004 (tighten TypeORM tolerance to 1pt), SYS4-TST-005 (fail on zero suites; keep boot-smoke for zero floors), SYS4-TST-006 (instrument DB-backed service branches), SYS4-WEB-003 (404 for missing checkout shop)."
   },
-  {
-   "id": "SYS4-WEB-001",
-   "severity": "High",
-   "classification": "Confirmed Issue",
-   "category": "correctness",
-   "platform": "Website (web-storefront) + API",
-   "location": "apps/web-storefront/app/components/MarketplaceSearch.tsx:226; apps/api/src/modules/storefront/marketplace.controller.ts:36; apps/api/migrations/060_marketplace_search_keyset.sql:33",
-   "problem": "Every price in the marketplace search results renders as 'Rs 0.00' instead of the real price. The marketplace_search SQL function declares price_paisa as bigint; node-postgres returns int8 as strings, but the controller returns raw rows without converting, and the storefront's formatPaisa uses strict Number.isFinite (no string coercion), so a numeric string collapses to the zero fallback.",
-   "evidence": "MarketplaceSearch.tsx:226 renders formatPaisa(r.price_paisa) with no coercion. marketplace.controller.ts:36 returns this.dataSource.query('SELECT * FROM marketplace_search(...)') raw. Migration 060:33 declares price_paisa bigint (verified). format.ts:11 'if (!Number.isFinite(paisa)) return 'Rs 0.00'' — Number.isFinite('250000') is false. Verified: no global pg setTypeParser/parseInt8 override exists (grep found none); the codebase elsewhere converts bigint via entity bigintNumber transformers (variant.entity.ts, order.entity.ts) or ::text casts. marketplace_search is the outlier.",
-   "impact": "The primary cross-shop discovery feature on the homepage shows every product at Rs 0.00, misleading shoppers and breaking the core purpose of the storefront. Affects the featured search surface for every visitor with no console error.",
-   "rootCause": "Cross-surface type-contract drift: the API exposes a bigint column un-cast in a raw SELECT * projection (unlike all other catalog/shipping read paths that cast ::text or use an entity transformer), and the storefront format helper relies on strict numeric typing with no runtime coercion.",
-   "recommendation": "In marketplace.controller.ts (search), map raw rows and coerce price_paisa: Number(r.price_paisa) (and/or cast price_paisa::text in the SQL, matching the catalog repository pattern), or add a defensive Number(...) coercion in MarketplaceSearch before formatPaisa. Add a unit test asserting a non-zero render when price_paisa arrives as a string."
-  },
-  {
-   "id": "SYS4-WEB-002",
-   "severity": "Medium",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "cross-component-coupling",
-   "platform": "Website (web-storefront)",
-   "location": "apps/web-storefront/app/[locale]/page.tsx:37-41; apps/web-storefront/app/components/MarketplaceSearch.tsx:92-113; apps/web-storefront/lib/marketplace-params.ts:21-24",
-   "problem": "The ?city= query parameter has two different, uncoordinated consumers, so a directory-only filter link also triggers an unadvertised marketplace product search. The server page treats city as a shop-directory filter only, but the client MarketplaceSearch URL effect treats any of q/city/max_price as a trigger and fires /marketplace/search, injecting a product grid above the directory.",
-   "evidence": "page.tsx:38-41 resolves city and passes it to the shop directory only (per cms-008 comment). HomeClient.tsx:59 renders the bento link href='/?city=Lahore#shops'. marketplace-params.ts:21-24 includes city in present: Boolean(q || city || maxPricePaisa). MarketplaceSearch.tsx:92-113 runs search(params.q, params.city, params.maxPricePaisa) whenever params.present is true, so /?city=Lahore#shops fires a marketplace product search in addition to filtering the directory.",
-   "impact": "Clicking a city-scoped directory link performs an extra marketplace-search API call and renders an unexpected 'Search results' section above the shop directory the user intended to reach. At minimum wasted API fan-out and confusing content injection.",
-   "rootCause": "The city parameter was added to parseMarketplaceParams for marketplace search while simultaneously being resolved server-side for the shop directory, creating two owners for the same URL parameter with no shared contract.",
-   "recommendation": "Decide and document a single owner for ?city=. If directory-only, exclude city from parseMarketplaceParams.present (or have MarketplaceSearch ignore city); if combined is intended, update the page comment and ensure the injected search results do not appear above an anchored directory view (or add an explicit 'searching by city' state)."
-  },
-  {
-   "id": "SYS4-WEB-003",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "error-handling-consistency",
-   "platform": "Website (web-storefront)",
-   "location": "apps/web-storefront/app/[locale]/s/[slug]/checkout/page.tsx:21-23; apps/web-storefront/app/[locale]/s/[slug]/checkout/CheckoutClient.tsx:101-131",
-   "problem": "A checkout URL for a nonexistent shop slug returns HTTP 200 with a retryable error banner instead of a 404, unlike the shop and product pages which call notFound() for a missing shop. getShop(slug) throws 'SHOP_NOT_FOUND', but loadCheckoutData's Promise.all catch collapses every failure into the generic retryable zonesError.",
-   "evidence": "checkout/page.tsx:21-23 renders CheckoutClient with no existence check or notFound(). CheckoutClient.tsx:101-106 does Promise.all([fetch(zones), getShop(slug)]) and catches everything as setZonesError(t('checkout.dataRetry')) with a Retry button. Contrast app/[locale]/s/[slug]/page.tsx:81-82 which does if (shopRes.status === 'not_found') notFound().",
-   "impact": "A typo'd or stale shop slug in a checkout deep link shows a misleading, permanently-retryable error page (200) rather than a 404; retrying never succeeds. SEO negligible (checkout noindex); UX/consistency issue.",
-   "rootCause": "The checkout client treats 'shop not found' and 'API unreachable' as the same failure class because it uses a single try/catch around a Promise.all of independent loads and never inspects the thrown error message/status.",
-   "recommendation": "Distinguish SHOP_NOT_FOUND from transient failure (catch getShop separately and render a non-retryable not-found state with a back-to-shops link, or resolve the shop server-side and notFound() on 404, mirroring the shop page)."
-  },
-  {
-   "id": "SYS4-SEC-002",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "RBAC UI vs server permissions / read-only support-session invariant",
-   "platform": "web-dashboard + api",
-   "location": "apps/web-dashboard/src/screens/SecurityScreen.tsx:421-459; apps/api/src/modules/admin/admin.controller.ts:776-808 (POST /shops/register)",
-   "problem": "The Merchant Onboarding card (Request OTP + Register shop) is rendered with active buttons during scoped read-only support sessions and for non-owner staff, and the underlying POST /shops/register endpoint has no authentication or scoped-token guard, so a 'read-only' support session can perform a real write (register a brand-new shop).",
-   "evidence": "SecurityScreen.tsx:421-459 renders the card at top level with no scoped/canMutate wrapper, while sibling mutation panels are gated ({canMutate && ...} at 351, {canSetPin && ...} at 329). registerNewShop() POSTs to /shops/register. Verified: admin.controller.ts:780-781 @Post('register') has no @UseGuards(OwnerGuard) (the import is used only at line 868) and does not call resolveIdentityFromCaller, so a scoped token is ignored and registration succeeds.",
-   "impact": "Violates the 'read-only support access' contract the rest of the dashboard enforces. An operator viewing a shop's read-only support dashboard can create a new tenant (pending approval or auto-approved when shop.auto_approve is on) — an unexpected side effect from a 'read-only' view. No privilege escalation, but the read-only enforcement surface is incomplete.",
-   "rootCause": "The Merchant Onboarding panel was added (F-16) without the scoped/canMutate gate applied to other panels in the AUD-C1-037 hardening pass; the public /shops/register endpoint was never included in scoped-token default-deny.",
-   "recommendation": "Wrap the Merchant Onboarding card in {!scoped && (...)} (or canMutate) and decide whether non-owner staff should see it. For defense-in-depth, reject scoped tokens on POST /shops/register (call resolveIdentityFromCaller / check ctx.scoped, as resolvePhone does in auth.controller.ts:556-563)."
-  },
-  {
-   "id": "SYS4-DSH-001",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "RBAC UI vs server permissions",
-   "platform": "web-dashboard + api",
-   "location": "apps/web-dashboard/src/screens/SecurityScreen.tsx:281-327; apps/api/src/modules/auth/auth.controller.ts:556-563",
-   "problem": "The 2FA status/enroll/disable card renders with active controls during a scoped read-only support session, but the server rejects every one of those calls with 403 TOKEN_SCOPE_INVALID — the UI shows controls that can never succeed in that mode.",
-   "evidence": "SecurityScreen.tsx renders the 2FA card unconditionally (enable button at 299, disable card at 318-327) with no scoped/canMutate gate. Server resolvePhone() (auth.controller.ts:556-563) throws TOKEN_SCOPE_INVALID when caller.scoped === true, covering status/enroll/disable/verify.",
-   "impact": "In a read-only support session the operator sees empty editable phone field plus Check status / Enable 2FA / Disable 2FA; every click fails with a generic 403. Confusing UX and incomplete read-only rendering; the security boundary itself holds.",
-   "rootCause": "The server hardened 2FA endpoints against scoped tokens (P4-H02) but the dashboard screen was not updated to hide the panel the way it hides other mutation panels.",
-   "recommendation": "Hide (or clearly disable with the read-only banner) the 2FA card when scoped is true, mirroring canSetPin/canMutate gating already used on the same screen."
-  },
-  {
-   "id": "SYS4-DSH-002",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "Input validation / money path",
-   "platform": "web-dashboard",
-   "location": "apps/web-dashboard/src/screens/OrdersScreen.tsx:130-137; apps/api/src/modules/shipping/shipping.controller.ts:326-328",
-   "problem": "The COD 'Mark delivered' amount prompt is not validated before POST: a cleared or non-numeric (or 3-decimal) input makes toHundredths return NaN, JSON.stringify serializes NaN to null, and the request fails with a raw developer-facing server message instead of inline guidance.",
-   "evidence": "OrdersScreen.tsx:133-136 prompts for amount then codAmountPaisa = toHundredths(amount) with no Number.isFinite/>0 check. Dashboard toHundredths (lib/decimal.ts:24-32) returns NaN for '', 'abc', or 3-decimal input. api POST { cod_amount_paisa: NaN } stringifies to null; server throws COD_AMOUNT_REQUIRED (400). The admin ReportsTab refund does validate (ReportsTab.tsx:118-125), so the surfaces are asymmetric.",
-   "impact": "No silent money corruption (server safely rejects null), but the operator gets a developer-facing 'cod_amount_paisa is required' error with no indication their typed amount was invalid.",
-   "rootCause": "The COD path was updated to decimal-string parsing (AUD-C3-025) but never gained the finite/positive validation that the refund and stock-adjust paths received.",
-   "recommendation": "After toHundredths(amount), add if (!Number.isFinite(codAmountPaisa) || codAmountPaisa < 0) { setError(...); return; } before POSTing, matching ReportsTab.tsx:118-125."
-  },
-  {
-   "id": "SYS4-ADM-001",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "Defensive rendering / empty state",
-   "platform": "web-admin",
-   "location": "apps/web-admin/src/tabs/ReportsTab.tsx:281-287 (Refund/Cancel order buttons) and 113,129",
-   "problem": "The dispute remedy buttons 'Refund' and 'Cancel order' render for every kind === 'dispute' case even when the case has no order target (e.g. a shop-level dispute), producing a 0-rupee refund prefill and an empty order number in the cancel confirmation.",
-   "evidence": "ReportsTab.tsx:281-287 renders Refund/Cancel whenever reportDetail.kind === 'dispute' with no check on reportDetail.target?.order. The refund handler uses const paid = d.target?.order?.paidPaisa ?? 0 (prefills '0.00', then validation rejects 'Enter a positive refund amount.'); the cancel handler confirms 'Cancel order ' + (d.target?.order?.number ?? ''). CaseTarget (types.ts:189-194) also allows product or shop targets.",
-   "impact": "For a dispute without an order, the operator sees unusable Refund/Cancel-order actions that either error out misleadingly or POST an order-less cancel. Cosmetic/robustness gap only — no incorrect money movement.",
-   "rootCause": "The dispute branch assumes every dispute targets an order, but CaseTarget also allows a product or shop target, and the UI does not branch on the target before showing order-specific remedies.",
-   "recommendation": "Only render Refund/Cancel order when reportDetail.target?.order is present; otherwise show a muted 'no order target' note, matching the reportDetail.target?.order && <OrderCaseBlock ...> guard at line 243."
-  },
-  {
-   "id": "SYS4-ADM-002",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "RBAC UI vs server permissions",
-   "platform": "web-admin",
-   "location": "apps/web-admin/src/tabs/UsersTab.tsx:126-131; apps/api/src/modules/admin/admin.controller.ts:651-654",
-   "problem": "The Users tab renders an active Block button for every listed user including the signed-in operator's own account, but the server rejects self-block with 400 CANNOT_BLOCK_SELF — the UI does not reflect the server's guard.",
-   "evidence": "UsersTab.tsx:126-131 renders Block/Unblock for every row with no self-identification. Server admin.controller.ts:651-654: if (dto.status === 'blocked' && ctx.userId === userId) throw CANNOT_BLOCK_SELF (400).",
-   "impact": "If the platform admin's own account appears in the user list, clicking Block surfaces a 400 'You cannot block your own account' instead of the button being disabled/omitted. Minor UI/server mismatch; no security impact.",
-   "rootCause": "The server added the self-block guard without a corresponding UI hint, and the Users tab does not know which row is ctx.userId.",
-   "recommendation": "Expose the caller's user id to the Users tab and disable/hide the Block button for that row, matching how SettingsScreen disables self-demote/self-delete (SettingsScreen.tsx:150,172)."
-  },
-  {
-   "id": "SYS4-ADM-003",
-   "severity": "Low",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "i18n / bidi & RTL accessibility",
-   "platform": "web-admin",
-   "location": "apps/web-admin/src/App.tsx and tabs (e.g. ShopsTab.tsx:263-267, ReportsTab.tsx:228-232)",
-   "problem": "The admin console has no i18n layer and no <html lang>/dir or bidi isolation, while the dashboard fully localizes en/ur with RTL (i18n.tsx sets documentElement.dir='rtl' for ur, 646/646 key parity). Admin renders user-supplied Urdu text (suspension reasons, shop names, customer names, report reasons) inside a fixed LTR document with no <bdi>/<Ltr> wrapper.",
-   "evidence": "web-admin has no i18n module (all strings hardcoded English, e.g. ShopsTab.tsx:264 and ReportsTab.tsx:232 render user text as plain text). The dashboard provides <Ltr> (bidi.tsx) and sets document.documentElement.lang/dir (i18n.tsx:45-46). Admin has no equivalent.",
-   "impact": "Urdu/RTL user content (reasons, names, addresses, phone numbers mixed with RTL) can scramble digit runs and phone numbers in the admin console, hurting readability for the Urdu-speaking merchant base. Operator-facing chrome English-only is acceptable, but bidi isolation of user data is a concrete a11y gap.",
-   "rootCause": "The admin console was never brought into the dashboard's i18n/bidi system (out of scope of prior passes focused on the merchant-facing dashboard).",
-   "recommendation": "At minimum, wrap user-supplied free-text and phone/identifier fields in a bidi-isolated component (<bdi> or a Ltr equivalent) and set an explicit lang attribute on the admin root. Confirm with the owner whether English-only operator chrome is an explicit product decision."
-  },
-  {
-   "id": "SYS4-DSH-003",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "Filter coverage / cross-surface order status",
-   "platform": "web-dashboard + api",
-   "location": "apps/web-dashboard/src/screens/OrdersScreen.tsx:73-96 (statusLabel) vs 218-227 (status filter select)",
-   "problem": "Order statuses introduced by the admin dispute remedy — 'refunded' and 'dispute_refund' — are displayed in rows and in the drawer but are missing from the dashboard's status filter dropdown, so a shop cannot filter orders by those statuses.",
-   "evidence": "OrdersScreen.tsx statusLabel handles case 'refunded' (line 91) and case 'dispute_refund' (line 89), but the filter select (218-227) lists only pending/confirmed/processing/shipped/delivered/returned/cancelled. The API /orders?status= accepts an arbitrary status string, so the omission is purely a UI filter gap.",
-   "impact": "After an admin dispute remedy refunds an order, the shop owner sees the order as 'refunded'/'dispute_refund' but cannot narrow the list to those orders; they must page through all orders. Cross-surface status divergence.",
-   "rootCause": "The dispute/refund statuses were added to the order status enum and label map, but the dashboard filter select was never extended to include them.",
-   "recommendation": "Add refunded and dispute_refund options to the OrdersScreen status filter select (and verify storefront/mobile surfaces expose the same filter options for parity)."
-  },
-  {
-   "id": "SYS4-CI-001",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "Release gate / deploy coherence (build-time env)",
-   "platform": "web-admin + web-dashboard + ci",
-   "location": ".github/workflows/release.yml:99-125",
-   "problem": "The release gate's localhost-API-URL check for the dashboard and admin bundles runs only if [ -n \"$PROD_VITE_API_URL\" ] (i.e. only when the operator already set the repo variable), so a v* tag pushed without VITE_API_URL set silently ships admin+dashboard bundles hard-wired to http://localhost:3000/api/v1 and the gate does not fail.",
-   "evidence": "release.yml:120-123 wraps the API-URL check in if [ -n \"$PROD_VITE_API_URL\" ] with no IS_TAG condition. Contrast 124-126 which forces the dashboard-origin check on IS_TAG=true. The build step falls back to http://localhost:3000/api/v1 when the var is unset; the dashboard API constant (lib/api.ts:4) has no PROD guard unlike admin (session.ts:15-17).",
-   "impact": "A tag release published without VITE_API_URL set produces admin and dashboard bundles whose API origin is localhost, breaking both consoles in production; the gate designed to catch this (SYS-DEP-001) is skipped precisely in the failure case.",
-   "rootCause": "The API-URL gate condition was written as [ -n \"$PROD_VITE_API_URL\" ] (only check when a production value was supplied) rather than forcing on IS_TAG as the dashboard-origin check does.",
-   "recommendation": "Change the API-URL gate to force on tags: if [ \"$IS_TAG\" = \"true\" ] || [ -n \"$PROD_VITE_API_URL\" ]; then check_bundle dashboard ...; check_bundle admin ...; fi (and same for PROD_NEXT_API_BASE/storefront at line 117), so an unset production API origin fails the release."
-  },
-  {
-   "id": "SYS4-MOB-001",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "offline-queue/validation-cross-surface",
-   "platform": "Mobile (Flutter)",
-   "location": "apps/mobile/lib/screens/pos_charge_flow.dart:90-99; apps/mobile/lib/offline_queue.dart:51-60; apps/api/src/modules/pos/dto/pos.dto.ts:60-70",
-   "problem": "A POS sale queued offline carrying a customer phone that does not satisfy the API's PHONE_PATTERN can never be replayed, and the dead-letter resolution UI offers no way to edit or remove the phone, so the sale is permanently stranded (only action is discard-with-audit).",
-   "evidence": "POS customer field is free text with no client validation (pos_screen.dart:656-663); enqueueOfflineSale persists it verbatim (pos_charge_flow.dart:98). buildCheckoutReplayPayload emits it unchecked (offline_queue.dart:57-58). The API DTO validates @Matches(PHONE_PATTERN) (pos.dto.ts:63) where PHONE_PATTERN=/^\\+?[0-9\\s-]{10,18}$/ (contracts.ts:104). A phone like '0345' 400s on replay, syncNow marks the sale 'failed', and the Modify Items dialog can edit only items/qty/payments — never customerPhone.",
-   "impact": "Money-path data-integrity strand: a sale whose cash was already collected cannot commit and must be discarded/re-keyed, losing the automatic order/invoice record. The online path is recoverable (invalid phone 400s the /pos/carts/:id/customer call and the cashier clears the field); the offline path has no equivalent recovery.",
-   "rootCause": "Customer phone is validated only at replay time (server DTO) rather than at capture time (client), and the dead-letter resolution UI was designed for item/stock/PIN conflicts but not payload-field (customer) conflicts.",
-   "recommendation": "Validate the phone at POS capture time (reuse PHONE_PATTERN client-side, or normalize/trim before enqueue) and/or add a customer-phone edit field to the dead-letter Modify Items flow so a stranded phone can be corrected without discarding the sale."
-  },
-  {
-   "id": "SYS4-MOB-002",
-   "severity": "Medium",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "permissions/camera",
-   "platform": "Mobile (Flutter) - Android",
-   "location": "apps/mobile/lib/screens/pos_screen.dart:719-739 (ScannerScreen); apps/mobile/android/app/src/main/AndroidManifest.xml:2; apps/mobile/pubspec.yaml",
-   "problem": "The barcode scanner declares the CAMERA permission in the manifest but never requests the Android runtime permission (API 23+), and the MobileScanner widget has no errorBuilder, so scanning is likely to fail (blank/error) on Android 6+ devices until the user grants the permission manually in system settings.",
-   "evidence": "AndroidManifest.xml:2 declares android.permission.CAMERA; there is no permission_handler dependency, no requestPermissions/Permission. call in lib/ or android/, and MainActivity.kt is stock. ScannerScreen mounts MobileScanner(onDetect: ...) with no errorBuilder (pos_screen.dart:726-736).",
-   "impact": "The primary POS input path (barcode scanning) is non-functional out of the box on the majority of Android devices; cashiers see a stuck/blank scanner with no guidance, blocking checkout throughput.",
-   "rootCause": "mobile_scanner 7.x reports a permissionDenied error rather than requesting CAMERA itself; the app relies on the manifest declaration alone, which only covers pre-API-23 install-time grants.",
-   "recommendation": "Add a runtime permission request (permission_handler or equivalent) before opening ScannerScreen, and add MobileScanner.errorBuilder to show a localized 'camera permission required' state with a settings deep-link."
-  },
-  {
-   "id": "SYS4-MOB-003",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "offline-queue/money-path",
-   "platform": "Mobile (Flutter)",
-   "location": "apps/mobile/lib/screens/pos_charge_flow.dart:90-97 vs apps/mobile/lib/screens/pos_screen.dart:82-93",
-   "problem": "The offline replay derives the rupee-amount discount from the double chargeDiscountValue (via double.tryParse) rather than the exact integer _discountAmountPaisa, so a comma-formatted amount discount (e.g. '1,500') is displayed and applied on the online path but silently dropped from the offline replay.",
-   "evidence": "pos_screen.dart parses the amount discount exactly and comma-aware: _discountAmountPaisa uses parsePaisaFromDecimalString (82-86) and _discountPaisa clamps it (93); online charge sends the exact integer (324-326). The offline enqueue derives from double: 'value': chargeDiscountType == 'percent' ? chargeDiscountValue.round() : (chargeDiscountValue * 100).round() (pos_charge_flow.dart:93-95), gated on chargeDiscountValue > 0 where chargeDiscountValue = _normalizeDiscount(double.tryParse(v) ?? 0, ...) (pos_screen.dart:640-642). double.tryParse('1,500') returns null -> 0, so the offline discount object is omitted.",
-   "impact": "A queued sale with a comma-formatted amount discount replays at the full (undiscounted) price; SYS-MOB-001 reconciliation then flags it PRICE_CHANGED and strands it for manual reconciliation even though the cashier entered a valid discount. Online and offline diverge for the same input.",
-   "rootCause": "Two discount derivations exist: the exact string->paisa parse for display/online, and a separate double-based derivation for the offline queue; they diverge on inputs the exact parser explicitly supports (commas).",
-   "recommendation": "Make enqueueOfflineSale use the exact _discountAmountPaisa (or pass the already-normalized paisa value) instead of chargeDiscountValue * 100, so display, online charge and offline replay all commit the same discount integer."
-  },
-  {
-   "id": "SYS4-MOB-004",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "lifecycle/use-build-context-synchronously",
-   "platform": "Mobile (Flutter)",
-   "location": "apps/mobile/lib/screens/pos_screen.dart:199-207, 277-294; apps/mobile/lib/screens/dev_login.dart:130-131, 167-168",
-   "problem": "Several async handlers dereference BuildContext (via AppLocalizations.of(context) / ScaffoldMessenger.of(context)) after an await without a mounted guard, which throws 'Looking up a deactivated widget's ancestor' / 'setState after dispose' if the widget is disposed during the await.",
-   "evidence": "pos_screen.dart _searchProducts catch awaits api.loadCachedCatalog (199) then calls AppLocalizations.of(context)!.offlineCatalog inside setState (203); _scan catch awaits (278) then ScaffoldMessenger.of(context).showSnackBar(... AppLocalizations.of(context)!.unknownBarcode) (289-291). dev_login.dart _requestOtp/_verifyOtpAndContinue call _errorMessage(e) -> AppLocalizations.of(context) in the catch after await api.post (130-131, 167-168).",
-   "impact": "Rare (screens live in an IndexedStack and are disposed on logout/close), but a pending network call completing after sign-out/close produces an uncaught framework exception; with Sentry enabled this ships a crash event for a benign race.",
-   "rootCause": "These handlers predate the use_build_context_synchronously lint discipline; no mounted guard is applied after the await before context use.",
-   "recommendation": "Capture final l10n = AppLocalizations.of(context)! (and messenger) synchronously before the await, or add if (!mounted) return; guards before the post-await context/setState uses."
-  },
-  {
-   "id": "SYS4-MOB-005",
-   "severity": "Low",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "security/pii-redaction",
-   "platform": "Mobile (Flutter)",
-   "location": "apps/mobile/lib/observability/redaction.dart:51-131 (redactSentryEvent)",
-   "problem": "The Sentry beforeSend redaction scrubs message, exceptions (type/value/stack), extra, tags and breadcrumbs, but does not scrub the event's request object (SentryRequest.queryString/headers/cookies) or contexts, leaving a PII exfiltration path if request capture or a request-bearing event is ever enabled.",
-   "evidence": "redactSentryEvent processes event.message, event.exceptions, event.extra, event.tags, event.breadcrumbs (redaction.dart:52-128) but never touches event.request or event.contexts. The API counterpart documents the full-surface standard (message/exception/stack/extra/tags/breadcrumbs) with no request handling.",
-   "impact": "Today the app uses the plain http package with no Sentry HTTP instrumentation, so no request payloads are captured; if captureFailedRequests / an HTTP integration is ever added, phone numbers in query strings or auth headers would leave the device unredacted.",
-   "rootCause": "The redaction port mirrored only the message/exception/context-scrub of the API's sentry.ts and did not cover the SentryRequest subtree, which is not exercised by the current transport.",
-   "recommendation": "Extend redactSentryEvent to null/scrub event.request (queryString, headers, cookies, url) and audit event.contexts for free-form values, applying redactSensitiveString to any string field there."
-  },
-  {
-   "id": "SYS4-MOB-006",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "resource-leak/temp-files",
-   "platform": "Mobile (Flutter)",
-   "location": "apps/mobile/lib/widgets/invoice_actions.dart:34-37",
-   "problem": "Each invoice receipt download writes a PDF to the app temporary directory and never deletes it, so the temp directory accumulates one PDF per shared/printed receipt for the lifetime of the install.",
-   "evidence": "final dir = await getTemporaryDirectory(); final file = File('${dir.path}/invoice-...pdf'); await file.writeAsBytes(bytes, flush: true); (invoice_actions.dart:34-37); no file.delete() or cleanup call anywhere in the file, and the file is handed to the share sheet but never removed.",
-   "impact": "On a busy POS device this steadily consumes storage (no functional breakage given temp files are OS-clearable, but unbounded growth within the app sandbox).",
-   "rootCause": "The share flow was written as write-then-share with no finally/cleanup step after the share completes.",
-   "recommendation": "Delete the temp PDF in a finally (or after SharePlus returns) so the temp directory does not grow unbounded."
-  },
-  {
-   "id": "SYS4-MOB-007",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "ux/silent-noop",
-   "platform": "Mobile (Flutter)",
-   "location": "apps/mobile/lib/screens/pos_screen.dart:213-244 (_add) and 276-294 (_scan)",
-   "problem": "Scanning or selecting a product whose status is not 'active' (draft/archived) fails silently — _add returns without any feedback — so the cashier sees nothing happen and no reason why.",
-   "evidence": "_add begins with if (product.status != 'active') return; (pos_screen.dart:218); _scan tries /barcodes/lookup then falls back to cache and calls _add (272-285); the non-active case produces no SnackBar/dialog (the only SnackBar in _scan is unknownBarcode for a not-found barcode, 289-293).",
-   "impact": "A cashier scanning a draft/archived SKU gets a dead scan with no explanation, inviting repeat scans and confusion; the guard is correct (server would reject the sale) but the UX is empty.",
-   "rootCause": "The active-only defense-in-depth guard (SYS-MOB-004) was added to _add without a corresponding user-facing message for the non-active branch.",
-   "recommendation": "Surface a localized 'this product is not available for sale (draft/archived)' SnackBar when _add declines a non-active product."
-  },
-  {
-   "id": "SYS4-SEC-003",
-   "severity": "Low",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "role-boundary / tenant-isolation",
-   "platform": "API (tenant middleware + DB enum)",
-   "location": "apps/api/src/common/tenant/tenant.middleware.ts:152-163; apps/api/migrations/001_initial_schema.sql:13",
-   "problem": "The tenant role_name enum still contains 'admin' (001: CREATE TYPE role_name AS ENUM ('owner','staff','admin','customer')), but request dispatch routes ANY resolved context whose role is 'admin' into the platform-admin lane. That lane (enforceAdminStatus) only accepts is_platform_admin=true, so a tenant user who ever carries a role_assignment of 'admin' is rejected with 403 ADMIN_ACCESS_REVOKED on every tenant endpoint (full lockout). The SYS-ADM-006 comment claiming enforceTenantStatus re-syncs the live role is unreachable for this role because the role==='admin' branch short-circuits before enforceTenantStatus runs.",
-   "evidence": "tenant.middleware.ts:152-163: if (resolved.role === 'admin') { enforceAdminStatus(...); return; } ... enforceTenantStatus(...) vs line 226 ctx.role = m.active_role, and enforceAdminStatus line 270 ok = !!u && u.status !== 'blocked' && u.is_platform_admin === true. No application code path creates a role='admin' assignment today (staff.controller.ts restricts to ['staff','manager','owner']), so the defect is latent; the enum value and the 'admin' branches in owner.guard.ts:10, money-path-auth.ts:18 and pos.controller.ts:170 remain as a trap.",
-   "impact": "Availability only (fail-closed, no privilege escalation): a user whose role_assignments row is ever 'admin' becomes unable to reach any tenant endpoint. The misleading SYS-ADM-006 comment hides a dispatch inconsistency, and the residual 'admin' value keeps privileged role branches alive in three authorization helpers.",
-   "rootCause": "The platform-admin lane is still dispatched on the legacy enum string role==='admin' rather than solely on the DB-backed is_platform_admin claim, while the dead 'admin' value was never removed from role_name; the re-sync fix was placed in a path the dispatch makes unreachable for that value.",
-   "recommendation": "Drop 'admin' from the role_name enum (migrate any legacy rows to 'owner') and key the platform-admin dispatch exclusively on payload.is_platform_admin === true, so role==='admin' in a tenant JWT can never select the admin-status lane."
-  },
-  {
-   "id": "SYS4-SEC-004",
-   "severity": "Medium",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "secret-handling / token-storage",
-   "platform": "web-admin + web-dashboard (vs web-storefront BFF)",
-   "location": "apps/web-admin/src/lib/session.ts:16-17; apps/web-dashboard/src/lib/api.ts:9; apps/api/src/modules/auth/auth.service.ts:421",
-   "problem": "The two highest-privilege web surfaces persist BOTH the access token and the long-lived refresh token in localStorage, while the customer-facing storefront already moved its JWT to an httpOnly SameSite cookie via a BFF. A same-origin XSS on either SPA (or a compromised build-time dependency) can therefore exfiltrate a 30-day session credential directly.",
-   "evidence": "session.ts:16-17 ADMIN_TOKEN_KEY='cm-admin-token' and ADMIN_REFRESH_KEY='cm-admin-refresh'; api.ts:9 REFRESH_KEY='cm-dashboard-refresh' with safeStorageGet('cm-dashboard-token'). auth.service.ts:421 expiresAtMs = Date.now() + 30*24*60*60*1000 (30-day refresh). The storefront (lib/session.ts) sets cm_session as HttpOnly; SameSite=Lax; Secure and never stores the JWT in localStorage. Partial mitigation: web-admin ships script-src 'self' CSP and React auto-escaping, but that does not eliminate the storage exposure.",
-   "impact": "If XSS or a supply-chain compromise executes script on the admin console or dashboard, an attacker can steal a 30-day refresh token and impersonate a platform admin or shop owner across token rotations. The surface with the MOST privilege currently has the WEAKEST token-storage posture.",
-   "rootCause": "The admin console and dashboard remain classic bearer-token SPAs (tokens in JS-reachable storage) while the storefront was re-architected around a BFF keeping the token in an httpOnly cookie; the BFF pattern was not extended to the higher-privilege apps.",
-   "recommendation": "Serve web-admin and web-dashboard through a thin BFF (like the storefront /account BFF) that stores refresh tokens in httpOnly SameSite Secure cookies and exchanges them server-side for short-lived access tokens; or, if the SPA pattern is retained, shorten the refresh-token TTL for those surfaces and add refresh-reuse/device-alert telemetry."
-  },
-  {
-   "id": "SYS4-SEC-005",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "xss / csp",
-   "platform": "web-storefront",
-   "location": "apps/web-storefront/lib/security-headers.ts:44-49",
-   "problem": "The customer-facing storefront ships its Content-Security-Policy as Content-Security-Policy-Report-Only (not enforced) and the script directive is script-src 'self' 'unsafe-inline'. The CSP provides zero blocking of script injection today — it only delivers violation reports to /api/csp-report.",
-   "evidence": "security-headers.ts:44-49 sets Content-Security-Policy-Report-Only with csp beginning default-src 'self', script-src 'self' 'unsafe-inline'... (documented as a deliberate Phase 4 choice to avoid regressing the ISR/static contract). Other hardening headers (nosniff, X-Frame-Options DENY, HSTS, Referrer-Policy) ARE enforced.",
-   "impact": "The storefront (which handles guest PII, addresses and order tracking) has no active XSS mitigation from CSP; the report-only policy plus unsafe-inline means a single injection flaw is fully exploitable with no browser-side backstop.",
-   "rootCause": "Documented trade-off: an enforced nonce-based CSP would force dynamic rendering of every page and regress the ISR/static contract, so enforcement was deferred to a collect-then-tighten loop.",
-   "recommendation": "Promote the storefront CSP to enforced once the violation collector shows no violations, and eliminate 'unsafe-inline' from script-src via nonces or hashes; at minimum remove 'unsafe-inline' and keep Report-Only only for the nonce migration window."
-  },
-  {
-   "id": "SYS4-OPS-001",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "observability",
-   "platform": "API (backend)",
-   "location": "apps/api/src/common/observability/sentry.ts:89; apps/api/src/modules/notifications/outbox.service.ts:192,216; apps/api/src/modules/integrations/webhooks.service.ts:273,527,542; apps/api/src/modules/admin/dunning-scheduler.service.ts:runOnce",
-   "problem": "Background/non-HTTP failure paths are not wired into Sentry and there is no global unhandledRejection/uncaughtException safety net. captureError() is called ONLY from ProblemFilter (the HTTP path), while the outbox worker, webhook delivery/disable logic, and the dunning/retention schedulers log failures with plain console.error/warn or logJson but never ship to Sentry.",
-   "evidence": "grep captureError shows the only production call sites are common/http/problem.filter.ts:97 and :133. grep unhandledRejection|uncaughtException|process.on( over apps/api/src returns NONE. outbox.service.ts:192 console.error('[outbox] poll failed:'), :216 console.error('[outbox] giving up...') (plain text, bypassing json-log redaction AND Sentry); webhooks.service.ts:273/527/542 console.error; dunning-scheduler runOnce catch does logJson but never captureError.",
-   "impact": "Outbox retry exhaustion, webhook auto-disable events, and dunning pass failures (money-adjacent) are invisible to the configured Sentry alerting channel. A recurring dunning/webhook failure would alert no one via the primary channel, and the plain console.error messages bypass the PII redaction every HTTP-path log goes through.",
-   "rootCause": "Sentry integration was added only for the request/response surface. Background workers, which run detached from any HTTP request, were never given a capture path, and no process-level unhandledRejection/uncaughtException handler exists.",
-   "recommendation": "Add a small captureBackgroundError(err, context) wrapper (calls captureError when initialized) and invoke it from the outbox give-up/poll-failed, webhook enqueue/result-tracking/owner-notify, and scheduler catch blocks. Optionally register process.on('unhandledRejection'/'uncaughtException') in main.ts. Convert the outbox/webhooks plain console.* calls to logJson so redaction applies uniformly."
-  },
-  {
-   "id": "SYS4-TST-001",
-   "severity": "Medium",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "coverage-ratchet",
-   "platform": "CI/CD",
-   "location": "apps/api/scripts/coverage-ratchet.ts:284-335; apps/api/scripts/coverage-baseline.json",
-   "problem": "The coverage ratchet is not monotonic for non-critical modules. pnpm test:coverage:update (the documented refresh workflow) rewrites every pattern floor from the current run with no downward guard, so a developer can delete test cases, re-baseline the floor DOWN, and CI passes. Only the 6 criticalMinimums patterns are protected; the other ~24 module/common patterns can be lowered arbitrarily.",
-   "evidence": "coverage-ratchet.ts:284-335 --update branch writes patterns: next (line 329) with only MIN_SUMMARY_FILES and zeroFloorRefusals guards — neither blocks a legitimate downward re-baseline. criticalMinimums lists only tenant/orders/billing/loyalty/refunds/audit. The baseline note still claims 'fails CI on ANY drop (tolerance 0)' while the code now uses PLATFORM_VARIANCE_TOLERANCE_PT=1 (line 222) — stale documentation.",
-   "impact": "The 'coverage can only move up' invariant is an illusion outside the 6 critical paths. Non-critical money-adjacent and control-plane code (admin, integrations/webhooks, shipping, storefront, reports, catalog, notifications, staff, public-api) can silently lose test coverage and the gate stays green.",
-   "rootCause": "The ratchet is self-referential: it trusts the fresh measurement as the new floor. criticalMinimums (SYS3-TST-003) only anchored the highest-value money/tenant paths.",
-   "recommendation": "Treat --update as a PR-reviewed operation: remove it from package.json scripts and require a verify-only CI job, or add a --lower flag that refuses downward changes unless a reviewer-approved --force is passed and the drop is explained. Update the baseline note to reflect the actual 1pt tolerance."
-  },
-  {
-   "id": "SYS4-TST-002",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "mutation-testing",
-   "platform": "CI/CD",
-   "location": "apps/api/stryker.conf.json:thresholds.break=null; .github/workflows/mutation.yml:659-693",
-   "problem": "Mutation testing of the money modules has no enforcement: stryker.conf.json sets thresholds.break: null, so a surviving mutant (a logic bug the unit suite cannot distinguish from correct behavior) in pricing/tax/refund/loyalty never fails CI. The push/PR mutation-sample job is a config smoke test and the full money-module pass is schedule/dispatch-only; both are informational by design.",
-   "evidence": "stryker.conf.json: thresholds { high: 80, low: 60, break: null }. mutation.yml header states 'thresholds.break is null, so a low score is reported but does not fail the job' and 'Record the first full dispatch score as the baseline before setting thresholds.break'. No commit has set a break value; the sample job runs test:mutation on a single range with no pass/fail criterion.",
-   "impact": "The Stryker infrastructure was added to catch untested money-path logic (SYS-TST-010), but a mutant surviving in discount-threshold, tax proration, refund ratios, or loyalty points ships green. The exact-total challenger assertions mitigate but do not close this gap for every branch Stryker mutates.",
-   "rootCause": "Tooling was rolled out informational-first with the intent to record a baseline then set a break threshold; the follow-up (setting thresholds.break) was never completed.",
-   "recommendation": "Run one full pnpm test:mutation dispatch, record the clear-text score, and commit a thresholds.break (e.g. 70-80) so surviving mutants in the money modules fail the scheduled/on-demand job; consider failing the push/PR sample when the single-range score drops."
-  },
-  {
-   "id": "SYS4-TST-003",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "file-budget",
-   "platform": "monorepo (web/api)",
-   "location": "scripts/file-budgets.json:scan; scripts/check-file-budgets.mjs:walkFiles",
-   "problem": "The file-budget 'scan' (auto-detection of unbudgeted oversized files) only covers the mobile Dart directories. Web admin/dashboard/storefront and the API have no unbudgeted-file scan — a new oversized component/service is caught only if it is already in the explicit files list.",
-   "evidence": "file-budgets.json scan array contains only apps/mobile/lib/screens and apps/mobile/lib/widgets. check-file-budgets.mjs runs walkFiles exclusively over scanDirs (the mobile dirs); web/api surfaces are protected only by the hand-maintained files array (a new path must be manually added).",
-   "impact": "The ARCH-008 complexity-budget guarantee is enforced only for mobile and hand-listed files. A new 2000-line admin tab, dashboard page, or API service can be introduced without a budget entry and the CI gate remains green, defeating the ratchet intent.",
-   "rootCause": "The scan mechanism was added for the mobile surface (AUD-C4-030) but never extended to the web apps or API, which rely on a finite explicit list.",
-   "recommendation": "Add scan entries for apps/web-admin/src/tabs, apps/web-admin/src/modals, apps/web-dashboard/src, apps/web-storefront/app (and optionally apps/api/src/modules with a per-file threshold), with extensions ['.tsx','.ts'] so unbudgeted web/api files fail like mobile files."
-  },
-  {
-   "id": "SYS4-CI-002",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "dependency-audit",
-   "platform": "CI/CD",
-   "location": ".github/workflows/security.yml:1268",
-   "problem": "The SCA gate only fails on high/critical advisories (pnpm audit --audit-level=high). Moderate and low advisories — 9 moderate and 4 low as of the recorded baseline — are never gated, and a newly disclosed moderate advisory in a production dependency will not fail CI or the release gate.",
-   "evidence": "security.yml:1268 pnpm audit --audit-level=high --ignore GHSA-333x-w4r6-6crp with comment 'Baseline verified 2026-11-29 (4 low / 9 moderate, zero high)'. The release gate polls only ci/security/workflow-lint/codeql conclusions, so a moderate advisory still lets a v* tag publish.",
-   "impact": "Moderate-severity advisories (often real, exploitable-under-certain-conditions vulnerabilities in production dependencies) are invisible to the automated gate. The 9 currently-unexamined moderates were never individually triaged, only counted.",
-   "rootCause": "The threshold was set at high to avoid noise; the moderate population was documented but never added as an explicit allowlist with per-advisory justification.",
-   "recommendation": "Either lower the gate to --audit-level=moderate (with a reviewed allowlist for the 9 existing moderates), or add a periodic/PR job that lists moderate advisories and requires each to be individually triaged with justification, as GHSA-333x-w4r6-6crp was."
-  },
-  {
-   "id": "SYS4-TST-004",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "coverage-ratchet",
-   "platform": "API (backend)",
-   "location": "apps/api/scripts/typeorm-coverage-ratchet.ts:34; apps/api/scripts/typeorm-coverage-baseline.json",
-   "problem": "The TypeORM (SQL persistence) coverage ratchet uses a 3-percentage-point tolerance, three times looser than the in-memory ratchet's 1pt tolerance. A real regression in the SQL layer can slip through: e.g. orders/typeorm-orders.repository.ts is floored at lines 50.89%, so a genuine ~3pt drop (a newly added untested WHERE/tenant filter) still passes.",
-   "evidence": "typeorm-coverage-ratchet.ts:34 const TOLERANCE = 3; applied at lines 116-120. The committed baseline has tolerance: 3 with floors such as orders/typeorm-orders.repository.ts lines 50.89, catalog/typeorm-catalog.repository.ts 61.6, shipping/typeorm-shipping.repository.ts 46.35.",
-   "impact": "This is the layer that moves money in production (SQL/query-building where a wrong WHERE clause or missing tenant filter is the exact failure mode SYS-TST-003 was created to catch). A 3pt tolerance on a ~50% base means a ~6% relative drop in the SQL money layer ships green.",
-   "rootCause": "The tolerance was sized for data-dependent branch variance between runs, but 3pt is coarse for low-coverage files where every point is a meaningful block of unexercised SQL.",
-   "recommendation": "Tighten the TypeORM tolerance to 1pt (aligning with the in-memory ratchet's 1pt platform-variance decision) and re-verify stability; if flakiness appears, fix the underlying data-dependence rather than widening the tolerance."
-  },
-  {
-   "id": "SYS4-TST-005",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "test-harness",
-   "platform": "API (backend)",
-   "location": "apps/api/scripts/lib/check.ts:finish(); apps/api/scripts/coverage-baseline.json",
-   "problem": "Two weak spots in the test gates: (1) the unit runner's finish() only fails when failed > 0 — a run where every check is accidentally skipped or the registration loop stops would print 'All 0 unit test suites passed' and exit 0; (2) several boot/media surfaces sit at zero function coverage (common/media functions 0, src/app.module.ts functions 0, src/health.controller.ts lines 22) so the ratchet cannot detect a further regression there.",
-   "evidence": "lib/check.ts finish(): if (state.failed > 0) exit 1; else console.log('All ' + state.passed + ' unit test suites passed') — no passed === 0 guard. coverage-baseline.json has common/media functions:0, src/app.module.ts functions:0, src/health.controller.ts lines:22 (documented 'conscious baseline').",
-   "impact": "A silent loss of test registration (botched runUnitTests refactor or removed run*Specs call) would not fail pnpm test; it is only caught indirectly by the coverage ratchet. The media/app.module/health surfaces have no function-coverage floor, so wiring regressions (dropped controller binding, broken media config) are not coverage-gated.",
-   "rootCause": "finish() reports failures but does not assert a minimum assertion count; the zero floors are deliberate baselines for boot-exercised files with no alternative gate protecting their function coverage.",
-   "recommendation": "Add a minimum-assertion guard to finish() (fail when passed === 0) and to the other createChecker consumers; for the zero-function-floor files, keep asserting the boot-smoke / observability live-boot checks that exercise app.module, health.controller and media config at runtime."
-  },
-  {
-   "id": "SYS4-TST-006",
-   "severity": "Low",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "coverage-gap",
-   "platform": "API (backend)",
-   "location": "apps/api/package.json (test:coverage, test:coverage:typeorm); apps/api/scripts/typeorm-coverage-ratchet.ts:summarizeTypeorm",
-   "problem": "Service-layer code paths that only execute against the live Postgres — unique-constraint (23505) / FK-violation handling, RLS-dependent branches, transactional races — have no coverage floor. The unit coverage run uses in-memory seams, and the typeorm coverage run instruments ONLY files matching typeorm-*.repository.ts; the e2e/contract/challenger/financial suites that exercise these DB-dependent branches are not c8-instrumented.",
-   "evidence": "package.json test:coverage = c8 over scripts/unit.spec.ts (in-memory); test:coverage:typeorm = c8 over scripts/repo-parity-typeorm.spec.ts; summarizeTypeorm filters if (!/typeorm-.*\\.repository\\.ts$/.test(normalized)) continue. Services (orders.service.ts, billing.service.ts) are excluded. test:e2e/test:challenger/test:financial/test:concurrency run with no c8 wrapper. Commit 5c51ca6 concedes 'the new lines live in DB-backed flows the unit run cannot reach'.",
-   "impact": "Regression-prone DB branches in the orchestration layer (how a 23505 or failed RLS read maps to problem+json, or how a commission over/under-reversal persists) are covered behaviorally by e2e assertions but have no ratcheted floor, so a silently-removed test would not be caught by either coverage gate.",
-   "rootCause": "The two coverage ratchets were scoped to the pure-logic/in-memory surface and the repository files, leaving the service-orchestration-with-live-DB surface uninstrumented because e2e/challenger suites boot a real server (harder to c8-wrap).",
-   "recommendation": "Add a third lightweight instrumented run (c8 over test:challenger-financial or a focused DB-branch service suite) and ratchet the service files' critical DB branches, or fold those branches into the existing typeorm instrumented suite."
-  },
-  {
-   "id": "SYS4-XSYS-001",
-   "severity": "Medium",
-   "classification": "Confirmed Issue",
-   "category": "cross-platform-consistency / money-document-reconciliation",
-   "platform": "API + storefront + dashboard + mobile (invoice PDF)",
-   "location": "apps/api/src/modules/orders/invoice-pdf.ts:127-158; apps/api/src/modules/orders/entities/invoice.entity.ts:23-35; apps/api/src/modules/orders/orders.service.ts:109-118",
-   "problem": "The customer-facing invoice PDF never prints a shipping or discount row, so its line items + tax do not reconcile to the grand total. For every storefront order (shipping included unless free-shipping threshold met) and every discounted POS order (percent/amount discount or loyalty redemption), the printed document's numbers do not add up: sum(unit price x qty) + tax != TOTAL.",
-   "evidence": "invoice.entity.ts stores only totalPaisa and taxBreakdown (no subtotal/discount/shipping). orders.service.ts:109-118 calls addInvoice with only totalPaisa and taxBreakdown. invoice-pdf.ts:127-133 renders each line at gross unitPricePaisa * item.qty; 142-150 renders full taxBreakdown; 153-158 renders TOTAL = inv.totalPaisa (post-discount). storefront.service.ts:401 computes totalPaisa = subtotal + tax + shipping and :585 stores discountPaisa = loyaltyRedeemedPaisa. The order record and dashboard drawer DO track subtotal/discount/tax/shipping/total, so the invoice and the order disagree on the composition of the same total.",
-   "impact": "A customer (or accountant) reading the invoice cannot reproduce the charged total from the line items and tax shown. For a storefront COD order the invoice total is higher than items+tax by exactly shipping; for a discounted/loyalty-redeemed POS order it is lower by exactly the discount. Financial-document correctness defect.",
-   "rootCause": "The invoice data model (InvoiceEntity/addInvoice/InvoicePdfData) was designed to carry only totalPaisa + taxBreakdown and never extended with subtotal/discount/shipping when discounts (FR-CRM-005 loyalty, POS discount) and storefront shipping were added.",
-   "recommendation": "Extend the invoice record to persist subtotalPaisa, discountPaisa, shippingPaisa (nullable for legacy rows) and add corresponding rows to invoice-pdf.ts (Discount, Delivery/Shipping) so items + tax + shipping - discount = grand total. Migrate/backfill existing invoices or render legacy invoices without the new rows."
-  },
-  {
-   "id": "SYS4-XSYS-002",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "cross-platform-consistency / entity-lifecycle-actor-identity",
-   "platform": "API + storefront + dashboard",
-   "location": "apps/api/src/modules/orders/orders.controller.ts:144; apps/api/src/modules/storefront/storefront.service.ts:593; apps/api/src/modules/admin/admin-case.service.ts:370; apps/web-dashboard/src/components/OrderDetailDrawer.tsx:328",
-   "problem": "The order timeline by actor field is inconsistent across surfaces: the storefront writes the literal string 'customer', while every staff/admin transition writes a raw user UUID. The dashboard renders ev.by verbatim with no name resolution, so shop staff see an opaque UUID next to timeline entries while storefront entries show 'customer'.",
-   "evidence": "storefront.service.ts:593 timeline: [{ status: 'pending', at: now, by: 'customer' }]; orders.controller.ts:144 transition(..., ctx.userId, ...) (UUID); admin-case.service.ts:370 appends by: actorUuid ?? undefined; OrderDetailDrawer.tsx:328 renders {ev.by ? <span>{ev.by}</span> : null} directly. No code path resolves userId to a display name (the storefront track endpoint deliberately strips by).",
-   "impact": "Staff-facing order detail shows raw user UUIDs as the actor of every status change, unreadable and inconsistent with the 'customer' label. It undermines the audit value of the timeline and mixes two actor encodings in one field.",
-   "rootCause": "The by field is overloaded: it holds a human-readable actor label in the storefront checkout path and an opaque internal user id in the tenant/staff/admin paths, and the dashboard renders it without resolving user ids to names.",
-   "recommendation": "Either resolve ctx.userId to a display name/role when building the timeline (or in the dashboard via a staff lookup), or standardize the field to a structured actor { id?, kind, label } and render label. At minimum stop printing a bare UUID in OrderDetailDrawer when the id cannot be resolved."
-  },
-  {
-   "id": "SYS4-XSYS-003",
-   "severity": "Low",
-   "classification": "Confirmed Issue",
-   "category": "cross-platform-consistency / terminology",
-   "platform": "admin console vs dashboard",
-   "location": "apps/web-admin/src/tabs/ShopsTab.tsx:146,260-261; apps/web-dashboard/src/lib/i18n/en.ts:489-495,557-561",
-   "problem": "The admin console renders shop lifecycle statuses and subscription statuses as raw lowercase DB tokens (e.g. 'pending_payment', 'dunning', 'suspended', 'deleted', 'approved'), while the dashboard localizes the same enum values into human labels ('Payment pending', 'Payment due', 'Suspended', 'Active', 'Approved'). The same entity status is presented inconsistently across the two staff surfaces.",
-   "evidence": "ShopsTab.tsx:146 prints subscriptionStatus raw, :260-261 prints s.status raw, :149 renders 'pending_payment'. Dashboard i18n provides billing.status.pending_payment: 'Payment pending', dunning: 'Payment due', suspended: 'Suspended' (en.ts:557-561) and localized order statuses (489-495).",
-   "impact": "Operators using the admin console see internal enum strings with no localization, while the shop owner sees translated labels for the same lifecycle state. Terminology/lifecycle inconsistency between the two operator surfaces.",
-   "rootCause": "The admin console was built with raw-value passthrough for shop/subscription status and never wired the same label/localization maps the dashboard uses (labels.ts / i18n).",
-   "recommendation": "Add a status/localization map in web-admin mirroring the dashboard's labels.ts and i18n keys for shop status (pending/approved/suspended/deleted) and subscription status (trial/active/dunning/suspended/cancelled/pending_payment), and render labels instead of raw tokens."
-  },
-  {
-   "id": "SYS4-XSYS-004",
-   "severity": "Low",
-   "classification": "Potential Risk / Requires Validation",
-   "category": "cross-platform-consistency / cod-money-path",
-   "platform": "API + dashboard",
-   "location": "apps/api/src/modules/reports/reports.service.ts:331-340,356-368; apps/web-dashboard/src/components/CodSummary.tsx:12-26",
-   "problem": "The COD reconciliation report computes a refunds_paisa figure server-side (collected minus post-refund paid_paisa) but no client surface displays it, and the per-row status is derived only from collected >= total_paisa. A delivered COD order later fully refunded therefore still renders as 'Collected' with outstanding 0, while the actually-refunded cash is only present in a JSON field nothing renders.",
-   "evidence": "reports.service.ts:359 refunds = max(0, collected - max(0, o.paidPaisa)); :368 status: collected >= totalPaisa ? 'collected' : 'outstanding'; :331-340 codReport totals drop refundsPaisa; :15 documents the COD CSV as 'deliberately excluding refunds_paisa'. CodSummary.tsx defines CodRow/CodTotals without refunds_paisa and the table renders only collected/outstanding.",
-   "impact": "The COD reconciliation table's 'Collected' total overstates the shop's retained COD cash whenever a delivered COD order is subsequently refunded, because the refund dimension is computed but never surfaced. Whether this is a real defect or a deliberate 'collection vs delivery' scope decision needs product confirmation.",
-   "rootCause": "The report deliberately scopes COD reconciliation to collection-vs-delivery and excludes refunds from the CSV wire layout; refunds_paisa is still computed (used nowhere in the JSON totals or the dashboard table), creating dead data and a UI that cannot distinguish collected-and-retained from collected-and-refunded.",
-   "recommendation": "Confirm the intended scope with product. If the table should reflect net retained COD cash, surface refunds_paisa (a 'Refunded' column and net collected KPI) in CodSummary and include it in totals/CSV; if the exclusion stands, stop computing/returning the unused refunds_paisa to avoid implying a refund-aware reconciliation the UI never shows."
+  "meta": {
+    "remediation": {
+      "status": "REMEDIATED — all 37 findings fixed",
+      "commits": "eca1d4f + CI-stabilization follow-ups through 9ece4b4",
+      "verifiedBy": "CI run 46983015246 — ALL FIVE JOBS GREEN (build, e2e, browser-e2e, mobile, clean-checkout-smoke)",
+      "notes": "Full mutation pass 86.96 >= 70; api unit 380; e2e shards 148+173+148+154; storefront 174; dashboard 211; admin 82; mobile 171; migrations 085-087 applied; plans behind SECURITY DEFINER; admin-role enum removed"
+    }
   }
- ],
- "executiveSummary": "Third full-platform audit (SYS4) of ClothMarket synthesized from 7 dimension auditors: backend API+DB, web storefront, dashboard, admin console, mobile Flutter, security/tenant, and CI-CD/observability, plus a cross-platform consistency pass. 37 findings survived verification and re-numbering; none were invented and no duplicates required merging (the two FIN-001 survivors are distinct code paths, kept separate). Severity: 0 Critical, 2 High, 12 Medium, 23 Low; 26 Confirmed, 11 Potential Risk / Requires Validation. The two Highs are both re-verified against source: SYS4-FIN-001 (admin dispute partial refund over-reverses commission because refundDispute mutates paid_paisa before the 3-arg reverseCommission call — the returns/POS fix was never applied here) and SYS4-WEB-001 (marketplace_search returns an un-cast bigint price_paisa, and formatPaisa's strict Number.isFinite collapses the string to 'Rs 0.00' on the primary discovery surface). Dominant themes: residual financial-integrity gaps, least-privilege/RBAC drift (plans write grants, unguarded shop register, localStorage refresh tokens), and CI/coverage gates that are weaker than their documentation claims (non-monotonic ratchet, null mutation break, 3pt TypeORM tolerance). No Critical/data-loss or confirmed privilege-escalation defect was found.",
- "sections": {
-  "criticalHigh": "No Critical findings. Two High, both re-verified against source. SYS4-FIN-001: refundDispute (admin-case.service.ts:304-308) writes setPaidPaisa before calling reverseCommission with the legacy 3-arg signature, so a partial refund re-reads the reduced paid_paisa and over-reverses commission (10000->refund 4000 reverses 667 instead of 400). SYS4-WEB-001: /marketplace/search returns a raw SELECT * where price_paisa is bigint (string in node-postgres, no global parser override), and formatPaisa's Number.isFinite rejects it, rendering 'Rs 0.00' on the homepage discovery grid.",
-  "bugsCrashes": "Confirmed correctness bugs: SYS4-FIN-001 (commission over-reversal on partial dispute refund), SYS4-FIN-002 (voided delivered order keeps full commission), SYS4-WEB-001 (every marketplace price renders Rs 0.00), SYS4-API-001 (Z-report bare-date window is UTC-shifted vs PKT). Crash/exception risk: SYS4-MOB-004 (post-await BuildContext use without mounted guard -> rare uncaught framework exception). No data-loss or crash-on-main-path bugs found.",
-  "brokenWorkflows": "SYS4-WEB-001 (price display broken on discovery). SYS4-WEB-003 (checkout for missing shop returns 200 with a permanently-retryable banner instead of 404). SYS4-DSH-002 (COD 'Mark delivered' amount unvalidated -> NaN serializes to null -> raw 400). SYS4-ADM-001 (Refund/Cancel-order buttons render for order-less disputes). SYS4-ADM-002 (self-block button surfaces a 400). SYS4-MOB-007 (silent noop when scanning a non-active SKU). SYS4-MOB-002 (barcode scanner lacks runtime CAMERA request on Android 6+). SYS4-CI-001 (release gate skips the localhost-API check exactly when VITE_API_URL is unset).",
-  "deadCode": "SYS4-SEC-003: the dead 'admin' value remains in the role_name enum and three authorization helpers, and the SYS-ADM-006 re-sync path is unreachable for it (a latent full-lockout trap). SYS4-XSYS-004: refunds_paisa is computed in the COD report but rendered nowhere (dead JSON data). SYS4-FIN-001/FIN-002: reverseCommission's legacy collectedPaisa fallback branch is the only remaining dead 3-arg caller path once the two fixes land. No fully dead feature/route/link was identified.",
-  "missingFeatures": "SYS4-DSH-003: 'refunded'/'dispute_refund' statuses exist in the enum and label map but are absent from the dashboard status filter. SYS4-ADM-003: admin console has no bidi/i18n isolation for Urdu user content (dashboard has full en/ur + RTL). SYS4-MOB-002: no runtime CAMERA permission request and no MobileScanner errorBuilder. SYS4-OPS-001: background workers lack a Sentry capture path and there is no process-level unhandledRejection/uncaughtException net.",
-  "crossPlatformConflicts": "SYS4-WEB-002 (?city= has two uncoordinated owners: shop-directory server-side and marketplace search client-side). SYS4-XSYS-001 (invoice PDF omits shipping/discount so items+tax != total, while the order record tracks them). SYS4-XSYS-002 (timeline 'by' mixes literal 'customer' with raw user UUIDs). SYS4-XSYS-003 (admin prints raw DB tokens where dashboard prints localized labels). SYS4-XSYS-004 (COD 'Collected' overstates retained cash; refunds computed but hidden). SYS4-MOB-003 (online vs offline POS discount diverge on comma-formatted amounts). SYS4-API-001 (Z-report day boundary disagrees with KPI/orders surfaces).",
-  "authSecurity": "SYS4-SEC-001: migration 081 grants INSERT/UPDATE/DELETE on the RLS-less plans table to the shared clothmarket app role, breaking migration 013's read-only boundary. SYS4-SEC-002: Merchant Onboarding card renders during read-only support sessions AND POST /shops/register has no guard, so a 'read-only' session can create a shop. SYS4-DSH-001: 2FA card renders in read-only but every action 403s. SYS4-SEC-004: admin+dashboard keep 30-day refresh tokens in localStorage while the storefront uses an httpOnly BFF cookie (privilege inversion). SYS4-SEC-005: storefront CSP is Report-Only with 'unsafe-inline' (no blocking). SYS4-SEC-003: dead 'admin' role enum value selects the platform-admin lane. SYS4-MOB-005: Sentry redaction misses event.request/contexts. SYS4-CI-002: SCA gate ignores moderate/low advisories.",
-  "apiDatabase": "SYS4-FIN-001/FIN-002 (reverseCommission at the DB layer: mutated-read basis on dispute, absent on invoice-void). SYS4-WEB-001 (raw SELECT * exposes un-cast bigint; all other read paths use ::text casts or entity bigint transformers). SYS4-API-001 (raw new Date(from) vs PKT getPktDayRange). SYS4-SEC-001 (plans write grants to the app role with no RLS). SYS4-SEC-003 (role_name enum + tenant-middleware dispatch keyed on the legacy string).",
-  "dataIntegrity": "SYS4-FIN-001 (over-reversed commission and inflated commission_reversals row). SYS4-FIN-002 (commission_paisa never corrected on a voided delivered order). SYS4-API-001 (Z-report totals can disagree with KPIs for the same PKT day). SYS4-MOB-001 (offline sale with an invalid customer phone is permanently stranded and must be discarded). SYS4-MOB-003 (offline replay drops a comma-formatted discount, replaying at full price). SYS4-XSYS-001 (invoice numbers do not reconcile to the charged total). SYS4-XSYS-004 (COD 'Collected' overstates retained cash after refunds).",
-  "performance": "Only two concrete items: SYS4-MOB-006 (unbounded temp-PDF accumulation per receipt on the POS device) and SYS4-WEB-002 (extra marketplace-search API fan-out triggered by directory-only city links). No runtime hot-path or N+1 regression was identified; the CI/coverage findings are quality gates, not runtime performance.",
-  "offlineSync": "SYS4-MOB-001: an offline POS sale whose customer phone fails the server PHONE_PATTERN can never replay and the dead-letter UI offers no phone edit (discard-with-audit only). SYS4-MOB-003: the offline discount derivation (double.tryParse) diverges from the exact paisa parse used online, dropping comma-formatted discounts on replay. SYS4-MOB-002: the barcode scanner (the primary offline capture input) lacks runtime CAMERA permission on Android.",
-  "uxA11y": "SYS4-ADM-003 (no bidi isolation for Urdu/RTL user content in the admin console — digit-run/phone-number scrambling risk). SYS4-WEB-003 (misleading retry banner instead of 404). SYS4-DSH-002 (developer-facing 'cod_amount_paisa is required' instead of inline guidance). SYS4-ADM-001 (unusable Refund/Cancel for order-less disputes). SYS4-ADM-002 (active self-block button). SYS4-MOB-007 (silent noop on non-active SKU scan). SYS4-DSH-001 (controls that always 403 in read-only). SYS4-XSYS-002 (bare UUID in the staff timeline).",
-  "seo": "No material new SEO finding. SYS4-WEB-003 is negligible (checkout is noindex). SYS4-WEB-001 degrades content correctness on the discovery surface (price accuracy) but is a display bug rather than an indexation/structured-data issue. The storefront CSP (SYS4-SEC-005) is a security concern, not SEO. No sitemap/meta/canonical issues surfaced in this pass.",
-  "testingGaps": "SYS4-TST-001 (coverage ratchet non-monotonic outside the 6 criticalMinimums; --update can lower floors). SYS4-TST-002 (Stryker thresholds.break=null — surviving money-module mutants never fail). SYS4-TST-003 (file-budget auto-scan covers only mobile Dart dirs). SYS4-TST-004 (TypeORM ratchet uses 3pt tolerance vs 1pt elsewhere). SYS4-TST-005 (unit runner exits 0 when zero suites pass; zero function-coverage floors for media/app.module/health). SYS4-TST-006 (DB-backed service branches in e2e/challenger/financial suites are not c8-instrumented). SYS4-CI-002 (SCA gate ignores moderate/low advisories).",
-  "architectureDebt": "SYS4-SEC-001 (admin plan writes bypass the SECURITY DEFINER pattern, widening the shared app role). SYS4-SEC-004 (highest-privilege SPAs still use localStorage bearer tokens while the lower-privilege storefront was moved to an httpOnly BFF). SYS4-XSYS-001 (invoice data model lacks subtotal/discount/shipping, forcing the PDF to misrepresent totals). SYS4-OPS-001 (observability wired only to the HTTP request path). SYS4-TST-006 (coverage ratchets scoped to in-memory + repository files, leaving service orchestration uninstrumented). SYS4-XSYS-002 (the 'by' timeline field overloaded between label and id).",
-  "designOptimizations": "SYS4-ADM-003 (add bidi-isolated rendering for user-supplied text as a design/a11y refinement). SYS4-XSYS-002 (replace the overloaded string 'by' with a structured actor and render a label). SYS4-ADM-001 (branch dispute remedy UI on target?.order type before showing order actions). SYS4-XSYS-003 (a single shared status-label map to end raw-token passthrough). SYS4-MOB-007 (add a non-active SKU feedback state).",
-  "featureOptimizations": "SYS4-DSH-003 (add refunded/dispute_refund filter options). SYS4-XSYS-004 (surface or drop refunds_paisa after a product decision on COD net-retained scope). SYS4-MOB-002 (add a camera-permission request + error state). SYS4-MOB-001 (add a customer-phone edit to the dead-letter dialog). SYS4-CI-002 (triage the 9 moderate advisories individually). SYS4-DSH-001/ADM-002 (hide/disable controls the server will refuse, closing UI/server parity).",
-  "roadmap": "Phase 0: SYS4-WEB-001 and SYS4-FIN-001 (the two production-visible/money defects). Phase 1: SYS4-FIN-002, SYS4-SEC-002. Phase 2: SYS4-SEC-004, SYS4-SEC-005, SYS4-SEC-001, SYS4-SEC-003. Phase 3: SYS4-OPS-001, SYS4-CI-001, SYS4-TST-001/002/003, SYS4-CI-002. Phase 4: SYS4-XSYS-001..004, SYS4-WEB-002, SYS4-API-001. Phase 5: SYS4-MOB-001..007. Phase 6: SYS4-DSH-001/002/003, SYS4-ADM-001/002/003, SYS4-TST-004/005/006, SYS4-WEB-003. Full detail in phases."
- },
- "matrices": {
-  "feature": [
-   {
-    "Feature": "Marketplace search pricing",
-    "Surface": "web-storefront + API",
-    "Status": "Broken (all Rs 0.00)",
-    "Finding": "SYS4-WEB-001"
-   },
-   {
-    "Feature": "Commission reversal (returns/POS)",
-    "Surface": "API",
-    "Status": "Correct (collectedPaisa passed)",
-    "Finding": "SYS4-FIN-001"
-   },
-   {
-    "Feature": "Commission reversal (admin dispute)",
-    "Surface": "API",
-    "Status": "Over-reverses partial refunds",
-    "Finding": "SYS4-FIN-001"
-   },
-   {
-    "Feature": "Commission reversal (invoice void)",
-    "Surface": "API",
-    "Status": "Missing entirely",
-    "Finding": "SYS4-FIN-002"
-   },
-   {
-    "Feature": "POS Z-report date window",
-    "Surface": "API",
-    "Status": "UTC-shifted for bare dates",
-    "Finding": "SYS4-API-001"
-   },
-   {
-    "Feature": "Checkout deep-link 404",
-    "Surface": "storefront",
-    "Status": "200 + retry banner",
-    "Finding": "SYS4-WEB-003"
-   },
-   {
-    "Feature": "Marketplace city filter",
-    "Surface": "storefront",
-    "Status": "Dual-owner parameter",
-    "Finding": "SYS4-WEB-002"
-   },
-   {
-    "Feature": "Merchant onboarding (support session)",
-    "Surface": "dashboard + API",
-    "Status": "Ungated UI + unguarded route",
-    "Finding": "SYS4-SEC-002"
-   },
-   {
-    "Feature": "2FA self-service (support session)",
-    "Surface": "dashboard",
-    "Status": "UI/server mismatch (403)",
-    "Finding": "SYS4-DSH-001"
-   },
-   {
-    "Feature": "COD Mark delivered validation",
-    "Surface": "dashboard",
-    "Status": "Missing",
-    "Finding": "SYS4-DSH-002"
-   },
-   {
-    "Feature": "Dispute remedy buttons",
-    "Surface": "admin",
-    "Status": "Renders for order-less disputes",
-    "Finding": "SYS4-ADM-001"
-   },
-   {
-    "Feature": "User block (self)",
-    "Surface": "admin",
-    "Status": "Not disabled",
-    "Finding": "SYS4-ADM-002"
-   },
-   {
-    "Feature": "Order status filter",
-    "Surface": "dashboard",
-    "Status": "Missing refunded/dispute_refund",
-    "Finding": "SYS4-DSH-003"
-   },
-   {
-    "Feature": "POS barcode scan",
-    "Surface": "mobile",
-    "Status": "No runtime CAMERA request",
-    "Finding": "SYS4-MOB-002"
-   },
-   {
-    "Feature": "POS offline replay (phone)",
-    "Surface": "mobile",
-    "Status": "Strandable sale",
-    "Finding": "SYS4-MOB-001"
-   },
-   {
-    "Feature": "POS discount (offline)",
-    "Surface": "mobile",
-    "Status": "Comma input dropped",
-    "Finding": "SYS4-MOB-003"
-   },
-   {
-    "Feature": "Invoice PDF composition",
-    "Surface": "API + customer",
-    "Status": "No shipping/discount rows",
-    "Finding": "SYS4-XSYS-001"
-   }
-  ],
-  "workflow": [
-   {
-    "Workflow": "Partial dispute refund",
-    "Path": "admin-case.service",
-    "Status": "Over-reverses commission",
-    "Finding": "SYS4-FIN-001"
-   },
-   {
-    "Workflow": "Invoice void (delivered)",
-    "Path": "orders.service",
-    "Status": "Commission not reversed",
-    "Finding": "SYS4-FIN-002"
-   },
-   {
-    "Workflow": "Marketplace search render",
-    "Path": "controller -> UI",
-    "Status": "Price renders zero",
-    "Finding": "SYS4-WEB-001"
-   },
-   {
-    "Workflow": "Checkout load",
-    "Path": "page -> client",
-    "Status": "No 404 for missing shop",
-    "Finding": "SYS4-WEB-003"
-   },
-   {
-    "Workflow": "POS offline sync/replay",
-    "Path": "offline_queue",
-    "Status": "Invalid phone strands sale",
-    "Finding": "SYS4-MOB-001"
-   },
-   {
-    "Workflow": "POS scan add-to-cart",
-    "Path": "pos_screen",
-    "Status": "Silent noop",
-    "Finding": "SYS4-MOB-007"
-   },
-   {
-    "Workflow": "Release (v* tag)",
-    "Path": "release.yml",
-    "Status": "localhost bundle can ship",
-    "Finding": "SYS4-CI-001"
-   },
-   {
-    "Workflow": "Coverage re-baseline",
-    "Path": "coverage-ratchet",
-    "Status": "Non-monotonic",
-    "Finding": "SYS4-TST-001"
-   },
-   {
-    "Workflow": "Z-report generation",
-    "Path": "pos.service",
-    "Status": "UTC vs PKT boundary",
-    "Finding": "SYS4-API-001"
-   }
-  ],
-  "api": [
-   {
-    "Endpoint/Surface": "/marketplace/search",
-    "Method": "GET",
-    "Issue": "bigint price_paisa returned as string",
-    "Finding": "SYS4-WEB-001"
-   },
-   {
-    "Endpoint/Surface": "POST /shops/register",
-    "Method": "POST",
-    "Issue": "No auth/scoped guard",
-    "Finding": "SYS4-SEC-002"
-   },
-   {
-    "Endpoint/Surface": "/pos/z-report",
-    "Method": "GET",
-    "Issue": "Raw new Date(from) parse",
-    "Finding": "SYS4-API-001"
-   },
-   {
-    "Endpoint/Surface": "reverseCommission (repository)",
-    "Method": "DB",
-    "Issue": "Fallback reads mutated paid_paisa",
-    "Finding": "SYS4-FIN-001"
-   },
-   {
-    "Endpoint/Surface": "voidInvoice (service)",
-    "Method": "service",
-    "Issue": "No reverseCommission call",
-    "Finding": "SYS4-FIN-002"
-   },
-   {
-    "Endpoint/Surface": "marketplace ?city=",
-    "Method": "query",
-    "Issue": "Two uncoordinated consumers",
-    "Finding": "SYS4-WEB-002"
-   },
-   {
-    "Endpoint/Surface": "2FA status/enroll/disable",
-    "Method": "POST",
-    "Issue": "403 for scoped; UI ungated",
-    "Finding": "SYS4-DSH-001"
-   }
-  ],
-  "permission": [
-   {
-    "Role/Actor": "clothmarket app role",
-    "Surface": "plans table",
-    "Gap": "Write grants, no RLS",
-    "Finding": "SYS4-SEC-001"
-   },
-   {
-    "Role/Actor": "Scoped support token",
-    "Surface": "POST /shops/register",
-    "Gap": "Not rejected (write allowed)",
-    "Finding": "SYS4-SEC-002"
-   },
-   {
-    "Role/Actor": "Scoped support token",
-    "Surface": "dashboard Merchant card",
-    "Gap": "Rendered with active buttons",
-    "Finding": "SYS4-SEC-002"
-   },
-   {
-    "Role/Actor": "Scoped support token",
-    "Surface": "dashboard 2FA card",
-    "Gap": "Rendered; server 403s",
-    "Finding": "SYS4-DSH-001"
-   },
-   {
-    "Role/Actor": "Tenant role 'admin'",
-    "Surface": "tenant middleware",
-    "Gap": "Dead enum value locks out",
-    "Finding": "SYS4-SEC-003"
-   },
-   {
-    "Role/Actor": "Platform admin",
-    "Surface": "own user row",
-    "Gap": "Block button active",
-    "Finding": "SYS4-ADM-002"
-   },
-   {
-    "Role/Actor": "Non-owner staff",
-    "Surface": "Merchant onboarding",
-    "Gap": "Visibility undecided",
-    "Finding": "SYS4-SEC-002"
-   }
-  ],
-  "entityState": [
-   {
-    "Entity": "Order",
-    "Transition": "delivered -> returned (void)",
-    "Issue": "Commission kept",
-    "Finding": "SYS4-FIN-002"
-   },
-   {
-    "Entity": "Order",
-    "Transition": "dispute partial refund",
-    "Issue": "Commission over-reversed",
-    "Finding": "SYS4-FIN-001"
-   },
-   {
-    "Entity": "Order",
-    "Transition": "refunded / dispute_refund",
-    "Issue": "Not filterable in dashboard",
-    "Finding": "SYS4-DSH-003"
-   },
-   {
-    "Entity": "Order timeline",
-    "Transition": "by actor field",
-    "Issue": "'customer' vs raw UUID",
-    "Finding": "SYS4-XSYS-002"
-   },
-   {
-    "Entity": "Shop/subscription status",
-    "Transition": "admin render",
-    "Issue": "Raw DB tokens",
-    "Finding": "SYS4-XSYS-003"
-   },
-   {
-    "Entity": "POS sale (offline)",
-    "Transition": "failed replay",
-    "Issue": "Stranded, no phone edit",
-    "Finding": "SYS4-MOB-001"
-   },
-   {
-    "Entity": "role_name enum",
-    "Transition": "'admin' value",
-    "Issue": "Dead trap",
-    "Finding": "SYS4-SEC-003"
-   },
-   {
-    "Entity": "Invoice PDF",
-    "Transition": "items + tax",
-    "Issue": "!= grand total",
-    "Finding": "SYS4-XSYS-001"
-   },
-   {
-    "Entity": "COD report",
-    "Transition": "collected vs refunded",
-    "Issue": "refunds hidden",
-    "Finding": "SYS4-XSYS-004"
-   }
-  ],
-  "crossSystem": [
-   {
-    "Pair": "storefront vs API (price)",
-    "Divergence": "bigint string vs number contract",
-    "Finding": "SYS4-WEB-001"
-   },
-   {
-    "Pair": "dashboard vs admin (status labels)",
-    "Divergence": "localized vs raw tokens",
-    "Finding": "SYS4-XSYS-003"
-   },
-   {
-    "Pair": "online vs offline POS (discount)",
-    "Divergence": "comma dropped offline",
-    "Finding": "SYS4-MOB-003"
-   },
-   {
-    "Pair": "storefront vs staff (timeline by)",
-    "Divergence": "customer vs UUID",
-    "Finding": "SYS4-XSYS-002"
-   },
-   {
-    "Pair": "returns/POS vs admin dispute (commission)",
-    "Divergence": "collected snapshot vs mutated read",
-    "Finding": "SYS4-FIN-001"
-   },
-   {
-    "Pair": "admin+dashboard vs storefront (tokens)",
-    "Divergence": "localStorage vs httpOnly BFF",
-    "Finding": "SYS4-SEC-004"
-   },
-   {
-    "Pair": "Z-report vs KPI/reports (date)",
-    "Divergence": "UTC vs PKT boundary",
-    "Finding": "SYS4-API-001"
-   },
-   {
-    "Pair": "directory vs marketplace (city param)",
-    "Divergence": "dual consumer",
-    "Finding": "SYS4-WEB-002"
-   }
-  ]
- },
- "totals": {
-  "critical": 0,
-  "high": 2,
-  "medium": 12,
-  "low": 23,
-  "brokenWorkflows": 8,
-  "deadWorkflows": 0,
-  "deadFeaturesCode": 0,
-  "deadLinksRoutesScreens": 0,
-  "missingFeatures": 3,
-  "apiIssues": 1,
-  "dataIssues": 5,
-  "securityIssues": 8,
-  "performanceIssues": 1,
-  "crossSystemConflicts": 5,
-  "testingGaps": 6
- },
- "verdict": "Partially Audited — 7 dimensions covered backend API+DB, web storefront, dashboard, admin console, mobile Flutter, security/tenant and CI/CD/observability, plus cross-platform consistency, and the two High findings were re-verified against source. Gaps: no dedicated public-API/third-party consumer dimension, no load/performance profiling or SEO/accessibility audit beyond incidental items, and 11 findings remain 'Potential Risk / Requires Validation' (latent or runtime-dependent paths — e.g. SYS4-MOB-002 camera permission, SYS4-SEC-003 role enum, SYS4-SEC-004 token storage, SYS4-SEC-001 plans grants) that static review cannot fully confirm without production traffic/crash telemetry or a live Postgres.",
- "phases": {
-  "phase0": "No Critical defects. Immediate (production-visible/money): SYS4-WEB-001 — coerce price_paisa to Number (and/or cast ::text) in /marketplace/search; one-line fix restoring the homepage price display. SYS4-FIN-001 — pass the pre-refund `paid` value as the 4th arg to reverseCommission in refundDispute, plus a regression test asserting round(commission*refund/paid).",
-  "phase1": "SYS4-FIN-002 — add reverseCommission?.(tenantId, order.id, priorPaidPaisa, priorPaidPaisa) inside voidInvoice before setPaidPaisa (and mirror in cancel), with a void-of-delivered test. SYS4-SEC-002 — gate the Merchant Onboarding card behind {!scoped && ...} and reject scoped tokens on POST /shops/register (resolveIdentityFromCaller).",
-  "phase2": "Security hardening: SYS4-SEC-004 — move admin/dashboard refresh tokens to an httpOnly BFF cookie or shorten TTL + add reuse telemetry. SYS4-SEC-005 — promote storefront CSP to enforced and remove 'unsafe-inline'. SYS4-SEC-001 — move plan writes into a SECURITY DEFINER function and drop the app-role INSERT/UPDATE/DELETE grants. SYS4-SEC-003 — drop 'admin' from role_name and dispatch platform-admin solely on is_platform_admin.",
-  "phase3": "CI/observability gates: SYS4-OPS-001 — captureBackgroundError from outbox/webhook/scheduler catch blocks + process-level handlers + logJson conversion. SYS4-CI-001 — force the release API-URL gate on IS_TAG. SYS4-TST-002 — record a baseline and set thresholds.break. SYS4-TST-003 — extend file-budget scan to web/api dirs. SYS4-TST-001 — make --update monotonic/review-gated and fix the stale tolerance note. SYS4-CI-002 — gate moderate advisories or triage each individually.",
-  "phase4": "Cross-platform consistency: SYS4-XSYS-001 — add subtotal/discount/shipping to the invoice model and PDF (with backfill). SYS4-XSYS-002 — structured actor or name resolution in the timeline. SYS4-XSYS-003 — status label map in web-admin. SYS4-XSYS-004 — product decision on COD refunds_paisa then surface or drop. SYS4-WEB-002 — single owner for ?city=. SYS4-API-001 — reuse getPktDayRange in zReport.",
-  "phase5": "Mobile fixes: SYS4-MOB-001 — validate/normalize phone at capture and add a dead-letter phone edit. SYS4-MOB-002 — runtime CAMERA request + MobileScanner errorBuilder. SYS4-MOB-003 — use exact _discountAmountPaisa in enqueueOfflineSale. SYS4-MOB-004 — mounted guards before post-await context use. SYS4-MOB-005 — extend Sentry redaction to event.request/contexts. SYS4-MOB-006 — delete temp PDF in a finally. SYS4-MOB-007 — feedback SnackBar for non-active SKUs.",
-  "phase6": "Low/tech-debt cleanup: SYS4-DSH-001 (hide 2FA card when scoped), SYS4-DSH-002 (validate COD amount), SYS4-DSH-003 (add refunded/dispute_refund filter options), SYS4-ADM-001 (branch dispute remedies on target.order), SYS4-ADM-002 (disable self-block), SYS4-ADM-003 (bidi isolation in admin), SYS4-TST-004 (tighten TypeORM tolerance to 1pt), SYS4-TST-005 (fail on zero suites; keep boot-smoke for zero floors), SYS4-TST-006 (instrument DB-backed service branches), SYS4-WEB-003 (404 for missing checkout shop)."
- }
 }
