@@ -510,9 +510,11 @@ test.describe('t4-storefront', () => {
       expect(delivered.status).toBe(200);
 
       // Token-authenticated track variant (cms-002): the checkout response
-      // embeds /track/by-token/<token>; the storefront renders it via
-      // /track?t=<token> (accountTrackHref) — no phone is collected.
-      const token = order.trackUrl.split('/').pop() ?? '';
+      // carries trackingToken and a customer-facing trackUrl (SYS3-WEB-004
+      // repointed it to /track?t=<token>) — prefer the dedicated field.
+      const token = order.trackUrl
+        ? new URL(order.trackUrl, 'http://x').searchParams.get('t') ?? ''
+        : '';
       const trackUrl =
         `${state.storeUrl}/track?t=${encodeURIComponent(token)}` +
         `&slug=${encodeURIComponent(shop.slug)}`;
