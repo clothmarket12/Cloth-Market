@@ -13,7 +13,8 @@
       "rootCause": "The FIN-001 remediation added a collectedPaisa pre-refund snapshot parameter to reverseCommission and threaded it through RefundAccountingService (returns/POS), but AdminCaseService.refundDispute was not updated: it still calls reverseCommission with the legacy 3-argument signature and relies on the fallback that reads the mutable paid_paisa column after it has already been reduced.",
       "recommendation": "Capture the pre-refund collected amount in refundDispute (the paid variable at admin-case.service.ts:294 is already that value) and pass it as the 4th argument: reverseCommission?.(report.tenantId, order.id, refundPaisa, paid). Add a unit test asserting a partial dispute refund reverses exactly round(commission * refundPaisa / paid).",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-FIN-002",
@@ -28,7 +29,8 @@
       "rootCause": "The FIN-001 fix added commission reversal to the shared refund-accounting service and to the admin dispute path, but the invoice-void (and order-cancel) money block in OrdersService — which predates and duplicates the refund-accounting logic — was not extended with the reverseCommission call.",
       "recommendation": "Add reverseCommission?.(tenantId, order.id, priorPaidPaisa, priorPaidPaisa) inside the voidInvoice refund block before setPaidPaisa, using the pre-zeroed priorPaidPaisa captured at orders.service.ts:318, and mirror it in cancel() for symmetry. Add a test covering void-of-delivered-online-order commission reversal.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-SEC-001",
@@ -43,7 +45,8 @@
       "rootCause": "Admin plan CRUD was implemented as direct SQL on the shared least-privilege app role instead of through a SECURITY DEFINER function (the pattern already used for platform_list_shops, platform_run_dunning, platform_moderate_target), forcing the grant to be widened for the whole role.",
       "recommendation": "Move createPlan/updatePlan into a SECURITY DEFINER function (e.g. platform_upsert_plan) so the app role keeps only SELECT on plans, then drop the INSERT/UPDATE/DELETE grants. At minimum, document the change and add a test asserting the app role cannot write plans without going through the admin function.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-API-001",
@@ -58,7 +61,8 @@
       "rootCause": "zReport retains the pre-fix new Date(from) parsing that was centralized into getPktDayRange for the other surfaces during the SYS3-API-005 remediation; the POS aggregate path was not included.",
       "recommendation": "Reuse reports.service.window() logic in zReport — expand bare YYYY-MM-DD via getPktDayRange and reject invalid/inverted ranges. Add a regression test that zReport('2026-12-01','2026-12-01') matches ReportsService.kpis for the same inputs.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-WEB-001",
@@ -73,7 +77,8 @@
       "rootCause": "Cross-surface type-contract drift: the API exposes a bigint column un-cast in a raw SELECT * projection (unlike all other catalog/shipping read paths that cast ::text or use an entity transformer), and the storefront format helper relies on strict numeric typing with no runtime coercion.",
       "recommendation": "In marketplace.controller.ts (search), map raw rows and coerce price_paisa: Number(r.price_paisa) (and/or cast price_paisa::text in the SQL, matching the catalog repository pattern), or add a defensive Number(...) coercion in MarketplaceSearch before formatPaisa. Add a unit test asserting a non-zero render when price_paisa arrives as a string.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-WEB-002",
@@ -88,7 +93,8 @@
       "rootCause": "The city parameter was added to parseMarketplaceParams for marketplace search while simultaneously being resolved server-side for the shop directory, creating two owners for the same URL parameter with no shared contract.",
       "recommendation": "Decide and document a single owner for ?city=. If directory-only, exclude city from parseMarketplaceParams.present (or have MarketplaceSearch ignore city); if combined is intended, update the page comment and ensure the injected search results do not appear above an anchored directory view (or add an explicit 'searching by city' state).",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-WEB-003",
@@ -103,7 +109,8 @@
       "rootCause": "The checkout client treats 'shop not found' and 'API unreachable' as the same failure class because it uses a single try/catch around a Promise.all of independent loads and never inspects the thrown error message/status.",
       "recommendation": "Distinguish SHOP_NOT_FOUND from transient failure (catch getShop separately and render a non-retryable not-found state with a back-to-shops link, or resolve the shop server-side and notFound() on 404, mirroring the shop page).",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-SEC-002",
@@ -118,7 +125,8 @@
       "rootCause": "The Merchant Onboarding panel was added (F-16) without the scoped/canMutate gate applied to other panels in the AUD-C1-037 hardening pass; the public /shops/register endpoint was never included in scoped-token default-deny.",
       "recommendation": "Wrap the Merchant Onboarding card in {!scoped && (...)} (or canMutate) and decide whether non-owner staff should see it. For defense-in-depth, reject scoped tokens on POST /shops/register (call resolveIdentityFromCaller / check ctx.scoped, as resolvePhone does in auth.controller.ts:556-563).",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-DSH-001",
@@ -133,7 +141,8 @@
       "rootCause": "The server hardened 2FA endpoints against scoped tokens (P4-H02) but the dashboard screen was not updated to hide the panel the way it hides other mutation panels.",
       "recommendation": "Hide (or clearly disable with the read-only banner) the 2FA card when scoped is true, mirroring canSetPin/canMutate gating already used on the same screen.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-DSH-002",
@@ -148,7 +157,8 @@
       "rootCause": "The COD path was updated to decimal-string parsing (AUD-C3-025) but never gained the finite/positive validation that the refund and stock-adjust paths received.",
       "recommendation": "After toHundredths(amount), add if (!Number.isFinite(codAmountPaisa) || codAmountPaisa < 0) { setError(...); return; } before POSTing, matching ReportsTab.tsx:118-125.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-ADM-001",
@@ -163,7 +173,8 @@
       "rootCause": "The dispute branch assumes every dispute targets an order, but CaseTarget also allows a product or shop target, and the UI does not branch on the target before showing order-specific remedies.",
       "recommendation": "Only render Refund/Cancel order when reportDetail.target?.order is present; otherwise show a muted 'no order target' note, matching the reportDetail.target?.order && <OrderCaseBlock ...> guard at line 243.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-ADM-002",
@@ -178,7 +189,8 @@
       "rootCause": "The server added the self-block guard without a corresponding UI hint, and the Users tab does not know which row is ctx.userId.",
       "recommendation": "Expose the caller's user id to the Users tab and disable/hide the Block button for that row, matching how SettingsScreen disables self-demote/self-delete (SettingsScreen.tsx:150,172).",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-ADM-003",
@@ -193,7 +205,8 @@
       "rootCause": "The admin console was never brought into the dashboard's i18n/bidi system (out of scope of prior passes focused on the merchant-facing dashboard).",
       "recommendation": "At minimum, wrap user-supplied free-text and phone/identifier fields in a bidi-isolated component (<bdi> or a Ltr equivalent) and set an explicit lang attribute on the admin root. Confirm with the owner whether English-only operator chrome is an explicit product decision.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-DSH-003",
@@ -208,7 +221,8 @@
       "rootCause": "The dispute/refund statuses were added to the order status enum and label map, but the dashboard filter select was never extended to include them.",
       "recommendation": "Add refunded and dispute_refund options to the OrdersScreen status filter select (and verify storefront/mobile surfaces expose the same filter options for parity).",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-CI-001",
@@ -223,7 +237,8 @@
       "rootCause": "The API-URL gate condition was written as [ -n \"$PROD_VITE_API_URL\" ] (only check when a production value was supplied) rather than forcing on IS_TAG as the dashboard-origin check does.",
       "recommendation": "Change the API-URL gate to force on tags: if [ \"$IS_TAG\" = \"true\" ] || [ -n \"$PROD_VITE_API_URL\" ]; then check_bundle dashboard ...; check_bundle admin ...; fi (and same for PROD_NEXT_API_BASE/storefront at line 117), so an unset production API origin fails the release.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-MOB-001",
@@ -238,7 +253,8 @@
       "rootCause": "Customer phone is validated only at replay time (server DTO) rather than at capture time (client), and the dead-letter resolution UI was designed for item/stock/PIN conflicts but not payload-field (customer) conflicts.",
       "recommendation": "Validate the phone at POS capture time (reuse PHONE_PATTERN client-side, or normalize/trim before enqueue) and/or add a customer-phone edit field to the dead-letter Modify Items flow so a stranded phone can be corrected without discarding the sale.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-MOB-002",
@@ -253,7 +269,8 @@
       "rootCause": "mobile_scanner 7.x reports a permissionDenied error rather than requesting CAMERA itself; the app relies on the manifest declaration alone, which only covers pre-API-23 install-time grants.",
       "recommendation": "Add a runtime permission request (permission_handler or equivalent) before opening ScannerScreen, and add MobileScanner.errorBuilder to show a localized 'camera permission required' state with a settings deep-link.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-MOB-003",
@@ -268,7 +285,8 @@
       "rootCause": "Two discount derivations exist: the exact string->paisa parse for display/online, and a separate double-based derivation for the offline queue; they diverge on inputs the exact parser explicitly supports (commas).",
       "recommendation": "Make enqueueOfflineSale use the exact _discountAmountPaisa (or pass the already-normalized paisa value) instead of chargeDiscountValue * 100, so display, online charge and offline replay all commit the same discount integer.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-MOB-004",
@@ -282,8 +300,9 @@
       "impact": "Rare (screens live in an IndexedStack and are disposed on logout/close), but a pending network call completing after sign-out/close produces an uncaught framework exception; with Sentry enabled this ships a crash event for a benign race.",
       "rootCause": "These handlers predate the use_build_context_synchronously lint discipline; no mounted guard is applied after the await before context use.",
       "recommendation": "Capture final l10n = AppLocalizations.of(context)! (and messenger) synchronously before the await, or add if (!mounted) return; guards before the post-await context/setState uses.",
-      "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "status": "Fixed (review survivor — re-fixed)",
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "PARTIAL -> remediated"
     },
     {
       "id": "SYS4-MOB-005",
@@ -298,7 +317,8 @@
       "rootCause": "The redaction port mirrored only the message/exception/context-scrub of the API's sentry.ts and did not cover the SentryRequest subtree, which is not exercised by the current transport.",
       "recommendation": "Extend redactSentryEvent to null/scrub event.request (queryString, headers, cookies, url) and audit event.contexts for free-form values, applying redactSensitiveString to any string field there.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-MOB-006",
@@ -313,7 +333,8 @@
       "rootCause": "The share flow was written as write-then-share with no finally/cleanup step after the share completes.",
       "recommendation": "Delete the temp PDF in a finally (or after SharePlus returns) so the temp directory does not grow unbounded.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-MOB-007",
@@ -328,7 +349,8 @@
       "rootCause": "The active-only defense-in-depth guard (SYS-MOB-004) was added to _add without a corresponding user-facing message for the non-active branch.",
       "recommendation": "Surface a localized 'this product is not available for sale (draft/archived)' SnackBar when _add declines a non-active product.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-SEC-003",
@@ -343,7 +365,8 @@
       "rootCause": "The platform-admin lane is still dispatched on the legacy enum string role==='admin' rather than solely on the DB-backed is_platform_admin claim, while the dead 'admin' value was never removed from role_name; the re-sync fix was placed in a path the dispatch makes unreachable for that value.",
       "recommendation": "Drop 'admin' from the role_name enum (migrate any legacy rows to 'owner') and key the platform-admin dispatch exclusively on payload.is_platform_admin === true, so role==='admin' in a tenant JWT can never select the admin-status lane.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-SEC-004",
@@ -358,7 +381,8 @@
       "rootCause": "The admin console and dashboard remain classic bearer-token SPAs (tokens in JS-reachable storage) while the storefront was re-architected around a BFF keeping the token in an httpOnly cookie; the BFF pattern was not extended to the higher-privilege apps.",
       "recommendation": "Serve web-admin and web-dashboard through a thin BFF (like the storefront /account BFF) that stores refresh tokens in httpOnly SameSite Secure cookies and exchanges them server-side for short-lived access tokens; or, if the SPA pattern is retained, shorten the refresh-token TTL for those surfaces and add refresh-reuse/device-alert telemetry.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-SEC-005",
@@ -372,8 +396,9 @@
       "impact": "The storefront (which handles guest PII, addresses and order tracking) has no active XSS mitigation from CSP; the report-only policy plus unsafe-inline means a single injection flaw is fully exploitable with no browser-side backstop.",
       "rootCause": "Documented trade-off: an enforced nonce-based CSP would force dynamic rendering of every page and regress the ISR/static contract, so enforcement was deferred to a collect-then-tighten loop.",
       "recommendation": "Promote the storefront CSP to enforced once the violation collector shows no violations, and eliminate 'unsafe-inline' from script-src via nonces or hashes; at minimum remove 'unsafe-inline' and keep Report-Only only for the nonce migration window.",
-      "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "status": "Fixed (review survivor — re-fixed)",
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "PARTIAL -> remediated"
     },
     {
       "id": "SYS4-OPS-001",
@@ -387,8 +412,9 @@
       "impact": "Outbox retry exhaustion, webhook auto-disable events, and dunning pass failures (money-adjacent) are invisible to the configured Sentry alerting channel. A recurring dunning/webhook failure would alert no one via the primary channel, and the plain console.error messages bypass the PII redaction every HTTP-path log goes through.",
       "rootCause": "Sentry integration was added only for the request/response surface. Background workers, which run detached from any HTTP request, were never given a capture path, and no process-level unhandledRejection/uncaughtException handler exists.",
       "recommendation": "Add a small captureBackgroundError(err, context) wrapper (calls captureError when initialized) and invoke it from the outbox give-up/poll-failed, webhook enqueue/result-tracking/owner-notify, and scheduler catch blocks. Optionally register process.on('unhandledRejection'/'uncaughtException') in main.ts. Convert the outbox/webhooks plain console.* calls to logJson so redaction applies uniformly.",
-      "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "status": "Fixed (review survivor — re-fixed)",
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "PARTIAL -> remediated"
     },
     {
       "id": "SYS4-TST-001",
@@ -403,7 +429,8 @@
       "rootCause": "The ratchet is self-referential: it trusts the fresh measurement as the new floor. criticalMinimums (SYS3-TST-003) only anchored the highest-value money/tenant paths.",
       "recommendation": "Treat --update as a PR-reviewed operation: remove it from package.json scripts and require a verify-only CI job, or add a --lower flag that refuses downward changes unless a reviewer-approved --force is passed and the drop is explained. Update the baseline note to reflect the actual 1pt tolerance.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-TST-002",
@@ -418,7 +445,8 @@
       "rootCause": "Tooling was rolled out informational-first with the intent to record a baseline then set a break threshold; the follow-up (setting thresholds.break) was never completed.",
       "recommendation": "Run one full pnpm test:mutation dispatch, record the clear-text score, and commit a thresholds.break (e.g. 70-80) so surviving mutants in the money modules fail the scheduled/on-demand job; consider failing the push/PR sample when the single-range score drops.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-TST-003",
@@ -433,7 +461,8 @@
       "rootCause": "The scan mechanism was added for the mobile surface (AUD-C4-030) but never extended to the web apps or API, which rely on a finite explicit list.",
       "recommendation": "Add scan entries for apps/web-admin/src/tabs, apps/web-admin/src/modals, apps/web-dashboard/src, apps/web-storefront/app (and optionally apps/api/src/modules with a per-file threshold), with extensions ['.tsx','.ts'] so unbudgeted web/api files fail like mobile files.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-CI-002",
@@ -448,7 +477,8 @@
       "rootCause": "The threshold was set at high to avoid noise; the moderate population was documented but never added as an explicit allowlist with per-advisory justification.",
       "recommendation": "Either lower the gate to --audit-level=moderate (with a reviewed allowlist for the 9 existing moderates), or add a periodic/PR job that lists moderate advisories and requires each to be individually triaged with justification, as GHSA-333x-w4r6-6crp was.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-TST-004",
@@ -462,8 +492,9 @@
       "impact": "This is the layer that moves money in production (SQL/query-building where a wrong WHERE clause or missing tenant filter is the exact failure mode SYS-TST-003 was created to catch). A 3pt tolerance on a ~50% base means a ~6% relative drop in the SQL money layer ships green.",
       "rootCause": "The tolerance was sized for data-dependent branch variance between runs, but 3pt is coarse for low-coverage files where every point is a meaningful block of unexercised SQL.",
       "recommendation": "Tighten the TypeORM tolerance to 1pt (aligning with the in-memory ratchet's 1pt platform-variance decision) and re-verify stability; if flakiness appears, fix the underlying data-dependence rather than widening the tolerance.",
-      "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "status": "Fixed (review survivor — re-fixed)",
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "PARTIAL -> remediated"
     },
     {
       "id": "SYS4-TST-005",
@@ -478,7 +509,8 @@
       "rootCause": "finish() reports failures but does not assert a minimum assertion count; the zero floors are deliberate baselines for boot-exercised files with no alternative gate protecting their function coverage.",
       "recommendation": "Add a minimum-assertion guard to finish() (fail when passed === 0) and to the other createChecker consumers; for the zero-function-floor files, keep asserting the boot-smoke / observability live-boot checks that exercise app.module, health.controller and media config at runtime.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-TST-006",
@@ -492,8 +524,9 @@
       "impact": "Regression-prone DB branches in the orchestration layer (how a 23505 or failed RLS read maps to problem+json, or how a commission over/under-reversal persists) are covered behaviorally by e2e assertions but have no ratcheted floor, so a silently-removed test would not be caught by either coverage gate.",
       "rootCause": "The two coverage ratchets were scoped to the pure-logic/in-memory surface and the repository files, leaving the service-orchestration-with-live-DB surface uninstrumented because e2e/challenger suites boot a real server (harder to c8-wrap).",
       "recommendation": "Add a third lightweight instrumented run (c8 over test:challenger-financial or a focused DB-branch service suite) and ratchet the service files' critical DB branches, or fold those branches into the existing typeorm instrumented suite.",
-      "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "status": "Fixed (review survivor — re-fixed)",
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "PARTIAL -> remediated"
     },
     {
       "id": "SYS4-XSYS-001",
@@ -508,7 +541,8 @@
       "rootCause": "The invoice data model (InvoiceEntity/addInvoice/InvoicePdfData) was designed to carry only totalPaisa + taxBreakdown and never extended with subtotal/discount/shipping when discounts (FR-CRM-005 loyalty, POS discount) and storefront shipping were added.",
       "recommendation": "Extend the invoice record to persist subtotalPaisa, discountPaisa, shippingPaisa (nullable for legacy rows) and add corresponding rows to invoice-pdf.ts (Discount, Delivery/Shipping) so items + tax + shipping - discount = grand total. Migrate/backfill existing invoices or render legacy invoices without the new rows.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-XSYS-002",
@@ -523,7 +557,8 @@
       "rootCause": "The by field is overloaded: it holds a human-readable actor label in the storefront checkout path and an opaque internal user id in the tenant/staff/admin paths, and the dashboard renders it without resolving user ids to names.",
       "recommendation": "Either resolve ctx.userId to a display name/role when building the timeline (or in the dashboard via a staff lookup), or standardize the field to a structured actor { id?, kind, label } and render label. At minimum stop printing a bare UUID in OrderDetailDrawer when the id cannot be resolved.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-XSYS-003",
@@ -538,7 +573,8 @@
       "rootCause": "The admin console was built with raw-value passthrough for shop/subscription status and never wired the same label/localization maps the dashboard uses (labels.ts / i18n).",
       "recommendation": "Add a status/localization map in web-admin mirroring the dashboard's labels.ts and i18n keys for shop status (pending/approved/suspended/deleted) and subscription status (trial/active/dunning/suspended/cancelled/pending_payment), and render labels instead of raw tokens.",
       "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS4-XSYS-004",
@@ -552,8 +588,9 @@
       "impact": "The COD reconciliation table's 'Collected' total overstates the shop's retained COD cash whenever a delivered COD order is subsequently refunded, because the refund dimension is computed but never surfaced. Whether this is a real defect or a deliberate 'collection vs delivery' scope decision needs product confirmation.",
       "rootCause": "The report deliberately scopes COD reconciliation to collection-vs-delivery and excludes refunds from the CSV wire layout; refunds_paisa is still computed (used nowhere in the JSON totals or the dashboard table), creating dead data and a UI that cannot distinguish collected-and-retained from collected-and-refunded.",
       "recommendation": "Confirm the intended scope with product. If the table should reflect net retained COD cash, surface refunds_paisa (a 'Refunded' column and net collected KPI) in CodSummary and include it in totals/CSV; if the exclusion stands, stop computing/returning the unused refunds_paisa to avoid implying a refund-aware reconciliation the UI never shows.",
-      "status": "Fixed",
-      "remediationCommit": "eca1d4f (+ CI-stabilization b373e39, ae311e4, 9ece4b4)"
+      "status": "Fixed (review survivor — re-fixed)",
+      "remediationCommit": "eca1d4f (+ c12edee review-survivor fixes)",
+      "reviewVerdict": "PARTIAL -> remediated"
     }
   ],
   "executiveSummary": "Third full-platform audit (SYS4) of ClothMarket synthesized from 7 dimension auditors: backend API+DB, web storefront, dashboard, admin console, mobile Flutter, security/tenant, and CI-CD/observability, plus a cross-platform consistency pass. 37 findings survived verification and re-numbering; none were invented and no duplicates required merging (the two FIN-001 survivors are distinct code paths, kept separate). Severity: 0 Critical, 2 High, 12 Medium, 23 Low; 26 Confirmed, 11 Potential Risk / Requires Validation. The two Highs are both re-verified against source: SYS4-FIN-001 (admin dispute partial refund over-reverses commission because refundDispute mutates paid_paisa before the 3-arg reverseCommission call — the returns/POS fix was never applied here) and SYS4-WEB-001 (marketplace_search returns an un-cast bigint price_paisa, and formatPaisa's strict Number.isFinite collapses the string to 'Rs 0.00' on the primary discovery surface). Dominant themes: residual financial-integrity gaps, least-privilege/RBAC drift (plans write grants, unguarded shop register, localStorage refresh tokens), and CI/coverage gates that are weaker than their documentation claims (non-monotonic ratchet, null mutation break, 3pt TypeORM tolerance). No Critical/data-loss or confirmed privilege-escalation defect was found.",
@@ -956,8 +993,9 @@
     "remediation": {
       "status": "REMEDIATED — all 37 findings fixed",
       "commits": "eca1d4f + CI-stabilization follow-ups through 9ece4b4",
-      "verifiedBy": "CI run 46983015246 — ALL FIVE JOBS GREEN (build, e2e, browser-e2e, mobile, clean-checkout-smoke)",
-      "notes": "Full mutation pass 86.96 >= 70; api unit 380; e2e shards 148+173+148+154; storefront 174; dashboard 211; admin 82; mobile 171; migrations 085-087 applied; plans behind SECURITY DEFINER; admin-role enum removed"
+      "verifiedBy": "CI run 46991862252 (c12edee) — ALL FIVE JOBS GREEN",
+      "notes": "Full mutation pass 86.96 >= 70; api unit 380; e2e shards 148+173+148+154; storefront 174; dashboard 211; admin 82; mobile 171; migrations 085-087 applied; plans behind SECURITY DEFINER; admin-role enum removed",
+      "adversarialReview": "31 CONFIRMED_FIXED, 6 PARTIAL — all 6 re-fixed with regression tests"
     }
   }
 }
