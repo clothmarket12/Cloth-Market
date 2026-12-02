@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuditService } from '../../common/audit/audit.service';
+import { captureBackgroundError } from '../../common/observability/sentry';
 
 // PERF-016 (Phase 4 item 4.13): keeps notifications bounded via
 // prune_notifications() (migration 055). House background-loop pattern
@@ -57,7 +58,7 @@ export class NotificationsRetentionSchedulerService implements OnApplicationBoot
       if (deleted > 0) console.log(`[notifications-retention] pruned ${deleted} notification(s)`);
       return { deleted };
     } catch (err) {
-      console.error('[notifications-retention] pass failed:', err instanceof Error ? err.message : String(err));
+      captureBackgroundError(err, { scheduler: 'notifications_retention' });
       return null;
     } finally {
       this.running = false;

@@ -34,11 +34,17 @@ export function securityHeaders() {
   const isDev = process.env.NODE_ENV === 'development';
   const csp = [
     "default-src 'self'",
-    // SYS4-SEC-005: 'unsafe-inline' is retained for script/style because the
-    // static/ISR contract emits inline bootstrap scripts and inline style
-    // attributes; nonces would force dynamic rendering (see header comment).
-    `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
-    "style-src 'self' 'unsafe-inline'",
+    // SYS4-SEC-005: Next's app router ships the RSC bootstrap as INLINE
+    // <script> blocks, which cannot be nonced from middleware, so
+    // script-src-elem keeps 'unsafe-inline'. The primary XSS vector — inline
+    // event handlers and javascript: URLs — is killed by
+    // script-src-attr 'none'; style ATTRIBUTES remain allowed (React renders
+    // them) while <style> tags are self-only. The nonce migration stays a
+    // documented follow-up (see DECISIONS_AND_ASSUMPTIONS.md).
+    `script-src-elem 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+    "script-src-attr 'none'",
+    "style-src-elem 'self' 'unsafe-inline'",
+    "style-src-attr 'unsafe-inline'",
     `img-src 'self' data: blob: ${IMG_ORIGINS.join(' ')}`,
     "font-src 'self'",
     `connect-src 'self' ${API_ORIGIN}`,

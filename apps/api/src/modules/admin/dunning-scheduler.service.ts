@@ -2,6 +2,7 @@ import { Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } f
 import { AuditService } from '../../common/audit/audit.service';
 import { logJson } from '../../common/observability/json-log';
 import { AdminService } from './admin.service';
+import { captureBackgroundError } from '../../common/observability/sentry';
 
 // adm-08: scheduled dunning pass. The on-demand endpoint (POST
 // /admin/billing/run-dunning) existed since migration 033 but nothing ever
@@ -75,7 +76,7 @@ export class DunningSchedulerService implements OnApplicationBootstrap, OnApplic
       }
       return result;
     } catch (err) {
-      logJson('error', '[dunning] scheduled pass failed', { error: err instanceof Error ? err.message : String(err) });
+      captureBackgroundError(err, { scheduler: 'dunning' });
       return null;
     } finally {
       this.running = false;

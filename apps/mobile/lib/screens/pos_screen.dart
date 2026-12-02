@@ -251,6 +251,9 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
     final existing = _cart.where((l) => l.variantId == variant.id).toList();
     if (existing.isNotEmpty) {
       if (existing.first.qty >= variant.stock) {
+        // SYS4-MOB-004: the ACTIVE branch can run after an await in _scan —
+        // never touch the context/setState on a disposed screen.
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(AppLocalizations.of(context)!
@@ -259,9 +262,11 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
         );
         return;
       }
+      if (!mounted) return;
       setState(() => existing.first.qty += 1);
     } else {
       if (variant.stock <= 0) return;
+      if (!mounted) return;
       setState(() => _cart.add(CartLine(
             productId: product.id,
             variantId: variant.id,
@@ -302,12 +307,14 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
     if (code == null) return;
     try {
       final data = await api.get('/barcodes/lookup?code=${Uri.encodeComponent(code)}');
+      if (!mounted) return;
       final variant = Variant.fromJson(data['variant'] as Map<String, dynamic>);
       final product = Product.fromJson(data['product'] as Map<String, dynamic>);
       _add(product, variant);
     } catch (_) {
       // SYS-MOB-004: same active-only restriction for the barcode fallback.
       final cached = await api.loadCachedCatalog(query: code, onlyActive: true);
+      if (!mounted) return;
       if (cached.isNotEmpty) {
         final product = cached.first;
         final variant = product.variants.firstWhere(

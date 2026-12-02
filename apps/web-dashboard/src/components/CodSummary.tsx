@@ -15,6 +15,7 @@ interface CodRow {
   date: string;
   total_paisa: number;
   collected_paisa: number;
+  refunds_paisa?: number;
   outstanding_paisa: number;
   status: 'collected' | 'outstanding';
 }
@@ -171,6 +172,7 @@ export default function CodSummary({ refreshKey }: CodSummaryProps) {
                       <th>{t('cod.colDate')}</th>
                       <th>{t('cod.total')}</th>
                       <th>{t('cod.collected')}</th>
+                      <th>{t('cod.refunds')}</th>
                       <th>{t('cod.outstanding')}</th>
                       <th>{t('cod.colStatus')}</th>
                     </tr>
@@ -182,6 +184,7 @@ export default function CodSummary({ refreshKey }: CodSummaryProps) {
                         <td><Ltr>{formatDate(r.date)}</Ltr></td>
                         <td><Ltr>{formatPaisa(r.total_paisa)}</Ltr></td>
                         <td><Ltr>{formatPaisa(r.collected_paisa)}</Ltr></td>
+                        <td><Ltr>{formatPaisa(r.refunds_paisa ?? 0)}</Ltr></td>
                         <td><Ltr>{formatPaisa(r.outstanding_paisa)}</Ltr></td>
                         <td>
                           <span className={'badge ' + (r.status === 'collected' ? 'ok' : 'warn')}>

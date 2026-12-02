@@ -81,6 +81,15 @@ describe('security headers (cms-011)', () => {
     expect(csp).not.toContain('storage.clothmarket.pk');
   });
 
+  it('SYS4-SEC-005: inline ATTRIBUTE script surface is closed (script-src-attr none) while the RSC inline <script> blocks keep script-src-elem unsafe-inline', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    const { securityHeaders } = await import('./security-headers');
+    const csp = activeCsp(securityHeaders()[0].headers);
+    expect(csp).toContain("script-src-attr 'none'");
+    expect(csp).toContain("script-src-elem 'self' 'unsafe-inline'");
+    expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
+  });
+
   it('adds unsafe-eval to script-src in development only', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     const { securityHeaders } = await import('./security-headers');

@@ -5519,7 +5519,7 @@ async function main(): Promise<void> {
     check(
       'E8 GET /reports/cod?format=csv → header + totals row',
       codCsvRes.status === 200 &&
-        codCsvBody.split(/\r?\n/)[0] === 'order_number,source,date,total_paisa,collected_paisa,outstanding_paisa,status' &&
+        codCsvBody.split(/\r?\n/)[0] === 'order_number,source,date,total_paisa,collected_paisa,refunds_paisa,outstanding_paisa,status' &&
         codCsvBody.includes('TOTALS'),
       [codCsvRes.status, codCsvBody.slice(0, 120)]
     );
