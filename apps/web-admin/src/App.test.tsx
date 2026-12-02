@@ -181,7 +181,9 @@ describe('web-admin App', () => {
 
     // The banner carries the logged reason; the detail renders owner + counts.
     expect(await screen.findByText(/Dispute investigation/)).toBeTruthy();
-    expect(await screen.findByText(/Ayesha Owner · \+923001112222/)).toBeTruthy();
+    // SYS4-ADM-003: owner name/phone are bidi-isolated (<bdi>) fragments now.
+    expect(await screen.findByText(/Ayesha Owner/)).toBeTruthy();
+    expect(await screen.findByText(/\+923001112222/)).toBeTruthy();
     expect(await screen.findByText('Products')).toBeTruthy();
     // SYS2-ADM-002: the pending payment ref + requested time are visible.
     expect(await screen.findByText('PAY-REF-123')).toBeTruthy();
@@ -692,8 +694,9 @@ describe('Reports case workflow (adm-16)', () => {
     });
     render(<App />);
     fireEvent.click(await screen.findByText('⚖️ Reports'));
-    // adm-16 review fix: the reporter cell is one composite text node.
-    expect(await screen.findByText('Ali (03001112222)')).toBeTruthy();
+    // SYS4-ADM-003: reporter name + phone are bidi-isolated (<bdi>) fragments.
+    expect(await screen.findByText('Ali')).toBeTruthy();
+    expect(await screen.findByText('03001112222')).toBeTruthy();
     fireEvent.click(await screen.findByLabelText('Select report r-1'));
     fireEvent.click(await screen.findByText('Bulk resolve'));
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm' })); // confirm modal
@@ -739,8 +742,11 @@ describe('Reports case workflow (adm-16)', () => {
     fireEvent.click(await screen.findByText('⚖️ Reports'));
     // adm-16 review fix: the row target cell renders 'order #INV-1'.
     fireEvent.click(await screen.findByText('order #INV-1')); // row click opens the detail
-    // The customer line is one composite node: 'Customer: Buyer · …'.
-    expect(await screen.findByText(/Buyer · 03001112222 · Lahore/)).toBeTruthy();
+    // SYS4-ADM-003: the customer line is bidi-isolated into name/phone/address
+    // fragments. Name + address are unique; the phone also appears in the
+    // reporter line, so assert the unique fragments only.
+    expect(await screen.findByText(/Buyer/)).toBeTruthy();
+    expect(await screen.findByText('Lahore')).toBeTruthy();
     expect(await screen.findByText('SKU-1')).toBeTruthy();
     fireEvent.click(await screen.findByText('Rule for buyer'));
     fireEvent.click(await screen.findByRole('button', { name: 'OK' })); // ruling note prompt
@@ -1297,7 +1303,8 @@ describe('adm-13/14/21 UX + a11y', () => {
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     const detailAlert = (await screen.findByText('Could not load shop details.')).closest('p')!;
     fireEvent.click(within(detailAlert).getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText(/Ayesha Owner · \+923001112222/)).toBeTruthy();
+    expect(await screen.findByText(/Ayesha Owner/)).toBeTruthy();
+    expect(await screen.findByText(/\+923001112222/)).toBeTruthy();
   });
 
   it('adm-13: the shops tab shows "No shops yet." only after loading settles', async () => {

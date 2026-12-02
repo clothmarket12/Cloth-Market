@@ -23,6 +23,9 @@ interface CodTotals {
   orders: number;
   total_paisa: number;
   collected_paisa: number;
+  // SYS4-XSYS-004: the API now surfaces refunds on the COD report — net
+  // collected = collected - refunds. Absent on older API responses.
+  refunds_paisa?: number;
   outstanding_paisa: number;
 }
 
@@ -144,6 +147,12 @@ export default function CodSummary({ refreshKey }: CodSummaryProps) {
               <span className="muted">{t('cod.collected')}</span>
               <span className="kpi ok"><Ltr>{formatPaisa(report.totals.collected_paisa)}</Ltr></span>
             </div>
+            {typeof report.totals.refunds_paisa === 'number' && report.totals.refunds_paisa > 0 && (
+              <div className="cod-kpi">
+                <span className="muted">{t('cod.refunds')}</span>
+                <span className="kpi"><Ltr>{formatPaisa(report.totals.refunds_paisa)}</Ltr></span>
+              </div>
+            )}
             <div className="cod-kpi">
               <span className="muted">{t('cod.outstanding')}</span>
               <span className="kpi warn"><Ltr>{formatPaisa(report.totals.outstanding_paisa)}</Ltr></span>

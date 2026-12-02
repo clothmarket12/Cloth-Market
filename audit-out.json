@@ -1,0 +1,380 @@
+{
+  "advisories": {
+    "1113715": {
+      "findings": [
+        {
+          "version": "8.12.0",
+          "paths": [
+            "apps__api>@nestjs/cli>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/cli>@angular-devkit/core>ajv-formats>ajv",
+            "apps__api>@nestjs/cli>@angular-devkit/schematics>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/cli>@angular-devkit/schematics>@angular-devkit/core>ajv-formats>ajv",
+            "apps__api>@nestjs/cli>@angular-devkit/schematics-cli>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/cli>@angular-devkit/schematics-cli>@angular-devkit/core>ajv-formats>ajv",
+            "apps__api>@nestjs/cli>@angular-devkit/schematics-cli>@angular-devkit/schematics>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/cli>@angular-devkit/schematics-cli>@angular-devkit/schematics>@angular-devkit/core>ajv-formats>ajv",
+            "apps__api>@nestjs/cli>@nestjs/schematics>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/cli>@nestjs/schematics>@angular-devkit/core>ajv-formats>ajv",
+            "apps__api>@nestjs/cli>@nestjs/schematics>@angular-devkit/schematics>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/cli>@nestjs/schematics>@angular-devkit/schematics>@angular-devkit/core>ajv-formats>ajv",
+            "apps__api>@nestjs/schematics>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/schematics>@angular-devkit/core>ajv-formats>ajv",
+            "apps__api>@nestjs/schematics>@angular-devkit/schematics>@angular-devkit/core>ajv",
+            "apps__api>@nestjs/schematics>@angular-devkit/schematics>@angular-devkit/core>ajv-formats>ajv"
+          ],
+          "dev": true,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "version": "8.17.1",
+          "paths": [
+            "apps__api>@stryker-mutator/core>ajv"
+          ],
+          "dev": true,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1113715,
+      "title": "ajv has ReDoS when using `$data` option",
+      "module_name": "ajv",
+      "vulnerable_versions": ">=7.0.0-alpha.0 <8.18.0",
+      "patched_versions": ">=8.18.0",
+      "severity": "moderate",
+      "cwe": "CWE-400, CWE-1333",
+      "github_advisory_id": "GHSA-2g4f-4pwh-qvx6",
+      "url": "https://github.com/advisories/GHSA-2g4f-4pwh-qvx6"
+    },
+    "1114301": {
+      "findings": [
+        {
+          "version": "20.4.1",
+          "paths": [
+            "apps__api>@nestjs/common>file-type",
+            "apps__api>@nestjs/core>@nestjs/common>file-type",
+            "apps__api>@nestjs/core>@nestjs/platform-express>@nestjs/common>file-type",
+            "apps__api>@nestjs/jwt>@nestjs/common>file-type",
+            "apps__api>@nestjs/platform-express>@nestjs/common>file-type",
+            "apps__api>@nestjs/platform-express>@nestjs/core>@nestjs/common>file-type",
+            "apps__api>@nestjs/typeorm>@nestjs/common>file-type",
+            "apps__api>@nestjs/typeorm>@nestjs/core>@nestjs/common>file-type",
+            "apps__api>@nestjs/typeorm>@nestjs/core>@nestjs/platform-express>@nestjs/common>file-type"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1114301,
+      "title": "file-type affected by infinite loop in ASF parser on malformed input with zero-size sub-header",
+      "module_name": "file-type",
+      "vulnerable_versions": ">=13.0.0 <21.3.1",
+      "patched_versions": ">=21.3.1",
+      "severity": "moderate",
+      "cwe": "CWE-835",
+      "github_advisory_id": "GHSA-5v7r-6r5c-r473",
+      "url": "https://github.com/advisories/GHSA-5v7r-6r5c-r473"
+    },
+    "1114726": {
+      "findings": [
+        {
+          "version": "20.4.1",
+          "paths": [
+            "apps__api>@nestjs/common>file-type",
+            "apps__api>@nestjs/core>@nestjs/common>file-type",
+            "apps__api>@nestjs/core>@nestjs/platform-express>@nestjs/common>file-type",
+            "apps__api>@nestjs/jwt>@nestjs/common>file-type",
+            "apps__api>@nestjs/platform-express>@nestjs/common>file-type",
+            "apps__api>@nestjs/platform-express>@nestjs/core>@nestjs/common>file-type",
+            "apps__api>@nestjs/typeorm>@nestjs/common>file-type",
+            "apps__api>@nestjs/typeorm>@nestjs/core>@nestjs/common>file-type",
+            "apps__api>@nestjs/typeorm>@nestjs/core>@nestjs/platform-express>@nestjs/common>file-type"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1114726,
+      "title": "file-type: ZIP Decompression Bomb DoS via [Content_Types].xml entry",
+      "module_name": "file-type",
+      "vulnerable_versions": ">=20.0.0 <=21.3.1",
+      "patched_versions": ">=21.3.2",
+      "severity": "moderate",
+      "cwe": "CWE-400, CWE-409",
+      "github_advisory_id": "GHSA-j47w-4g3g-c36v",
+      "url": "https://github.com/advisories/GHSA-j47w-4g3g-c36v"
+    },
+    "1117063": {
+      "findings": [
+        {
+          "version": "10.4.22",
+          "paths": [
+            "apps__api>@nestjs/core",
+            "apps__api>@nestjs/platform-express>@nestjs/core",
+            "apps__api>@nestjs/typeorm>@nestjs/core"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1117063,
+      "title": "@nestjs/core Improperly Neutralizes Special Elements in Output Used by a Downstream Component ('Injection')",
+      "module_name": "@nestjs/core",
+      "vulnerable_versions": "<=11.1.17",
+      "patched_versions": ">=11.1.18",
+      "severity": "moderate",
+      "cwe": "CWE-74",
+      "github_advisory_id": "GHSA-36xv-jgw5-4q75",
+      "url": "https://github.com/advisories/GHSA-36xv-jgw5-4q75"
+    },
+    "1119441": {
+      "findings": [
+        {
+          "version": "9.0.1",
+          "paths": [
+            "apps__api>@nestjs/typeorm>uuid"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1119441,
+      "title": "uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided",
+      "module_name": "uuid",
+      "vulnerable_versions": "<11.1.1",
+      "patched_versions": ">=11.1.1",
+      "severity": "moderate",
+      "cwe": "CWE-787, CWE-1285",
+      "github_advisory_id": "GHSA-w5hq-g745-h8pq",
+      "url": "https://github.com/advisories/GHSA-w5hq-g745-h8pq"
+    },
+    "1243098": {
+      "findings": [
+        {
+          "version": "3.1.8",
+          "paths": [
+            "apps__api>@sentry/node>@sentry/bundler-plugins>webpack>terser-webpack-plugin>schema-utils>ajv>fast-uri",
+            "apps__api>@sentry/node>@sentry/bundler-plugins>webpack>terser-webpack-plugin>schema-utils>ajv-formats>ajv>fast-uri",
+            "apps__api>@sentry/node>@sentry/bundler-plugins>webpack>terser-webpack-plugin>schema-utils>ajv-keywords>ajv>fast-uri",
+            "apps__api>@nestjs/cli>fork-ts-checker-webpack-plugin>webpack>terser-webpack-plugin>schema-utils>ajv>fast-uri",
+            "apps__api>@nestjs/cli>fork-ts-checker-webpack-plugin>webpack>terser-webpack-plugin>schema-utils>ajv-formats>ajv>fast-uri",
+            "apps__api>@nestjs/cli>fork-ts-checker-webpack-plugin>webpack>terser-webpack-plugin>schema-utils>ajv-keywords>ajv>fast-uri",
+            "apps__api>@nestjs/cli>webpack>terser-webpack-plugin>schema-utils>ajv>fast-uri",
+            "apps__api>@nestjs/cli>webpack>terser-webpack-plugin>schema-utils>ajv-formats>ajv>fast-uri",
+            "apps__api>@nestjs/cli>webpack>terser-webpack-plugin>schema-utils>ajv-keywords>ajv>fast-uri",
+            "apps__api>@stryker-mutator/core>ajv>fast-uri"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1243098,
+      "title": "fast-uri vulnerable to URI scheme spoofing via percent-encoded scheme decoding",
+      "module_name": "fast-uri",
+      "vulnerable_versions": ">=3.0.0 <3.1.9",
+      "patched_versions": ">=3.1.9",
+      "severity": "moderate",
+      "cwe": "CWE-172, CWE-180",
+      "github_advisory_id": "GHSA-w74x-v6f9-j3xg",
+      "url": "https://github.com/advisories/GHSA-w74x-v6f9-j3xg"
+    },
+    "1243104": {
+      "findings": [
+        {
+          "version": "3.1.8",
+          "paths": [
+            "apps__api>@sentry/node>@sentry/bundler-plugins>webpack>terser-webpack-plugin>schema-utils>ajv>fast-uri",
+            "apps__api>@sentry/node>@sentry/bundler-plugins>webpack>terser-webpack-plugin>schema-utils>ajv-formats>ajv>fast-uri",
+            "apps__api>@sentry/node>@sentry/bundler-plugins>webpack>terser-webpack-plugin>schema-utils>ajv-keywords>ajv>fast-uri",
+            "apps__api>@nestjs/cli>fork-ts-checker-webpack-plugin>webpack>terser-webpack-plugin>schema-utils>ajv>fast-uri",
+            "apps__api>@nestjs/cli>fork-ts-checker-webpack-plugin>webpack>terser-webpack-plugin>schema-utils>ajv-formats>ajv>fast-uri",
+            "apps__api>@nestjs/cli>fork-ts-checker-webpack-plugin>webpack>terser-webpack-plugin>schema-utils>ajv-keywords>ajv>fast-uri",
+            "apps__api>@nestjs/cli>webpack>terser-webpack-plugin>schema-utils>ajv>fast-uri",
+            "apps__api>@nestjs/cli>webpack>terser-webpack-plugin>schema-utils>ajv-formats>ajv>fast-uri",
+            "apps__api>@nestjs/cli>webpack>terser-webpack-plugin>schema-utils>ajv-keywords>ajv>fast-uri",
+            "apps__api>@stryker-mutator/core>ajv>fast-uri"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1243104,
+      "title": "fast-uri vulnerable to host confusion via unchecked WHATWG host canonicalization",
+      "module_name": "fast-uri",
+      "vulnerable_versions": ">=3.1.3 <3.1.9",
+      "patched_versions": ">=3.1.9",
+      "severity": "moderate",
+      "cwe": "CWE-20, CWE-436",
+      "github_advisory_id": "GHSA-wjr9-j795-jxcr",
+      "url": "https://github.com/advisories/GHSA-wjr9-j795-jxcr"
+    },
+    "1244623": {
+      "findings": [
+        {
+          "version": "7.4.9",
+          "paths": [
+            ".>depcheck>minimatch"
+          ],
+          "dev": true,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "version": "9.0.9",
+          "paths": [
+            "apps__api>@nestjs/typeorm>typeorm>glob>minimatch",
+            "apps__api>typeorm>glob>minimatch",
+            "apps__api>@nestjs/cli>glob>minimatch",
+            "apps__api>@stryker-mutator/core>minimatch",
+            "apps__api>c8>test-exclude>glob>minimatch"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "version": "10.2.6",
+          "paths": [
+            "apps__api>c8>test-exclude>minimatch"
+          ],
+          "dev": true,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1244623,
+      "title": "minimatch has potential denial of service via globparts amplification",
+      "module_name": "minimatch",
+      "vulnerable_versions": ">=7.0.0 <11.0.1",
+      "patched_versions": ">=11.0.1",
+      "severity": "moderate",
+      "cwe": "CWE-405",
+      "github_advisory_id": "GHSA-g3hv-75wg-m249",
+      "url": "https://github.com/advisories/GHSA-g3hv-75wg-m249"
+    },
+    "1250742": {
+      "findings": [
+        {
+          "version": "10.5.0",
+          "paths": [
+            "apps__api>@nestjs/typeorm>typeorm>glob",
+            "apps__api>typeorm>glob",
+            "apps__api>@nestjs/cli>glob",
+            "apps__api>c8>test-exclude>glob"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1250742,
+      "title": "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
+      "module_name": "glob",
+      "vulnerable_versions": ">=9.0.0 <13.0.7",
+      "patched_versions": ">=13.0.7",
+      "severity": "moderate",
+      "cwe": "CWE-400",
+      "github_advisory_id": "GHSA-3g3m-2fjr-6pw4",
+      "url": "https://github.com/advisories/GHSA-3g3m-2fjr-6pw4"
+    },
+    "1251034": {
+      "findings": [
+        {
+          "version": "7.4.9",
+          "paths": [
+            ".>depcheck>minimatch"
+          ],
+          "dev": true,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "version": "9.0.9",
+          "paths": [
+            "apps__api>@nestjs/typeorm>typeorm>glob>minimatch",
+            "apps__api>typeorm>glob>minimatch",
+            "apps__api>@nestjs/cli>glob>minimatch",
+            "apps__api>@stryker-mutator/core>minimatch",
+            "apps__api>c8>test-exclude>glob>minimatch"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        },
+        {
+          "version": "10.2.6",
+          "paths": [
+            "apps__api>c8>test-exclude>minimatch"
+          ],
+          "dev": true,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1251034,
+      "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+      "module_name": "minimatch",
+      "vulnerable_versions": ">=7.4.0 <=11.0.7",
+      "patched_versions": ">=11.0.8",
+      "severity": "moderate",
+      "cwe": "CWE-116",
+      "github_advisory_id": "GHSA-c859-jr93-m5j4",
+      "url": "https://github.com/advisories/GHSA-c859-jr93-m5j4"
+    },
+    "1251040": {
+      "findings": [
+        {
+          "version": "5.51.2",
+          "paths": [
+            "apps__api>@sentry/node>@sentry/bundler-plugins>webpack>terser-webpack-plugin>terser",
+            "apps__api>@nestjs/cli>fork-ts-checker-webpack-plugin>webpack>terser-webpack-plugin>terser",
+            "apps__api>@nestjs/cli>webpack>terser-webpack-plugin>terser",
+            "apps__web-admin>@vitejs/plugin-react>vite>terser",
+            "apps__web-admin>vite>terser",
+            "apps__web-admin>vitest>@vitest/mocker>vite>terser",
+            "apps__web-admin>vitest>vite>terser",
+            "apps__web-dashboard>@vitejs/plugin-react>vite>terser",
+            "apps__web-dashboard>vite>terser",
+            "apps__web-dashboard>vitest>@vitest/mocker>vite>terser",
+            "apps__web-dashboard>vitest>vite>terser",
+            "apps__web-storefront>vitest>@vitest/mocker>vite>terser",
+            "apps__web-storefront>vitest>vite>terser",
+            "packages__shared>vitest>@vitest/mocker>vite>terser",
+            "packages__shared>vitest>vite>terser"
+          ],
+          "dev": false,
+          "optional": false,
+          "bundled": false
+        }
+      ],
+      "id": 1251040,
+      "title": "Terser: Input sourcemap sourcesContent leaks, revealing input source code",
+      "module_name": "terser",
+      "vulnerable_versions": ">=5.0.0 <5.51.3",
+      "patched_versions": ">=5.51.3",
+      "severity": "moderate",
+      "cwe": "CWE-540",
+      "github_advisory_id": "GHSA-6jpm-p5cq-9q44",
+      "url": "https://github.com/advisories/GHSA-6jpm-p5cq-9q44"
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 5,
+      "moderate": 11,
+      "high": 0,
+      "critical": 0
+    },
+    "dependencies": 360,
+    "devDependencies": 413,
+    "optionalDependencies": 128,
+    "totalDependencies": 848
+  }
+}

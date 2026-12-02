@@ -1,5 +1,5 @@
 {
-  "note": "ARCH-008 (6.1) complexity budgets: max line counts per path, enforced by scripts/check-file-budgets.mjs in the CI build job. The budgets below cover the files split by 6.1 (App.tsx <= 600, tabs <= 400, api services <= 800) and the mobile UI split by AUD-C4-030; add paths for further splits as they land \u2014 budgets only ever tighten, they are never raised. `scan` is the coverage ratchet: any file under those directories above the threshold that has no budget entry fails the gate, so a green check cannot silently ignore an unbudgeted app surface.",
+  "note": "ARCH-008 (6.1) complexity budgets: max line counts per path, enforced by scripts/check-file-budgets.mjs in the CI build job. The budgets below cover the files split by 6.1 (App.tsx <= 600, tabs <= 400, api services <= 800) and the mobile UI split by AUD-C4-030; add paths for further splits as they land \u2014 budgets only ever tighten, they are never raised. `scan` is the coverage ratchet: any file under those directories above the threshold that has no budget entry fails the gate, so a green check cannot silently ignore an unbudgeted app surface. SYS4-TST-003: the scan now also covers web-admin tabs/modals, web-dashboard, web-storefront and the API modules (web/api surfaces previously relied on the hand-maintained files list alone); the per-surface ceilings are set just above each surface's current largest unbudgeted file (CatalogScreen is the one known outlier, grandfathered at 1400) and tighten as splits land.",
   "files": [
     { "path": "apps/web-admin/src/App.tsx", "maxLines": 600 },
     { "path": "apps/web-admin/src/tabs/ShopsTab.tsx", "maxLines": 400 },
@@ -23,10 +23,16 @@
     { "path": "apps/mobile/lib/widgets/dead_letter_discard_dialog.dart", "maxLines": 250 },
     { "path": "apps/mobile/lib/screens/returns_screen.dart", "maxLines": 850 },
     { "path": "apps/mobile/lib/screens/stock_screen.dart", "maxLines": 875 },
-    { "path": "apps/mobile/lib/screens/pos_screen.dart", "maxLines": 800 }
+    { "path": "apps/mobile/lib/screens/pos_screen.dart", "maxLines": 800 },
+    { "path": "apps/web-dashboard/src/screens/CatalogScreen.tsx", "maxLines": 1400 }
   ],
   "scan": [
     { "dir": "apps/mobile/lib/screens", "maxLines": 600, "extensions": [".dart"] },
-    { "dir": "apps/mobile/lib/widgets", "maxLines": 600, "extensions": [".dart"] }
+    { "dir": "apps/mobile/lib/widgets", "maxLines": 600, "extensions": [".dart"] },
+    { "dir": "apps/web-admin/src/tabs", "maxLines": 400, "extensions": [".tsx", ".ts"] },
+    { "dir": "apps/web-admin/src/modals", "maxLines": 250, "extensions": [".tsx", ".ts"] },
+    { "dir": "apps/web-dashboard/src", "maxLines": 900, "extensions": [".tsx", ".ts"] },
+    { "dir": "apps/web-storefront/app", "maxLines": 900, "extensions": [".tsx", ".ts"] },
+    { "dir": "apps/api/src/modules", "maxLines": 1600, "extensions": [".ts"] }
   ]
 }

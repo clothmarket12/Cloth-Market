@@ -4,7 +4,7 @@
 // explicit re-auth signal when the refresh fails. Mirrors the house pattern in
 // apps/web-dashboard/src/lib/api.ts but for the admin token pair (no tenant
 // claim on platform-admin JWTs).
-import { safeStorageGet, safeStorageRemove, safeStorageSet } from './safeStorage';
+import { safeSessionStorageGet, safeSessionStorageRemove, safeSessionStorageSet, safeStorageGet, safeStorageRemove, safeStorageSet } from './safeStorage';
 
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 // SYS2-ADM-003 (same treatment as support-session.ts): a PRODUCTION bundle
@@ -17,6 +17,10 @@ export const API = (
 ).replace(/\/$/, '');
 
 export const ADMIN_TOKEN_KEY = 'cm-admin-token';
+// SYS4-SEC-004: the refresh token is the long-lived credential; it is stored in
+// sessionStorage (per-tab, cleared on tab close) rather than persistent
+// localStorage, so a stolen 7-day credential does not survive a browser
+// restart. The short-lived access token stays in localStorage for the boot gate.
 export const ADMIN_REFRESH_KEY = 'cm-admin-refresh';
 
 // adm-03: API errors expose the RFC 7807 problem body (status + code +
@@ -55,19 +59,39 @@ export function buildAdminHeaders(
 }
 
 export function getStoredAdminRefresh(): string | null {
-  return safeStorageGet(ADMIN_REFRESH_KEY);
+  return safeSessionStorageGet(ADMIN_REFRESH_KEY);
+}
+
+// SYS4-ADM-002: the platform-admin access JWT carries `sub` = the caller's user
+// UUID (tenant.middleware.ts sets ctx.userId from payload.sub). Decoding it lets
+// the Users tab recognize the operator's own row and disable the self-block
+// button that the server rejects with CANNOT_BLOCK_SELF.
+export function getStoredAdminUserId(): string | null {
+  const token = safeStorageGet(ADMIN_TOKEN_KEY);
+  if (!token) return null;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))) as {
+      sub?: unknown;
+    };
+    return typeof payload.sub === 'string' && payload.sub !== '' ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 export function saveAdminSession(accessToken: string, refreshToken: string | null): void {
-  // AUD-C3-027: guarded storage writes.
+  // AUD-C3-027: guarded storage writes; SYS4-SEC-004: the refresh token is
+  // session-scoped (see ADMIN_REFRESH_KEY note).
   safeStorageSet(ADMIN_TOKEN_KEY, accessToken);
-  if (refreshToken) safeStorageSet(ADMIN_REFRESH_KEY, refreshToken);
-  else safeStorageRemove(ADMIN_REFRESH_KEY);
+  if (refreshToken) safeSessionStorageSet(ADMIN_REFRESH_KEY, refreshToken);
+  else safeSessionStorageRemove(ADMIN_REFRESH_KEY);
 }
 
 export function clearAdminSession(): void {
   safeStorageRemove(ADMIN_TOKEN_KEY);
-  safeStorageRemove(ADMIN_REFRESH_KEY);
+  safeSessionStorageRemove(ADMIN_REFRESH_KEY);
 }
 
 // AUD-C1-038: bounded admin requests (mirrors the dashboard's dash-22 20s
@@ -129,13 +153,12 @@ function notifySessionExpired(): void {
 // concurrent 401s must share ONE in-flight POST /auth/refresh.
 let refreshInFlight: Promise<boolean> | null = null;
 
-// AUD-C4-026: the refresh pair is shared by every tab of this origin through
-// localStorage, so the per-tab `refreshInFlight` above is not enough — two tabs
-// would rotate the same token and the loser's 401 would wipe the shared
-// session. Serialize rotation across tabs with the Web Locks API and re-read
-// the token INSIDE the lock so a queued tab adopts the winner's fresh token.
-// The fallback (no Locks API) keeps the per-tab single-flight semantics; it is
-// storage-free and safe in private/insecure contexts.
+// AUD-C4-026 / SYS4-SEC-004: the refresh token now lives in sessionStorage
+// (per-tab), so two tabs no longer share it. The Web Locks serialization below
+// is retained as defense-in-depth: it dedupes concurrent 401s within a tab and
+// re-reads the token INSIDE the lock so a queued rotation adopts the winner's
+// fresh token. The fallback (no Locks API) keeps per-tab single-flight
+// semantics; it is storage-free and safe in private/insecure contexts.
 async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   if (locks && typeof locks.request === 'function') {

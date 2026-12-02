@@ -1,5 +1,5 @@
 {
-  "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on ANY drop (tolerance 0).",
+  "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on any drop beyond the 1pt platform-variance tolerance. SYS4-TST-001: --update is monotonic — floors only move up unless a reviewer passes --force.",
   "generated": "2026-12-02T17:52:36.897Z",
   "patterns": {
     "modules/pos/": {

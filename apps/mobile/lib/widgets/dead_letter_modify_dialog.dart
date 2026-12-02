@@ -4,6 +4,7 @@ import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../offline_queue.dart';
+import '../phone.dart';
 
 /// AUD-C4-030: extracted verbatim from dead_letter_dialog.dart (the
 /// Modify Items workflow) so the dead-letter dialog stays within the
@@ -57,6 +58,12 @@ Future<void> showDeadLetterModifyItemsDialog(
   final editableItems = sale.items
       .map((i) => Map<String, dynamic>.from(i))
       .toList();
+  // SYS4-MOB-001: let the cashier correct (or clear) a stranded customer
+  // phone that the API would reject at replay time, instead of discarding the
+  // sale and losing the order/invoice record. Plain string state (no
+  // TextEditingController): a controller disposed when showDialog returns
+  // crashes the route's closing animation, which still references it.
+  String customerPhone = sale.customerPhone ?? '';
   // AUD-C2-021: save-time state lives outside the builder so it survives
   // the setSubState rebuilds (a rejected quote must keep the dialog open).
   String? saveError;
@@ -215,6 +222,27 @@ Future<void> showDeadLetterModifyItemsDialog(
                     );
                   }),
                   const Divider(height: 16),
+                  // SYS4-MOB-001: editable customer phone so a phone the API
+                  // would reject at replay can be fixed/cleared here instead
+                  // of discarding the sale.
+                  TextFormField(
+                    key: const ValueKey('modify-phone-field'),
+                    initialValue: customerPhone,
+                    textDirection: TextDirection.ltr,
+                    decoration: InputDecoration(
+                      labelText: l10n.customerPhoneOptional,
+                      hintText: '03001234567',
+                      border: const OutlineInputBorder(),
+                      errorText: !isValidCustomerPhone(customerPhone)
+                          ? l10n.invalidCustomerPhone
+                          : null,
+                    ),
+                    onChanged: (v) {
+                      customerPhone = v;
+                      setSubState(() {});
+                    },
+                  ),
+                  const SizedBox(height: 8),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -291,7 +319,8 @@ Future<void> showDeadLetterModifyItemsDialog(
               // queue-time sum.
               onPressed: editableItems.isEmpty ||
                       displayTotalPaisa > collectedPaisa ||
-                      saving
+                      saving ||
+                      !isValidCustomerPhone(customerPhone)
                   ? null
                   : () async {
                       final messenger = ScaffoldMessenger.of(context);
@@ -427,6 +456,7 @@ Future<void> showDeadLetterModifyItemsDialog(
                         items: editableItems,
                         payments: newPayments,
                         netPaidPaisa: paidPaisa,
+                        customerPhone: customerPhone.trim(),
                       );
                       if (!ctx.mounted) return;
                       if (!updated) {

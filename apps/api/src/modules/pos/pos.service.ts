@@ -1265,8 +1265,18 @@ export class PosService {
   // deduction never double-subtracts refunds (mix is already netted).
   async zReport(tenantId: string, from?: string, to?: string, staffId?: string): Promise<unknown> {
     const pktToday = getPktDayRange();
-    const fromDate = from ? new Date(from) : pktToday.fromDate;
-    const toDate = to ? new Date(to) : new Date();
+    // SYS4-API-001: expand bare YYYY-MM-DD through the same PKT-aware helper
+    // every other report surface uses (ReportsService.window / listOrders), so
+    // a bare date anchors to the PKT day boundary instead of UTC midnight
+    // (which shifted the window -5h relative to the other surfaces).
+    let fromDate: Date;
+    let toDate: Date;
+    try {
+      fromDate = from ? getPktDayRange(from, from).fromDate : pktToday.fromDate;
+      toDate = to ? getPktDayRange(to, to).toDate : new Date();
+    } catch {
+      throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
+    }
     if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime()) || fromDate > toDate) {
       throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
     }

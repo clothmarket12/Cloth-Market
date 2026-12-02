@@ -127,5 +127,39 @@ SentryEvent redactSentryEvent(SentryEvent event) {
     }
   }
 
+  // SYS4-MOB-005: scrub the request subtree (query string, headers, cookies,
+  // url) so a future HTTP integration / captureFailedRequests cannot leak
+  // phone numbers or auth tokens out of the device. Today the app uses the
+  // plain http package with no Sentry request capture, but the redaction is
+  // defense-in-depth: it costs nothing and closes the PII path before it can
+  // be enabled.
+  final request = event.request;
+  if (request != null) {
+    final url = request.url;
+    if (url != null) request.url = redactSensitiveString(url);
+    final queryString = request.queryString;
+    if (queryString != null) {
+      request.queryString = redactSensitiveString(queryString);
+    }
+    final cookies = request.cookies;
+    if (cookies != null) request.cookies = redactSensitiveString(cookies);
+    final fragment = request.fragment;
+    if (fragment != null) request.fragment = redactSensitiveString(fragment);
+    request.headers = {
+      for (final entry in request.headers.entries)
+        entry.key: redactSensitiveString(entry.value),
+    };
+  }
+
+  // SYS4-MOB-005: audit the contexts map for free-form values. Typed context
+  // objects (device/os/runtime/app) are not Maps/Lists/Strings and pass
+  // through redactSensitiveValue unchanged; any unknown/free-form string or
+  // nested map/list value is scrubbed.
+  final contexts = event.contexts;
+  for (final key in contexts.keys.toList()) {
+    final value = contexts[key];
+    if (value != null) contexts[key] = redactSensitiveValue(value);
+  }
+
   return event;
 }

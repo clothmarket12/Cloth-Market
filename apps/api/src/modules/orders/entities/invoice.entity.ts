@@ -31,6 +31,15 @@ export class InvoiceEntity {
   @Column({ type: 'jsonb', default: () => "'[]'" })
   taxBreakdown!: { taxClass: string; rateBps: number; amountPaisa: number }[];
 
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
+  subtotalPaisa!: number | null;
+
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
+  discountPaisa!: number | null;
+
+  @Column({ type: 'bigint', nullable: true, transformer: bigintNumber })
+  shippingPaisa!: number | null;
+
   @Column({ type: 'text', nullable: true })
   pdfUrl!: string | null;
 

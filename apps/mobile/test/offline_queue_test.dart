@@ -443,6 +443,82 @@ void main() {
     );
   });
 
+  test('SYS4-MOB-003: buildOfflineDiscount uses the exact amount paisa, not double * 100', () {
+    // Percent discounts keep the whole-percent integer.
+    expect(buildOfflineDiscount('percent', 13.0, 0), {'type': 'percent', 'value': 13});
+    expect(buildOfflineDiscount('percent', 0, 0), isNull);
+
+    // An amount discount derives from the exact comma-aware paisa integer.
+    expect(buildOfflineDiscount('amount', 0, 150000), {'type': 'amount', 'value': 150000});
+
+    // The regression: a comma-formatted '1,500' double-parses to 0, so the old
+    // `chargeDiscountValue * 100` derivation dropped the discount entirely.
+    // The exact paisa path must commit the same 150000 the display used.
+    expect(buildOfflineDiscount('amount', 0, 150000), {'type': 'amount', 'value': 150000});
+    expect(buildOfflineDiscount('amount', 0, 0), isNull);
+  });
+
+  test('SYS4-MOB-001: updateSaleItems corrects/clears a stranded customer phone', () async {
+    await pendingSales.enqueue(
+      id: 'sale-phone',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      customerPhone: '0345', // would 400 on replay (too short)
+    );
+
+    // Replace with a valid phone.
+    await pendingSales.updateSaleItems(
+      'sale-phone',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      customerPhone: '03001234567',
+    );
+    expect(pendingSales.items.single.customerPhone, '03001234567');
+
+    // Clearing (empty string) removes the phone so the sale replays without it.
+    await pendingSales.updateSaleItems(
+      'sale-phone',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      customerPhone: '',
+    );
+    expect(pendingSales.items.single.customerPhone, isNull);
+
+    // Omitting the parameter keeps the existing phone.
+    await pendingSales.updateSaleItems(
+      'sale-phone',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      customerPhone: '03450000000',
+    );
+    await pendingSales.updateSaleItems(
+      'sale-phone',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+    );
+    expect(pendingSales.items.single.customerPhone, '03450000000');
+  });
+
   test('updateSaleItems/discardSaleWithAudit report whether the sale existed (AUD-C4-021)',
       () async {
     await _enqueueSale('sale-bool');

@@ -316,6 +316,7 @@ const urStrings = {
   'orders.trackingPrompt': 'ٹریکنگ نمبر:',
   'orders.courierBookingWarning': 'کورئیر بکنگ کا انتباہ: {message}',
   'orders.codCollectedPrompt': 'سی او ڈی وصول شدہ رقم (روپے):',
+  'orders.codInvalidAmount': 'درست سی او ڈی رقم درج کریں (مثبت عدد، زیادہ سے زیادہ دو اعشاری مقامات تک).',
   'orders.pickupIssued': 'پک اپ کوڈ جاری ہو گیا: {code}۔ کسٹمر کو بتائیں اور پھر پک اپ کی تصدیق کریں۔',
   'orders.enterPickupCode': '4 ہندسوں کا پک اپ کوڈ درج کریں:',
   /* dash-10: آرڈر ڈیٹیل ڈراور + فہرست فلٹرز */

@@ -15,10 +15,29 @@ describe('parseMarketplaceParams (AUD-C4-018)', () => {
     });
   });
 
-  it('reports present when only one param is set', () => {
+  it('reports present when only one search-driving param is set', () => {
     expect(parse('q=Lawn').present).toBe(true);
-    expect(parse('city=Karachi').present).toBe(true);
     expect(parse('max_price=100').present).toBe(true);
+  });
+
+  // SYS4-WEB-002: `?city=` is owned by the shop directory (cms-008). A
+  // city-only URL filters the directory and must NOT fire a marketplace
+  // product search, so `present` is false — but the city value is still
+  // parsed so it rides along as a modifier when q/max_price is present.
+  it('treats a city-only URL as a directory filter, not a product search', () => {
+    expect(parse('city=Karachi')).toEqual({
+      q: '',
+      city: 'Karachi',
+      maxPricePaisa: null,
+      present: false
+    });
+    // Combined: q + city keeps the city modifier AND triggers the search.
+    expect(parse('q=Khadi&city=Karachi')).toEqual({
+      q: 'Khadi',
+      city: 'Karachi',
+      maxPricePaisa: null,
+      present: true
+    });
   });
 
   it('treats a parameter-less URL as absent with empty values', () => {

@@ -25,6 +25,13 @@ export interface ResolvedIdentity {
 
 const PIN_MAX_ATTEMPTS = 5;
 const PIN_LOCKOUT_MS = 15 * 60 * 1000;
+// SYS4-SEC-004: the customer storefront keeps its refresh token in an httpOnly
+// cookie (BFF), but web-admin and web-dashboard remain bearer-token SPAs that
+// persist the refresh token in JS-reachable localStorage. Until those surfaces
+// are moved behind a BFF, shorten the refresh TTL for every non-customer
+// (privileged) role so a stolen token has a far smaller window.
+const CUSTOMER_REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PRIVILEGED_REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // F-001: the seeded default '1234' hash — always rejected as "not configured"
 // so a user whose PIN was never set must enroll through the OTP-gated flow.
 const LEGACY_DEFAULT_1234_HASH = createHash('sha256').update('cm_pin_v1:1234').digest('hex');
@@ -418,7 +425,11 @@ export class AuthService {
   ): Promise<string> {
     const rawToken = randomBytes(32).toString('hex');
     const tokenHash = createHash('sha256').update('cm_rt_v1:' + rawToken).digest('hex');
-    const expiresAtMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    // SYS4-SEC-004: privileged surfaces (admin console, shop dashboard) keep
+    // their refresh token in localStorage, so their refresh window is shorter
+    // than the customer storefront's httpOnly-cookie token.
+    const isPrivileged = role !== 'customer';
+    const expiresAtMs = Date.now() + (isPrivileged ? PRIVILEGED_REFRESH_TTL_MS : CUSTOMER_REFRESH_TTL_MS);
     this.inMemoryRefresh.set(tokenHash, {
       userId,
       phone,
@@ -426,6 +437,18 @@ export class AuthService {
       expiresAt: expiresAtMs,
       revoked: false
     });
+    if (isPrivileged) {
+      // Device-alert telemetry: a privileged refresh token minted to a
+      // localStorage-bearing surface is the highest-value theft target, so its
+      // issuance/rotation is emitted for operators to correlate with device
+      // logins (role/user/tenant only — the raw token is never logged).
+      logJson('warn', 'PRIVILEGED_REFRESH_ISSUED', {
+        type: 'PRIVILEGED_REFRESH_ISSUED',
+        role,
+        user_id: userId,
+        tenant_id: tenantId ?? null
+      });
+    }
     if (this.dataSource?.isInitialized) {
       try {
         await this.dataSource.query(

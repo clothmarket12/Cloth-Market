@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
+import { Bdi } from '../lib/bidi';
+import { subscriptionStatusLabel } from '../lib/shop-status';
 import PlanFormModal from '../modals/PlanFormModal';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
 import type { AdminShopDetail, DunningResult, Plan, PlatformKpis, Shop } from '../types';
@@ -228,8 +230,8 @@ export default function BillingTab(props: {
       <tbody>
         {props.shops.map((s) => (
           <tr key={s.id}>
-            <td>{s.name}</td>
-            <td>{s.planName}</td>
+            <td><Bdi>{s.name}</Bdi></td>
+            <td><Bdi>{s.planName}</Bdi></td>
             <td>{s.subscriptionCycle ?? '—'}</td>
             <td>
               {s.subscriptionStatus ? (
@@ -243,7 +245,7 @@ export default function BillingTab(props: {
                         : 'warn')
                   }
                 >
-                  {s.subscriptionStatus}
+                  {subscriptionStatusLabel(s.subscriptionStatus)}
                 </span>
               ) : (
                 '—'
@@ -256,7 +258,7 @@ export default function BillingTab(props: {
                 <>
                   <button className="btn small" style={{ marginLeft: 6 }} disabled={props.shopBusy !== null} onClick={() => void verifySubscription(s)}>Verify payment</button>
                   <div className="small muted" style={{ marginTop: 4 }}>
-                    Payment ref: {paymentDetails[s.id]?.subscriptionPaymentRef ?? '—'} · Requested:{' '}
+                    Payment ref: <Bdi>{paymentDetails[s.id]?.subscriptionPaymentRef ?? '—'}</Bdi> · Requested:{' '}
                     {paymentDetails[s.id]?.subscriptionRequestedAt
                       ? formatPktDateTime(paymentDetails[s.id].subscriptionRequestedAt as string)
                       : '—'}

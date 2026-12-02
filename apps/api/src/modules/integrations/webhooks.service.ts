@@ -9,6 +9,7 @@ import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { AuditService } from '../../common/audit/audit.service';
 import { NotificationService } from '../notifications/notifications.service';
 import { OutboxService, type OutboxEvent } from '../notifications/outbox.service';
+import { captureBackgroundError } from '../../common/observability/sentry';
 
 export interface WebhookEndpointRecord {
   id: string;
@@ -270,11 +271,7 @@ export class WebhooksService {
       if (getTxEntityManager()) {
         throw err;
       }
-      console.error(
-        '[webhook] enqueue failed:',
-        err instanceof Error ? err.message : String(err),
-        '| tenantId=' + tenantId
-      );
+      captureBackgroundError(err, { webhook: 'enqueue_failed', tenantId });
     }
   }
 
@@ -524,7 +521,7 @@ export class WebhooksService {
       });
       if (justDisabled) await this.notifyOwnerDisabled(tenantId, ep);
     } catch (err) {
-      console.error('[webhook] result tracking failed:', err instanceof Error ? err.message : String(err));
+      captureBackgroundError(err, { webhook: 'result_tracking_failed' });
     }
   }
 
@@ -539,7 +536,7 @@ export class WebhooksService {
         payload: { url: ep.url }
       });
     } catch (err) {
-      console.error('[webhook] owner notification failed:', err instanceof Error ? err.message : String(err));
+      captureBackgroundError(err, { webhook: 'owner_notification_failed' });
     }
     this.audit?.record({
       actor: 'system',

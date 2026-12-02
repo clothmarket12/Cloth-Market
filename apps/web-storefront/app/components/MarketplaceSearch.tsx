@@ -8,18 +8,8 @@ import { API_BASE, formatPaisa, isTimeoutError, timeoutSignal } from '@/lib/api'
 import { Ltr, useI18n } from '@/lib/i18n';
 import { localizeHref } from '@/lib/locale-href';
 import { marketplaceQueryString, parseMarketplaceParams } from '@/lib/marketplace-params';
+import { MarketplaceResult, normalizeMarketplaceResults } from '@/lib/marketplace-search';
 import CardImage from './CardImage';
-
-interface Result {
-  product_id: string;
-  product_name: string;
-  sku: string;
-  price_paisa: number;
-  shop_slug: string;
-  shop_name: string;
-  city: string | null;
-  image: string | null;
-}
 
 export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?: string }) {
   const { t, lang } = useI18n();
@@ -28,7 +18,7 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
   const [q, setQ] = useState(initialQuery);
   const [city, setCity] = useState('');
   const [maxPricePaisa, setMaxPricePaisa] = useState<number | null>(null);
-  const [results, setResults] = useState<Result[]>([]);
+  const [results, setResults] = useState<MarketplaceResult[]>([]);
   const [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -65,7 +55,9 @@ export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?
           throw new Error(t('search.unavailable'));
         }
         const data: unknown = await res.json();
-        setResults(Array.isArray(data) ? (data as Result[]) : []);
+        // SYS4-WEB-001: coerce string price_paisa (bigint) to a Number so the
+        // price renders instead of collapsing to 'Rs 0.00'.
+        setResults(normalizeMarketplaceResults(data));
         setSearched(true);
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') return; // superseded

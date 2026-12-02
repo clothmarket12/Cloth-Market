@@ -1,10 +1,15 @@
 // ARCH-015 (6.13): coverage ratchet — compares a fresh c8 json-summary
 // against the committed per-module floors (scripts/coverage-baseline.json)
-// and fails on ANY drop (tolerance 0), so coverage can only move up.
+// and fails on any drop beyond the platform-variance tolerance (1pt), so
+// coverage can only move up.
 //
 //   pnpm test:coverage         runs c8 + this ratchet (CI build job)
 //   pnpm test:coverage:update  recomputes the baseline from the fresh run
 //                              (`ts-node scripts/coverage-ratchet.ts --update`)
+//
+// SYS4-TST-001: --update is monotonic. A committed floor may only move UP
+// unless a reviewer consciously passes --force; a downward re-baseline beyond
+// the tolerance is refused so deleted tests cannot silently lower the gate.
 
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -290,6 +295,32 @@ function main(): void {
     const targetPatterns = [...patterns, ...missing];
     const next = summarizeByPattern(summary, targetPatterns);
 
+    // SYS4-TST-001: floors are monotonic. Clamp noise-level variance (within
+    // the platform tolerance) up to the previous floor so the committed floor
+    // never ticks down, and record any real downward re-baseline so it can be
+    // refused below unless a reviewer consciously passes --force.
+    const lowered: string[] = [];
+    const monotonic: Record<string, { lines: number; functions: number }> = {};
+    for (const [pattern, freshValue] of Object.entries(next)) {
+      const prev = baseline.patterns[pattern];
+      if (!prev) {
+        monotonic[pattern] = freshValue;
+        continue;
+      }
+      if (
+        prev.lines - freshValue.lines > PLATFORM_VARIANCE_TOLERANCE_PT ||
+        prev.functions - freshValue.functions > PLATFORM_VARIANCE_TOLERANCE_PT
+      ) {
+        lowered.push(
+          `${pattern}: lines ${prev.lines}% -> ${freshValue.lines}%, functions ${prev.functions}% -> ${freshValue.functions}%`
+        );
+      }
+      monotonic[pattern] = {
+        lines: Math.max(prev.lines, freshValue.lines),
+        functions: Math.max(prev.functions, freshValue.functions)
+      };
+    }
+
     // Cross-platform drift guard: a summary that matched (almost) nothing is a
     // broken c8 run, not real data — never write floors from it.
     const zeroFloorMistakes = zeroFloorRefusals({
@@ -317,11 +348,23 @@ function main(): void {
         process.exitCode = 1;
         return;
       }
+      if (lowered.length > 0) {
+        console.error(
+          'Refusing to lower coverage floors in --update (coverage can only move up):\n  ' +
+            lowered.join('\n  ') +
+            '\nRestore the dropped coverage and re-run, or pass --force for a reviewer-approved ' +
+            'downward re-baseline (document the drop in the commit message).'
+        );
+        process.exitCode = 1;
+        return;
+      }
     }
     const updated: CoverageBaseline = {
       note: baseline.note,
       generated: new Date().toISOString(),
-      patterns: next,
+      // --force is the reviewer-approved escape that writes the lower measured
+      // floor; otherwise the monotonic (clamped-up) floors are committed.
+      patterns: process.argv.includes('--force') ? next : monotonic,
       // SYS3-TST-003: critical minimums are committed targets, not a snapshot —
       // preserve them verbatim across --update (they are raised by hand only).
       ...(baseline.criticalMinimums ? { criticalMinimums: baseline.criticalMinimums } : {})

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
+import { Bdi } from '../lib/bidi';
+import { getStoredAdminUserId } from '../lib/session';
 import type { AdminUser, AdminUsersMeta, AdminUsersResponse } from '../types';
 
 // Users tab (ARCH-008): search, list, and block/unblock of platform users.
@@ -12,6 +14,10 @@ export default function UsersTab(props: {
   registerReload: (fn: () => void | Promise<void>) => () => void;
 }) {
   const { setError, askConfirm, registerReload } = props;
+  // SYS4-ADM-002: the signed-in operator's own row must not offer a Block action
+  // the server rejects with CANNOT_BLOCK_SELF. The admin JWT's `sub` claim is the
+  // caller's user UUID (matches AdminUser.id).
+  const selfUserId = getStoredAdminUserId();
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [usersMeta, setUsersMeta] = useState<AdminUsersMeta>({ page: 1, page_size: 20, total: 0 });
   const [usersLoading, setUsersLoading] = useState(false);
@@ -107,31 +113,36 @@ export default function UsersTab(props: {
         </tr>
       </thead>
       <tbody>
-        {users.map((u) => (
+        {users.map((u) => {
+          const isSelf = selfUserId !== null && u.id === selfUserId;
+          return (
           <tr key={u.id}>
-            <td>{u.name}</td>
-            <td>{u.phone}</td>
-            <td className="small">{u.email}</td>
+            <td><Bdi>{u.name}</Bdi>{isSelf && <span className="small muted" style={{ marginLeft: 6 }}>(you)</span>}</td>
+            <td><Bdi>{u.phone}</Bdi></td>
+            <td className="small"><Bdi>{u.email}</Bdi></td>
             <td>
               <span className={'badge ' + (u.status === 'active' ? 'ok' : 'warn')}>{u.status}</span>
             </td>
             <td>
               {u.tenants.length === 0 && <span className="small">—</span>}
               {u.tenants.map((t) => (
-                <span className="badge info" key={t.tenantId} style={{ marginRight: 4 }}>{t.tenantName} · {t.role}</span>
+                <span className="badge info" key={t.tenantId} style={{ marginRight: 4 }}><Bdi>{t.tenantName}</Bdi> · {t.role}</span>
               ))}
             </td>
             <td className="small">{formatPktDateTime(u.createdAt)}</td>
             <td>
               <button
                 className={'btn small' + (u.status === 'blocked' ? '' : ' warn')}
+                disabled={isSelf}
+                title={isSelf ? 'You cannot block your own account.' : undefined}
                 onClick={() => void setUserStatus(u, u.status === 'blocked' ? 'active' : 'blocked')}
               >
                 {u.status === 'blocked' ? 'Unblock' : 'Block'}
               </button>
             </td>
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
     </div>

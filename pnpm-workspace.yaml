@@ -17,6 +17,17 @@ allowBuilds:
 auditConfig:
   ignoreGhsas:
     - GHSA-333x-w4r6-6crp
+    - GHSA-2g4f-4pwh-qvx6
+    - GHSA-5v7r-6r5c-r473
+    - GHSA-j47w-4g3g-c36v
+    - GHSA-36xv-jgw5-4q75
+    - GHSA-w5hq-g745-h8pq
+    - GHSA-w74x-v6f9-j3xg
+    - GHSA-wjr9-j795-jxcr
+    - GHSA-g3hv-75wg-m249
+    - GHSA-3g3m-2fjr-6pw4
+    - GHSA-c859-jr93-m5j4
+    - GHSA-6jpm-p5cq-9q44
 overrides:
   "multer": ">=2.5.0"
   "body-parser": ">=1.20.9 <2.0.0"

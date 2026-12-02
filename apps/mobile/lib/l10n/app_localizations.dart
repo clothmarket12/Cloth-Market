@@ -1944,6 +1944,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Plain-HTTP connection blocked. Use an https address, or a localhost / private LAN server address.'**
   String get cleartextBlocked;
+
+  /// No description provided for @invalidCustomerPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'Customer phone is invalid — use a 10–15 digit number or leave it empty.'**
+  String get invalidCustomerPhone;
+
+  /// No description provided for @productNotForSale.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is not available for sale (draft or archived).'**
+  String productNotForSale(String name);
+
+  /// No description provided for @cameraPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera permission is required to scan barcodes. Grant camera access in Settings.'**
+  String get cameraPermissionDenied;
+
+  /// No description provided for @cameraUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera is unavailable on this device.'**
+  String get cameraUnavailable;
+
+  /// No description provided for @openSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Settings'**
+  String get openSettings;
 }
 
 class _AppLocalizationsDelegate

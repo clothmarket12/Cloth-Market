@@ -18,6 +18,7 @@ function okResponse(): Response {
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
@@ -101,8 +102,8 @@ describe('cross-tab refresh serialization (AUD-C4-026)', () => {
         return jsonResponse(200, {});
       });
       localStorage.setItem('cm-admin-token', 'old-access');
-      localStorage.setItem('cm-admin-refresh', 'rt-1');
-      // Two module instances stand in for two tabs sharing localStorage.
+      sessionStorage.setItem('cm-admin-refresh', 'rt-1');
+      // Two module instances stand in for two tabs sharing storage.
       vi.resetModules();
       const tabA = await import('./session');
       vi.resetModules();
@@ -113,7 +114,7 @@ describe('cross-tab refresh serialization (AUD-C4-026)', () => {
       expect(requested).toContain('cm-admin-refresh');
       // Exactly one live refresh token remains and both tabs saved the newest.
       expect(valid.size).toBe(1);
-      expect(localStorage.getItem('cm-admin-refresh')).toBe('rt-new-' + n);
+      expect(sessionStorage.getItem('cm-admin-refresh')).toBe('rt-new-' + n);
     } finally {
       Reflect.deleteProperty(navigator, 'locks');
     }

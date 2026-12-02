@@ -152,6 +152,27 @@ describe('SecurityScreen tax settings (dash-06)', () => {
     expect(screen.queryByRole('button', { name: /Save tax settings/i })).toBeNull();
   });
 
+  it('SYS4-DSH-001 / SYS4-SEC-002: a scoped session hides the 2FA and Merchant Onboarding cards', async () => {
+    setRoleToken('owner', true);
+    settingsFetch({ name: 'Demo', tax_classes: [{ code: 'std', rate_bps: 1700 }] });
+    renderSecurity();
+    await screen.findByText('Read-only support session — changes are disabled.');
+    // 2FA status/enroll/disable are all scoped-rejected server-side.
+    expect(screen.queryByLabelText('Account phone')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Enable 2FA/i })).toBeNull();
+    // Merchant Onboarding is a real write (POST /shops/register).
+    expect(screen.queryByText(/Merchant Onboarding/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Register shop/i })).toBeNull();
+  });
+
+  it('SYS4-DSH-001 / SYS4-SEC-002: a normal owner session keeps the 2FA and Merchant Onboarding cards', async () => {
+    setRoleToken('owner');
+    settingsFetch({ name: 'Demo', tax_classes: [] });
+    renderSecurity();
+    expect(await screen.findByLabelText('Account phone')).toBeTruthy();
+    expect(screen.getByText(/Merchant Onboarding/i)).toBeTruthy();
+  });
+
   it('UX-005: the 2FA phone is the stored session phone, read-only, never the demo number', async () => {
     localStorage.setItem(
       'cm-dashboard-user',

@@ -137,11 +137,17 @@ export class OrdersController {
     try {
       // Cancellations restore stock atomically (OrdersService); other
       // transitions stay on the repository path.
+      // SYS4-XSYS-002: the timeline `by` must be a readable actor label (like
+      // the storefront's 'customer'), not a bare user UUID. The role resolves
+      // to the label the dashboard renders verbatim; the raw userId stays in
+      // the audit record below. Cancels keep the userId because it is also the
+      // stock-movement staffId there (a role label would corrupt that ledger).
+      const actor = ctx.role && ctx.role !== 'api' ? ctx.role : 'staff';
       const result =
         body.to === 'cancelled'
           ? await this.ordersService.cancel(ctx.tenantId, orderId, body.reason, ctx.userId)
           : {
-              order: await this.orders.transition(ctx.tenantId, orderId, body.to, ctx.userId, {
+              order: await this.orders.transition(ctx.tenantId, orderId, body.to, actor, {
                 trackingNo: body.tracking_no,
                 reason: body.reason
               })

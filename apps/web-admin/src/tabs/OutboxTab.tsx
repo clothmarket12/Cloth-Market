@@ -1,5 +1,6 @@
 import { formatPktDateTime } from '@clothmarket/shared';
 import { api } from '../lib/api';
+import { Bdi } from '../lib/bidi';
 import { findShopByTenant } from '../lib/shopLabel';
 import type { OutboxData, OutboxEventRow, Shop } from '../types';
 
@@ -75,8 +76,8 @@ export default function OutboxTab(props: {
             <td className="small">
               {shopName ? (
                 <>
-                  {shopName}
-                  {shop && <div className="muted">/{shop.slug}</div>}
+                  <Bdi>{shopName}</Bdi>
+                  {shop && <div className="muted"><Bdi>/{shop.slug}</Bdi></div>}
                 </>
               ) : e.tenantId ? e.tenantId.slice(0, 8) + '…' : '—'}
             </td>

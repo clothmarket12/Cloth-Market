@@ -66,6 +66,11 @@ export interface InvoiceRecord {
   number: string;
   totalPaisa: number;
   taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
+  // SYS4-XSYS-001: invoice composition so the printed document reconciles to
+  // the grand total. Nullable for legacy rows (pre-migration 087).
+  subtotalPaisa?: number;
+  discountPaisa?: number;
+  shippingPaisa?: number;
   voided: boolean;
   voidReason?: string;
   createdAt: string;

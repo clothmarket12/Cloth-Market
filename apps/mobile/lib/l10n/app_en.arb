@@ -772,5 +772,15 @@
   },
   "signOutAnyway": "Sign out anyway",
   "secureStorageWarning": "Secure storage is unavailable on this device — your session is not saved and you may need to sign in again after a restart.",
-  "cleartextBlocked": "Plain-HTTP connection blocked. Use an https address, or a localhost / private LAN server address."
+  "cleartextBlocked": "Plain-HTTP connection blocked. Use an https address, or a localhost / private LAN server address.",
+  "invalidCustomerPhone": "Customer phone is invalid — use a 10–15 digit number or leave it empty.",
+  "productNotForSale": "{name} is not available for sale (draft or archived).",
+  "@productNotForSale": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "cameraPermissionDenied": "Camera permission is required to scan barcodes. Grant camera access in Settings.",
+  "cameraUnavailable": "Camera is unavailable on this device.",
+  "openSettings": "Open Settings"
 }

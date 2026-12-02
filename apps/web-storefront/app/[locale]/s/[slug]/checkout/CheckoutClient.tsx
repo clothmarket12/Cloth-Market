@@ -53,6 +53,9 @@ export default function CheckoutClient() {
   >([]);
   const [zonesLoading, setZonesLoading] = useState(true);
   const [zonesError, setZonesError] = useState('');
+  // SYS4-WEB-003: a 404 shop slug is non-retryable, distinct from a transient
+  // zones/network failure.
+  const [shopMissing, setShopMissing] = useState(false);
   const [zoneId, setZoneId] = useState('');
   const [error, setError] = useState('');
   const [order, setOrder] = useState<{
@@ -95,36 +98,53 @@ export default function CheckoutClient() {
     setHydrated(true);
     setZonesLoading(true);
     setZonesError('');
+    setShopMissing(false);
     try {
       // SYS-SF-006: a failed shop-metadata fetch must surface as a retryable
       // error instead of silently dropping tax_classes and rendering defaults.
-      const [zonesRes, shopInfo] = await Promise.all([
-        fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/zones', {
-          signal: timeoutSignal()
-        }),
-        getShop(slug)
-      ]);
-      if (!zonesRes.ok) {
-        throw new Error(t('checkout.zonesFailed'));
+      // SYS4-WEB-003: settle the two independent loads separately so a real
+      // 404 (SHOP_NOT_FOUND, non-retryable) is not collapsed into the
+      // transient zonesError the way a single Promise.all catch did.
+      const zonesPromise = fetch(API_BASE + '/s/' + encodeURIComponent(slug) + '/zones', {
+        signal: timeoutSignal()
+      }).then(async (res) => {
+        if (!res.ok) {
+          throw new Error(t('checkout.zonesFailed'));
+        }
+        return (await res.json()) as unknown;
+      });
+      const shopPromise = getShop(slug);
+
+      const [zonesResult, shopResult] = await Promise.allSettled([zonesPromise, shopPromise]);
+
+      if (zonesResult.status === 'fulfilled') {
+        const z = zonesResult.value;
+        const zoneList = Array.isArray(z) ? z : [];
+        setZones(zoneList);
+        if (zoneList.length === 1) {
+          // SYS3-WEB-005: auto-select the sole zone via a functional setter so
+          // `zoneId` is not a dependency of loadCheckoutData — changing the zone
+          // must not re-fetch the zone list + shop metadata (the list is
+          // independent of the selection).
+          setZoneId((cur) => cur || zoneList[0].id);
+        }
+      } else {
+        setZonesError(t('checkout.dataRetry'));
       }
-      const z: unknown = await zonesRes.json();
-      const zoneList = Array.isArray(z) ? z : [];
-      setZones(zoneList);
-      if (zoneList.length === 1) {
-        // SYS3-WEB-005: auto-select the sole zone via a functional setter so
-        // `zoneId` is not a dependency of loadCheckoutData — changing the zone
-        // must not re-fetch the zone list + shop metadata (the list is
-        // independent of the selection).
-        setZoneId((cur) => cur || zoneList[0].id);
+
+      if (shopResult.status === 'fulfilled') {
+        const shopInfo = shopResult.value;
+        if (shopInfo?.tax_classes) {
+          setTaxClasses(shopInfo.tax_classes);
+        }
+        if (shopInfo?.loyalty?.paisaPerPoint) {
+          setLoyaltyPaisaPerPoint(shopInfo.loyalty.paisaPerPoint);
+        }
+      } else if (shopResult.reason instanceof Error && shopResult.reason.message === 'SHOP_NOT_FOUND') {
+        setShopMissing(true);
+      } else {
+        setZonesError(t('checkout.dataRetry'));
       }
-      if (shopInfo?.tax_classes) {
-        setTaxClasses(shopInfo.tax_classes);
-      }
-      if (shopInfo?.loyalty?.paisaPerPoint) {
-        setLoyaltyPaisaPerPoint(shopInfo.loyalty.paisaPerPoint);
-      }
-    } catch {
-      setZonesError(t('checkout.dataRetry'));
     } finally {
       setZonesLoading(false);
     }
@@ -429,6 +449,20 @@ export default function CheckoutClient() {
     return (
       <main className="container">
         <p className="muted">{t('checkout.loadingCart')}</p>
+      </main>
+    );
+  }
+
+  // SYS4-WEB-003: a missing shop is non-retryable. The server page already
+  // notFound()s on a 404; this branch covers the rare client-detected 404
+  // (server fetch transiently failed but the shop is genuinely gone) so it
+  // never shows a Retry button that can only fail.
+  if (shopMissing) {
+    return (
+      <main className="container">
+        <h1 style={{ fontSize: 24, margin: '14px 0 4px' }}>{t('notFound.title')}</h1>
+        <p className="muted">{t('notFound.body')}</p>
+        <LocaleLink className="btn" href="/">{t('error.back')}</LocaleLink>
       </main>
     );
   }

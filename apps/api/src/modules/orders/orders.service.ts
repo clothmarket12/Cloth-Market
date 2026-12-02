@@ -114,6 +114,9 @@ export class OrdersService {
       number: await this.orders.nextNumber(tenantId, 'INV'),
       totalPaisa: input.totalPaisa,
       taxBreakdown: input.taxBreakdown,
+      subtotalPaisa: input.subtotalPaisa,
+      discountPaisa: input.discountPaisa,
+      shippingPaisa: input.shippingPaisa,
       voided: false,
       createdAt: input.createdAt
     });
@@ -225,6 +228,10 @@ export class OrdersService {
       // Run inside the same uow as the stock restore above.
       const paidToRefund = Math.max(0, order.paidPaisa);
       if (paidToRefund > 0) {
+        // SYS4-FIN-002: a cancel that refunds collected money is the same
+        // commission-reversing event as void/returns — mirror voidInvoice so a
+        // paid cancel never keeps delivery-time commission on a refunded sale.
+        await this.orders.reverseCommission?.(tenantId, orderId, paidToRefund, paidToRefund);
         await this.orders.setPaidPaisa(tenantId, orderId, 0);
         await this.orders.markPaymentsRefunded?.(tenantId, orderId, 'order_cancelled');
         const saleInvoice = await this.orders.findInvoiceByOrder(tenantId, orderId);
@@ -342,6 +349,12 @@ export class OrdersService {
             );
           }
           await this.orders.markItemsRestored(tenantId, order.id);
+          // SYS4-FIN-002: voiding a delivered online order's invoice refunds the
+          // customer in full, so the delivery-time commission must reverse too
+          // (BR-16 parity with returns/POS). Reverses the FULL commission using
+          // the pre-zeroed snapshot; a no-op when the order never earned
+          // commission (POS or not-yet-delivered).
+          await this.orders.reverseCommission?.(tenantId, order.id, priorPaidPaisa, priorPaidPaisa);
           await this.orders.setPaidPaisa(tenantId, order.id, 0);
           await this.orders.markPaymentsRefunded?.(tenantId, order.id, reason);
           // AUD-C3-011: a void that refunds collected money is the same money

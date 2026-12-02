@@ -1,5 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- SYS4-MOB-002: barcode scanning needs a camera, but it is not required
+         for the rest of the POS (manual search + add still work). Marking the
+         feature optional lets the app install on camera-less devices, where
+         the ScannerScreen error state explains the limitation instead of
+         blocking install. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Required so release builds can reach the API (debug/profile builds
          already add it via their own manifests). -->
     <uses-permission android:name="android.permission.INTERNET" />

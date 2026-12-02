@@ -1,4 +1,5 @@
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
+import { Bdi } from '../lib/bidi';
 import type { CaseOrder } from '../types';
 
 // adm-16: the order payload inside a dispute case (items/payments/timeline/
@@ -10,16 +11,16 @@ export default function OrderCaseBlock({ order }: { order: CaseOrder }) {
     <div style={{ marginTop: 8 }}>
       <div className="row2" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
         <span className={'badge ' + (order.status === 'cancelled' ? 'muted' : order.status === 'delivered' ? 'ok' : 'info')}>{order.status}</span>
-        <span className="small">{order.number}</span>
+        <span className="small"><Bdi>{order.number}</Bdi></span>
         <span className="small">total {rs(order.totalPaisa)}</span>
         <span className="small">paid {rs(order.paidPaisa)}</span>
         <span className="small">{order.codFlag ? 'COD' : 'prepaid'}</span>
-        {order.trackingNo && <span className="small">tracking {order.trackingNo}</span>}
-        <span className="small">shop {order.shop?.name}</span>
+        {order.trackingNo && <span className="small">tracking <Bdi>{order.trackingNo}</Bdi></span>}
+        <span className="small">shop <Bdi>{order.shop?.name}</Bdi></span>
       </div>
       {order.customerSnapshot && (
         <p className="small" style={{ margin: '0 0 8px' }}>
-          Customer: {order.customerSnapshot.name ?? '—'} · {order.customerSnapshot.phone ?? '—'} · {order.customerSnapshot.address ?? '—'}
+          Customer: <Bdi>{order.customerSnapshot.name ?? '—'}</Bdi> · <Bdi>{order.customerSnapshot.phone ?? '—'}</Bdi> · <Bdi>{order.customerSnapshot.address ?? '—'}</Bdi>
         </p>
       )}
       {order.items.length > 0 && (
@@ -28,7 +29,7 @@ export default function OrderCaseBlock({ order }: { order: CaseOrder }) {
           <tbody>
             {order.items.map((i) => (
               <tr key={i.id}>
-                <td className="small">{i.sku}</td><td className="small">{i.name}</td><td className="small">{i.qty}</td>
+                <td className="small"><Bdi>{i.sku}</Bdi></td><td className="small"><Bdi>{i.name}</Bdi></td><td className="small">{i.qty}</td>
                 <td className="small">{rs(i.unitPricePaisa)}</td><td className="small">{rs(i.discountPaisa)}</td><td className="small">{rs(i.taxPaisa)}</td><td className="small">{i.status}</td>
               </tr>
             ))}

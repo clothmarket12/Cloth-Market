@@ -1134,4 +1134,23 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get cleartextBlocked =>
       'Plain-HTTP connection blocked. Use an https address, or a localhost / private LAN server address.';
+
+  @override
+  String get invalidCustomerPhone =>
+      'Customer phone is invalid — use a 10–15 digit number or leave it empty.';
+
+  @override
+  String productNotForSale(String name) {
+    return '$name is not available for sale (draft or archived).';
+  }
+
+  @override
+  String get cameraPermissionDenied =>
+      'Camera permission is required to scan barcodes. Grant camera access in Settings.';
+
+  @override
+  String get cameraUnavailable => 'Camera is unavailable on this device.';
+
+  @override
+  String get openSettings => 'Open Settings';
 }

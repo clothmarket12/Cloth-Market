@@ -5,18 +5,17 @@ name: Mutation testing
 # too slow for push CI, so this runs on a weekly schedule (and on demand) and is
 # scoped by apps/api/stryker.conf.json to the money modules.
 #
-# Informational first: stryker.conf.json thresholds.break is null, so a low
-# score is reported but does not fail the job. Set `break` to a committed
-# minimum once a stable baseline exists (the clear-text report prints the
-# score); a broken Stryker run or a failing unit suite still fails the job.
+# SYS4-TST-002: stryker.conf.json thresholds.break is now 70 (was null), so a
+# surviving-mutant score below 70 in the money modules fails the scheduled /
+# on-demand full pass instead of being reported informationally. A broken
+# Stryker run or a failing unit suite still fails the job.
 #
 # SYS2-TST-008: the workflow had never executed, so a broken Stryker config
 # would only have surfaced on the next weekly cron. A scoped `mutation-sample`
 # job now runs on push/PR (a mutation RANGE over the pure discount-threshold
 # function) so the command-runner config + vitest/ts-node test command are
 # exercised on every change; the full money-module pass stays scheduled/on
-# demand. Record the first full dispatch score as the baseline before setting
-# thresholds.break.
+# demand.
 on:
   push:
     branches: [main, master]
@@ -34,8 +33,9 @@ jobs:
     # lines 26-35) instead of the four money files, so it finishes in minutes
     # while still proving the command-runner config, the shared-vitest +
     # ts-node unit command and the in-place mutation cycle work end to end.
-    # thresholds.break stays null (config); the clear-text reporter prints the
-    # sample score.
+    # SYS4-TST-002: thresholds.break=70 now also applies here, so a single-range
+    # discount-threshold score below 70 fails push/PR (surviving mutants in the
+    # money path are a real signal, not just informational).
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     name: Stryker sample (config smoke)
     runs-on: ubuntu-latest

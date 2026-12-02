@@ -1320,4 +1320,83 @@ void main() {
         findsOneWidget);
   });
 
+  testWidgets('SYS4-MOB-001: Modify Items corrects a stranded customer phone',
+      (WidgetTester tester) async {
+    await pendingSales.enqueue(
+      id: 'conflict-phone-1',
+      items: [
+        {
+          'variantId': 'var-p',
+          'sku': 'KUR-P',
+          'name': 'Phone Kurta',
+          'qty': 1,
+          'unitPricePaisa': 100000,
+          'taxClass': 'zero',
+        },
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 100000},
+      ],
+      netPaidPaisa: 100000,
+      customerPhone: '0345', // would 400 on replay (too short for PHONE_PATTERN)
+    );
+    final sale = pendingSales.items.first;
+    sale.status = 'failed';
+    sale.lastError = 'ApiException(400): phone must be 10-15 digits';
+
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (path.endsWith('/pos/quote')) {
+        return http.Response(
+          jsonEncode({
+            'subtotalPaisa': 100000,
+            'discountPaisa': 0,
+            'taxPaisa': 0,
+            'totalPaisa': 100000,
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.contains('/pos/checkout/idempotency/')) {
+        return http.Response(
+          jsonEncode({'status': 'not_found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path.endsWith('/pos/checkout')) {
+        return http.Response(
+          jsonEncode({'code': 'INVALID_PAYMENT', 'message': 'rejected'}),
+          400,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    await tester.pumpWidget(
+      localizedApp(const Scaffold(body: DeadLetterResolutionDialog())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Modify Items'));
+    await tester.pumpAndSettle();
+
+    // The phone field is prefilled with the stranded value.
+    final phoneField = find.widgetWithText(TextField, 'Customer phone (optional)');
+    expect(phoneField, findsOneWidget);
+    expect(find.text('0345'), findsOneWidget);
+
+    // Correct it to a valid phone and save; the corrected phone is persisted.
+    await tester.enterText(phoneField, '03001234567');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & Resync'));
+    await tester.pumpAndSettle();
+
+    final updated =
+        pendingSales.items.firstWhere((s) => s.id == 'conflict-phone-1');
+    expect(updated.customerPhone, '03001234567');
+  });
+
 }

@@ -27,15 +27,49 @@ interface TypeormBaseline {
   generated: string;
   tolerance: number;
   patterns: Record<string, { lines: number; functions: number }>;
+  /**
+   * SYS4-TST-006: floors for the DB-backed service-layer files the
+   * repo-parity:typeorm suite exercises (orchestration-level 23505 / RLS /
+   * transactional-race branches the in-memory unit run cannot reach). Optional
+   * — recorded by `--update` on a DB host and enforced like `patterns` once
+   * present, so a silently-removed DB test is caught without breaking CI
+   * before a DB-capable maintainer records the first baseline.
+   */
+  servicePatterns?: Record<string, { lines: number; functions: number }>;
 }
 
 const BASELINE_PATH = join(__dirname, 'typeorm-coverage-baseline.json');
 const SUMMARY_PATH = join(__dirname, '..', 'coverage-typeorm', 'coverage-summary.json');
-const TOLERANCE = 3; // percentage points
+// SYS4-TST-004: 1pt, aligned with the in-memory ratchet's platform-variance
+// tolerance. A 3pt tolerance on low-coverage SQL repos let a ~3pt real drop
+// (a newly added untested WHERE/tenant filter) ship green; 1pt still absorbs
+// cross-platform noise while catching a genuine SQL regression.
+const TOLERANCE = 1; // percentage points
 // These two must be exercised by the repo-parity contract, else the run is
 // broken (wrong cwd/glob or the contract no longer imports the repo).
 const REQUIRED = ['orders/typeorm-orders.repository.ts', 'catalog/typeorm-catalog.repository.ts'];
 const SRC_MODULES_DIR = join(__dirname, '..', 'src', 'modules');
+const SRC_DIR = join(__dirname, '..', 'src');
+
+// SYS4-TST-006: the service files the repo-parity:typeorm suite instantiates
+// directly (PosService, NotificationService, subscription-gate) — the service
+// orchestration that maps DB outcomes (23505, RLS failures, races) into
+// domain behaviour. key -> the c8 summary path suffix and the src/-relative
+// source path (for the zero-floor refusal check).
+const SERVICE_FILES: Record<string, { summary: string; src: string }> = {
+  'pos/pos.service.ts': {
+    summary: 'src/modules/pos/pos.service.ts',
+    src: 'modules/pos/pos.service.ts'
+  },
+  'notifications/notifications.service.ts': {
+    summary: 'src/modules/notifications/notifications.service.ts',
+    src: 'modules/notifications/notifications.service.ts'
+  },
+  'common/billing/subscription-gate.ts': {
+    summary: 'src/common/billing/subscription-gate.ts',
+    src: 'common/billing/subscription-gate.ts'
+  }
+};
 
 function relativeKey(normalized: string): string | undefined {
   const marker = 'modules/';
@@ -72,6 +106,84 @@ export function sourceFileHasContent(key: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** SYS4-TST-006: coverage of the DB-backed service files (see SERVICE_FILES). */
+export function summarizeServices(
+  summary: Record<string, unknown>
+): Record<string, { lines: number; functions: number }> {
+  const out: Record<string, { lines: number; functions: number }> = {};
+  for (const [path, value] of Object.entries(summary)) {
+    if (path === 'total') continue;
+    const normalized = path.replace(/\\/g, '/');
+    for (const [key, def] of Object.entries(SERVICE_FILES)) {
+      if (normalized.endsWith(def.summary)) {
+        const file = value as FileBucket;
+        if (file && typeof file.lines?.pct === 'number') {
+          out[key] = { lines: file.lines.pct, functions: file.functions.pct };
+        }
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Source path of a tracked service key (for the zero-floor refusal check). */
+export function serviceSourcePath(key: string): string {
+  return join(SRC_DIR, SERVICE_FILES[key].src);
+}
+
+/** SYS4-TST-006: service files measured at a 0% lines floor with real source —
+ *  the repo-parity run stopped exercising them, so refuse the toothless floor. */
+export function zeroFloorServiceRefusals(
+  fresh: Record<string, { lines: number; functions: number }>
+): string[] {
+  return Object.entries(fresh)
+    .filter(([, v]) => v.lines === 0)
+    .filter(([key]) => {
+      try {
+        return statSync(serviceSourcePath(key)).size > 0;
+      } catch {
+        return false;
+      }
+    })
+    .map(([key]) => key);
+}
+
+/** SYS4-TST-006: enforce committed service floors (and catch new un-baselined
+ *  service files) once a service baseline exists; informational otherwise. */
+export function ratchetServiceFloors(
+  fresh: Record<string, { lines: number; functions: number }>,
+  baseline: TypeormBaseline
+): string[] {
+  const failures: string[] = [];
+  const floors = baseline.servicePatterns ?? {};
+  const baselined = Object.keys(floors).length > 0;
+  for (const key of Object.keys(SERVICE_FILES)) {
+    const floor = floors[key];
+    if (floor === undefined) {
+      // A service file the repo-parity suite exercises but that has no floor:
+      // fail only once a service baseline exists (i.e. a maintainer has opted
+      // into the gate), so the pre-baseline CI run is not broken.
+      if (baselined && fresh[key]) {
+        failures.push(`${key}: new DB-backed service file with no baseline floor (run --update on a DB host to add it)`);
+      }
+      continue;
+    }
+    const current = fresh[key];
+    if (!current) {
+      failures.push(`${key}: absent from the fresh summary (repo-parity did not exercise it)`);
+      continue;
+    }
+    if (current.lines < floor.lines - baseline.tolerance) {
+      failures.push(`${key}: lines ${current.lines}% < floor ${floor.lines}% (tolerance ${baseline.tolerance})`);
+    }
+    if (current.functions < floor.functions - baseline.tolerance) {
+      failures.push(`${key}: functions ${current.functions}% < floor ${floor.functions}% (tolerance ${baseline.tolerance})`);
+    }
+  }
+  return failures;
 }
 
 /**
@@ -155,25 +267,55 @@ function main(): void {
       process.exitCode = 1;
       return;
     }
+    const freshServices = summarizeServices(summary);
+    // SYS4-TST-006: never write a 0% lines floor for a service file with real
+    // source (the repo-parity run stopped exercising it), same escape hatch as
+    // the repository floors.
+    const zeroServiceFloors = zeroFloorServiceRefusals(freshServices);
+    if (!process.argv.includes('--force') && zeroServiceFloors.length > 0) {
+      console.error(
+        'Refusing to write a 0% lines floor for DB-backed service file(s) with non-empty source: ' +
+          zeroServiceFloors.join(', ') +
+          '. The repo-parity:typeorm suite did not exercise them. Add contract cases and re-try, or pass --force for a conscious 0 floor.'
+      );
+      process.exitCode = 1;
+      return;
+    }
     const baseline: TypeormBaseline = {
       note:
         'SYS-TST-003: per-file floors for the TypeORM persistence layer, measured by instrumenting ' +
-        'repo-parity:typeorm with c8. Regenerate via `ts-node scripts/typeorm-coverage-ratchet.ts --update`.',
+        'repo-parity:typeorm with c8. Regenerate via `ts-node scripts/typeorm-coverage-ratchet.ts --update`. ' +
+        'SYS4-TST-006: servicePatterns floors the DB-backed service branches the suite exercises.',
       generated: new Date().toISOString(),
       tolerance: TOLERANCE,
-      patterns: fresh
+      patterns: fresh,
+      servicePatterns: freshServices
     };
     writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + '\n');
     console.log('typeorm-coverage-baseline.json regenerated:');
     for (const [k, v] of Object.entries(fresh)) console.log(`  ${k}: lines ${v.lines}% / functions ${v.functions}%`);
+    if (Object.keys(freshServices).length > 0) {
+      console.log('DB-backed service floors:');
+      for (const [k, v] of Object.entries(freshServices)) console.log(`  ${k}: lines ${v.lines}% / functions ${v.functions}%`);
+    }
     return;
   }
 
   const baseline = JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) as TypeormBaseline;
+  const freshServices = summarizeServices(summary);
   const failures = ratchetTypeorm(fresh, baseline);
+  const serviceFailures = ratchetServiceFloors(freshServices, baseline);
   for (const [k, v] of Object.entries(fresh)) console.log(`  ${k}: lines ${v.lines}% / functions ${v.functions}%`);
-  if (failures.length > 0) {
+  if (!baseline.servicePatterns || Object.keys(baseline.servicePatterns).length === 0) {
+    console.log(
+      'SYS4-TST-006: DB-backed service floors not yet baselined — run `ts-node scripts/typeorm-coverage-ratchet.ts --update` on a DB host to record them.'
+    );
+  } else {
+    for (const [k, v] of Object.entries(freshServices)) console.log(`  service ${k}: lines ${v.lines}% / functions ${v.functions}%`);
+  }
+  if (failures.length > 0 || serviceFailures.length > 0) {
     for (const f of failures) console.error('  TYPEORM RATCHET FAIL: ' + f);
+    for (const f of serviceFailures) console.error('  SERVICE FLOOR FAIL: ' + f);
     process.exitCode = 1;
   } else {
     console.log(`TypeORM coverage ratchet passed (tolerance ${baseline.tolerance}pt).`);

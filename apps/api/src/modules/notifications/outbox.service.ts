@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { runWithoutTx } from '../../database/tx-context';
+import { captureBackgroundError } from '../../common/observability/sentry';
 
 export interface OutboxEvent {
   id: string;
@@ -189,7 +190,9 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
         this.inFlight.add(run);
       }
     } catch (err) {
-      console.error('[outbox] poll failed:', err instanceof Error ? err.message : String(err));
+      // SYS4-OPS-001: background failures must reach Sentry + the redacted
+      // JSON log, not a plain console.error that bypasses both.
+      captureBackgroundError(err, { component: 'outbox', phase: 'poll' });
     } finally {
       this.running = false;
     }
@@ -213,7 +216,14 @@ export class OutboxService implements OnApplicationBootstrap, OnApplicationShutd
             // when the increment reaches the cap, so a stale predicate here can
             // never again strand a row as 'pending' with attempts >= 8.
             if (event.attempts + 1 >= MAX_ATTEMPTS) {
-              console.error('[outbox] giving up after ' + (event.attempts + 1) + ' attempts:', event.kind, message);
+              // SYS4-OPS-001: retry exhaustion is a terminal failure — ship it
+              // to Sentry + the redacted JSON log with its delivery context.
+              captureBackgroundError(new Error(message), {
+                component: 'outbox',
+                phase: 'give-up',
+                kind: event.kind,
+                attempts: event.attempts + 1
+              });
               await this.dataSource!.query('SELECT outbox_mark_failed($1, $2)', [event.id, message]);
             } else {
               const delay = Math.round(Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (event.attempts - 1)));

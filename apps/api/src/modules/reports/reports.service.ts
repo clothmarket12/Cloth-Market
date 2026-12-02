@@ -326,15 +326,27 @@ export class ReportsService {
     to?: string
   ): Promise<{
     data: CodDataRow[];
-    totals: { orders: number; total_paisa: number; collected_paisa: number; outstanding_paisa: number };
+    totals: {
+      orders: number;
+      total_paisa: number;
+      collected_paisa: number;
+      refunds_paisa: number;
+      outstanding_paisa: number;
+    };
   }> {
     const { data, totals } = await this.codData(tenantId, from, to);
     return {
       data,
+      // SYS4-XSYS-004: surface the refunds dimension in the JSON totals so the
+      // reconciliation is refund-aware (net collected = collected - refunds)
+      // instead of returning a per-row field nothing totals. The CSV wire
+      // layout stays collection-vs-delivery (documented in COD_COLUMNS); the
+      // dashboard rendering of the refunded column is in the web-dashboard area.
       totals: {
         orders: totals.orders,
         total_paisa: totals.totalPaisa,
         collected_paisa: totals.collectedPaisa,
+        refunds_paisa: totals.refundsPaisa,
         outstanding_paisa: totals.outstandingPaisa
       }
     };

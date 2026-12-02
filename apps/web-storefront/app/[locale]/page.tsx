@@ -3,9 +3,13 @@
 // contains real shop links without JavaScript. ?city= is resolved here and
 // passed down so the city-filtered list is part of the first paint;
 // ?q= / ?max_price= stay client-side inside MarketplaceSearch (its Suspense
-// skeleton is unchanged). The page awaits searchParams, so the route is
-// dynamic SSR — the 300s cache is the fetch-level revalidate in
-// serverFetchShops, not a page-level ISR export.
+// skeleton is unchanged). SYS4-WEB-002: ?city= has a single owner — this
+// directory filter. A city-only URL (e.g. the /?city=Lahore#shops bento link)
+// must NOT also fire a marketplace product search; parseMarketplaceParams
+// therefore only reports `present` for q/max_price, and city merely rides
+// along as a search modifier when q is present. The page awaits searchParams,
+// so the route is dynamic SSR — the 300s cache is the fetch-level revalidate
+// in serverFetchShops, not a page-level ISR export.
 import type { Metadata } from 'next';
 import HomeClient from '../components/HomeClient';
 import type { Lang } from '@/lib/i18n';

@@ -9,7 +9,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { ArgumentsHost, HttpException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
-import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS, toPktDateKey } from '@clothmarket/shared';
+import { normalizePhone, ORDER_TRANSITIONS, DIRECT_ORDER_TRANSITIONS, toPktDateKey, getPktDayRange } from '@clothmarket/shared';
 import '../src/load-env'; // .env side effect previously inherited via app.module (qa-02)
 import { validateRuntimeEnv } from '../src/runtime-env';
 import { DatabaseModule, parseDbPoolConfig } from '../src/database/database.module';
@@ -20,7 +20,7 @@ import { getRequestId, requestIdMiddleware } from '../src/common/observability/r
 import { getMetricsSnapshot, histogramQuantileMs, renderMetrics, requestFinished } from '../src/common/observability/metrics';
 import { MetricsController } from '../src/common/observability/metrics.controller';
 import { logJson } from '../src/common/observability/json-log';
-import { captureError, initSentry, parseTracesSampleRate } from '../src/common/observability/sentry';
+import { captureError, captureBackgroundError, initSentry, parseTracesSampleRate } from '../src/common/observability/sentry';
 import type * as SentryModuleImport from '@sentry/node';
 import {
   buildWebhookBody,
@@ -1961,6 +1961,47 @@ async function runUnitTests(): Promise<void> {
     assert.equal(r.payment_mix['cash'], 60000, 'mix is netted once');
   });
 
+  await check('SYS4-API-001: zReport expands bare YYYY-MM-DD through getPktDayRange (PKT-anchored)', async () => {
+    const captured: { from: Date; to: Date }[] = [];
+    const fakeOrders = {
+      posAggregates: async (_t: string, from: Date, to: Date) => {
+        captured.push({ from, to });
+        return { salesPaisa: 0, orders: 0, paymentMix: [], refundsCount: 0, refundsPaisa: 0, refundsByMethod: [] };
+      }
+    } as unknown as OrdersRepository;
+    const svc = new PosService(
+      {} as CatalogRepository,
+      fakeOrders,
+      new NoopUnitOfWork() as unknown as UnitOfWork,
+      {} as CatalogService,
+      {} as OrdersService,
+      {} as unknown as NotificationService,
+      {} as CustomerRepository,
+      {} as LoyaltyRepository,
+      {} as unknown as WebhooksService,
+      {} as PinService,
+      {} as RefundAccountingService
+    );
+    await svc.zReport('t', '2026-12-01', '2026-12-02');
+    assert.equal(captured.length, 1, 'one aggregate window requested');
+    assert.equal(
+      captured[0].from.getTime(),
+      getPktDayRange('2026-12-01', '2026-12-01').fromDate.getTime(),
+      'from anchors to the PKT day start, not UTC midnight'
+    );
+    assert.equal(
+      captured[0].to.getTime(),
+      getPktDayRange('2026-12-02', '2026-12-02').toDate.getTime(),
+      'to anchors to the PKT day end'
+    );
+    // inverted range is rejected like the other report surfaces.
+    await assert.rejects(
+      () => svc.zReport('t', '2026-12-02', '2026-12-01'),
+      (err: unknown) =>
+        err instanceof HttpException && (err.getResponse() as { code?: string }).code === 'INVALID_DATE_RANGE'
+    );
+  });
+
   await check('codReport: refunds derived from collected - paid, statuses, sorting, SQL totals passthrough', async () => {
     const codRepo = {
       countSalesOrders: async () => 0,
@@ -1989,6 +2030,7 @@ async function runUnitTests(): Promise<void> {
       orders: 2,
       total_paisa: 300000,
       collected_paisa: 280000,
+      refunds_paisa: 50000,
       outstanding_paisa: 20000
     });
   });
@@ -5629,6 +5671,98 @@ async function runUnitTests(): Promise<void> {
     assert.equal(redemptions.length, 0, 'partial refund does not reverse redeemed points');
   });
 
+  await check('SYS4-FIN-001: a partial dispute refund reverses commission against the PRE-refund snapshot (4th arg)', async () => {
+    const TENANT = 'eeee1111-2222-4333-8444-555566667779';
+    const ORDER_NUMBER = 'ORD-2026-000779';
+    const paid = 100000;
+    const refundPaisa = 40000;
+    const reverseCalls: { refundPaisa: number; collectedPaisa?: number }[] = [];
+    const ordersRepo = {
+      findInvoiceByOrder: async () => undefined,
+      nextNumber: async () => 'CN-2026-000779',
+      addCreditNote: async (n: unknown) => n,
+      setPaidPaisa: async () => undefined,
+      markPaymentsRefunded: async () => undefined,
+      reverseCommission: async (_t: string, _o: string, refund: number, collectedPaisa?: number) => {
+        reverseCalls.push({ refundPaisa: refund, collectedPaisa });
+      }
+    };
+    const makeEm = () => ({
+      query: async (sql: string) => {
+        if (/FROM reports r/i.test(sql)) {
+          return [{ id: 'report-1', tenantId: TENANT, kind: 'dispute', targetType: 'order', targetId: ORDER_NUMBER, status: 'open' }];
+        }
+        if (/FROM orders o/i.test(sql)) {
+          return [{ id: 'order-1', number: ORDER_NUMBER, paidPaisa: paid, customerSnapshot: {}, loyaltyRedeemedPaisa: 0 }];
+        }
+        if (/UPDATE reports/i.test(sql)) return [{ tenantId: TENANT }];
+        return [];
+      }
+    });
+    const svc = new AdminCaseService(
+      ordersRepo as never,
+      {} as never,
+      { reverseOnRefund: async () => undefined } as never,
+      { clawback: async () => undefined, redeemReversal: async () => undefined, getConfig: async () => ({ earnDivisorPaisa: 100, paisaPerPoint: 1 }) } as never,
+      { send: async () => undefined } as never,
+      {} as never,
+      { transaction: async (cb: (em: unknown) => Promise<unknown>) => cb(makeEm()) } as never,
+      { dispatch: async () => undefined } as never
+    );
+    await (svc as unknown as { refundDispute: (r: string, a: number, n: string | null, u: string | null) => Promise<unknown> })
+      .refundDispute('report-1', refundPaisa, null, null);
+    assert.deepEqual(
+      reverseCalls,
+      [{ refundPaisa, collectedPaisa: paid }],
+      'reverseCommission receives the pre-refund paid snapshot as the reversal basis'
+    );
+  });
+
+  await check('SYS4-FIN-002: voidInvoice and cancel reverse the full commission before zeroing paid_paisa', async () => {
+    const T = '00000000-0000-4000-8000-00000000f002';
+    const orderBase = {
+      tenantId: T,
+      source: 'storefront' as const,
+      customerSnapshot: {},
+      subtotalPaisa: 100000,
+      discountPaisa: 0,
+      taxPaisa: 0,
+      shippingPaisa: 0,
+      totalPaisa: 100000,
+      paidPaisa: 100000,
+      codFlag: true,
+      payments: [],
+      items: [],
+      commissionPaisa: 1000,
+      createdAt: new Date().toISOString()
+    };
+    const mkSvc = (repo: InMemoryOrdersRepository) =>
+      new OrdersService(
+        repo,
+        new InMemoryCatalogRepository(),
+        new NoopUnitOfWork() as unknown as UnitOfWork,
+        undefined,
+        undefined,
+        undefined
+      );
+
+    // Void of a delivered online order: full commission reversal.
+    const voidRepo = new InMemoryOrdersRepository();
+    await voidRepo.addOrder({ ...orderBase, id: 'ord-void', number: 'ORD-2026-000881', status: 'delivered', timeline: [{ status: 'delivered', at: new Date().toISOString(), by: 'staff' }] });
+    await voidRepo.addInvoice({
+      id: 'inv-void', tenantId: T, orderId: 'ord-void', type: 'sale', number: 'INV-2026-000881',
+      totalPaisa: 100000, taxBreakdown: [], voided: false, createdAt: new Date().toISOString()
+    });
+    await mkSvc(voidRepo).voidInvoice(T, 'inv-void', 'test', 'staff-1');
+    assert.equal((await voidRepo.findOrder(T, 'ord-void'))!.commissionPaisa, 0, 'voided delivered invoice fully reverses commission');
+
+    // Paid cancel: full commission reversal too (symmetry).
+    const cancelRepo = new InMemoryOrdersRepository();
+    await cancelRepo.addOrder({ ...orderBase, id: 'ord-cancel', number: 'ORD-2026-000882', status: 'shipped', timeline: [{ status: 'shipped', at: new Date().toISOString(), by: 'staff' }] });
+    await mkSvc(cancelRepo).cancel(T, 'ord-cancel', 'test', 'staff-1');
+    assert.equal((await cancelRepo.findOrder(T, 'ord-cancel'))!.commissionPaisa, 0, 'paid cancel fully reverses commission');
+  });
+
   await check('metrics: renderMetrics emits Prometheus text with escaped route labels', () => {
     requestFinished('GET', '/api/v1/health', 200);
     const text = renderMetrics();
@@ -5859,6 +5993,34 @@ async function runUnitTests(): Promise<void> {
     assert.equal(extra.phone, '[REDACTED]', 'sensitive extra key masked');
     assert.equal(/a@b\.example/.test(String(extra.note)), false, 'extra value email masked');
     assert.ok(!/03009876543/.test(JSON.stringify(extra)), 'extra value phone masked');
+  });
+
+  await check('SYS4-OPS-001: captureBackgroundError logs a redacted JSON line and forwards to Sentry when initialized', () => {
+    const lines: string[] = [];
+    const orig = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    }) as unknown as typeof process.stdout.write;
+    let captured: unknown;
+    const fakeModule = {
+      init: () => undefined,
+      setupExpressErrorHandler: () => undefined,
+      captureException: (err: unknown) => {
+        captured = err;
+      }
+    } as unknown as typeof SentryModuleImport;
+    try {
+      initSentry({ SENTRY_DSN: 'https://x@y/1' }, fakeModule);
+      captureBackgroundError(new Error('outbox poll failed for 03001234567'), { component: 'outbox', phase: 'poll' });
+    } finally {
+      process.stdout.write = orig;
+    }
+    const line = lines.find((l) => l.includes('background-error'));
+    assert.ok(line, 'structured background-error line emitted');
+    assert.equal(/03001234567/.test(line), false, 'PII masked in the JSON log line');
+    assert.ok(line.includes('"component":"outbox"'), 'context fields carried in the JSON line');
+    assert.ok(captured instanceof Error, 'forwarded to Sentry when initialized');
   });
 
   // =========================================================================
@@ -6688,6 +6850,166 @@ async function runUnitTests(): Promise<void> {
       );
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  // ---- SYS4 (v4 audit) API remediation regression checks ----
+
+  await check('SYS4-SEC-001: migration 085 routes plan writes through SECURITY DEFINER functions and drops the 081 grants', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '085_plan_upsert_security_definer.sql'), 'utf8');
+    assert.ok(/CREATE OR REPLACE FUNCTION platform_insert_plan/.test(sql));
+    assert.ok(/CREATE OR REPLACE FUNCTION platform_update_plan/.test(sql));
+    assert.ok(/SECURITY DEFINER/.test(sql));
+    assert.ok(/REVOKE INSERT, UPDATE, DELETE ON plans FROM clothmarket/.test(sql), '081 write grants are dropped');
+    assert.ok(/GRANT EXECUTE ON FUNCTION platform_insert_plan\(uuid, text, bigint, bigint, jsonb, integer, bigint, boolean\) TO clothmarket/.test(sql));
+    assert.ok(/GRANT EXECUTE ON FUNCTION platform_update_plan\(uuid, text, bigint, bigint, jsonb, integer, boolean, bigint, boolean\) TO clothmarket/.test(sql));
+  });
+
+  await check('SYS4-SEC-001: AdminPlanService createPlan/updatePlan call the definer functions, never direct DML', async () => {
+    const { AdminPlanService } = await import('../src/modules/admin/admin-plan.service');
+    const queries: string[] = [];
+    const ds = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        queries.push(sql);
+        if (sql.includes('platform_update_plan')) return [{ updated: true }];
+        if (sql.includes('FROM plans')) {
+          return [{ id: 'p1', name: 'Pro', monthly_price_paisa: 0, yearly_price_paisa: 0, limits: '{}', commission_bps: 0, commission_cap_paisa: null, active: true }];
+        }
+        return [];
+      }
+    } as any;
+    const svc = new AdminPlanService({} as any, {} as any, ds);
+    await svc.createPlan({ name: 'Pro', monthly_price_paisa: 1000, yearly_price_paisa: 10000 });
+    await svc.updatePlan('p1', { monthly_price_paisa: 2000 });
+    const directDml = queries.filter((q) => /^\s*(INSERT INTO plans|UPDATE plans)/i.test(q));
+    assert.equal(directDml.length, 0, 'no direct INSERT/UPDATE against plans');
+    assert.ok(queries.some((q) => q.includes('platform_insert_plan')), 'createPlan uses the definer function');
+    assert.ok(queries.some((q) => q.includes('platform_update_plan')), 'updatePlan uses the definer function');
+  });
+
+  await check('SYS4-SEC-002: POST /shops/register rejects scoped read-only support tokens', async () => {
+    const { ShopPublicController } = await import('../src/modules/admin/admin.controller');
+    let registered = false;
+    const admin = {
+      registerShop: async () => {
+        registered = true;
+        return { owner_user_id: 'u1', tenant_id: 't1', status: 'pending', slug: 'demo', name: 'Demo' };
+      }
+    } as any;
+    const audit = { record: () => undefined } as any;
+    const dto = { slug: 'demo', name: 'Demo', city: 'Lahore', owner_phone: '03001234567', owner_name: 'Owner', code: '123456' };
+    const scopedJwt = { verify: () => ({ scoped: true, sub: 'admin-support', tenant_id: 't1' }) } as any;
+    const ctrl = new ShopPublicController(admin, audit, scopedJwt);
+    await assert.rejects(
+      () => ctrl.register(dto as any, 'Bearer scoped-token'),
+      (e: any) =>
+        e instanceof HttpException &&
+        e.getStatus() === 403 &&
+        (e.getResponse() as { code?: string }).code === 'TOKEN_SCOPE_INVALID'
+    );
+    assert.equal(registered, false, 'registerShop must not run for a scoped token');
+
+    // A non-scoped bearer token still proceeds to the public registration flow.
+    const okJwt = { verify: () => ({ sub: 'owner-1', scoped: false }) } as any;
+    const ctrl2 = new ShopPublicController(admin, audit, okJwt);
+    const res = await ctrl2.register(dto as any, 'Bearer ok-token');
+    assert.equal(registered, true);
+    assert.equal((res as { owner_user_id?: string }).owner_user_id, undefined);
+    assert.equal((res as { tenant_id?: string }).tenant_id, 't1');
+  });
+
+  await check('SYS4-SEC-003: migration 086 drops admin from role_name and re-maps legacy rows', () => {
+    const sql = readFileSync(resolve(__dirname, '..', 'migrations', '086_drop_admin_role_enum.sql'), 'utf8');
+    assert.ok(/UPDATE role_assignments SET role = 'owner' WHERE role = 'admin'/.test(sql));
+    assert.ok(/CREATE TYPE role_name AS ENUM \('owner', 'staff', 'manager', 'customer'\)/.test(sql), 'new enum omits admin');
+    assert.ok(/ALTER TABLE role_assignments[\s\S]*?ALTER COLUMN role TYPE role_name/.test(sql));
+    assert.ok(/DROP TYPE role_name_legacy/.test(sql));
+    assert.ok(!/CREATE TYPE role_name AS ENUM \([^)]*'admin'/.test(sql), 'admin must not survive in the rebuilt enum');
+  });
+
+  await check('SYS4-SEC-003: a tenant role=admin claim stays in the tenant lane (live role re-synced, admin-status check skipped)', async () => {
+    const { TenantMiddleware } = await import('../src/common/tenant/tenant.middleware');
+    const sqlLog: string[] = [];
+    const ds = {
+      query: async (sql: string) => {
+        sqlLog.push(sql);
+        if (/FROM tenants WHERE id = \$1/.test(sql)) return [{ status: 'approved' }];
+        if (/platform_active_role/.test(sql)) {
+          return [{ user_exists: true, is_blocked: false, is_admin: false, active_role: 'owner' }];
+        }
+        return [];
+      }
+    } as any;
+    const mw = new TenantMiddleware(
+      { verify: () => ({ role: 'admin', tenant_id: '11111111-1111-4111-8111-111111111111', sub: '22222222-2222-4222-8222-222222222222' }) } as any,
+      ds
+    );
+    let captured: ReturnType<typeof getTenantContext>;
+    await new Promise<void>((resolve) => {
+      mw.use(
+        { originalUrl: '/api/v1/orders', url: '/api/v1/orders', method: 'GET', headers: { authorization: 'Bearer t' } },
+        { status: () => ({ json: () => undefined }), setHeader: () => undefined } as any,
+        () => { captured = getTenantContext(); resolve(); }
+      );
+    });
+    assert.equal(captured?.role, 'owner', 'the live role_assignments role (owner) replaces the stale admin claim');
+    assert.equal(captured?.tenantId, '11111111-1111-4111-8111-111111111111');
+    assert.ok(sqlLog.some((s) => /FROM tenants WHERE id = \$1/.test(s)), 'the tenant-status check ran');
+    assert.ok(!sqlLog.some((s) => /FROM users WHERE id = \$1::uuid/.test(s)), 'the platform admin-status check never ran');
+  });
+
+  await check('SYS4-SEC-004: privileged refresh tokens get a shorter TTL and emit device-alert telemetry', async () => {
+    const inserts: { role: string; expiresAtMs: number }[] = [];
+    const ds = {
+      isInitialized: true,
+      query: async (sql: string, params: unknown[]) => {
+        if (/INSERT INTO refresh_sessions/.test(sql)) {
+          inserts.push({ role: String(params[2]), expiresAtMs: Number(params[4]) });
+        }
+        return [];
+      }
+    } as any;
+    const stdout: string[] = [];
+    const origWrite = (process.stdout as any).write.bind(process.stdout);
+    (process.stdout as any).write = (chunk: unknown) => { stdout.push(String(chunk)); return true; };
+    try {
+      const auth = new AuthService(ds as never);
+      const now = Date.now();
+      await auth.issueRefreshToken('u1', '03001112222', 't1', 'customer');
+      await auth.issueRefreshToken('u2', '03002223333', 't2', 'owner');
+      await auth.issueRefreshToken('u3', '03003334444', undefined, 'admin');
+      const DAY = 24 * 60 * 60 * 1000;
+      const customer = inserts.find((i) => i.role === 'customer');
+      const owner = inserts.find((i) => i.role === 'owner');
+      const admin = inserts.find((i) => i.role === 'admin');
+      assert.ok(customer && customer.expiresAtMs - now > 29 * DAY, 'customer keeps the 30-day window');
+      assert.ok(owner && owner.expiresAtMs - now <= 8 * DAY, 'owner refresh window is shortened');
+      assert.ok(admin && admin.expiresAtMs - now <= 8 * DAY, 'platform-admin refresh window is shortened');
+    } finally {
+      (process.stdout as any).write = origWrite;
+    }
+    assert.ok(stdout.some((w) => w.includes('PRIVILEGED_REFRESH_ISSUED')), 'privileged issuance emits device-alert telemetry');
+  });
+
+  await check('SYS4-DSH-002: codDelivered rejects NaN/non-integer/negative amounts with an actionable error', async () => {
+    const ordersStub = {
+      findOrder: async () => ({ id: 'o1', tenantId: 't1', status: 'shipped' })
+    } as any;
+    const service = new ShippingService(
+      {} as any, ordersStub, {} as any, {} as any, {} as any, {} as any,
+      new NoopUnitOfWork() as unknown as UnitOfWork,
+      undefined
+    );
+    for (const bad of [NaN, 100.5, -1]) {
+      await assert.rejects(
+        () => service.codDelivered('t1', 'o1', bad, 'u1'),
+        (e: any) =>
+          e instanceof HttpException &&
+          e.getStatus() === 400 &&
+          (e.getResponse() as { code?: string }).code === 'COD_AMOUNT_INVALID',
+        `amount ${String(bad)} must be rejected as an invalid COD amount`
+      );
     }
   });
 

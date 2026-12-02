@@ -447,6 +447,16 @@ export class ShippingService {
       return await this.uow.run(async () => {
         const existing = await this.orders.findOrder(tenantId, orderId);
         if (!existing) throw new HttpException('ORDER_NOT_FOUND', 404);
+        // SYS4-DSH-002: money is integer paisa. A NaN/float/negative amount
+        // (e.g. a cleared or 3-decimal prompt that serialized to null upstream)
+        // must fail with an actionable error, never reach the money path. This
+        // is defense-in-depth on top of the controller DTO's @IsInt @Min(0).
+        if (!Number.isFinite(codAmountPaisa) || !Number.isInteger(codAmountPaisa) || codAmountPaisa < 0) {
+          throw new HttpException(
+            { code: 'COD_AMOUNT_INVALID', message: 'cod_amount_paisa must be a non-negative whole number of paisa' },
+            400
+          );
+        }
         // SYS3-API-008: COD collection must follow a real shipment. Reject any
         // order that was never shipped (mirrors fulfill's source-state
         // precheck) so commission, loyalty and spend cannot be recorded for an

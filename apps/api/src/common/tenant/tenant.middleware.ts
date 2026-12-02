@@ -45,6 +45,13 @@ export class TenantMiddleware implements NestMiddleware {
     }
 
     let ctx: TenantContext | undefined;
+    // SYS4-SEC-003: the platform-admin lane must be selected ONLY by the
+    // DB-backed is_platform_admin claim, never by the legacy role='admin'
+    // string. The tenant role_name enum no longer permits 'admin', so a
+    // role='admin' string in a tenant JWT is at best stale and must stay a
+    // TENANT request (enforceTenantStatus re-syncs the live role). This flag
+    // is the single source of truth for the bottom dispatch below.
+    let isPlatformAdmin = false;
     const auth: string | undefined = req.headers?.authorization;
     if (auth && auth.startsWith('Bearer ')) {
       let payload: Record<string, unknown>;
@@ -57,13 +64,14 @@ export class TenantMiddleware implements NestMiddleware {
       if (payload.typ === 'totp_enroll' || payload.scope === 'totp_enroll') {
         throw new ForbiddenException('TOTP enrollment tokens are only valid on /auth/2fa endpoints');
       }
-      // SYS-ADM-006: the platform-admin lane is keyed ONLY on the DB-backed
-      // is_platform_admin claim (re-verified per request by enforceAdminStatus)
-      // AND the /admin surface. A bare role='admin' claim — the value the
-      // tenant role_name enum permits — now stays a TENANT request; otherwise
-      // one role_assignments row with 'admin' sent every request of that user
-      // into platform context and then 403 ADMIN_ACCESS_REVOKED (full lockout).
-      // enforceTenantStatus re-syncs the live role from role_assignments.
+      // SYS-ADM-006 / SYS4-SEC-003: the platform-admin lane is keyed ONLY on
+      // the DB-backed is_platform_admin claim (re-verified per request by
+      // enforceAdminStatus) AND the /admin surface. A bare role='admin' claim
+      // stays a TENANT request (the tenant role_name enum no longer carries
+      // 'admin'); otherwise one role_assignments row with 'admin' sent every
+      // request of that user into platform context and then 403
+      // ADMIN_ACCESS_REVOKED (full lockout). enforceTenantStatus re-syncs the
+      // live role from role_assignments.
       if (payload.is_platform_admin === true && path.startsWith('/api/v1/admin') && payload.sub) {
         ctx = {
           tenantId: '',
@@ -71,6 +79,7 @@ export class TenantMiddleware implements NestMiddleware {
           role: 'admin',
           scoped: false
         };
+        isPlatformAdmin = true;
       } else if (payload.tenant_id && payload.sub) {
         ctx = {
           tenantId: String(payload.tenant_id),
@@ -135,6 +144,7 @@ export class TenantMiddleware implements NestMiddleware {
         } else {
           console.warn('[dev-auth] admin identity accepted: ' + devUser);
           ctx = { tenantId: '', userId: devUser, role: 'admin', scoped: false };
+          isPlatformAdmin = true;
         }
       } else if (devTenant && devUser) {
         ctx = { tenantId: devTenant, userId: devUser, role: devRole, scoped: false };
@@ -149,7 +159,7 @@ export class TenantMiddleware implements NestMiddleware {
       runWithTenant(resolved, next);
       return;
     }
-    if (resolved.role === 'admin') {
+    if (isPlatformAdmin) {
       // adm-04: platform-admin sessions are re-validated against the users
       // table (status + is_platform_admin) on every request, so a blocked
       // or demoted admin loses access immediately instead of after JWT expiry.

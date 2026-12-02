@@ -134,6 +134,14 @@ export default function OrdersScreen() {
       if (amount === null) return;
       // AUD-C3-025: parse the typed rupee text straight to paisa (no float multiply).
       codAmountPaisa = toHundredths(amount);
+      // SYS4-DSH-002: a cleared/non-numeric/3-decimal input makes toHundredths
+      // return NaN, which JSON.stringify serializes to null and the server
+      // rejects with a raw COD_AMOUNT_REQUIRED. Surface inline guidance instead,
+      // matching the refund/stock-adjust validation in ReportsTab.
+      if (!Number.isFinite(codAmountPaisa) || codAmountPaisa <= 0) {
+        reportError(new Error(t('orders.codInvalidAmount')));
+        return;
+      }
     }
     try {
       try {
@@ -224,6 +232,11 @@ export default function OrdersScreen() {
           <option value="delivered">{t('status.delivered')}</option>
           <option value="returned">{t('status.returned')}</option>
           <option value="cancelled">{t('status.cancelled')}</option>
+          {/* SYS4-DSH-003: refunded / dispute_refund are rendered in rows and the
+              drawer but were missing from the filter dropdown — expose them so a
+              shop can filter orders by the dispute-remedy statuses. */}
+          <option value="refunded">{t('status.refunded')}</option>
+          <option value="dispute_refund">{t('status.dispute_refund')}</option>
         </select>
         <button className="btn small" onClick={refresh}>{t('common.refresh')}</button>
       </div>

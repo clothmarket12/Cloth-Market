@@ -52,6 +52,13 @@ export function createChecker(banner: string): UnitChecker {
       console.error(`=== ${state.failed} unit test suites FAILED ===`);
       for (const f of state.failures) console.error('  FAIL: ' + f);
       process.exitCode = 1;
+    } else if (state.passed === 0) {
+      // SYS4-TST-005: a run that registered no checks (a botched runUnitTests
+      // refactor or a removed run*Specs call) must fail, not print "All 0 unit
+      // test suites passed" and exit 0.
+      console.error('=== No unit test suites ran (0 passed, 0 failed) ===');
+      console.error('  FAIL: the runner registered no checks — refusing to pass an empty run.');
+      process.exitCode = 1;
     } else {
       console.log(`=== All ${state.passed} unit test suites passed ===`);
     }

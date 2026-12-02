@@ -28,6 +28,11 @@ mixin PosChargeFlowMixin<T extends StatefulWidget> on State<T> {
   String get chargeCustomerPhone;
   String get chargeDiscountType;
   double get chargeDiscountValue;
+  /// SYS4-MOB-003: the exact integer amount-discount paisa for the offline
+  /// queue (comma-aware). Percent discounts keep deriving from
+  /// [chargeDiscountValue]; the amount path uses this exact integer instead of
+  /// `chargeDiscountValue * 100`, which double-parses and drops commas.
+  int get chargeDiscountAmountPaisa;
   int get chargeNetTotal;
   String? get chargeIdempotencyKey;
   set chargeIdempotencyKey(String? value);
@@ -87,14 +92,14 @@ mixin PosChargeFlowMixin<T extends StatefulWidget> on State<T> {
               })
           .toList(),
       payments: payments,
-      discount: chargeDiscountValue > 0
-          ? {
-              'type': chargeDiscountType,
-              'value': chargeDiscountType == 'percent'
-                  ? chargeDiscountValue.round()
-                  : (chargeDiscountValue * 100).round(),
-            }
-          : null,
+      // SYS4-MOB-003: gate on the EXACT integer amount-discount paisa, not
+      // the double chargeDiscountValue, so a comma-formatted amount discount
+      // ('1,500') commits the same integer the display and online charge use.
+      discount: buildOfflineDiscount(
+        chargeDiscountType,
+        chargeDiscountValue,
+        chargeDiscountAmountPaisa,
+      ),
       customerPhone: chargeCustomerPhone.isEmpty ? null : chargeCustomerPhone,
       elevationToken: verifiedElevationToken,
     );

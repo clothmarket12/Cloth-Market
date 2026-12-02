@@ -51,9 +51,10 @@ async createPlan(input: {
     if (!this.dataSource) {
       return { id, name: input.name };
     }
+    // SYS4-SEC-001: plan writes go through the SECURITY DEFINER function so the
+    // app role keeps only SELECT on plans (migration 085 drops the 081 grants).
     await this.dataSource.query(
-      `INSERT INTO plans (id, name, monthly_price_paisa, yearly_price_paisa, limits, commission_bps, commission_cap_paisa, active)
-       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
+      `SELECT platform_insert_plan($1::uuid, $2, $3, $4, $5::jsonb, $6, $7, $8)`,
       [
         id,
         input.name.trim(),
@@ -81,18 +82,11 @@ async updatePlan(
     }
   ): Promise<unknown> {
     if (!this.dataSource) return { id: planId, ...input };
-    const existing: { id: string }[] = await this.dataSource.query('SELECT id::text AS id FROM plans WHERE id = $1', [planId]);
-    if (existing.length === 0) throw new HttpException('PLAN_NOT_FOUND', 404);
-    await this.dataSource.query(
-      `UPDATE plans
-          SET name = COALESCE($2, name),
-              monthly_price_paisa = COALESCE($3, monthly_price_paisa),
-              yearly_price_paisa = COALESCE($4, yearly_price_paisa),
-              limits = COALESCE($5::jsonb, limits),
-              commission_bps = COALESCE($6, commission_bps),
-              commission_cap_paisa = CASE WHEN $7::boolean THEN $8 ELSE commission_cap_paisa END,
-              active = COALESCE($9, active)
-        WHERE id = $1`,
+    // SYS4-SEC-001: partial updates go through the SECURITY DEFINER function,
+    // which preserves the COALESCE contract and reports whether a row matched
+    // so a missing plan still yields PLAN_NOT_FOUND.
+    const rows: { updated: boolean }[] = await this.dataSource.query(
+      `SELECT platform_update_plan($1::uuid, $2, $3, $4, $5::jsonb, $6, $7, $8, $9) AS updated`,
       [
         planId,
         input.name?.trim() ?? null,
@@ -105,6 +99,7 @@ async updatePlan(
         input.active ?? null
       ]
     );
+    if (!rows?.[0]?.updated) throw new HttpException('PLAN_NOT_FOUND', 404);
     const all = (await this.listAllPlans()) as { id: string }[];
     return all.find((p) => p.id === planId);
   }
