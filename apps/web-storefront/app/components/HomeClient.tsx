@@ -64,9 +64,16 @@ export default function HomeClient(props: { shops: ShopDirectoryShop[] | null; c
       </section>
 
       <div id="shops">
-        <Suspense fallback={<p className="muted">{t('home.loadingShops')}</p>}>
-          <ShopDirectory shops={props.shops} city={props.city} />
-        </Suspense>
+        {/* cms-008/tier4 SSR contract: NO Suspense boundary here — when the
+            boundary resolves after the first streamed flush, React ships the
+            content inside a hidden <template> that an inline script swaps
+            into place; with JavaScript disabled that swap never runs and the
+            directory link stays hidden forever (CI-only race: resolves
+            before the flush on fast machines, after it under load).
+            ShopDirectory is a plain client component consuming seeded props
+            (page.tsx awaits serverFetchShops before render), so the boundary
+            only duplicated its internal loading state. */}
+        <ShopDirectory shops={props.shops} city={props.city} />
       </div>
 
       <section className="trust" id="about">
