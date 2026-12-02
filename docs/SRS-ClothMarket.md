@@ -1,8 +1,9 @@
 # Software Requirements Specification (SRS) — ClothMarket
 
-**Version:** 1.0 (Draft for review)
+**Version:** 1.4 (As-Built)
 **Product:** ClothMarket — Multi-tenant SaaS marketplace for clothing shops in Pakistan
-**Date:** 2025
+**Date:** 2026-12-03
+**Status:** Reflects the IMPLEMENTED platform — four full-platform technical audits (93 + 48 + 39 + 37 findings, all fixed and adversarially re-verified) and the master CI all-green baselines. Where the 1.0 draft was aspirational, this revision records the as-built behavior.
 
 ---
 
@@ -436,7 +437,9 @@ One platform account can hold several roles: a person who is a Shop Owner of one
 
 **FR-STF-004** (Must, P1): Checkout SHALL support guests (name, phone, delivery address) and registered users; the customer selects a delivery zone (shipping charge computed), chooses COD or prepaid gateway payment, and receives an order confirmation with the order number.
 
-**FR-STF-005** (Must, P1): Order tracking SHALL be available by order number + phone: status timeline, courier tracking number once shipped, and a WhatsApp contact link to the shop.
+**FR-STF-005** (Must, P1, as-built): Order tracking SHALL be available by order number + phone, PLUS an unguessable public token link (`/track?t=<token>`) carried in the order confirmation (SMS + in-app) — status timeline with localized labels (incl. `refunded`), courier tracking number once shipped.
+
+**FR-STF-006** (As-built additions): Marketplace discovery (`/marketplace/shops` + `/marketplace/search` with city + price-cap filters), the no-JS SSR directory contract, the checkout-recovery module (idempotency-key reuse on ambiguous failures), OTP-gated loyalty redemption at checkout, token-scoped return requests (`/returns/by-token`), dispute filing + status, and the enforced CSP (script-src-attr 'none').
 
 **FR-STF-006** (Must, P1): Registered customers SHALL have order history, saved addresses, and a profile (name, phone, email).
 
@@ -500,9 +503,9 @@ One platform account can hold several roles: a person who is a Shop Owner of one
 
 ### 4.12 Payments & Payouts (FR-PAY)
 
-**FR-PAY-001** (Must, P1): The platform SHALL integrate one PCI-DSS certified gateway supporting JazzCash, Easypaisa, and bank cards; card data SHALL be tokenized at the gateway and never stored or processed by the platform.
+**FR-PAY-001** (Deferred → not implemented): Gateway payments (JazzCash, Easypaisa, cards) remain DEFERRED. As-built: the money path is COD + cash only — `cod-delivered` collection with manager-PIN elevation, POS cash charge, and prepaid-vs-COD order flags; the COD commission basis is the COLLECTED amount (under-collection does not attract commission), and refunds reverse commission proportionally via `commission_reversals`.
 
-**FR-PAY-002** (Must, P1): Prepaid payments SHALL track status (pending/paid/failed/refunded) with webhook reconciliation; admins/owners with permission MAY manually mark a payment paid.
+**FR-PAY-002** (As-built, partial): Payment status tracking (pending/paid/failed/refunded) with webhook reconciliation is implemented for the ORDER money path; the `paid-cancel` and refund transitions are PIN-elevated (money-path gate). Gateway webhooks remain deferred with FR-PAY-001.
 
 **FR-PAY-003** (Must, P1): Refunds SHALL be full or partial: via gateway for prepaid payments, or cash/credit for POS returns; store credit is Phase 2 (BR-12).
 
@@ -595,7 +598,7 @@ One platform account can hold several roles: a person who is a Shop Owner of one
 
 **FR-APP-007** (Should, P2): Offline queue mode (BR-15) and biometric unlock.
 
-**FR-APP-008** (Could, P3): A customer shopping app.
+**FR-APP-008** (Could, P3 → SCOPED): A customer shopping app. As-built: the customer storefront is WEB-ONLY (`apps/web-storefront`); the mobile apps are the staff/POS console and the shop dashboard. A native Flutter customer storefront is now SCOPED (zero backend work — the public API is client-agnostic): architecture, API mapping, flows, phases and risks in `docs/CustomerMobileStorefront-Scope.md` (P0 foundation → P1 purchase path → P2 account → P3 hardening incl. FCM + deep links → P4 parity).
 
 ### 4.18 Localization (FR-LOC)
 
@@ -613,7 +616,9 @@ One platform account can hold several roles: a person who is a Shop Owner of one
 
 **FR-API-001** (Must, P2): A versioned public REST API with per-shop API keys SHALL expose products, variants, stock, and orders, plus webhook subscriptions.
 
-**FR-API-002** (Must, P2): Webhooks for order events (created, shipped, delivered, refunded) SHALL be signed and retried with backoff (BR-18).
+**FR-API-002** (Must, P2, as-built): Webhooks for order events (created, shipped, delivered, refunded) SHALL be signed (HMAC t=/v1=) and retried with exponential backoff via the outbox; the SSE-free enqueue propagates transaction errors; delivery sockets are DNS-pinned (SSRF hardening).
+
+**FR-API-006** (As-built): Platform lanes — least-privilege DB role (clothmarket_app), SECURITY DEFINER functions for plan writes (`platform_upsert_plan`), platform-admin JWTs keyed on `is_platform_admin` (the tenant `admin` role enum was removed), scoped read-only support-session tokens, privileged refresh tokens (7-day TTL), per-phone OTP daily budgets, and the release pipeline (tag-gated CI battery, localhost bundle gates, SBOM incl. the Dart dependency graph, signed APK artifacts).
 
 **FR-API-003** (Should, P2): Third-party apps SHALL use OAuth2 with scoped, per-key permissions and documented rate limits.
 
@@ -899,4 +904,5 @@ One platform account can hold several roles: a person who is a Shop Owner of one
 | Version | Date | Author | Changes |
 | --- | --- | --- | --- |
 | 1.0 | 2025 | ClothMarket (SRS draft) | Initial release covering the full product vision with a phased roadmap (P1/P2/P3). |
+| 1.4 | 2026-12-03 | ClothMarket + Claude (as-built) | Aligned with the implemented platform after four audit-and-remediation cycles: money-path PIN elevation, offline queue + dead-letter recovery, COD + prepaid-only payments, dunning/retention schedulers, disputes + moderation, support sessions, public track links, SECURITY DEFINER plan functions, admin-role enum removal, invoice composition, scoped customer mobile storefront (FR-APP-008 promoted to a scoped requirement — see docs/CustomerMobileStorefront-Scope.md). |
 
