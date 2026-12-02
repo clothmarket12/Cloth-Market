@@ -1184,7 +1184,10 @@ export class PosService {
         }
         throw err;
       }
-      await this.orders.setPaidPaisa(tenantId, order.id, Math.max(0, order.paidPaisa - amountPaisa));
+      // SYS3-FIN-001: snapshot the commission basis BEFORE reducing
+      // paid_paisa; the write itself moves AFTER applyRefund so the reversal
+      // always sees the pre-refund collected amount.
+      const collectedBeforeRefund = order.paidPaisa;
 
       const refreshed = await this.orders.findOrder(tenantId, order.id);
       const isFullReturn = Boolean(
@@ -1210,12 +1213,15 @@ export class PosService {
         amountPaisa,
         refundMethod,
         clawbackReason: 'pos_return',
+        collectedPaisa: collectedBeforeRefund,
         isFullReturn,
         customerPhone: order.customerSnapshot?.phone,
         loyaltyRedeemedPaisa: order.loyaltyRedeemedPaisa ?? 0,
         loyaltyRedeemedPoints: order.loyaltyRedeemedPoints ?? null,
         loyaltyEarnedPoints: order.loyaltyEarnedPoints ?? null
       });
+
+      await this.orders.setPaidPaisa(tenantId, order.id, Math.max(0, order.paidPaisa - amountPaisa));
       const result = { credit_note: note, restored: true };
       if (nsKey) {
         await this.ordersService.completeCheckout(tenantId, nsKey, note.number, result, requestHash);

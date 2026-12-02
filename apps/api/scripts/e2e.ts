@@ -4210,6 +4210,35 @@ async function main(): Promise<void> {
       !!nfInApp && nfInApp.readAt === null && typeof nfInApp.createdAt === 'string',
       [nfCheckout.status, nfUnread.status, nfInApp]
     );
+    check(
+      'SYS3-WEB-004: the in_app order_placed payload carries the public tracking link (no dangling Track: placeholder)',
+      typeof nfInApp?.payload?.track === 'string' &&
+        nfInApp.payload.track.includes('/track?t=') &&
+        nfInApp.payload.track.length > 10,
+      nfInApp?.payload
+    );
+
+    // SYS3-SEC-004 DB-path regression: rows older than the 10-minute window
+    // but within 24h must still count toward the daily budget (the prune now
+    // keeps 25h of history). Seed 20 rows 11-200 minutes old for a fresh
+    // phone — the 60s cooldown and the 5-per-10min window both pass, so ONLY
+    // the daily cap can fire.
+    const dailyPhone = '0310' + String(10000000 + Math.floor(Math.random() * 89999999));
+    for (let i = 0; i < 20; i++) {
+      await pg(
+        `INSERT INTO otp_rate_windows (phone, requested_at)
+         VALUES ($1, now() - interval '1 minute' * $2)`,
+        [dailyPhone, 11 + i * 9]
+      );
+    }
+    const dailyReq = await api('/auth/otp/request', 'POST', { phone: dailyPhone, purpose: 'login' });
+    check(
+      'SYS3-SEC-004: DB-path daily OTP budget fires with 20 sends spread beyond the 10-minute window',
+      dailyReq.status === 429 &&
+        (dailyReq.json?.code === 'OTP_DAILY_LIMIT' || JSON.stringify(dailyReq.json).includes('OTP_DAILY_LIMIT')),
+      [dailyReq.status, dailyReq.json]
+    );
+    await pg('DELETE FROM otp_rate_windows WHERE phone = $1', [dailyPhone]);
 
     // 2. unread-count reflects at least the two fresh checkout notifications.
     const count0 = await api('/notifications/unread-count');
