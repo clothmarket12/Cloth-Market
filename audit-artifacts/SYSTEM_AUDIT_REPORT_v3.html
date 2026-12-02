@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SYSTEM AUDIT v3 — Full Platform Technical Audit</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1f2430; --mut:#667; --line:#e3e6ec; --acc:#0e6f66; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171d; --card:#1d2129; --ink:#e8eaf0; --mut:#9aa3b2; --line:#2a303b; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
+  .wrap { max-width:1080px; margin:0 auto; padding:24px 20px 80px; }
+  h1 { font-size:26px; margin:0 0 4px; }
+  h2 { font-size:20px; margin:34px 0 10px; border-bottom:2px solid var(--acc); padding-bottom:6px; }
+  h3 { font-size:16px; margin:18px 0 6px; }
+  .sub { color:var(--mut); margin-bottom:18px; }
+  .kpis { display:flex; flex-wrap:wrap; gap:10px; margin:18px 0; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:110px; }
+  .kpi b { font-size:22px; display:block; }
+  .verdict { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--acc); border-radius:8px; padding:12px 16px; margin:14px 0; }
+  .section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin:10px 0; white-space:pre-wrap; }
+  .finding { background:var(--card); border:1px solid var(--line); border-radius:8px; margin:12px 0; overflow:hidden; }
+  .fhead { background:rgba(14,111,102,.08); padding:10px 14px; font-size:14px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .fbody { padding:10px 14px; font-size:13.5px; }
+  .fbody p { margin:6px 0; }
+  .plat { color:var(--mut); font-size:12px; }
+  .tablewrap { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:8px; margin:10px 0; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  th, td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:rgba(14,111,102,.08); }
+  .muted { color:var(--mut); }
+  .totals-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; margin:14px 0; }
+  .totals-grid div { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SYSTEM AUDIT v3 — Full Platform Technical Audit</h1>
+  <div class="sub">Offline audit artifact · Partially Audited · generated from audit-artifacts/system-findings-v3.json</div>
+
+  <div class="kpis">
+    <div class="kpi"><b>0</b>Critical</div>
+    <div class="kpi"><b>1</b>High</div>
+    <div class="kpi"><b>13</b>Medium</div>
+    <div class="kpi"><b>25</b>Low</div>
+    <div class="kpi"><b>39</b>Total</div>
+  </div>
+
+  <div class="verdict"><b>Audit coverage:</b> Partially Audited. All eight code surfaces were genuinely reviewed — API/DB, security, website storefront, web-dashboard, web-admin, mobile Flutter, tests/e2e/CI, and the money-path (commission/refund) domain — and 39 findings were verified against source. However, coverage is partial in three specific ways: (1) the horizontal-scaling defect (SYS3-API-002) and the DNS-rebinding SSRF (SYS3-SEC-002) are static analysis only — no multi-instance runtime test or behavioral rebinding test was executed to confirm the failure in the running system; (2) the SMS-pumping and non-secure-origin crash (SYS3-SEC-004, SYS3-WEB-003) are assessed from code and configuration, not exercised against a live gateway or a real http:// deployment; and (3) no load/performance profiling was performed, so performance is evaluated only for the specific anti-patterns found (SYS3-DSH-002, SYS3-WEB-005).</div>
+
+  <h2>FINAL SUMMARY</h2>
+  <div class="totals-grid">
+    <div><b>Critical:</b> 0</div><div><b>High:</b> 1</div>
+    <div><b>Medium:</b> 13</div><div><b>Low:</b> 25</div>
+    <div><b>Broken Workflows:</b> 6</div><div><b>Dead Workflows:</b> 0</div>
+    <div><b>Dead Features/Code:</b> 3</div><div><b>Dead Links/Routes/Screens:</b> 1</div>
+    <div><b>Missing Features:</b> 7</div><div><b>API Issues:</b> 10</div>
+    <div><b>Data Issues:</b> 7</div><div><b>Security Issues:</b> 8</div>
+    <div><b>Performance Issues:</b> 2</div><div><b>Cross-System Conflicts:</b> 7</div>
+    <div><b>Testing Gaps:</b> 5</div>
+  </div>
+
+  <h2>REQUIRED MATRICES</h2>
+  <h3>1. Feature Matrix</h3><div class="tablewrap"><table><thead><tr><th>Feature</th><th>Surface</th><th>Status</th><th>Findings</th></tr></thead><tbody><tr><td>COD collection (mark delivered)</td><td>Mobile POS</td><td>Broken for staff</td><td>SYS3-MOB-001</td></tr><tr><td>Paid-order cancellation</td><td>Mobile POS</td><td>Broken for staff</td><td>SYS3-MOB-002</td></tr><tr><td>Returns list</td><td>Mobile</td><td>Truncated at 50 rows</td><td>SYS3-MOB-003</td></tr><tr><td>Catalog browse/filter reset</td><td>Storefront</td><td>'All' reset broken</td><td>SYS3-WEB-001</td></tr><tr><td>Account save feedback</td><td>Storefront</td><td>Errors shown as success</td><td>SYS3-WEB-002</td></tr><tr><td>Report export CSV/PDF</td><td>Dashboard + Admin</td><td>401 on expired token</td><td>SYS3-XSYS-001</td></tr><tr><td>Order tracking link</td><td>SMS/in-app + API</td><td>Missing</td><td>SYS3-WEB-004</td></tr><tr><td>Commission ledger</td><td>API + Reports</td><td>Not reduced on refund</td><td>SYS3-FIN-001</td></tr><tr><td>Admin support session</td><td>Admin</td><td>Single-instance only</td><td>SYS3-API-002</td></tr><tr><td>Admin boot</td><td>Admin console</td><td>No session gate</td><td>SYS3-ADM-001</td></tr></tbody></table></div>
+<h3>2. Workflow Matrix</h3><div class="tablewrap"><table><thead><tr><th>Workflow</th><th>Actor</th><th>Break</th><th>Finding</th></tr></thead><tbody><tr><td>Mark delivered (COD)</td><td>staff/cashier</td><td>Hard 403, no PIN path</td><td>SYS3-MOB-001</td></tr><tr><td>Cancel paid order</td><td>staff/cashier</td><td>Hard 403, no PIN path</td><td>SYS3-MOB-002</td></tr><tr><td>Action 51st+ return</td><td>staff</td><td>Unreachable, no pager</td><td>SYS3-MOB-003</td></tr><tr><td>Filter then All</td><td>shopper</td><td>Stale grid under active chip</td><td>SYS3-WEB-001</td></tr><tr><td>Export CSV/PDF</td><td>operator/owner</td><td>401 hard fail mid-session</td><td>SYS3-XSYS-001</td></tr><tr><td>First-time POS purchase</td><td>system</td><td>orders.customer_id NULL</td><td>SYS3-API-001</td></tr><tr><td>COD deliver pre-ship</td><td>API caller</td><td>Bypasses BR-11 shipped gate</td><td>SYS3-API-008</td></tr><tr><td>Refund online order</td><td>system</td><td>Commission never reduced</td><td>SYS3-FIN-001</td></tr></tbody></table></div>
+<h3>3. API Matrix</h3><div class="tablewrap"><table><thead><tr><th>Endpoint</th><th>Issue</th><th>Severity</th><th>Finding</th></tr></thead><tbody><tr><td>POST /orders/:id/cod-delivered</td><td>No elevation in mobile; no shipped precheck</td><td>High/Medium</td><td>SYS3-MOB-001, SYS3-API-008</td></tr><tr><td>POST /orders/:id/status (cancel paid)</td><td>No elevation in mobile</td><td>Medium</td><td>SYS3-MOB-002</td></tr><tr><td>GET /returns</td><td>Unpaginated, default 50</td><td>Medium</td><td>SYS3-MOB-003</td></tr><tr><td>POST /returns/:id/approve|reject</td><td>No idempotency key</td><td>Low</td><td>SYS3-MOB-004</td></tr><tr><td>POST /storefront/checkout (redeem)</td><td>token tenant_id not checked</td><td>Low</td><td>SYS3-SEC-001</td></tr><tr><td>POST /auth|storefront/otp/request</td><td>Unauthenticated SMS send</td><td>Low</td><td>SYS3-SEC-004</td></tr><tr><td>POST /orders/:id/fulfill</td><td>External booking before lock</td><td>Low</td><td>SYS3-API-003</td></tr><tr><td>POST /orders/:id/cod-delivered</td><td>Commission on total not collected</td><td>Low</td><td>SYS3-FIN-002</td></tr><tr><td>GET /reports/*</td><td>UTC vs PKT explicit-date window</td><td>Low</td><td>SYS3-API-005</td></tr><tr><td>POST /auth/otp/verify</td><td>Fail-open identity on DB error</td><td>Low</td><td>SYS3-SEC-005</td></tr></tbody></table></div>
+<h3>4. Permission Matrix</h3><div class="tablewrap"><table><thead><tr><th>Control</th><th>Gap</th><th>Finding</th></tr></thead><tbody><tr><td>Money-path PIN gate</td><td>Mobile cod-delivered + paid-cancel missing PIN retry</td><td>SYS3-MOB-001/002</td></tr><tr><td>Loyalty redemption tenant scope</td><td>token tenant_id ignored</td><td>SYS3-SEC-001</td></tr><tr><td>Owner self-demotion</td><td>Role select enabled for self</td><td>SYS3-DSH-004</td></tr><tr><td>Dev identity header</td><td>X-Dev-User-Id in prod bundle</td><td>SYS3-ADM-001</td></tr><tr><td>RLS negative gate</td><td>Tests skip silently in CI</td><td>SYS3-TST-002</td></tr><tr><td>Identity resolution</td><td>Fail-open synthetic customer</td><td>SYS3-SEC-005</td></tr><tr><td>Refresh token rotation</td><td>No reuse detection/revocation</td><td>SYS3-SEC-003</td></tr></tbody></table></div>
+<h3>5. Entity/State Matrix</h3><div class="tablewrap"><table><thead><tr><th>Entity</th><th>StateIssue</th><th>Finding</th></tr></thead><tbody><tr><td>Order</td><td>delivered reachable from confirmed/processing via cod-delivered</td><td>SYS3-API-008</td></tr><tr><td>Order.customer_id</td><td>NULL for first-time POS forever</td><td>SYS3-API-001</td></tr><tr><td>Order.commissionPaisa</td><td>Never reduced on refund</td><td>SYS3-FIN-001</td></tr><tr><td>Payment</td><td>Second payment silently dropped</td><td>SYS3-API-004</td></tr><tr><td>Order.timeline</td><td>'dispute_refund' token not in enum</td><td>SYS3-XSYS-002</td></tr><tr><td>refresh_sessions</td><td>Reuse not detected, family not revoked</td><td>SYS3-SEC-003</td></tr></tbody></table></div>
+<h3>6. Cross-System Consistency Matrix</h3><div class="tablewrap"><table><thead><tr><th>Systems</th><th>Conflict</th><th>Finding</th></tr></thead><tbody><tr><td>POS vs Storefront checkout</td><td>customer upsert ordering asymmetric</td><td>SYS3-API-001</td></tr><tr><td>Mobile vs Web dashboards</td><td>Money rounding float vs half-up</td><td>SYS3-XSYS-003</td></tr><tr><td>Dashboard vs Admin</td><td>Export 401 recovery missing in both</td><td>SYS3-XSYS-001</td></tr><tr><td>API vs Storefront track</td><td>trackUrl dead API path</td><td>SYS3-WEB-004</td></tr><tr><td>Mobile vs API</td><td>Money-path PIN gate parity missing</td><td>SYS3-MOB-001/002</td></tr><tr><td>CSP img-src vs image optimizer</td><td>Allowlist drift</td><td>SYS3-SEC-006</td></tr><tr><td>Storefront track + Dashboard drawer</td><td>dispute_refund raw token</td><td>SYS3-XSYS-002</td></tr></tbody></table></div>
+
+  <h2>FINAL REPORT</h2>
+  <h3>1. Executive Summary</h3><div class="section">Third full-platform technical audit of ClothMarket. Seven dimension auditors produced 40 raw findings; synthesis merged one cross-dimension duplicate (the in-process support-session codes, reported by both the backend and security auditors) into SYS3-API-002, yielding 39 unique findings: 0 Critical, 1 High, 13 Medium, 25 Low. No production-blocking Critical defect exists. The single High (SYS3-MOB-001) is a cross-surface authorization-parity gap: the mobile POS 'mark delivered' (COD collection) action was never updated for the server's money-path PIN gate, hard-blocking staff/cashier from the platform's core cash-collection workflow. The dominant theme is drift between surfaces that were remediated at different times — money-path PIN gates (mobile vs API), date/rounding conventions (mobile float vs web half-up, UTC vs PKT), export auth recovery (dashboard/admin vs the one patched drawer), and i18n/enum maps (dispute_refund). A second theme is money-path integrity: commission is never reduced on refunds (contradicting BR-16), POS first-time orders never get customer_id linked, and cod-delivered can finalise an order that was never shipped. Testing/CI findings are all gate-softness issues (skippable RLS tests, no auto-registering typeorm ratchet, low committed floors). Severity is intentionally conservative: several items are labelled Potential Risk / Requires Validation because they are deployment-conditional (multi-instance, DNS rebinding, SMS pumping, non-secure origins).</div>
+<h3>2. Critical &amp; High Issues</h3><div class="section">No Critical findings. One High: SYS3-MOB-001 — the mobile 'mark delivered' (COD collection) action sends no X-Elevation-Token and has no PIN_REQUIRED retry, so any staff/cashier is hard-blocked from the core cash-collection workflow with a raw 403. This is the closest thing to production-blocking in the report and is ordered first in Phase 1. The 13 Medium findings cluster into three groups: broken/blocked workflows (SYS3-WEB-001 'All' chip, SYS3-MOB-002 paid cancel, SYS3-MOB-003 returns pagination, SYS3-XSYS-001 export 401), money-path/data integrity (SYS3-API-001 POS customer_id NULL, SYS3-API-008 cod-delivered bypasses shipped, SYS3-FIN-001 commission never reduced on refund), and gate/state defects (SYS3-API-002 in-memory support codes, SYS3-SEC-006 CSP drift, SYS3-ADM-001 admin no session gate, SYS3-TST-001 typeorm ratchet, SYS3-TST-002 skippable RLS tests).</div>
+<h3>3. Bugs &amp; Crashes</h3><div class="section">One client-runtime crash risk: SYS3-WEB-003 (crypto.randomUUID() during render throws on non-secure origins, breaking checkout entirely on http:// non-localhost deployments). Functional bugs: SYS3-WEB-001 (stale filtered catalog when returning to 'All'), SYS3-WEB-002 (save failures rendered as green success), SYS3-API-008 (cod-delivered accepts non-shipped orders), SYS3-FIN-001 (commission not reduced on refund, BR-16 violation), SYS3-DSH-004 (owner can self-demote with no warning). Money-rounding inconsistency SYS3-XSYS-003 is a correctness bug for three-decimal inputs.</div>
+<h3>4. Broken/Dead/Wrong Workflows</h3><div class="section">SYS3-MOB-001 (staff cannot mark COD delivered), SYS3-MOB-002 (staff cannot cancel a paid order), SYS3-MOB-003 (returns beyond 50 unreachable on mobile), SYS3-WEB-001 (shopper cannot return to the unfiltered catalog without reload), SYS3-XSYS-001 (CSV/PDF export fails hard on expired access token in both consoles), SYS3-API-008 (order can be finalised as delivered without ever shipping, bypassing BR-11). SYS3-API-002 breaks the admin support-session flow only under multi-instance deployment.</div>
+<h3>5. Dead Code/Features/Routes/Links</h3><div class="section">SYS3-WEB-004 (trackUrl field returned by the API is a raw API path, never consumed by the storefront, dead code plus a dead link), SYS3-ADM-001 (X-Dev-User-Id: admin-1 header emitted in production bundles is inert/dead code that leaks a dev-identity marker), SYS3-API-004 (recordPayment's silent early-return is a dead no-op branch for any second payment).</div>
+<h3>6. Missing Features &amp; Workflow Gaps</h3><div class="section">SYS3-MOB-001/SYS3-MOB-002 (PIN-elevation retry absent on mobile orders screen), SYS3-MOB-003 (returns pagination absent), SYS3-WEB-004 (tracking link absent from order_placed SMS/in-app notification), SYS3-SEC-003 (refresh-token reuse detection and family revocation absent), SYS3-FIN-001 (commission reversal/proration on refund absent), SYS3-DSH-001 (focus trap/Escape/focus-restore absent on customer dialog), SYS3-API-007 (runtime observability for dropped unknown fields absent in production).</div>
+<h3>7. Mobile ↔ Website ↔ Admin ↔ API Conflicts</h3><div class="section">SYS3-XSYS-001 (dashboard and admin both miss 401-recovery on export while OrderDetailDrawer has it), SYS3-MOB-001/SYS3-MOB-002 (mobile lags the API money-path gate that returns/void/stock already handle), SYS3-API-001 (POS vs storefront checkout order asymmetric for customer_id), SYS3-XSYS-003 (mobile float rounding vs web half-up for the same money fields), SYS3-XSYS-002 (dispute_refund token breaks the shared status enum across API, storefront track and dashboard), SYS3-SEC-006 (CSP img-src allowlist drifted from the optimizer allowlist), SYS3-WEB-004 (trackUrl points at the API not the storefront).</div>
+<h3>8. Authentication/RBAC/Security Findings</h3><div class="section">SYS3-SEC-001 (loyalty redemption ignores token tenant_id — cross-tenant point spend), SYS3-SEC-002 (courier booking SSRF guard not socket-pinned — DNS rebinding), SYS3-SEC-003 (no refresh-token reuse detection/revocation), SYS3-SEC-004 (unauthenticated OTP SMS send is a pumping/cost-drain vector), SYS3-SEC-005 (resolveIdentity fails open to a synthetic identity on DB error), SYS3-SEC-006 (CSP img-src drift will block local-media images on enforcement), SYS3-ADM-001 (dev-identity header leak in production bundle), SYS3-TST-002 (the only negative RLS/GRANT regression gate can silently skip in CI).</div>
+<h3>9. API &amp; Database Findings</h3><div class="section">SYS3-API-001 (addOrder resolves customer_id opportunistically, NULL for first-time POS), SYS3-API-002 (in-memory support codes and standard rate limiter vs multi-instance DB sizing), SYS3-API-003 (external courier booking before the row lock), SYS3-API-004 (recordPayment silent early-return), SYS3-API-005 (UTC vs PKT date windows), SYS3-API-006 (webhook enqueue errors swallowed inside ambient transactions), SYS3-API-007 (FORBID_NON_WHITELISTED off in production), SYS3-API-008 (cod-delivered lacks a shipped-state precheck).</div>
+<h3>10. Data Integrity &amp; State Management Findings</h3><div class="section">SYS3-API-001 (orders.customer_id NULL for first-time POS, the only durable FK to customers), SYS3-API-004 (silent drop of a second payment), SYS3-API-005 (5-hour report/orders date mismatch on explicit dates), SYS3-API-008 (commission/loyalty/spend recorded against never-shipped orders), SYS3-FIN-001 (commission ledger and immutable statements overstate commission on refunded orders), SYS3-FIN-002 (commission on full total diverges from collected amount on under-collection), SYS3-XSYS-003 (one-paisa rounding divergence between mobile and web).</div>
+<h3>11. Performance &amp; Scalability Findings</h3><div class="section">SYS3-DSH-002 (customer search refetches on every keystroke, no debounce/submit), SYS3-WEB-005 (duplicate zones/shop fetches on every zone change), SYS3-API-002 (standard rate limiter degrades to per-instance quota under scale — a correctness/abuse issue rather than throughput). No throughput or memory-hog findings this pass.</div>
+<h3>12. Offline/Sync/Lifecycle Findings</h3><div class="section">SYS3-MOB-005: the offline queued-sale data is not lost (the queue persists and re-syncs on returning to the original tenant), but the hard-401 session-expiry redirect has no pending-sales guard, so operators can be bounced to login with unsynced cash-in-hand sales and no warning that re-authenticating into a different shop strands them. The explicit sign-out path already guards this; the expiry path does not.</div>
+<h3>13. UX/UI &amp; Accessibility Findings</h3><div class="section">SYS3-DSH-001 (customer dialog announces aria-modal but has no focus trap/Escape/focus-restore), SYS3-WEB-002 (save failures announced politely as status with green styling), SYS3-DSH-003 (payment-mix shows raw English enum codes in Urdu), SYS3-XSYS-002 (raw 'dispute_refund' token rendered to customers and staff). SYS3-WEB-001 is also a major UX break (stale catalog under an active 'All' chip).</div>
+<h3>14. SEO/Web Findings</h3><div class="section">No SEO findings this pass. The storefront route remains static/ISR and the CSP header is Report-Only, so no current SEO impact. The one adjacent risk is SYS3-SEC-006: if CSP is enforced before the img-src allowlist is fixed, blocked product images would degrade the page for users (and crawlers that render images) but would not directly affect indexability.</div>
+<h3>15. Testing Gaps</h3><div class="section">SYS3-TST-001 (typeorm coverage ratchet does not auto-register new SQL repositories and writes 0% floors on --update), SYS3-TST-002 (least-privilege RLS/GRANT tests silently skip, no anti-skip gate in CI), SYS3-TST-003 (tenant/money modules locked at low committed floors with no aspirational target), SYS3-TST-004 (bootstrap/DI files exempt at 0% — DI mis-wiring undiscoverable), SYS3-TST-005 (pnpm-workspace vs security.yml SCA policy contradiction).</div>
+<h3>16. Architecture &amp; Technical Debt</h3><div class="section">SYS3-API-002 (single-instance in-memory state contradicts a multi-instance deployment model — the core architecture debt of this pass), SYS3-API-007 (documented production/CI validation divergence), SYS3-TST-003/SYS3-TST-004 (low/zero coverage floors treated as permanent baselines), SYS3-TST-005 (doc/code drift on the SCA policy). These are all 'assumption not enforced' debts: they require either enforcement or a deliberate owner decision.</div>
+<h3>17. Design/UX Optimizations</h3><div class="section">SYS3-DSH-004 (mirror the self-remove guard on the role select — a one-line UI fix preventing a self-inflicted lockout), SYS3-DSH-002 (submit/debounce the customer search like sibling screens), SYS3-WEB-005 (drop zoneId from loadCheckoutData deps), SYS3-WEB-002 (branch Notice kind on outcome rather than hardcoding ok/status). These are small, low-risk UI improvements with immediate operator/shopper benefit.</div>
+<h3>18. Feature Optimizations</h3><div class="section">SYS3-WEB-004 (add a real storefront tracking link to order_placed and retire the dead trackUrl), SYS3-MOB-003 (paginate returns and surface the total), SYS3-SEC-003 (add reuse detection + family revocation to refresh rotation), SYS3-FIN-001 (commission reversal/proration on refund), SYS3-API-001 (backfill customer_id for first-time POS), SYS3-MOB-001/SYS3-MOB-002 (PIN elevation parity). These close functional gaps rather than merely fixing defects.</div>
+<h3>19. Recommended Remediation Roadmap</h3><div class="section">Phase 0: none (0 Critical). Phase 1: SYS3-MOB-001, SYS3-MOB-002, SYS3-API-008, SYS3-FIN-001, SYS3-SEC-001 — the money-path and tenant-isolation defects with the highest business impact and lowest fix complexity. Phase 2: SYS3-API-001, SYS3-WEB-001, SYS3-WEB-002, SYS3-XSYS-001, SYS3-MOB-003 — broken workflows and data-linkage gaps. Phase 3: SYS3-SEC-002 through SYS3-SEC-006, SYS3-ADM-001 — security hardening and CSP. Phase 4: SYS3-API-002 through SYS3-API-007 — concurrency, scaling and validation. Phase 5: SYS3-TST-001 through SYS3-TST-005 — gate integrity. Phase 6: SYS3-DSH-001..004, SYS3-WEB-003..005, SYS3-XSYS-002..003, SYS3-FIN-002, SYS3-MOB-004..005 — polish/tech debt.</div>
+
+  <h2>REMEDIATION PRIORITY</h2>
+  <h3>Phase 0 — Critical / Production Blocking</h3><div class="section">No Critical findings, so no production-blocking Phase 0 items. The single High (SYS3-MOB-001) is escalated to the top of Phase 1 because it blocks the core COD cash-collection workflow for all non-owner staff.</div>
+<h3>Phase 1 — Stability</h3><div class="section">Money-path and tenant-isolation defects, ordered by impact and fix complexity: SYS3-MOB-001 (add PIN-elevation retry to mobile _codDelivered — mirrors returns/void/stock), SYS3-MOB-002 (same for paid-cancel in _act), SYS3-API-008 (add shipped-state precheck to codDelivered), SYS3-FIN-001 (commission reversal/proration on refund before statements lock), SYS3-SEC-001 (one-line tenant_id comparison on storefront redemption).</div>
+<h3>Phase 2 — Completeness</h3><div class="section">Broken workflows and data-linkage gaps: SYS3-API-001 (backfill orders.customer_id for first-time POS, mirror storefront ordering), SYS3-WEB-001 (restore unfiltered catalog on 'All'/clear), SYS3-WEB-002 (branch Notice kind on save outcome), SYS3-XSYS-001 (shared authenticatedBlobFetch for exports in both consoles), SYS3-MOB-003 (paginate returns and surface meta.total).</div>
+<h3>Phase 3 — Consistency</h3><div class="section">Security hardening: SYS3-SEC-002 (socket-pin the courier booking via postPinned + behavioral rebinding test), SYS3-SEC-003 (refresh-token reuse detection + family revocation), SYS3-SEC-004 (CAPTCHA/ASN throttle/daily budget on OTP send), SYS3-SEC-005 (resolveIdentity fail-closed outside dev), SYS3-SEC-006 (derive CSP img-src from OPTIMIZABLE_IMAGE_ORIGINS), SYS3-ADM-001 (admin boot session gate + gate X-Dev-User-Id behind import.meta.env.DEV).</div>
+<h3>Phase 4 — Performance &amp; Scalability</h3><div class="section">Concurrency, scaling and validation: SYS3-API-002 (move support codes to Postgres, DB-back the standard rate limiter, or enforce single-instance at boot), SYS3-API-003 (claim shippable state before courier booking), SYS3-API-004 (compare-and-upsert in recordPayment), SYS3-API-005 (route report window through getPktDayRange), SYS3-API-006 (propagate webhook enqueue errors inside ambient transactions), SYS3-API-007 (enable FORBID_NON_WHITELISTED or add drop metrics).</div>
+<h3>Phase 5 — UX/Design Optimization</h3><div class="section">Gate integrity (testing/CI): SYS3-TST-002 (fail CI on skipped least-privilege tests + throw when CI lacks E2E_APP_ROLE), SYS3-TST-001 (auto-register new typeorm repos and refuse 0% floors), SYS3-TST-003 (critical-path minimum coverage targets), SYS3-TST-004 (in-process boot smoke + DI-graph assertion), SYS3-TST-005 (reconcile pnpm-workspace vs security.yml SCA policy).</div>
+<h3>Phase 6 — Technical Debt &amp; Refactoring</h3><div class="section">Polish / tech debt: SYS3-DSH-004 (guard self-demotion), SYS3-DSH-002 (debounce/submit customer search), SYS3-DSH-001 (focus management on customer dialog), SYS3-DSH-003 (paymentMethodLabel in payment mix), SYS3-WEB-003 (crypto.randomUUID fallback), SYS3-WEB-004 (real tracking link, retire dead trackUrl), SYS3-WEB-005 (drop zoneId from loadCheckoutData deps), SYS3-XSYS-002 (dedicated refund event or add dispute_refund to label maps), SYS3-XSYS-003 (parsePaisaFromDecimalString on mobile POS money fields), SYS3-FIN-002 (reconcile commission basis with BR-16), SYS3-MOB-004 (map ALREADY_RESOLVED to success), SYS3-MOB-005 (pending-sales warning on session-expiry redirect).</div>
+
+  <h2>ALL FINDINGS (39)</h2>
+  <div class="finding" id="SYS3-MOB-001">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-MOB-001</b> — cross-surface authorization parity (money-path PIN gate) <span class="plat">mobile (Flutter) &lt;-&gt; API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/screens/orders_screen.dart:224-275 (_codDelivered)</p>
+      <p><b>Problem:</b> The mobile 'mark delivered' (COD collection) action was not updated for the server's money-path authorization gate. The API requires owner/manager/admin role OR a single-use PIN-elevation token on POST /orders/:id/cod-delivered, but the mobile request sends no X-Elevation-Token header and has no PIN_REQUIRED retry flow, so any staff/cashier role is hard-blocked with a raw 403 and no way to elevate.</p>
+      <p><b>Evidence:</b> orders_screen.dart:263-265 `api.post('/orders/${order.id}/cod-delivered', {'cod_amount_paisa': collectedPaisa})` with no elevation header; catch (269-274) only shows `e.toString()`. Server money-path-auth.ts:18-31 passes only role owner/manager/admin, else throws 403 PIN_REQUIRED (staff is a valid ROLE_NAMES entry in contracts.ts:15). The same gate IS handled on mobile in returns_screen.dart:163-180, invoice_actions.dart:170-178 and stock_screen.dart:655-670 via promptManagerPinElevation.</p>
+      <p><b>Impact:</b> A staff/cashier operator cannot mark an order delivered on mobile POS — the core COD cash-collection workflow. The sale stays stuck at 'shipped', field cash is never recorded, commission/loyalty/paid_paisa never compute, and the operator sees an opaque 403 SnackBar with no fix path.</p>
+      <p><b>Root Cause:</b> The server-side money-path gate was applied to cod-delivered and paid-cancel in a later remediation pass, but the mobile orders screen was not brought to parity with returns/void/stock screens that already prompt for PIN elevation on PIN_REQUIRED.</p>
+      <p><b>Recommendation:</b> Add a PIN_REQUIRED retry to _codDelivered: on ApiException code PIN_REQUIRED, call promptManagerPinElevation, store the token, and resend with `extra: {'X-Elevation-Token': token}`, mirroring returns_screen.dart _resolveReturn. Add a widget test asserting the elevation retry.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-MOB-002">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-MOB-002</b> — cross-surface authorization parity (money-path PIN gate) <span class="plat">mobile (Flutter) &lt;-&gt; API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/screens/orders_screen.dart:118-130 (_act)</p>
+      <p><b>Problem:</b> The mobile order-status transition action does not handle the server's paid-cancel money-path gate. Cancelling an order with collected money requires owner/manager/admin or PIN elevation server-side, but _act sends no X-Elevation-Token and has no PIN_REQUIRED retry, so staff cannot cancel a paid order (a refund/credit-note mutation).</p>
+      <p><b>Evidence:</b> orders_screen.dart:120-121 `api.post('/orders/${order.id}/status', {'to': to})` with no elevation header; catch (124-128) only shows a SnackBar. Server orders.controller.ts:132-140 gates `body.to === 'cancelled' &amp;&amp; paidPaisa &gt; 0` via assertMoneyPathAuthorized. directOrderTransitions (orders_screen.dart:20-28) still offers 'cancelled' for pending/confirmed/processing/shipped.</p>
+      <p><b>Impact:</b> A staff operator cannot cancel a paid order from mobile — the refund/credit-note path is unreachable for non-owner roles, shown as a confusing raw 403 SnackBar rather than a PIN prompt. Stock is not restored and the refund is not issued until an owner intervenes.</p>
+      <p><b>Root Cause:</b> Same as SYS3-MOB-001: the paid-cancel path gained the money-path gate server-side, but the mobile orders screen never received the PIN-elevation retry that returns/void/stock screens received.</p>
+      <p><b>Recommendation:</b> In _act, on PIN_REQUIRED for the 'cancelled' transition, prompt for manager PIN and resend with X-Elevation-Token. Only prompt on PIN_REQUIRED (the server decides), keeping the paid/unpaid decision server-side.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-MOB-003">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-MOB-003</b> — pagination / data visibility <span class="plat">mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/api.dart:427-443 (getReturns) and apps/mobile/lib/screens/returns_screen.dart:122-128 (_load)</p>
+      <p><b>Problem:</b> The mobile Returns tab is unpaginated: it fetches GET /returns with no page/page_size, so the server returns only its default page of 50 and the UI has no pager or 'load more'. Return requests beyond the first 50 are silently unreachable; client-side search only filters the already-fetched 50 rows.</p>
+      <p><b>Evidence:</b> api.dart:427-431 builds only `status` query then `get('/returns$qs')` — no page/page_size. Server returns.controller.ts:38 defaults `page ?? 1, pageSize ?? 50`. Orders and stock screens both paginate (orders_screen.dart:480-507, stock_screen.dart:451-478 with Prev/Next driven by _total).</p>
+      <p><b>Impact:</b> A busy shop with &gt;50 open/pending returns cannot see or action the 51st+ request on mobile — refunds/replacements are indefinitely delayed with no total count or pager, silently breaking refund SLAs.</p>
+      <p><b>Root Cause:</b> cs-08 added paging to catalog (stock) and orders surfaces, but the Returns screen (added later) was never wired to the server's existing page/page_size contract and silently inherits the default 50.</p>
+      <p><b>Recommendation:</b> Add page/page_size params to getReturns (surface meta.total) and add a Prev/Next pager to ReturnsScreen mirroring orders_screen.dart; at minimum surface the total so staff know more rows exist.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-MOB-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-MOB-004</b> — idempotency (retry safety) <span class="plat">mobile (Flutter) &lt;-&gt; API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/api.dart:445-477 (approveReturn/rejectReturn) and apps/mobile/lib/screens/returns_screen.dart:136-207 (_resolveReturn)</p>
+      <p><b>Problem:</b> Return-request approve/reject (POST /returns/:id/approve and /reject) is the one money-path mutation on mobile with no idempotency key, unlike POS checkout, POS returns, invoice voids and stock adjustments which all send stable Idempotency-Key headers. A lost response followed by retry cannot be replayed.</p>
+      <p><b>Evidence:</b> api.dart:445-477 build `extra:` only from an optional elevation token, no Idempotency-Key. Server returns.controller.ts takes only `x-elevation-token`; returns.service.ts:115-116 guards `status !== 'pending'` -&gt; ALREADY_RESOLVED 409. Contrast api.dart voidInvoice/adjustStock/posReturn which all send 'Idempotency-Key'.</p>
+      <p><b>Impact:</b> No double-refund (the server status guard rejects retries with 409), so impact is limited to a confusing raw error on a rare lost-response retry: the refund DID commit but the cashier sees 'already resolved' and must manually refresh.</p>
+      <p><b>Root Cause:</b> Idempotency hardening was applied to checkout/returns/void/adjust but the approve/reject endpoints were left without a key because their status guard already prevents double-apply; mobile therefore never implemented retry-replay.</p>
+      <p><b>Recommendation:</b> Minimal change: in _resolveReturn, map 409 ALREADY_RESOLVED to a success SnackBar + refresh. Optionally have the server accept an Idempotency-Key on approve/reject and replay the stored result.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-MOB-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-MOB-005</b> — session lifecycle / offline-sale safety <span class="plat">mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/main.dart:97-104 (_handleSessionExpired)</p>
+      <p><b>Problem:</b> A hard-401 session-expiry redirect drops the user to login WITHOUT the pending-sales guard the explicit sign-out flow applies. If the session dies while offline queued sales (cash collected) are unsynced, the operator is silently bounced to login with no warning; re-authenticating into a different tenant strands those tenant-scoped sales.</p>
+      <p><b>Evidence:</b> main.dart:97-104 pushAndRemoveUntil to DevLoginScreen(sessionExpired:true) with no check of pendingSales. Contrast pos_charge_flow.dart:241-271 signOutWithPendingGuard counts pending/failed items and shows a confirm dialog; api.dart:56-79 wires the 401 redirect to this handler.</p>
+      <p><b>Impact:</b> Operators with unsynced cash-in-hand sales are bounced to login by a dead session with no warning and may sign into a different shop, stranding sales in a tenant-scoped queue they no longer see. The queue persists and re-syncs on return to the original tenant, so no money is lost, but no signal is given.</p>
+      <p><b>Root Cause:</b> The pending-sales guard was implemented for the explicit sign-out button but the session-expiry redirect was wired separately to the raw login route without the same guard.</p>
+      <p><b>Recommendation:</b> Surface the number of unsynced pending sales on session-expiry redirect (pass pendingCount/failedCount into DevLoginScreen and show a banner like the sign-out guard) reminding the operator to re-enter the same shop.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-API-001</b> — data-integrity <span class="plat">Backend API + Database</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/pos/pos.service.ts:745-787 (upsert at 778) vs apps/api/src/modules/storefront/storefront.service.ts:473-563</p>
+      <p><b>Problem:</b> First-time POS customers never get orders.customer_id linked: PosService.checkout calls ordersService.fulfillCheckout (which inserts the order and resolves customer_id by phone) BEFORE customers.upsertByPhone, so for a brand-new phone the customer row does not exist yet and addOrder stores customer_id = NULL. StorefrontService.checkout does the opposite order (upsert first), so storefront first-time orders DO get customer_id.</p>
+      <p><b>Evidence:</b> pos.service.ts:745 fulfillCheckout precedes upsertByPhone at 778. typeorm-orders.repository.ts:172-182 (addOrder) sets customerId only when a matching customer exists (`custRows[0]?.id ?? null`). storefront.service.ts:473 upsertByPhone precedes fulfillCheckout at 563.</p>
+      <p><b>Impact:</b> orders.customer_id is the only durable FK from orders to customers. For first-time POS buyers it stays NULL forever (no backfill), so any customer_id-driven join/analytics/segmentation silently omits those orders. Masked today by read-path fallback to customer_snapshot-&gt;&gt;'phone'.</p>
+      <p><b>Root Cause:</b> Order-of-operations asymmetry in the two checkout aggregates: POS writes the order before the customer upsert, storefront the reverse. addOrder resolves customer_id only opportunistically with no post-upsert backfill.</p>
+      <p><b>Recommendation:</b> Backfill customer_id for first-time POS checkouts: call upsertByPhone before fulfillCheckout (mirroring storefront), or add a post-upsert UPDATE orders SET customer_id=... WHERE id=... AND customer_id IS NULL inside the same UnitOfWork transaction.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-002">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-API-002</b> — horizontal scaling / distributed state <span class="plat">Backend API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/admin/admin.service.ts:517-571 (supportCodes Map); .env.production.example:33-35,73-75</p>
+      <p><b>Problem:</b> Support-session one-time codes (and the standard-tier rate limiter) are in-process in-memory state in the API, but the platform's deployment guidance sizes the DB pool for multiple API instances. Under multi-instance deployment the admin 'open support session' flow breaks (code minted on instance A cannot be exchanged on instance B) and the rate limiter under-counts across instances. This is a security-sensitive impersonation-credential store that silently assumes a single instance.</p>
+      <p><b>Evidence:</b> admin.service.ts:527 `private supportCodes = new Map(...)`, with author comment at 524-526 admitting the single-instance assumption. .env.production.example:33-35 instructs sizing DB_POOL_MAX by `API instances + 1`, implying multi-instance topology; :73-75 documents the in-process rate-limit sync. Elevation tokens and OTP challenges are DB-backed, so the rest of the security infrastructure is multi-instance safe.</p>
+      <p><b>Impact:</b> Under a load-balanced 2+ instance deployment, support-session codes return 400 SUPPORT_CODE_INVALID cross-instance and standard-tier rate limiting degrades to per-instance quota (up to N x the limit). Not privilege escalation, but a silent single-instance constraint in an impersonation path that contradicts the DB-backed adjacent infrastructure.</p>
+      <p><b>Root Cause:</b> Mixing single-instance assumptions (in-process Maps/counters) with a deployment model that assumes multiple instances; the inconsistency is documented in comments but not resolved in the data layer.</p>
+      <p><b>Recommendation:</b> Move support-session codes into a Postgres table (one-time consume via atomic DELETE...RETURNING, like elevation_tokens) and make the standard rate-limit tier DB-backed; until then enforce the single-instance assumption at boot or document it prominently in the runbook.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-API-003</b> — concurrency / external side-effect <span class="plat">Backend API + Database</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/shipping/shipping.service.ts:281-337 (fulfill)</p>
+      <p><b>Problem:</b> ShippingService.fulfill books the courier via external HTTP POST (bookCourier) BEFORE acquiring the order row lock inside the UnitOfWork. Two concurrent fulfill requests both pass the precheck, both issue a courier booking, then serialize on transition('shipped'); the loser throws INVALID_TRANSITION and its shipment insert rolls back, but its external courier booking side effect is already committed and never rolled back or idempotently deduped.</p>
+      <p><b>Evidence:</b> shipping.service.ts:283-288 precheck via findOrder (no lock), 300 `booking = await this.bookCourier({...})` (external fetch), only then 306-307 `uow.run(...)` where transition takes the FOR UPDATE lock and re-validates TRANSITIONS.</p>
+      <p><b>Impact:</b> A double-tap or retried fulfill can create two courier bookings (double label/charge, duplicate waybills) even though only one shipment row persists. The manual-fallback design bounds data corruption, but the external side effect is not idempotent.</p>
+      <p><b>Root Cause:</b> The external courier booking is performed outside the transaction/lock to avoid holding a DB transaction across a network call, but there is no per-order claim (idempotency key or early 'shipping' status) to serialize the external call.</p>
+      <p><b>Recommendation:</b> Claim the order's shippable state before booking (guarded UPDATE to an intermediate 'shipping' status or a per-order booking idempotency claim keyed by orderId) so concurrent fulfills cannot both reach the gateway.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-API-004</b> — data-integrity / silent drop <span class="plat">Backend API + Database</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/orders/typeorm-orders.repository.ts:621-647 (recordPayment)</p>
+      <p><b>Problem:</b> recordPayment silently drops any payment for an order that already has a payment row: it returns early if one exists, without comparing method/amount or surfacing an error. The at-most-one-payment invariant is documented, but the silent-drop behavior means a second (partial/additional) payment would be lost with no signal.</p>
+      <p><b>Evidence:</b> typeorm-orders.repository.ts:625-628 `findOne({where:{tenantId,orderId}}); if (existing) return;` — no throw, no log, no amount comparison. Callers: shipping.service.ts:368 (codDelivered) and 497 (verifyPickup).</p>
+      <p><b>Impact:</b> Today the flows reaching recordPayment are gated by status transitions so a second call cannot occur, but the seam is public and any future partial-payment or top-up path would silently under-record money. A latent footgun for the money ledger rather than an exploitable bug in the current tree.</p>
+      <p><b>Root Cause:</b> Idempotency implemented as a presence check with early return instead of compare-and-upsert; the invariant is enforced by callers, not the repository.</p>
+      <p><b>Recommendation:</b> Replace the early-return with an explicit comparison: if an existing payment's method/amount differ from the incoming payment, throw a domain error (or upsert by order+method); keep the no-op only when byte-identical.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-API-005</b> — timezone / date boundaries <span class="plat">Backend API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/reports/reports.service.ts:45-63 vs apps/api/src/modules/orders/typeorm-orders.repository.ts:335-336</p>
+      <p><b>Problem:</b> ReportsService.window anchors explicit from/to at UTC midnight (`new Date(from)` for a bare YYYY-MM-DD), while the orders list endpoint anchors the same bare date at Asia/Karachi (UTC+5) via getPktDayRange. A client passing explicit bare dates to /reports/* gets a window shifted -5h relative to /orders.</p>
+      <p><b>Evidence:</b> reports.service.ts:48-49 `new Date(from)` / `new Date()` (bare date parses to UTC midnight). typeorm-orders.repository.ts:335-336 uses `getPktDayRange(filters.from, ...)`. Dashboard Today/COD/trend screens pass no explicit from/to, so primary UI is unaffected; the drift is on documented openapi from/to params.</p>
+      <p><b>Impact:</b> API clients passing explicit from/to dates get 5-hour-shifted report windows vs the orders list, producing reconcilable mismatches between the two surfaces for the same logical day. The default no-param path is PKT-correct on both.</p>
+      <p><b>Root Cause:</b> Two date-boundary conventions coexist: ReportsService uses raw Date parsing for explicit dates while the orders repository uses the shared PKT-aware getPktDayRange helper; SYS-UX-004 fixed listOrders but not the report window's explicit-date branch.</p>
+      <p><b>Recommendation:</b> Make ReportsService.window expand explicit from/to through getPktDayRange (the same helper listOrders uses), and add a unit test asserting parity.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-006">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-API-006</b> — error handling / transaction <span class="plat">Backend API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/integrations/webhooks.service.ts:229-255 (dispatch); apps/api/src/database/tx-context.ts:36-37</p>
+      <p><b>Problem:</b> WebhooksService.dispatch swallows outbox-enqueue failures (try/catch logs and returns). Because dispatch is normally called inside the caller's ambient UnitOfWork transaction, a failed outbox INSERT aborts that transaction; the swallowed error hides the real cause and the checkout then fails on the next statement with a misleading 'current transaction is aborted' 500, or — in the no-DataSource path — the webhook is silently dropped.</p>
+      <p><b>Evidence:</b> webhooks.service.ts:230 `if (!this.dataSource?.isInitialized || !this.outbox) return;` and 248-254 catch logs-and-returns. tx-context.ts:36-37 returns the ambient EntityManager when present, so the enqueue runs on the caller's transaction and a failing query poisons it while the error is swallowed.</p>
+      <p><b>Impact:</b> An outbox-enqueue failure either rolls back an otherwise-valid sale via a confusing downstream error, or silently drops the webhook event (no-DB mode), with no surfaced domain error and no accurate signal to webhook consumers or operators.</p>
+      <p><b>Root Cause:</b> The dispatch catch treats the enqueue as best-effort, but it is not best-effort inside an ambient transaction — a query failure aborts the transaction even though the exception is caught.</p>
+      <p><b>Recommendation:</b> When an ambient transaction is active, propagate the error so the business transaction rolls back cleanly with a meaningful error, or enqueue webhooks outside the transaction via runWithoutTx with an explicit durability tradeoff; log a structured error and emit a metric for the no-DB silent-drop path.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-007">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-API-007</b> — validation / input whitelist <span class="plat">Backend API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/main.ts:81-87 and .env.production.example:243</p>
+      <p><b>Problem:</b> FORBID_NON_WHITELISTED is not enabled in production. The global ValidationPipe only rejects unknown body/query fields when the env flag is 'true', and the production template ships it empty, so production silently strips unknown fields (whitelist:true) instead of rejecting them.</p>
+      <p><b>Evidence:</b> main.ts:85 `forbidNonWhitelisted: process.env.FORBID_NON_WHITELISTED === 'true'`; .env.production.example:243 `FORBID_NON_WHITELISTED=` (empty). The main.ts comment states CI runs with it true and production behavior is unchanged until enabled deliberately.</p>
+      <p><b>Impact:</b> In production a stale client or DTO drift that sends a snake_case or typo'd field is silently ignored rather than 400'd, so contract drift ships unnoticed and a mistyped parameter silently falls back to defaults. The failing case is only ever seen in CI, never in the running system.</p>
+      <p><b>Root Cause:</b> The flag is deliberately left off in production (documented decision), so the strict-rejection behavior CI enforces is not exercised by the deployed API.</p>
+      <p><b>Recommendation:</b> Either enable FORBID_NON_WHITELISTED=true in .env.production.example (and require it at runtime), or accept the tradeoff but add a runtime warning/metric when unknown fields are dropped so drift is observable in production.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-API-008">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-API-008</b> — order-state-machine / COD-delivery <span class="plat">API (shipping) + shared contracts + dashboard/mobile UI</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/shipping/shipping.service.ts:345-365 (codDelivered) vs :285-289 (fulfill); packages/shared/src/contracts.ts:55-62 (ORDER_TRANSITIONS)</p>
+      <p><b>Problem:</b> POST /orders/:id/cod-delivered does not require the order to be in 'shipped' state. It only rejects a non-COD order with a positive amount and an amount above the total, then transitions straight to 'delivered' using the permissive ORDER_TRANSITIONS table, which lists confirmed-&gt;delivered and processing-&gt;delivered. A shop can record a COD collection, write a payment row, set paid_paisa, compute commission and award loyalty + spend for an order that was never shipped, bypassing BR-11's Shipped-before-Delivered flow.</p>
+      <p><b>Evidence:</b> codDelivered (shipping.service.ts:348-364) checks only `!existing.codFlag &amp;&amp; codAmountPaisa &gt; 0` and `codAmountPaisa &gt; existing.totalPaisa`, then markDelivered and `transition(...,'delivered',...)`. ORDER_TRANSITIONS (contracts.ts:56-57) allows confirmed:['processing','delivered',...] and processing:['shipped','delivered',...]. Contrast fulfill (:285-289) which checks `allowed.includes('shipped')`. Clients only expose the button for status==='shipped', so this is an API-only gap.</p>
+      <p><b>Impact:</b> Commission, loyalty points and customer spend can be recorded against an order that never shipped, corrupting the commission ledger, loyalty balances and spend metrics; a COD order can be finalised with no courier booking and a fabricated 'self' shipment. PIN/owner-gated, so a workflow/data-integrity defect rather than an unauthenticated one.</p>
+      <p><b>Root Cause:</b> ORDER_TRANSITIONS is one permissive table shared by the pickup flow (verifyPickup legitimately transitions confirmed/processing-&gt;delivered) and COD delivery (which should require 'shipped'); codDelivered reuses it without its own source-state precheck, unlike fulfill.</p>
+      <p><b>Recommendation:</b> Add a source-state precheck to codDelivered mirroring fulfill: reject unless existing.status === 'shipped' and require a real shipment/courier booking; keep verifyPickup as the pickup reconciliation path.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-SEC-001">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-SEC-001</b> — authentication / tenant isolation <span class="plat">Backend API + Database</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/storefront/storefront.service.ts:495-501 (resolveCustomerToken at 986-1000)</p>
+      <p><b>Problem:</b> Storefront loyalty redemption authenticates the caller with a customer JWT but never verifies the token's tenant_id against the shop being checked out. resolveCustomerToken returns { tenantId, phone } but checkout only compares the phone, so a customer session minted for shop A is accepted to redeem points at shop B.</p>
+      <p><b>Evidence:</b> storefront.service.ts:496-497 compares only `normalizePhone(tokenIdentity.phone) !== normalizedPhone`; tokenIdentity.tenantId is never compared to shop.tenantId. resolveCustomerToken verifies only customer/tenant_id/sub claims and returns the token's tenant_id; the JWT is signed with the same platform-wide JWT_SECRET for all tenants.</p>
+      <p><b>Impact:</b> A valid customer of shop A who has loyalty points at shop B under the same phone can spend those points at shop B without authenticating to shop B (no OTP there). Points are per-tenant and only spendable on the caller's own phone, so monetary harm is limited, but the check violates the tenant-isolation boundary and diverges from customerMe/customerPatch* which do use the token's tenant_id.</p>
+      <p><b>Root Cause:</b> The redemption authorization validates identity (phone match) but omits the tenant-scope check; the token's tenant_id is returned by resolveCustomerToken but ignored in the checkout redemption branch.</p>
+      <p><b>Recommendation:</b> Add `if (tokenIdentity.tenantId !== shop.tenantId) throw 401 CUSTOMER_AUTH_REQUIRED` before the phone comparison in StorefrontService.checkout.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-SEC-002">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-SEC-002</b> — SSRF / DNS rebinding (outbound fetch socket not pinned) <span class="plat">API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/shipping/shipping.service.ts:121-166 (bookCourier); contrast apps/api/src/modules/integrations/webhooks.service.ts:309-351 (postPinned)</p>
+      <p><b>Problem:</b> The courier-booking SSRF guard validates the tenant-supplied courier base_url by resolving its DNS, but the actual delivery uses a plain global fetch(gatewayUrl) that performs its own DNS resolution — the validated addresses are never pinned to the outbound socket. The webhook path closes this check-then-connect TOCTOU by connecting through a custom `lookup` returning only the addresses validated moments earlier (postPinned); the courier path does not.</p>
+      <p><b>Evidence:</b> shipping.service.ts:122-124 assertSafeUrl, :136-146 a second assertSafeUrl that only compares address lists, then :158 `fetch(gatewayUrl, {...redirect:'manual'})` with no pinned-address/lookup override. webhooks.service.ts:332-339 supplies `lookup: ((_host, options, cb) =&gt; ...)` so the socket can only reach validated IPs.</p>
+      <p><b>Impact:</b> A tenant owner (who controls courier_providers.base_url) can point it at a DNS-rebinding domain that passes the private-range block at check time, then rebinds to an internal address before the plain fetch re-resolves — making the API POST order parameters to an internal address and return the parsed response. Blind SSRF; the webhook surface already treats this class as a defect.</p>
+      <p><b>Root Cause:</b> The courier feature copied the SSRF validation (assertSafeUrl) but not the socket-pinning delivery mechanism webhook delivery uses; fetch was left to re-resolve DNS after validation.</p>
+      <p><b>Recommendation:</b> Route the courier booking POST through the same pinned-address connect used by webhook delivery (postPinned), or add an equivalent custom `lookup` bound to resolvedAddresses; add a behavioral test proving a rebinding endpoint produces zero outbound traffic.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-SEC-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-SEC-003</b> — Session management / refresh-token reuse detection <span class="plat">API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/auth/auth.service.ts:462-527 (rotateRefreshToken), esp. :499-507</p>
+      <p><b>Problem:</b> Refresh-token rotation revokes the presented token atomically and returns null (401) when it is replayed, but there is no reuse-detection signal and no revocation of the token family. If an attacker steals a refresh token and uses it first, the victim's next refresh gets 401, yet the attacker's newly-rotated session — and any sibling sessions — remain valid. Standard rotation-with-reuse-detection (revoke all sessions on detected reuse) is absent.</p>
+      <p><b>Evidence:</b> rotateRefreshToken runs UPDATE ... WHERE token_hash=$1 AND revoked_at IS NULL RETURNING (auth.service.ts:470-480). On the zero-row path :499-507 marks the memory entry revoked and returns null without recording the hash was seen-before-revoked or revoking the user's other sessions. issueRefreshToken inserts an independent 30-day session with no family/lineage id.</p>
+      <p><b>Impact:</b> A stolen refresh token yields a silent, long-lived attacker session; the only effect on the victim is a 401, and no automated mitigation (revoke-all, forced re-auth, security event) is triggered. Weakens the value of rotation against token theft.</p>
+      <p><b>Root Cause:</b> Rotation was implemented for one-time-use correctness (atomic revoke-and-issue) but the theft-detection dimension — treat reuse of an already-revoked token as a compromise signal — was not modeled.</p>
+      <p><b>Recommendation:</b> Distinguish 'token already revoked' from 'unknown token'; on reuse revoke every live refresh_sessions row for that user, emit a security/audit event, and return a distinct REFRESH_REUSED code. Add a unit test for the stolen-token replay scenario.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-SEC-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-SEC-004</b> — Abuse prevention / SMS pumping (unauthenticated OTP send) <span class="plat">API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/auth/auth.controller.ts:55-58; apps/api/src/modules/storefront/storefront.controller.ts:105-108; apps/api/src/modules/auth/otp.service.ts enforceRateLimit; apps/api/src/modules/notifications/sms-gateway.service.ts:54-66</p>
+      <p><b>Problem:</b> Both OTP request endpoints are fully unauthenticated and trigger a real SMS send to any supplied phone at platform cost. Rate limiting is keyed on phone (5/10min with 60s cooldown) plus a strict IP tier (20/min per IP), with no CAPTCHA, no per-IP cost bound, and no proof-of-work. A distributed attacker rotating source IPs can use the platform as an SMS-bombing/cost-drain vector against arbitrary numbers.</p>
+      <p><b>Evidence:</b> auth.controller.ts:56-57 `request(@Body() dto)` with no auth guard; otp.service request() ends in `sms.send(...)`. The phone-keyed limiter and 20/min per-IP strict tier do not bound distributed abuse.</p>
+      <p><b>Impact:</b> Financial/DoS abuse: attackers can send SMS to arbitrary victims and exhaust the shop's SMS-gateway budget; there is no per-request cost signal beyond coarse IP/phone tiers.</p>
+      <p><b>Root Cause:</b> OTP request is a pre-auth flow, but the anti-abuse model assumes a per-phone limit plus a per-IP tier that a distributed attacker bypasses; no CAPTCHA or cost-aware quota exists.</p>
+      <p><b>Recommendation:</b> Add a CAPTCHA (or proof-of-work) before SMS dispatch on public OTP request, a stricter per-IP/ASN throttle for OTP sends, and/or a hard daily send budget with alerting. Record the residual risk as an explicit owner decision if accepted.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-SEC-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-SEC-005</b> — Authentication / fail-open identity resolution <span class="plat">API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/auth/auth.service.ts:204-217 (resolveIdentity catch)</p>
+      <p><b>Problem:</b> resolveIdentity catches ANY non-HttpException from the users/membership lookup and, instead of failing closed, returns a synthetic customer identity (deterministicUuidFromPhone, role customer, empty memberships). The OTP-verify controller then signs and returns a valid access token for this degraded identity — a fail-open pattern in an authentication path, in contrast to the TOTP lookups in the same file which fail closed with 503 outside development.</p>
+      <p><b>Evidence:</b> auth.service.ts:204-217 catch returns synthetic identity on non-HttpException; auth.controller.ts:96-99 signs a token from it; totpLookup (auth.service.ts:559-582) throws 503 outside development.</p>
+      <p><b>Impact:</b> During a DB outage/blip the login flow reports success and issues a signed token for a non-DB-backed synthetic identity rather than 503. Direct privilege impact is nil (customer is least-privileged, no membership), but it is fail-open, produces a token whose sub is a deterministic hash-derived UUID, and differs from the fail-closed TOTP posture.</p>
+      <p><b>Root Cause:</b> resolveIdentity reuses the dev/no-DB fallback for the error path, conflating 'no database configured' with 'database lookup failed'.</p>
+      <p><b>Recommendation:</b> In non-development environments, rethrow 503 (IDENTITY_LOOKUP_UNAVAILABLE) when the identity lookup throws, so login fails closed; keep the synthetic fallback for genuinely-uninitialized dev/test mode only.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-SEC-006">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-SEC-006</b> — CSP img-src allowlist drift vs image-optimizer allowlist <span class="plat">website</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/lib/security-headers.ts:18,26 vs apps/web-storefront/lib/image-host.ts:36-46,50</p>
+      <p><b>Problem:</b> The CSP img-src allowlist and the image-optimizer allowlist are maintained independently and have already drifted. When the Report-Only CSP is promoted to enforced, images served from the API/media origin (local-media uploads) will be blocked by CSP even though CardImage and next.config explicitly allow optimizing them.</p>
+      <p><b>Evidence:</b> security-headers.ts:18 IMG_ORIGIN is only the S3/CDN host; :26 `img-src 'self' data: blob: ${IMG_ORIGIN}`. image-host.ts:36-46 builds extraOrigins from NEXT_PUBLIC_MEDIA_BASE_URL and NEXT_PUBLIC_API_BASE plus localhost, and :50 exports OPTIMIZABLE_IMAGE_ORIGINS used by CardImage and next.config remotePatterns. The API/media origins are in the optimizer allowlist but NOT in img-src. The header is currently Content-Security-Policy-Report-Only (:52).</p>
+      <p><b>Impact:</b> Once CSP is enforced, any product image served from the API's own origin or a separate media host will be blocked in the storefront, breaking product images for tenants on local media. The two lists will keep diverging silently.</p>
+      <p><b>Root Cause:</b> Two parallel allowlists (CSP img-src and optimizer origins) are not derived from a single source of truth.</p>
+      <p><b>Recommendation:</b> Derive img-src from the same OPTIMIZABLE_IMAGE_ORIGINS list (plus 'self', data:, blob:) so enforcement cannot regress local-media images; add a unit test asserting the img-src host set is a superset of the optimizer host set.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-WEB-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-WEB-001</b> — Catalog filter/pagination state <span class="plat">website</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/s/[slug]/ShopBrowser.tsx:47,104-129,248-252,264-267</p>
+      <p><b>Problem:</b> After a category filter or search has been applied, clicking the 'All' chip (or the search 'Clear' button) does not restore the unfiltered first page. The grid keeps showing the filtered/search result list while 'All' renders active (categoryId === '') and the pagination total stays the filtered total.</p>
+      <p><b>Evidence:</b> ShopBrowser.tsx:47 `const [skipInitialProducts] = useState(() =&gt; initialProducts != null)`. The effect at :104-107 early-returns when `skipInitialProducts &amp;&amp; page === 1 &amp;&amp; !debouncedQuery &amp;&amp; !categoryId` (comment: 'Server seeded the unfiltered first page.'). The 'All' chip onClick (:264-267) and clear button (:248-252) set categoryId=''/query='' and page=1, re-running the effect (all in deps :129), which hits the early-return and never resets `catalog` (last set to the filtered list by setCatalog).</p>
+      <p><b>Impact:</b> Primary browsing interaction on every shop page is broken: a customer who filters by category (or searches then clears) can no longer see the full product list without a full page reload. 'All' is highlighted yet the grid is stale, effectively hiding most of the catalog.</p>
+      <p><b>Root Cause:</b> The SSR-seed optimization assumes `catalog` still holds the unfiltered first page whenever page===1 &amp;&amp; no filters, but `catalog` is mutated by later filtered fetches and never restored to initialProducts (or refetched).</p>
+      <p><b>Recommendation:</b> On the transition back to no-filter, reset catalog to initialProducts and total to initialTotal (page 1), or refetch the unfiltered first page instead of early-returning. Add a unit test covering category-select -&gt; All and search -&gt; clear.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-WEB-002">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-WEB-002</b> — Missing error state (failure rendered as success) <span class="plat">website</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/account/AccountForm.tsx:449-452,493-496 (error assignment at :224,:253,:284)</p>
+      <p><b>Problem:</b> Failures saving the address book and contact details are displayed in a green success banner with role=&quot;status&quot;, indistinguishable from success.</p>
+      <p><b>Evidence:</b> AccountForm.tsx:224/284 set addressMsg/contactMsg to t('account.saveFailed') or the server error on failure, while the same state receives t('account.saved') on success. The render blocks at :449-452 and :493-496 are hardcoded `&lt;Notice kind=&quot;ok&quot; role=&quot;status&quot;&gt;`. Notice maps role=&quot;status&quot; to aria-live=&quot;polite&quot;, so failures are also announced non-assertively.</p>
+      <p><b>Impact:</b> A customer whose address/contact save failed sees 'Could not save addresses' in the same green styling as success, and screen-reader users hear it politely rather than as an alert — misleading them into believing the save succeeded.</p>
+      <p><b>Root Cause:</b> A single message state (addressMsg/contactMsg) is reused for success and failure strings, but the surrounding Notice is hardcoded to kind=&quot;ok&quot; role=&quot;status&quot; with no branch on outcome.</p>
+      <p><b>Recommendation:</b> Track success vs failure separately and render kind=&quot;err&quot; role=&quot;alert&quot; for failures, kind=&quot;ok&quot; role=&quot;status&quot; for successes (the checkout/quote notices already use kind=&quot;err&quot; correctly).</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-WEB-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-WEB-003</b> — Client runtime crash on non-secure origins <span class="plat">website</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/s/[slug]/checkout/CheckoutClient.tsx:49,227,242,248,366,670</p>
+      <p><b>Problem:</b> The checkout page calls crypto.randomUUID() during the initial useState (and in several event handlers). On a non-secure origin other than localhost, crypto.randomUUID is undefined and the call throws a TypeError on mount, crashing the whole checkout page.</p>
+      <p><b>Evidence:</b> CheckoutClient.tsx:49 `useState(() =&gt; crypto.randomUUID())` runs during render/hydration; :227/:242/:366/:670 also use it. Web Crypto's randomUUID is only defined in secure contexts (HTTPS or localhost).</p>
+      <p><b>Impact:</b> Any deployment serving the storefront over plain HTTP from a non-localhost host renders checkout completely unusable — the error boundary surfaces instead of the form.</p>
+      <p><b>Root Cause:</b> Unsafe assumption that crypto.randomUUID is always available, with no fallback for non-secure contexts.</p>
+      <p><b>Recommendation:</b> Add a module-level id generator that uses crypto.randomUUID() when present and falls back to a crypto.getRandomValues-based v4 UUID otherwise, and use it at all five call sites.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-WEB-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-WEB-004</b> — Missing tracking link in order confirmation <span class="plat">website+api</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/notifications/notifications.service.ts:43-44; apps/api/src/modules/storefront/storefront.service.ts:601-612,618-619; apps/web-storefront/app/[locale]/s/[slug]/checkout/CheckoutClient.tsx:372</p>
+      <p><b>Problem:</b> The order-confirmation SMS/in-app notification contains no tracking link (only order number and total), so the checkout success page's promise 'We've sent a confirmation. Track it any time.' has no persistent channel. The API also returns a trackUrl field that is a raw API path and is ignored by the storefront.</p>
+      <p><b>Evidence:</b> notifications.service.ts:43-44 order_placed template has no tracking placeholder/link. storefront.service.ts:601-612 sends order_placed with only {order, totalPaisa} on both SMS and in_app channels; :618-619 returns trackUrl: '/api/v1/track/by-token/'+token (an API path, not customer-facing). CheckoutClient.tsx:372 reads only trackingToken; lib/account-track.ts:10-11 builds /track?t=...; trackUrl is never used.</p>
+      <p><b>Impact:</b> After closing the success tab, the customer has no delivered tracking link: the SMS gives only order number/total, forcing them to re-identify through the account OTP flow or manually visit /track with a token they may not have. trackUrl is dead code pointing at the raw API rather than the storefront.</p>
+      <p><b>Root Cause:</b> The notification payload was never extended with the unguessable token/storefront link, and trackUrl was computed against the API's own path and left unused.</p>
+      <p><b>Recommendation:</b> Include a storefront tracking link (e.g. `&lt;SITE_URL&gt;/track?t=&lt;token&gt;`) in the order_placed payload and template, and either remove the dead trackUrl field or repoint it at the customer-facing storefront URL.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-WEB-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-WEB-005</b> — Redundant refetch on delivery-zone change <span class="plat">website</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/s/[slug]/checkout/CheckoutClient.tsx:90-130 (loadCheckoutData deps [slug, zoneId, t]); zone select at :585</p>
+      <p><b>Problem:</b> Changing the delivery-zone selection re-triggers the entire checkout-data load (zones + shop metadata fetch) even though the zone list is independent of the selected zone, briefly disabling the zone select and issuing a duplicate pair of requests on every zone change.</p>
+      <p><b>Evidence:</b> CheckoutClient.tsx:90-125 loadCheckoutData fetches /s/:slug/zones and getShop(slug), deps [slug, zoneId, t] (:126), run on every change (:128-130). The zone select at :585 is disabled={zonesLoading || !!zonesError}; selecting a zone changes zoneId, recreating loadCheckoutData and re-running the fetch.</p>
+      <p><b>Impact:</b> Minor UX jank (zone select flickers/disabled on each selection) plus duplicated /zones and /s/:slug requests; on slow connections this delays the quote refresh that depends on zonesLoading returning to false.</p>
+      <p><b>Root Cause:</b> zoneId is included in loadCheckoutData's dependency array solely to gate the single-zone auto-select, coupling an unrelated refetch to zone changes.</p>
+      <p><b>Recommendation:</b> Remove zoneId from the deps and auto-select the sole zone via a functional setter (setZoneId((cur) =&gt; cur || zoneList[0].id)) so zones/shop data is fetched once per slug.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-XSYS-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-XSYS-001</b> — cross-surface/broken-workflow <span class="plat">web-dashboard + web-admin</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-dashboard/src/screens/TodayScreen.tsx:223; apps/web-dashboard/src/components/CodSummary.tsx:77; apps/web-admin/src/tabs/ShopsTab.tsx:78-80</p>
+      <p><b>Problem:</b> The CSV/PDF report export paths bypass the shared 401-&gt;refresh-&gt;replay session recovery that every other request gets, so a user with an expired access token (15-min TTL) but a valid rotating refresh token gets a hard failure instead of a silent re-auth.</p>
+      <p><b>Evidence:</b> TodayScreen.exportReport uses boundedFetch with getAuthHeaders() (line 223) and CodSummary.exportCsv uses boundedFetch (line 77) with no refresh handling; admin audit CSV uses boundedFetch + buildAdminHeaders() (ShopsTab.tsx:78-80). By contrast OrderDetailDrawer.tsx:105-112 explicitly does isSessionValid()/refreshAccessToken() and 401-&gt;refresh before its boundedFetch, proving the team knows the blob-download path needs manual refresh.</p>
+      <p><b>Impact:</b> After the access token expires mid-session (routine under the 15-min TTL), clicking Export CSV/PDF (sales, statements, COD) or admin audit CSV fails with a 401/error banner while the rest of the UI still looks signed in; the operator must reload. The identical defect exists in both the shop dashboard and the admin console.</p>
+      <p><b>Root Cause:</b> Export/download paths were written against boundedFetch + raw auth headers (to attach Authorization to a blob download a plain &lt;a href&gt; cannot) but never wired into the 401-recovery contract; only the OrderDetailDrawer print path was later patched.</p>
+      <p><b>Recommendation:</b> Extract a shared authenticatedBlobFetch(path) helper performing the same 401-&gt;refresh-&gt;replay used in OrderDetailDrawer.tsx, and route TodayScreen, CodSummary and admin ShopsTab CSV exports through it.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-XSYS-002">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-XSYS-002</b> — order-timeline status enum leakage <span class="plat">API (admin dispute) + Storefront track + Dashboard order drawer</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/admin/admin-case.service.ts:366; apps/web-storefront/app/[locale]/track/TrackForm.tsx:284; apps/web-storefront/lib/i18n.tsx:90; apps/web-dashboard/src/screens/OrdersScreen.tsx (statusLabel default)</p>
+      <p><b>Problem:</b> The admin dispute-refund path appends a timeline entry with status 'dispute_refund' — a token that is not part of the order_status enum nor any client's status label map. It surfaces to customers on the storefront tracking page and to staff on the dashboard drawer, where both render the raw internal token because their label helpers fall back to the raw string for unknown values.</p>
+      <p><b>Evidence:</b> admin-case.service.ts:366 appends {status:'dispute_refund',...} to orders.timeline while order.status is unchanged. TrackForm.tsx:284 renders t('status.'+ev.status) with i18n.tsx:90 falling back to the raw key (no 'status.dispute_refund' exists). OrderDetailDrawer.tsx:327 calls statusLabel(ev.status) whose default returns the raw status.</p>
+      <p><b>Impact:</b> Customers tracking a dispute-refunded order see the untranslated internal token 'dispute_refund' in their history timeline, and staff see it in the drawer. Cosmetic, but it leaks an internal event name and breaks the i18n/enum consistency every other timeline entry observes.</p>
+      <p><b>Root Cause:</b> The dispute-refund remediation reused the order timeline as a free-form event log and invented an ad-hoc status token instead of using an existing order_status value or a separate event field.</p>
+      <p><b>Recommendation:</b> Record the refund event in a dedicated field (refunds/credit-note list) or use an existing status token; if the timeline event must remain, add 'status.dispute_refund' to the shared enum/label maps in en.ts/ur.ts and dashboard/mobile helpers.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-XSYS-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-XSYS-003</b> — money-parsing / cross-surface rounding <span class="plat">Mobile (Flutter POS) vs Web dashboards</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/screens/pos_screen.dart:78-80,106,309; apps/web-dashboard/src/lib/decimal.ts:20-41; apps/web-dashboard/src/screens/PosScreen.tsx:303,344; apps/mobile/lib/api.dart:912-923</p>
+      <p><b>Problem:</b> The mobile POS parses the cash-received and rupee-amount discount inputs with binary floating-point `(x * 100).round()`, which under-rounds three-decimal inputs (1.005 rupees -&gt; 100 paisa instead of half-up 101). The web dashboards parse the SAME fields with the string-based half-up toHundredths (1.005 -&gt; 101), and the mobile's own COD field already uses the string-based parsePaisaFromDecimalString. The surfaces round the same rupee input differently.</p>
+      <p><b>Evidence:</b> pos_screen.dart:106 `((double.tryParse(_received.text.trim()) ?? 0) * 100).round()`; :78-80 and :309 discount uses `(_discountValue * 100).round()`. In IEEE-754 1.005*100 === 100.49999999999999 -&gt; round() yields 100. web decimal.ts:20-41 parses the decimal string directly; PosScreen.tsx:303/344 call toHundredths. Mobile COD already uses parsePaisaFromDecimalString (api.dart:912-923).</p>
+      <p><b>Impact:</b> A cashier entering a three-decimal rupee amount on mobile POS records one paisa lower than the same input on the web dashboard, producing a small but real display-vs-committed inconsistency and change-due discrepancy. Limited to three-decimal inputs.</p>
+      <p><b>Root Cause:</b> The half-up string parser was applied to COD (SYS-UX-013) and ported to the web dashboards, but the mobile POS cash-received and amount-discount fields were never migrated and still use legacy float-multiply.</p>
+      <p><b>Recommendation:</b> Replace the float-multiply conversions in pos_screen.dart with parsePaisaFromDecimalString, or reject &gt;2-decimal inputs on mobile, so mobile, dashboard and admin all round money identically (half-up, string-based).</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-DSH-001">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-DSH-001</b> — accessibility <span class="plat">web-dashboard</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-dashboard/src/screens/CustomersScreen.tsx:193-250</p>
+      <p><b>Problem:</b> The customer-detail dialog is an aria-modal dialog with no focus trap, no Escape handler, no initial-focus and no focus restore, unlike every other dialog/drawer in the app.</p>
+      <p><b>Evidence:</b> CustomersScreen.tsx:193-204 renders a dialog-backdrop with role=&quot;dialog&quot; aria-modal=&quot;true&quot; and only a close button + backdrop-click; no keydown listener and no ref-based focus management. OrderDetailDrawer.tsx, PlanPill.tsx, NotificationBell.tsx all do Escape + Tab trap + focus restore, and admin modals use useModalA11y.</p>
+      <p><b>Impact:</b> Keyboard and screen-reader users opening a customer's detail leave focus on the 'name' button behind the backdrop; Tab moves through the page behind the modal and Escape does nothing. A dialog announced as modal is not actually modal for keyboard navigation.</p>
+      <p><b>Root Cause:</b> The customer detail panel was built as a simple inline dialog before the shared focus-management pattern was standardized and was never migrated.</p>
+      <p><b>Recommendation:</b> Add the same focus trap/Escape/initial-focus/focus-restore used elsewhere (reuse the dashboard pattern or port useModalA11y) to the customer-detail dialog.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-DSH-002">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-DSH-002</b> — performance <span class="plat">web-dashboard</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-dashboard/src/screens/CustomersScreen.tsx:59</p>
+      <p><b>Problem:</b> The customer search input refetches the full customer list on every keystroke, with no debounce or submit gating.</p>
+      <p><b>Evidence:</b> CustomersScreen.tsx:59 `useEffect(() =&gt; refresh(q, page), [refresh, q, page])` where q is bound directly to input onChange (setQ + setPage(1)). Sibling screens avoid this: OrdersScreen applies search on Enter/button and admin ShopsTab debounces ~300ms.</p>
+      <p><b>Impact:</b> Typing a query fires 7+ full /customers?q=... requests with out-of-order responses; the last usually wins, but under load a stale earlier response can overwrite a newer one and the server is hammered with per-keystroke queries.</p>
+      <p><b>Root Cause:</b> The customers list reuses a naive useEffect-on-state refetch while orders/shops lists were later given explicit submit or debounce handling.</p>
+      <p><b>Recommendation:</b> Mirror OrdersScreen: apply search on Enter/button (or ~300ms debounce) and reset to page 1 on apply.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-DSH-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-DSH-003</b> — i18n <span class="plat">web-dashboard</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-dashboard/src/screens/TodayScreen.tsx:346-351</p>
+      <p><b>Problem:</b> The 'Payment mix' section renders raw server payment-method enum codes ('cash', 'card', ...) instead of translated labels, so the Urdu UI shows English internal codes.</p>
+      <p><b>Evidence:</b> TodayScreen.tsx:346-351 maps over kpis.paymentMix rendering `{method}` directly. The server returns raw method codes (reports.service.ts:94). labels.ts:26-32 PAYMENT_KEYS maps cash/card/jazzcash/easypaisa/cod to paymethod.*, and OrderDetailDrawer.tsx:265 uses paymentMethodLabel(t, p.method) — the Today screen never adopted it.</p>
+      <p><b>Impact:</b> In Urdu (RTL) mode the Today hub's payment-mix block shows untranslated English enum strings, breaking the otherwise complete en/ur parity.</p>
+      <p><b>Root Cause:</b> The payment-mix block predates the shared paymentMethodLabel helper and was missed when the drawer was migrated.</p>
+      <p><b>Recommendation:</b> Render paymentMethodLabel(t, method) for each payment-mix key, matching OrderDetailDrawer.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-DSH-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-DSH-004</b> — RBAC UI vs server permissions <span class="plat">web-dashboard</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-dashboard/src/screens/SettingsScreen.tsx:142-152</p>
+      <p><b>Problem:</b> The staff role-change dropdown is enabled for the signed-in owner's own row, so an owner can silently demote themselves to staff/manager; only the Delete button is disabled for self.</p>
+      <p><b>Evidence:</b> SettingsScreen.tsx (StaffPanel) renders the per-row role select with no `disabled={s.userId === ownUserId}`, while the adjacent Delete button IS guarded by `disabled={s.userId === ownUserId}`. Server-side staff.service.ts:117-126 only raises LAST_OWNER_REQUIRED when role !== 'owner' &amp;&amp; actorId &amp;&amp; userId === actorId and owner count is zero — self-demotion is allowed whenever another owner exists, and staff.service.ts:139 then revokes the actor's refresh token.</p>
+      <p><b>Impact:</b> An owner in a multi-owner shop can change their own role to staff/manager with one select; their session is immediately revoked and they lose Settings (isOwner becomes false), requiring another owner to promote them back. No confirmation or warning for this self-inflicted lockout.</p>
+      <p><b>Root Cause:</b> The self-remove guard was applied to the Delete button but the equivalent self-demotion guard was not mirrored on the role-change select.</p>
+      <p><b>Recommendation:</b> Disable the role select for the signed-in user's own row (or show a confirm warning naming that it revokes their own session), mirroring the existing ownUserId guard on Delete.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-ADM-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-ADM-001</b> — loading/empty/error-state + dev-identity leak <span class="plat">web-admin</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-admin/src/App.tsx:89-90,218-222; apps/web-admin/src/lib/session.ts:44-46</p>
+      <p><b>Problem:</b> The admin console has no session gate. On a fresh/cleared-storage boot it renders the full shell and immediately fires five authenticated requests that all 401, painting a spurious error banner; it also emits a dev-identity header in production bundles.</p>
+      <p><b>Evidence:</b> App.tsx:89-90 initializes hasToken from storage and showLogin=false; the mount effect at 218-222 runs refresh() unconditionally, issuing /admin/shops, /admin/plans, /admin/audit-log (allSettled), then /admin/outbox and /admin/kpis. With no token, session.ts:44-46 buildAdminHeaders() returns { 'Content-Type', 'X-Dev-User-Id': 'admin-1' } — un-gated by import.meta.env.DEV, unlike the dashboard's getAuthHeaders which wraps dev headers in `const dev = import.meta.env.DEV === true`.</p>
+      <p><b>Impact:</b> Every first visit (or post-clear visit) shows a spurious 'HTTP 401'-style banner over the shop tables plus a wasted burst of unauthenticated calls. The X-Dev-User-Id header is inert in production (dev-auth gated off by NODE_ENV) but is dead/misleading code leaking a dev-identity marker on production traffic and signaling a divergent auth model between consoles.</p>
+      <p><b>Root Cause:</b> The admin shell was built around hasToken toggling the login card rather than a boot-time session gate; refresh() was made unconditional, and buildAdminHeaders never mirrored the dashboard's import.meta.env.DEV guard.</p>
+      <p><b>Recommendation:</b> Add a boot session gate (render only LoginCard until a token is present or refresh fails), skip refresh() while unauthenticated, and gate the X-Dev-User-Id fallback behind import.meta.env.DEV so a production admin bundle sends Content-Type only, matching web-dashboard.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-TST-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-TST-001</b> — coverage-gate <span class="plat">api</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/scripts/typeorm-coverage-ratchet.ts:62-85,92-117</p>
+      <p><b>Problem:</b> The TypeORM coverage ratchet (the per-file floor under the SQL money-path persistence layer) has no auto-registration for newly added typeorm-*.repository.ts files, and its --update path will write a 0% floor for a new, untested repository. A brand-new TypeORM repository ships with zero measured coverage and green gates.</p>
+      <p><b>Evidence:</b> ratchetTypeorm() iterates only the hard-coded REQUIRED list (orders/typeorm-orders.repository.ts and catalog/typeorm-catalog.repository.ts) plus baseline.patterns — a file present in the fresh c8 summary but absent from the baseline is never flagged. The --update branch writes patterns: fresh after only checking Object.keys(fresh).length &lt; 2 and the two REQUIRED files, with no zero-floor refusal. The in-memory coverage-ratchet.ts DOES fail on missing patterns and refuse 0% floors for non-empty source dirs.</p>
+      <p><b>Impact:</b> A new typeorm-returns.repository.ts (or any future SQL repo) can be committed with a 0% floor, or renamed/re-added without a floor. A wrong WHERE clause or missing tenant filter in the SQL layer — the exact defect this gate exists to catch — would then ship with every CI gate green.</p>
+      <p><b>Root Cause:</b> The typeorm ratchet was added as a targeted fix for the existing typeorm repos and never received the self-extending safeguards (missing-pattern detection, zero-floor refusal) the in-memory ratchet already had.</p>
+      <p><b>Recommendation:</b> Mirror coverage-ratchet.ts: (1) fail if any typeorm-*.repository.ts file in the fresh summary has no baseline entry; (2) in --update, refuse to write a 0% lines floor for a typeorm repo whose source file is non-empty.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-TST-002">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-TST-002</b> — security-regression-gate <span class="plat">tests/e2e</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> tests/e2e/tier1/t1-least-privilege.spec.ts:41-77,97,113,128,154,174; tests/e2e/harness/db.ts:252-281</p>
+      <p><b>Problem:</b> The tier-1 least-privilege spec — the only DB-level NEGATIVE RLS/GRANT checks in the gate battery (unscoped RLS read returns 0 rows, cross-tenant read blocked, app role cannot INSERT into tenants) — silently skips every test via test.skip() when the app role is missing, equals the super role, or is a superuser. Nothing in CI fails when these tests skip.</p>
+      <p><b>Evidence:</b> beforeAll sets skipReason on three conditions (E2E_APP_URL/E2E_SUPER_URL missing, app role === super role, or app role is a cluster superuser). Every test opens with test.skip(Boolean(skipReason), ...). ci.yml sets E2E_APP_ROLE/E2E_APP_ROLE_PASSWORD so it currently runs, but there is no anti-skip assertion anywhere. The harness (db.ts:252-281) throws only when E2E_APP_ROLE is set but password missing; when E2E_APP_ROLE is unset it silently falls back to a super-capable URL with no process.env.CI guard.</p>
+      <p><b>Impact:</b> If the browser-e2e environment regresses (E2E_APP_ROLE removed, DATABASE_URL falls back to a super role, or migration 070 stops creating clothmarket_app as non-superuser), the sole negative RLS/GRANT regression gate vanishes while the job stays green, so tenant-isolation regressions at the DB layer ship undetected.</p>
+      <p><b>Root Cause:</b> The skip is treated as acceptable degradation for local dev rather than a gated invariant; there is no counter that promotes skip -&gt; fail in CI.</p>
+      <p><b>Recommendation:</b> Add a hard check failing the browser-e2e job if any least-privilege test skips in CI, and add `process.env.CI &amp;&amp; !E2E_APP_ROLE` -&gt; throw in db.ts createEphemeralDatabase so a misconfigured CI fails loudly instead of silently downgrading the RLS gate.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-TST-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-TST-003</b> — test-coverage <span class="plat">api</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/scripts/coverage-baseline.json</p>
+      <p><b>Problem:</b> The committed coverage floors lock the most security-critical non-bootstrap module, tenant isolation (common/tenant), at 43% lines / 54.5% functions, and several money modules at similarly low absolute levels (orders 38.1%, billing 38.1%, loyalty 39.5%, shipping 37.7%, storefront 35%, admin functions 26.5%). The ratchet only fails on a DROP below these floors; it never pushes them upward.</p>
+      <p><b>Evidence:</b> coverage-baseline.json contains &quot;common/tenant/&quot;: {&quot;lines&quot;: 43, &quot;functions&quot;: 54.5}, orders 38.1, billing 38.1, loyalty 39.5, shipping 37.7. ratchetCoverage fails only when fresh &lt; floor with tolerance 0; floors move only via explicit test:coverage:update.</p>
+      <p><b>Impact:</b> A large fraction of the tenant-isolation and money-path code has no measured coverage and no mechanism nudges these toward high coverage; a new untested critical branch in common/tenant can land green as long as the module's 1-decimal percentage does not drop below the floor.</p>
+      <p><b>Root Cause:</b> The baseline was generated from the current low state and the ratchet is a pure anti-regression floor, not an aspirational target; no per-critical-path minimum exists.</p>
+      <p><b>Recommendation:</b> Add a separate critical-path minimum list (tenant, orders, billing, loyalty, refunds, audit) with committed target floors that fail until each reaches the target, instead of only ratcheting current low levels.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-TST-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-TST-004</b> — test-coverage <span class="plat">api</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/scripts/coverage-ratchet.ts:136-149; apps/api/scripts/coverage-baseline.json (src/main.ts, src/app.module.ts, src/health.controller.ts)</p>
+      <p><b>Problem:</b> The API bootstrap and DI wiring files (main.ts, app.module.ts, health.controller.ts) are pinned at 0% coverage and permanently exempt from the zero-floor refusal, so boot-critical code — Sentry init, CORS allowlist, local media serving with immutable cache headers, the platform-admin boot assertion, shutdown hooks, and the entire DI binding graph in app.module.ts — is never exercised by the unit run.</p>
+      <p><b>Evidence:</b> coverage-ratchet.ts:146-148 patternHasSource() returns false for root bootstrap files ('a 0 floor is a conscious baseline, not glob drift'). baseline commits 0/0 for src/app.module.ts, src/health.controller.ts, src/main.ts. Only the live-boot observability check in ci.yml asserts the Sentry/metrics boot marker.</p>
+      <p><b>Impact:</b> A regression that removes/reorders helmet/CORS/media-serving/shutdown-hooks or drops the platform-admin boot assertion would not be caught, and DI mis-wiring (a controller/repository not registered in AppModule) is discovered only if a live suite happens to hit that route.</p>
+      <p><b>Root Cause:</b> These files bootstrap Nest and are hard to unit-test, so they were explicitly exempted instead of being covered by an in-process boot smoke or DI-graph assertion test.</p>
+      <p><b>Recommendation:</b> Add an in-process boot smoke test (import AppModule, assert every controller/repository is resolvable and the platform-admin assertion runs) to give app.module.ts/main.ts real coverage, or at minimum assert the DI binding graph explicitly.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-TST-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-TST-005</b> — ci-doc-drift <span class="plat">monorepo</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> pnpm-workspace.yaml:28-33 vs .github/workflows/security.yml (sca job)</p>
+      <p><b>Problem:</b> The pnpm-workspace.yaml comment claims the SCA gate audits the PRODUCTION dependency graph ('pnpm audit --prod'), but the actual security.yml gate runs a FULL-graph audit with no --prod flag. The two files contradict each other about which advisories are enforced.</p>
+      <p><b>Evidence:</b> pnpm-workspace.yaml:31-32 claims prod-only audit; security.yml sca step runs `pnpm audit --audit-level=high --ignore GHSA-333x-w4r6-6crp` (no --prod), and its own inline comment states FULL-GRAPH audit retained with a single dev-only ignore.</p>
+      <p><b>Impact:</b> A maintainer following the workspace comment would believe dev-only high/critical advisories are excluded, when in fact a new high dev advisory WILL fail the gate; the drift could lead someone to remove the ignore or switch to --prod without understanding the full-graph policy.</p>
+      <p><b>Root Cause:</b> The workspace comment was written for an earlier --prod policy and never updated when the SCA gate became a full-graph audit.</p>
+      <p><b>Recommendation:</b> Rewrite the pnpm-workspace.yaml auditConfig comment to match reality (full-graph, single ignore, dev advisories enforced) or change security.yml to --prod if that was the intent; keep the two files in sync.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-FIN-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span>
+      <b>SYS3-FIN-001</b> — commission-ledger / refund-money-path <span class="plat">API + DB + Reports (statements/commission ledger)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/shipping/shipping.service.ts:384-390,511-517; apps/api/src/modules/reports/reports.service.ts:228-241; apps/api/src/common/refunds/refund-accounting.service.ts</p>
+      <p><b>Problem:</b> Platform commission is written once at delivery and never reduced when the order is later refunded/returned/cancelled, directly contradicting BR-16 ('refunds reduce commission'). The monthly statement's commission column overstates commission on refunded orders, and the immutable commission ledger locks the wrong number.</p>
+      <p><b>Evidence:</b> setCommission is only called with a positive value at delivery: shipping.service.ts:384/389 and :511-516 (verifyPickup). RefundAccountingService.applyRefund (refund-accounting.service.ts:75-150) handles credit note, spend reversal, loyalty clawback, payments refund and webhook but never adjusts commissionPaisa. reports.service.ts:229-241 uses `commission = o.commissionPaisa ?? 0; net = gross - refunds - commission` — refunds are subtracted from gross but commission is not reduced. BR-16 (docs/SRS-ClothMarket.md:785): 'refunds reduce commission; monthly statements lock and are immutable.'</p>
+      <p><b>Impact:</b> The platform's commission ledger and each shop's monthly statement overstate commission for every returned/refunded online order (a fully-refunded order still shows 100% commission). Because statements are immutable, the locked figures cannot be corrected later. Payouts and platform revenue reconciliation are wrong in the refunded-order tail, which grows with return volume.</p>
+      <p><b>Root Cause:</b> Commission is modelled as a one-way write at the delivery transition only; the refund/return/cancel/void money paths were hardened for spend/loyalty/webhooks/payments parity but never wired to reverse or prorate commission.</p>
+      <p><b>Recommendation:</b> Add commission reversal/proration on refund: reduce order.commissionPaisa proportionally to the refunded share of the collected amount, persist a negative commission adjustment (or a commission_reversal ledger), and include it in statements/aggregates so refunds reduce commission before the monthly statement locks.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS3-FIN-002">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span>
+      <b>SYS3-FIN-002</b> — commission-basis / COD-under-collection <span class="plat">API (shipping) + Reports</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/shipping/shipping.service.ts:384,511</p>
+      <p><b>Problem:</b> Commission is computed on order.totalPaisa (the grand total including tax and shipping) rather than on the amount actually collected. When a COD delivery under-collects (codAmountPaisa &lt; totalPaisa, which the endpoint permits), the shop is charged full commission on the uncollected portion while customer spend and loyalty are recorded on the collected amount only, so commission and revenue diverge.</p>
+      <p><b>Evidence:</b> codDelivered only rejects codAmountPaisa &gt; totalPaisa (shipping.service.ts:358-362), so partial collection is legal, but commission uses the full value (:384 `Math.round((order.totalPaisa * bps) / 10000)`). Spend/loyalty use the collected amount (:395-402 addSpendOnCollection/earn with codAmountPaisa) and paid_paisa is set to codAmountPaisa (:374-376). The full-total basis is duplicated at verifyPickup (:511) where totalPaisa is always the full amount.</p>
+      <p><b>Impact:</b> For any COD delivery where the courier collects less than the invoice, the platform charges commission on money the shop never received, and reported commission/gross (using totalPaisa) disagree with paid_paisa. Over time the commission ledger and shop net statements are inflated by the tax, shipping and under-collected portions.</p>
+      <p><b>Root Cause:</b> Commission basis was fixed to order.totalPaisa at implementation without specifying whether the base is merchandise subtotal, order total, or collected amount; the partial-COD tolerance introduced later was never reconciled with that basis.</p>
+      <p><b>Recommendation:</b> Clarify BR-16's commission base and reconcile the code: either compute commission on Math.min(codAmountPaisa, totalPaisa) (collected amount), or exclude tax/shipping and use net merchandise subtotal, whichever the owner intends. Add an under-collection path to the monthly statement so commission and net derive from the same collected figure.</p>
+    </div>
+  </div>
+</div>
+</body>
+</html>
