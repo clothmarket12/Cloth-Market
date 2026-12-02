@@ -7,22 +7,27 @@
 
 /**
  * Convert a non-negative decimal string (rupees or percent) to an integer
- * number of hundredths (paisa or basis points), rounding half-up at the third
- * decimal place. Returns NaN for text that is not a plain non-negative decimal
- * so callers can surface a validation error instead of sending garbage.
+ * number of hundredths (paisa or basis points). Returns NaN for text that is
+ * not a plain non-negative decimal with at most two fraction digits, so
+ * callers can surface a validation error instead of sending garbage.
  *
- * Examples: '1.005' → 101, '1.015' → 102, '4990' → 499000, '0.1' → 10.
+ * SYS3-XSYS-003: a third decimal digit is REJECTED (not silently rounded).
+ * Mobile's money parser (parsePaisaFromDecimalString) accepts at most two
+ * decimal digits and returns null for more, so the dashboard rejects the same
+ * input the mobile app would — the two surfaces no longer round the same
+ * rupee input to different paisa values.
+ *
+ * Examples: '4990' → 499000, '0.1' → 10, '1.5' → 150, '1.005' → NaN.
  */
 export function toHundredths(input: string): number {
   const text = input.trim();
-  // A plain decimal: optional integer part, optional fraction. Rejects signs,
-  // exponents, commas, and stray characters (those arrive as typed text).
-  if (!/^\d*(?:\.\d*)?$/.test(text) || text === '' || text === '.') return NaN;
+  // A plain decimal: optional integer part, optional fraction of one or two
+  // digits. Rejects signs, exponents, commas, stray characters, and any third
+  // decimal digit (those arrive as typed text and surface as a validation
+  // error).
+  if (!/^\d*(?:\.\d{0,2})?$/.test(text) || text === '' || text === '.') return NaN;
   const [whole, fraction = ''] = text.split('.');
-  // Keep three fraction digits: two are the stored hundredths, the third
-  // drives half-up rounding.
-  const padded = (fraction + '000').slice(0, 3);
-  const scaled = Number(whole || '0') * 1000 + Number(padded);
+  const scaled = Number(whole || '0') * 100 + Number((fraction + '00').slice(0, 2));
   if (!Number.isSafeInteger(scaled)) return NaN;
-  return Math.floor((scaled + 5) / 10);
+  return scaled;
 }

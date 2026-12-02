@@ -33,6 +33,10 @@ function badgeClass(status: string): string {
   return 'info';
 }
 
+// SYS3-WEB-002: a save notice carries its outcome so failures render as an
+// alert (kind="err", role="alert") instead of the hardcoded success banner.
+type SaveNotice = { kind: 'ok' | 'err'; text: string } | null;
+
 export default function AccountForm() {
   const { t } = useI18n();
   // SYS2-SF-003: no hardcoded tenant. The slug starts empty and send-code is
@@ -51,7 +55,7 @@ export default function AccountForm() {
   const [addresses, setAddresses] = useState<string[]>([]);
   const [newAddress, setNewAddress] = useState('');
   const [savingAddresses, setSavingAddresses] = useState(false);
-  const [addressMsg, setAddressMsg] = useState('');
+  const [addressMsg, setAddressMsg] = useState<SaveNotice>(null);
 
   // E14 (CM-076): order dispute from the signed-in account screen.
   const [disputeFor, setDisputeFor] = useState<string | null>(null);
@@ -62,7 +66,7 @@ export default function AccountForm() {
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('');
   const [savingContact, setSavingContact] = useState(false);
-  const [contactMsg, setContactMsg] = useState('');
+  const [contactMsg, setContactMsg] = useState<SaveNotice>(null);
 
   const loadMe = useCallback(async (silent = false) => {
     try {
@@ -190,7 +194,7 @@ export default function AccountForm() {
     setNewAddress('');
     setEmail('');
     setCity('');
-    setContactMsg('');
+    setContactMsg(null);
     setDisputeFor(null);
     setDisputeReason('');
     setDisputeError('');
@@ -210,19 +214,24 @@ export default function AccountForm() {
 
   async function persistAddresses(nextAddresses: string[]) {
     setSavingAddresses(true);
-    setAddressMsg('');
+    setAddressMsg(null);
     try {
       const data = await updateAccountAddresses(nextAddresses);
       setMe(data);
       setAddresses(data.profile.addresses ?? []);
-      setAddressMsg(t('account.saved'));
+      setAddressMsg({ kind: 'ok', text: t('account.saved') });
     } catch (err) {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
         void signOut();
       }
-      setAddressMsg(
-        isTimeoutError(err) ? t('account.saveFailed') : err instanceof Error ? err.message : t('account.saveFailed')
-      );
+      setAddressMsg({
+        kind: 'err',
+        text: isTimeoutError(err)
+          ? t('account.saveFailed')
+          : err instanceof Error
+            ? err.message
+            : t('account.saveFailed')
+      });
     } finally {
       setSavingAddresses(false);
     }
@@ -230,11 +239,11 @@ export default function AccountForm() {
 
   async function persistContact() {
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setContactMsg(t('account.emailInvalid'));
+      setContactMsg({ kind: 'err', text: t('account.emailInvalid') });
       return;
     }
     setSavingContact(true);
-    setContactMsg('');
+    setContactMsg(null);
     try {
       const data = await updateAccountProfile({
         email: email.trim() || null,
@@ -243,18 +252,19 @@ export default function AccountForm() {
       setMe(data);
       setEmail(data.profile.email ?? '');
       setCity(data.profile.city ?? '');
-      setContactMsg(t('account.contactSaved'));
+      setContactMsg({ kind: 'ok', text: t('account.contactSaved') });
     } catch (err) {
       if (err instanceof CustomerAuthError && (err.status === 401 || err.status === 403)) {
         void signOut();
       }
-      setContactMsg(
-        isTimeoutError(err)
+      setContactMsg({
+        kind: 'err',
+        text: isTimeoutError(err)
           ? t('account.contactSaveFailed')
           : err instanceof Error
             ? err.message
             : t('account.contactSaveFailed')
-      );
+      });
     } finally {
       setSavingContact(false);
     }
@@ -447,8 +457,12 @@ export default function AccountForm() {
               {savingAddresses ? t('account.saving') : t('account.saveAddresses')}
             </button>
             {addressMsg && (
-              <Notice kind="ok" role="status" style={{ marginTop: 8 }}>
-                <span>{addressMsg}</span>
+              <Notice
+                kind={addressMsg.kind}
+                role={addressMsg.kind === 'ok' ? 'status' : 'alert'}
+                style={{ marginTop: 8 }}
+              >
+                <span>{addressMsg.text}</span>
               </Notice>
             )}
           </div>
@@ -491,8 +505,12 @@ export default function AccountForm() {
             </button>
           </form>
           {contactMsg && (
-            <Notice kind="ok" role="status" style={{ marginTop: 8 }}>
-              <span>{contactMsg}</span>
+            <Notice
+              kind={contactMsg.kind}
+              role={contactMsg.kind === 'ok' ? 'status' : 'alert'}
+              style={{ marginTop: 8 }}
+            >
+              <span>{contactMsg.text}</span>
             </Notice>
           )}
         </div>

@@ -13,6 +13,15 @@ interface OtpRecord {
   attempts: number;
 }
 
+// SYS3-SEC-004: hard per-phone daily send budget. The per-phone window limit
+// (5/10min) and the per-IP strict tier (20/min) do not bound a distributed
+// attacker rotating source IPs against a single victim; this cap bounds the
+// SMS cost any one phone can incur per day regardless of source IP. CAPTCHA /
+// proof-of-work remain out of scope and are recorded as a residual-risk owner
+// decision in the runbook (docs/Deployment-Runbook.md §8 Security hardening).
+const OTP_DAILY_SEND_LIMIT = 20;
+const OTP_DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 // DB-018: key the OTP code hash so a DB dump alone cannot brute-force the
 // 6-digit code space (the old sha256('cm_otp_v1:' + code) was trivially
 // invertible offline). The key is a domain-separated HMAC derived from
@@ -287,16 +296,27 @@ export class OtpService {
 
     // In-memory fallback when no DataSource is initialized (unit tests)
     if (!this.dataSource?.isInitialized) {
-      const times = (this.requestTimes.get(phone) ?? []).filter((t) => now - t < windowMs);
-      const lastTime = times.length > 0 ? times[times.length - 1] : 0;
+      const daily = (this.requestTimes.get(phone) ?? []).filter((t) => now - t < OTP_DAILY_WINDOW_MS);
+      const lastTime = daily.length > 0 ? daily[daily.length - 1] : 0;
       if (now - lastTime < cooldownMs) {
         throw new HttpException('Too many OTP requests; please wait before requesting another code', 429);
       }
+      const times = daily.filter((t) => now - t < windowMs);
       if (times.length >= 5) {
         throw new HttpException('Too many OTP requests; try again later', 429);
       }
-      times.push(now);
-      this.requestTimes.set(phone, times);
+      if (daily.length >= OTP_DAILY_SEND_LIMIT) {
+        // SYS3-SEC-004: an exhaustion is an abuse signal the operator must
+        // see — structured alert in addition to the 429.
+        logJson('warn', 'OTP_DAILY_LIMIT_EXHAUSTED', {
+          phone: '[REDACTED]',
+          limit: OTP_DAILY_SEND_LIMIT,
+          windowMs: OTP_DAILY_WINDOW_MS
+        });
+        throw new HttpException({ code: 'OTP_DAILY_LIMIT', message: 'Daily verification-code limit reached; try again tomorrow' }, 429);
+      }
+      daily.push(now);
+      this.requestTimes.set(phone, daily);
       return;
     }
 
@@ -346,6 +366,22 @@ export class OtpService {
           throw new HttpException('Too many OTP requests; try again later', 429);
         }
 
+        // SYS3-SEC-004: hard daily per-phone budget (otp_rate_windows keeps 1
+        // day of history before the retention prune).
+        const dailyRows: { cnt: string | number }[] = await em.query(
+          `SELECT count(*)::bigint AS cnt FROM otp_rate_windows
+            WHERE phone = $1 AND requested_at >= now() - interval '24 hours'`,
+          [phone]
+        );
+        if (Number(dailyRows?.[0]?.cnt ?? 0) >= OTP_DAILY_SEND_LIMIT) {
+          logJson('warn', 'OTP_DAILY_LIMIT_EXHAUSTED', {
+            phone: '[REDACTED]',
+            limit: OTP_DAILY_SEND_LIMIT,
+            windowMs: OTP_DAILY_WINDOW_MS
+          });
+          throw new HttpException({ code: 'OTP_DAILY_LIMIT', message: 'Daily verification-code limit reached; try again tomorrow' }, 429);
+        }
+
         // SEC-011: RETURNING requested_at lets rollbackChallenge free exactly
         // this request's slot on a failed SMS send (no collateral delete).
         const inserted: { requested_at: Date | string }[] = await em.query(
@@ -361,15 +397,19 @@ export class OtpService {
     }
 
     // F-060: Fall back to in-memory rate limit if the DB query fails.
-    const times = (this.requestTimes.get(phone) ?? []).filter((t) => now - t < windowMs);
-    const lastTime = times.length > 0 ? times[times.length - 1] : 0;
+    const daily = (this.requestTimes.get(phone) ?? []).filter((t) => now - t < OTP_DAILY_WINDOW_MS);
+    const lastTime = daily.length > 0 ? daily[daily.length - 1] : 0;
     if (now - lastTime < cooldownMs) {
       throw new HttpException('Too many OTP requests; please wait before requesting another code', 429);
     }
+    const times = daily.filter((t) => now - t < windowMs);
     if (times.length >= 5) {
       throw new HttpException('Too many OTP requests; try again later', 429);
     }
-    times.push(now);
-    this.requestTimes.set(phone, times);
+    if (daily.length >= OTP_DAILY_SEND_LIMIT) {
+      throw new HttpException({ code: 'OTP_DAILY_LIMIT', message: 'Daily verification-code limit reached; try again tomorrow' }, 429);
+    }
+    daily.push(now);
+    this.requestTimes.set(phone, daily);
   }
 }

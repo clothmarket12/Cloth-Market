@@ -17,6 +17,48 @@ import { resolveListenHost } from './common/http/listen-host';
 import { assertProvisionedPlatformAdmins } from './common/security/platform-admin-assert';
 import { UPLOADS_ROOT } from './common/media/media.config';
 
+// SYS3-TST-004: the boot-critical wiring is exported so the boot smoke can
+// exercise it without opening a port — the CORS allowlist (incl. the explicit
+// ALLOW_TUNNEL_HOSTS list for cloudflared quick-tunnel demos) and the
+// /uploads immutable-cache headers.
+export function buildCorsOriginChecker(): (
+  origin: string | undefined,
+  cb: (err: Error | null, ok?: boolean) => void
+) => void {
+  const corsOrigins = (
+    process.env.CORS_ORIGINS ??
+    'http://localhost:3001,http://localhost:3002,http://localhost:3003'
+  )
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // ALLOW_TUNNEL_HOSTS is an explicit comma-separated list of cloudflared
+  // quick-tunnel hostnames (e.g. foo.trycloudflare.com) permitted for live
+  // tunnel demos. Explicit list only — never a wildcard suffix.
+  const tunnelHosts = (process.env.ALLOW_TUNNEL_HOSTS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return (origin: string | undefined, cb: (err: Error | null, ok?: boolean) => void) => {
+    const originHost = origin ? origin.replace(/^https?:\/\//, '').split('/')[0] : '';
+    const tunnelAllowed = tunnelHosts.length > 0 && originHost !== '' && tunnelHosts.includes(originHost);
+    if (!origin || corsOrigins.includes(origin) || tunnelAllowed) cb(null, true);
+    else cb(null, false);
+  };
+}
+
+export function buildUploadsSetHeaders(): (res: { setHeader: (name: string, value: string) => void }) => void {
+  // Helmet defaults to Cross-Origin-Resource-Policy: same-origin, which
+  // would stop the web apps on :3001/:3002/:3003 from rendering images.
+  // Upload URLs are storageKey-addressed (content never changes in place),
+  // so they are safe to cache forever; in LOCAL_MEDIA_UPLOAD_ENABLED
+  // deployments /uploads is the live product image origin.
+  return (res: { setHeader: (name: string, value: string) => void }) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  };
+}
+
 async function bootstrap() {
   // F-01: reject weak JWT_SECRET / DEV_AUTH_ENABLED before the app is created.
   // Runs here instead of at AppModule import, so tests and tooling can import
@@ -51,38 +93,35 @@ async function bootstrap() {
   app.set('etag', 'weak');
   // CORS_ORIGINS is a comma-separated allowlist; unknown origins are denied.
   // Requests without an Origin header (curl, mobile, server-to-server) pass.
-  const corsOrigins = (
-    process.env.CORS_ORIGINS ??
-    'http://localhost:3001,http://localhost:3002,http://localhost:3003'
-  )
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
   app.enableCors({
-    origin: (origin: string | undefined, cb: (err: Error | null, ok?: boolean) => void) => {
-      // ALLOW_TUNNEL_HOSTS is an explicit comma-separated list of cloudflared
-      // quick-tunnel hostnames (e.g. foo.trycloudflare.com) permitted for
-      // live tunnel demos. Explicit list only — never a wildcard suffix.
-      const tunnelHosts = (process.env.ALLOW_TUNNEL_HOSTS ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const originHost = origin ? origin.replace(/^https?:\/\//, '').split('/')[0] : '';
-      const tunnelAllowed = tunnelHosts.length > 0 && originHost !== '' && tunnelHosts.includes(originHost);
-      if (!origin || corsOrigins.includes(origin) || tunnelAllowed) cb(null, true);
-      else cb(null, false);
-    }
+    origin: buildCorsOriginChecker()
   });
   // APIDB-002: CI runs the API with FORBID_NON_WHITELISTED=true so any body
   // field that is not in the DTO (e.g. a snake_case field from a stale doc
   // example) is rejected with 400 VALIDATION_ERROR instead of being dropped
-  // silently by whitelist. Production behavior is unchanged until the flag
-  // is enabled there deliberately.
+  // silently by whitelist. SYS3-API-007: .env.production.example now enables
+  // it in production; a non-development deployment that still disables it is
+  // warned so contract drift stays observable instead of silent.
+  const forbidNonWhitelisted = process.env.FORBID_NON_WHITELISTED === 'true';
+  if (
+    !forbidNonWhitelisted &&
+    process.env.NODE_ENV !== 'development' &&
+    process.env.NODE_ENV !== 'test'
+  ) {
+    console.warn(
+      JSON.stringify({
+        level: 'warn',
+        type: 'FORBID_NON_WHITELISTED_OFF',
+        message:
+          'FORBID_NON_WHITELISTED is disabled in a non-development environment; unknown request fields will be silently stripped instead of rejected'
+      })
+    );
+  }
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
       transform: true,
-      forbidNonWhitelisted: process.env.FORBID_NON_WHITELISTED === 'true'
+      forbidNonWhitelisted
     })
   );
   // RFC 7807 problem+json for every error (API-Spec.md section 1).
@@ -94,17 +133,7 @@ async function bootstrap() {
   // '/api/v1' router, so files resolve at /uploads/... on the API port.
   app.useStaticAssets(UPLOADS_ROOT, {
     prefix: '/uploads/',
-    // Helmet defaults to Cross-Origin-Resource-Policy: same-origin, which
-    // would stop the web apps on :3001/:3002/:3003 from rendering images.
-    setHeaders: (res: { setHeader: (name: string, value: string) => void }) => {
-      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-      // SYS2-PERF-003 / SYS-PERF-010: upload URLs are storageKey-addressed
-      // (content never changes in place), so they are safe to cache forever.
-      // In LOCAL_MEDIA_UPLOAD_ENABLED deployments /uploads is the live product
-      // image origin; without this header every catalog view re-validated each
-      // image. Mirrors the marketplace controller's immutable pattern.
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    }
+    setHeaders: buildUploadsSetHeaders()
   });
   // DB-001: in production, refuse to boot while any platform admin exists
   // that is not explicitly provisioned via PLATFORM_ADMIN_PHONES. Skipped in
@@ -119,4 +148,7 @@ async function bootstrap() {
   // overrides both (e.g. containerized deployments behind a reverse proxy).
   await app.listen(Number(process.env.PORT ?? 3000), resolveListenHost());
 }
-void bootstrap();
+// Boot only when main.ts is the entrypoint (node dist/main.js) — importing
+// the module for its exported helpers (unit boot smoke, tests) must never
+// open the listener.
+if (require.main === module) void bootstrap();

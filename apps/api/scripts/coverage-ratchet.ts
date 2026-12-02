@@ -24,6 +24,14 @@ export interface CoverageBaseline {
   note: string;
   generated: string;
   patterns: Record<string, { lines: number; functions: number }>;
+  /**
+   * SYS3-TST-003: aspirational critical-path floors, separate from `patterns`
+   * (the anti-regression floors). The ratchet fails while any listed module is
+   * BELOW its critical target, so these push the tenant-isolation and money
+   * paths UP instead of only freezing their current low level. Committed by
+   * hand and preserved across `--update` (they are targets, not measurements).
+   */
+  criticalMinimums?: Record<string, { lines: number; functions: number }>;
 }
 
 interface FileBucket {
@@ -233,6 +241,33 @@ export function readBaseline(): CoverageBaseline {
   return JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) as CoverageBaseline;
 }
 
+/**
+ * SYS3-TST-003: critical-path minimums are aspirational targets, not the
+ * anti-regression floors in `patterns`. Any listed module below its target
+ * fails (tolerance 0), so the gate stays red until the tenant-isolation and
+ * money paths reach the committed bar instead of freezing at their current low.
+ */
+export function ratchetCriticalMinimums(
+  fresh: Record<string, { lines: number; functions: number }>,
+  critical: Record<string, { lines: number; functions: number }>
+): string[] {
+  const failures: string[] = [];
+  for (const [pattern, target] of Object.entries(critical)) {
+    const current = fresh[pattern];
+    if (!current) {
+      failures.push(`${pattern}: critical-path pattern absent from the fresh coverage summary`);
+      continue;
+    }
+    if (current.lines < target.lines) {
+      failures.push(`${pattern}: lines ${current.lines}% below critical target ${target.lines}%`);
+    }
+    if (current.functions < target.functions) {
+      failures.push(`${pattern}: functions ${current.functions}% below critical target ${target.functions}%`);
+    }
+  }
+  return failures;
+}
+
 function main(): void {
   const summary = JSON.parse(readFileSync(SUMMARY_PATH, 'utf8')) as CoverageSummaryJson;
   const baseline = readBaseline();
@@ -279,7 +314,10 @@ function main(): void {
     const updated: CoverageBaseline = {
       note: baseline.note,
       generated: new Date().toISOString(),
-      patterns: next
+      patterns: next,
+      // SYS3-TST-003: critical minimums are committed targets, not a snapshot —
+      // preserve them verbatim across --update (they are raised by hand only).
+      ...(baseline.criticalMinimums ? { criticalMinimums: baseline.criticalMinimums } : {})
     };
     writeFileSync(BASELINE_PATH, JSON.stringify(updated, null, 2) + '\n');
     console.log('coverage-baseline.json regenerated:');
@@ -301,16 +339,28 @@ function main(): void {
     process.exitCode = 1;
   }
 
-  const fresh = summarizeByPattern(summary, patterns);
+  // SYS3-TST-003: also summarize any critical-path patterns so the aspirational
+  // minimums are checked against the same fresh run (union with the floors).
+  const critical = baseline.criticalMinimums ?? {};
+  const fresh = summarizeByPattern(summary, [...new Set([...patterns, ...Object.keys(critical)])]);
   const result = ratchetCoverage(fresh, baseline);
+  const criticalFailures = ratchetCriticalMinimums(fresh, critical);
   for (const [k, v] of Object.entries(fresh)) {
     console.log(`  ${k}: lines ${v.lines}% / functions ${v.functions}%`);
   }
+  let failed = false;
   if (!result.ok) {
     for (const f of result.failures) console.error('  RATCHET FAIL: ' + f);
+    failed = true;
+  }
+  if (criticalFailures.length > 0) {
+    for (const f of criticalFailures) console.error('  CRITICAL FLOOR FAIL: ' + f);
+    failed = true;
+  }
+  if (failed) {
     process.exitCode = 1;
   } else if (missing.length === 0) {
-    console.log('Coverage ratchet passed — no module dropped below its floor.');
+    console.log('Coverage ratchet passed — no module dropped below its floor and every critical path meets its target.');
   }
 }
 

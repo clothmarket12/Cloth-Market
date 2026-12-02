@@ -116,6 +116,16 @@ describe('SettingsScreen (dash-15)', () => {
     expect(buttons.filter((b) => !b.disabled).length).toBe(1); // only Bilal's row
   });
 
+  it('SYS3-DSH-004: disables the role select for the signed-in user row (no self-demotion)', async () => {
+    routeMock({ '/staff': STAFF_ROWS });
+    renderSettings();
+    await screen.findByText('Ayesha');
+    const ownSelect = screen.getByLabelText('Change role for Ayesha') as HTMLSelectElement;
+    expect(ownSelect.disabled).toBe(true);
+    const otherSelect = screen.getByLabelText('Change role for Bilal') as HTMLSelectElement;
+    expect(otherSelect.disabled).toBe(false);
+  });
+
   it('hides mutation controls in read-only support sessions but still lists data', async () => {
     routeMock({ '/staff': STAFF_ROWS });
     renderSettings(false);

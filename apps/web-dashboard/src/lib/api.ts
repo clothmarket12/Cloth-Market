@@ -456,6 +456,29 @@ export async function boundedFetch(input: RequestInfo | URL, init?: RequestInit)
   }
 }
 
+/**
+ * SYS3-XSYS-001: authenticated blob download with the same 401 → refresh →
+ * replay recovery the shared api() helper gives every other request. A raw
+ * <a href> cannot attach the Authorization header, so export/download call
+ * sites fetch the blob themselves — but an expired access token (15-min TTL)
+ * must not hard-fail the download while the rest of the UI still looks signed
+ * in. Mirrors the pattern OrderDetailDrawer.printInvoice already used by hand.
+ *
+ * `path` is API-relative (e.g. `/reports/sales?format=csv`). The caller owns
+ * the response (checks res.ok, reads the blob, surfaces errors inline).
+ */
+export async function authenticatedBlobFetch(path: string): Promise<Response> {
+  // A valid (unexpired) token skips straight to the download; an expired one
+  // is transparently exchanged before the first attempt, matching printInvoice.
+  if (!isSessionValid()) await refreshAccessToken();
+  const doFetch = () => boundedFetch(API + path, { headers: getAuthHeaders() });
+  let res = await doFetch();
+  if (res.status === 401 && (await refreshAccessToken())) {
+    res = await doFetch();
+  }
+  return res;
+}
+
 function networkError(e: unknown): Error & { code: string } {
   const err = new Error('Network request failed') as Error & { code: string };
   err.code = e instanceof DOMException && e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK';

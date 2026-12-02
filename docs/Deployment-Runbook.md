@@ -314,6 +314,27 @@ every pin or Dependabot cannot resolve the human-readable version.
 
 ## 8. Backups & secrets
 
+### Rate limiting: single-instance assumption (SYS3-API-002)
+
+The standard rate-limit tier is a per-process token bucket reconciled to the
+shared store every RATE_LIMIT_SYNC_MS (10s default). Run **one API instance**
+(or accept an (instances x max) overshoot inside each sync window) until the
+tier is moved to the shared Postgres counter path. The API logs
+RATE_LIMIT_SINGLE_INSTANCE_ASSUMPTION at boot in production as a reminder.
+
+### Security hardening residuals (SYS3-SEC-004)
+
+The OTP abuse controls ship with a hard per-phone daily send budget
+(OTP_DAILY_SEND_LIMIT, 429 OTP_DAILY_LIMIT with a structured
+OTP_DAILY_LIMIT_EXHAUSTED alert) layered on the per-phone window limit and the
+per-IP strict tier. **Residual risk (owner decision, recorded here):** CAPTCHA
+or proof-of-work on the public OTP endpoint and a per-IP/ASN throttle for
+distributed senders are NOT implemented — an attacker rotating source IPs
+against one victim phone is bounded by the daily cap, not prevented. Enable a
+bot-management layer (Cloudflare Turnstile etc.) at the edge before opening
+SMS to untrusted traffic at scale.
+
+
 ### Backups (6.27)
 
 - Take a dump before every deploy:

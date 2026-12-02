@@ -625,7 +625,14 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       const existing = await em.getRepository(PaymentEntity).findOne({
         where: { tenantId, orderId }
       });
-      if (existing) return;
+      // SYS3-API-004: idempotency as compare-and-noop, not silent drop. A byte
+      // identical re-record is a harmless retry; a second payment with a
+      // different method/amount is a money-path defect that must surface, not
+      // be swallowed (the at-most-one-payment invariant stays enforced here).
+      if (existing) {
+        if (existing.method === payment.method && existing.amountPaisa === payment.amountPaisa) return;
+        throw new Error('PAYMENT_ALREADY_RECORDED');
+      }
       const now = new Date();
       await em.save(
         em.create(PaymentEntity, {
@@ -1355,6 +1362,49 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       await em.update(OrderEntity, { id: orderId, tenantId }, { paidPaisa, updatedAt: new Date() });
       const o = await em.getRepository(OrderEntity).findOne({ where: { id: orderId, tenantId }, relations: { items: true, payments: true } });
       return o ? this.orderToRecord(o, await this.returnedQtyMap(em, o.items ?? [])) : undefined;
+    });
+  }
+
+  // SYS3-FIN-001: reduce commission_paisa in place, proportionally to the
+  // refunded share of the collected amount, and record the negative adjustment
+  // in commission_reversals (migration 083) so the immutable monthly statement
+  // locks the post-refund figure and the reduction stays auditable.
+  async reverseCommission(tenantId: string, orderId: string, refundPaisa: number): Promise<number> {
+    if (!Number.isFinite(refundPaisa) || refundPaisa <= 0) return 0;
+    return withTx(this.dataSource, async (em) => {
+      await this.scope(em, tenantId);
+      const rows: { commission_paisa: string | number | null; paid_paisa: string | number | null; total_paisa: string | number | null }[] =
+        await em.query(
+          `SELECT commission_paisa, paid_paisa, total_paisa
+             FROM orders
+            WHERE id = $1::uuid AND tenant_id = $2::uuid
+            FOR UPDATE`,
+          [orderId, tenantId]
+        );
+      const o = rows[0];
+      if (!o) return 0;
+      const commission = Number(o.commission_paisa ?? 0);
+      if (!Number.isFinite(commission) || commission <= 0) return 0;
+      const paid = Number(o.paid_paisa ?? 0);
+      const total = Number(o.total_paisa ?? 0);
+      const basis = paid > 0 ? paid : Math.max(total, 1);
+      const reversal = Math.min(
+        commission,
+        Math.max(0, Math.round((commission * refundPaisa) / basis))
+      );
+      if (reversal <= 0) return 0;
+      await em.query(
+        `UPDATE orders
+            SET commission_paisa = GREATEST(0, commission_paisa - $3), updated_at = now()
+          WHERE id = $1::uuid AND tenant_id = $2::uuid`,
+        [orderId, tenantId, reversal]
+      );
+      await em.query(
+        `INSERT INTO commission_reversals (tenant_id, order_id, amount_paisa, reason, created_at)
+         VALUES ($1, $2::uuid, $3, $4, now())`,
+        [tenantId, orderId, reversal, 'refund']
+      );
+      return reversal;
     });
   }
 

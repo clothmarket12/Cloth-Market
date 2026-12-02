@@ -501,6 +501,8 @@ export const en = {
   'status.inactive': 'Inactive',
   'status.refund': 'Refund',
   'status.replace': 'Replace',
+  'status.dispute_refund': 'Dispute refund',
+  'status.refunded': 'Refunded',
 
   /* ---------- Display labels for API enums (UX-012) ---------- */
   'source.pos': 'POS',

@@ -241,4 +241,10 @@ export abstract class OrdersRepository {
   async releaseCheckout?(tenantId: string, key: string): Promise<void>;
   async markPaymentsRefunded?(tenantId: string, orderId: string, reason?: string): Promise<void>;
   async recordPayment?(tenantId: string, orderId: string, payment: PaymentLineRecord): Promise<void>;
+  /**
+   * SYS3-FIN-001: prorated commission reversal on refund (BR-16). Returns the
+   * paisa amount actually reversed (0 when the order carries no commission or
+   * the refund is 0). Optional so callers can guard with `?.`.
+   */
+  async reverseCommission?(tenantId: string, orderId: string, refundPaisa: number): Promise<number>;
 }

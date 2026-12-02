@@ -521,9 +521,13 @@ export class AdminService {
   // adm-06: the minted token is never returned to the console — a one-time
   // support CODE is returned instead and exchanged (once) for the token by
   // the dashboard. This keeps the scoped JWT out of the admin DOM and every
-  // dashboard tab click a fresh audited session. The code store is in-memory:
-  // the API is single-instance (in-process outbox worker and rate limiter);
-  // a multi-instance deployment would need a table for these codes.
+  // dashboard tab click a fresh audited session.
+  //
+  // SYS3-API-002: the code store is now Postgres-backed (support_codes,
+  // migration 082) so a code minted on instance A can be exchanged on instance
+  // B under a multi-instance deployment. Exchange consumes atomically via
+  // DELETE ... RETURNING so a code can never be redeemed twice. The in-memory
+  // Map remains only as the no-DB / migration-in-progress fallback.
   private supportCodes = new Map<string, { token: string; expiresAt: number }>();
 
   /** Store keys are sha256 digests so lookups compare full-length hashes
@@ -532,12 +536,12 @@ export class AdminService {
     return createHash('sha256').update(code).digest('hex');
   }
 
-  openSupportSession(
+  async openSupportSession(
     shop: AdminShopRecord,
     reason: string,
     actorId = 'admin-support',
     codeTtlMs = 120_000
-  ): { code: string; expires_in: number } {
+  ): Promise<{ code: string; expires_in: number }> {
     const scopedToken = this.jwt.sign(
       {
         sub: actorId,
@@ -549,24 +553,58 @@ export class AdminService {
       { expiresIn: '15m' }
     );
     const code = randomBytes(16).toString('hex');
-    this.supportCodes.set(this.supportCodeKey(code), { token: scopedToken, expiresAt: Date.now() + codeTtlMs });
+    const codeHash = this.supportCodeKey(code);
+    const expiresAt = Date.now() + codeTtlMs;
+    if (this.dataSource?.isInitialized) {
+      try {
+        await this.dataSource.query(
+          `INSERT INTO support_codes (code_hash, tenant_id, actor_id, reason, scoped_token, expires_at)
+           VALUES ($1, $2::uuid, $3, $4, $5, to_timestamp($6 / 1000.0))`,
+          [codeHash, shop.tenantId, actorId, reason, scopedToken, expiresAt]
+        );
+        return { code, expires_in: Math.floor(codeTtlMs / 1000) };
+      } catch (err) {
+        // Fall back to in-memory if the table isn't migrated yet.
+        console.error('[admin] support code persist failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
+    this.supportCodes.set(codeHash, { token: scopedToken, expiresAt });
     return { code, expires_in: Math.floor(codeTtlMs / 1000) };
   }
 
-  exchangeSupportCode(code: string): { scoped_token: string; expires_in: number } {
+  async exchangeSupportCode(code: string): Promise<{ scoped_token: string; expires_in: number }> {
+    const codeHash = this.supportCodeKey(code);
+    if (this.dataSource?.isInitialized) {
+      try {
+        // One-time consume via atomic DELETE ... RETURNING (multi-instance
+        // safe) — an expired or unknown code matches zero rows and falls
+        // through to the in-memory fallback, which then rejects it.
+        const raw = await this.dataSource.query(
+          `DELETE FROM support_codes WHERE code_hash = $1 AND expires_at > now() RETURNING scoped_token`,
+          [codeHash]
+        );
+        const rows: { scoped_token: string }[] = Array.isArray(raw?.[0]) ? raw[0] : raw;
+        if (Array.isArray(rows) && rows.length > 0 && typeof rows[0]?.scoped_token === 'string') {
+          return { scoped_token: rows[0].scoped_token, expires_in: 900 };
+        }
+      } catch (err) {
+        // Fall back to in-memory on DB error (e.g. table not migrated).
+        console.error('[admin] support code exchange failed:', err instanceof Error ? err.message : String(err));
+      }
+    }
     // Sweep expired entries lazily on every exchange.
     const now = Date.now();
     for (const [k, v] of this.supportCodes) {
       if (v.expiresAt <= now) this.supportCodes.delete(k);
     }
-    const entry = this.supportCodes.get(this.supportCodeKey(code));
+    const entry = this.supportCodes.get(codeHash);
     if (!entry) {
       throw new HttpException(
         { code: 'SUPPORT_CODE_INVALID', message: 'Invalid or expired support code' },
         400
       );
     }
-    this.supportCodes.delete(this.supportCodeKey(code)); // one-time
+    this.supportCodes.delete(codeHash); // one-time
     return { scoped_token: entry.token, expires_in: 900 };
   }
 

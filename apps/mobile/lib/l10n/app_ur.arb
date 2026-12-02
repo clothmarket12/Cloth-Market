@@ -81,6 +81,7 @@
   "statusShipped": "شپ شدہ",
   "statusDelivered": "ڈیلیور شدہ",
   "statusReturned": "واپس شدہ",
+  "statusRefunded": "ریفنڈ شدہ",
   "statusCancelled": "منسوخ شدہ",
   "statusRejected": "مسترد شدہ",
   "fulfillTitle": "آرڈر مکمل کریں {number}",
@@ -143,9 +144,12 @@
   "fillPosReturnFields": "براہ کرم انوائس، ویریئنٹ آئی ڈی اور درست مقدار درج کریں۔",
   "returnRejected": "واپسی کی درخواست مسترد کر دی گئی۔",
   "returnApproved": "واپسی کی درخواست کامیابی سے منظور کر لی گئی۔",
+  "returnAlreadyResolved": "یہ واپسی کی درخواست پہلے ہی حل ہو چکی ہے۔",
   "managerAuthorization": "مینیجر کی اجازت",
   "returnsElevationReason": "واپسی کی درخواستیں حل کرنے کے لیے مینیجر پن کی اجازت درکار ہے۔",
   "posReturnElevationReason": "پوس واپسی کے لیے مینیجر پن کی اجازت درکار ہے۔",
+  "codDeliveredElevationReason": "COD نقد وصولی درج کرنے کے لیے مینیجر پن کی اجازت درکار ہے۔",
+  "paidCancelElevationReason": "ادا شدہ آرڈر منسوخ کرنے سے سیل واپس ہو جاتی ہے اور ادائیگی رقم واپس ہوتی ہے۔ مینیجر کی اجازت درکار ہے۔",
   "posReturnSuccess": "پوس واپسی کامیابی سے مکمل ہو گئی۔",
   "posReturnKeyConflict": "اس ریٹرن کی پچھلی جمع آوری کی تفصیلات مختلف ہیں۔ کیا اسے نئی ریٹرن کے طور پر ریکارڈ کریں؟",
 
@@ -426,6 +430,7 @@
   "retrySync": "سنک دوبارہ کوشش کریں",
   "pendingSalesLogoutTitle": "اس دکان کی غیر سنک شدہ سیلز",
   "pendingSalesLogoutBody": "اس دکان کی {count} آف لائن سیلز ابھی سنک نہیں ہوئیں۔ کسی دوسری دکان میں سائن اِن ہونے پر یہ سنک نہیں ہوں گی۔",
+  "sessionExpiredPendingSales": "اس دکان کی {count} غیر سنک شدہ سیلز منتظر ہیں۔ انہیں سنک کرنے کے لیے اسی دکان میں سائن اِن کریں۔",
   "signOutAnyway": "پھر بھی سائن آؤٹ کریں",
   "secureStorageWarning": "اس ڈیوائس پر محفوظ اسٹوریج دستیاب نہیں — آپ کا سیشن محفوظ نہیں ہو رہا اور ری اسٹارٹ کے بعد دوبارہ سائن اِن کرنا پڑ سکتا ہے۔",
   "cleartextBlocked": "سادہ ایچ ٹی ٹی پی کنکشن مسدود ہے۔ https پتہ، یا localhost / نجی لین سرور کا پتہ استعمال کریں۔"

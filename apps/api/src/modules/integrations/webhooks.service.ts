@@ -5,7 +5,7 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { IPv6, parse } from 'ipaddr.js';
 import { DataSource } from 'typeorm';
-import { withTx } from '../../database/tx-context';
+import { getTxEntityManager, withTx } from '../../database/tx-context';
 import { AuditService } from '../../common/audit/audit.service';
 import { NotificationService } from '../notifications/notifications.service';
 import { OutboxService, type OutboxEvent } from '../notifications/outbox.service';
@@ -227,7 +227,21 @@ export class WebhooksService {
   // Enqueues one outbox event per active endpoint so retries never duplicate
   // deliveries to endpoints that already succeeded.
   async dispatch(tenantId: string, event: string, data: Record<string, unknown>): Promise<void> {
-    if (!this.dataSource?.isInitialized || !this.outbox) return;
+    if (!this.dataSource?.isInitialized || !this.outbox) {
+      // SYS3-API-006: no-DB / no-outbox mode is a silent drop today. Surface a
+      // structured warning so operators can see webhooks were not enqueued
+      // (consumers still receive nothing, but the drop is no longer invisible).
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          type: 'WEBHOOK_ENQUEUE_SKIPPED',
+          timestamp: new Date().toISOString(),
+          event,
+          tenantId
+        })
+      );
+      return;
+    }
     try {
       await withTx(this.dataSource, async (em) => {
         await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
@@ -246,6 +260,16 @@ export class WebhooksService {
       });
       this.outbox.kick();
     } catch (err) {
+      // SYS3-API-006: when an ambient transaction is active the enqueue ran on
+      // the caller's transaction and a failed INSERT already aborted it.
+      // Swallowing the error here hides the real cause and the caller then
+      // fails with a misleading 'current transaction is aborted' 500 — or, in
+      // the standalone path, silently drops the event. Propagate so the
+      // business transaction rolls back with the true error; keep best-effort
+      // logging only for the no-ambient-transaction (scheduler/worker) path.
+      if (getTxEntityManager()) {
+        throw err;
+      }
       console.error(
         '[webhook] enqueue failed:',
         err instanceof Error ? err.message : String(err),
@@ -306,6 +330,17 @@ export class WebhooksService {
    * URL hostname, so virtual-host routing and certificate checks are unchanged.
    * Redirects are never followed: a 3xx surfaces as a failed delivery.
    */
+  private static pinnedLookup(addresses: string[]): (host: string, options: unknown, cb: (...args: any[]) => void) => void {
+    return ((_host: string, options: { all?: boolean } | undefined, cb: (...args: any[]) => void) => {
+      const entries = addresses.map((address) => ({
+        address,
+        family: address.includes(':') ? 6 : 4
+      }));
+      if (options?.all) cb(null, entries);
+      else cb(null, entries[0]?.address, entries[0]?.family);
+    }) as any;
+  }
+
   private postPinned(
     url: string,
     addresses: string[],
@@ -329,14 +364,7 @@ export class WebhooksService {
           // (a kept-alive socket could outlive the validation).
           agent: false,
           // Never consult DNS: return only the verified addresses.
-          lookup: ((_host: string, options: { all?: boolean } | undefined, cb: (...args: any[]) => void) => {
-            const entries = addresses.map((address) => ({
-              address,
-              family: address.includes(':') ? 6 : 4
-            }));
-            if (options?.all) cb(null, entries);
-            else cb(null, entries[0]?.address, entries[0]?.family);
-          }) as any,
+          lookup: WebhooksService.pinnedLookup(addresses),
           ...(isHttps ? { servername: hostname } : {})
         },
         (res) => {
@@ -345,6 +373,56 @@ export class WebhooksService {
         }
       );
       req.setTimeout(10_000, () => req.destroy(new Error('Webhook request timed out after 10000ms')));
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+
+  /**
+   * SYS3-SEC-002: pinned-address POST that returns the response BODY (the
+   * courier gateway returns a JSON booking envelope, unlike webhook delivery
+   * which only needs the status). Connects through the same validated-address
+   * lookup as postPinned, so the outbound socket can never reach a host the
+   * caller did not validate moments earlier — closing the check-then-connect
+   * DNS-rebinding TOCTOU on the courier path the same way webhook delivery does.
+   * Redirects are never followed (raw http/https request, no redirect handler).
+   */
+  async postPinnedJson(
+    url: string,
+    addresses: string[],
+    headers: Record<string, string>,
+    body: string,
+    timeoutMs = 5000
+  ): Promise<{ status: number; body: string }> {
+    const u = new URL(url);
+    const isHttps = u.protocol === 'https:';
+    const hostname = u.hostname.replace(/^\[|\]$/g, '');
+    const requestFn = (isHttps ? httpsRequest : httpRequest) as typeof httpsRequest;
+    return new Promise((resolve, reject) => {
+      const req = requestFn(
+        {
+          protocol: u.protocol,
+          hostname,
+          port: u.port || undefined,
+          path: u.pathname + u.search,
+          method: 'POST',
+          headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
+          agent: false,
+          lookup: WebhooksService.pinnedLookup(addresses),
+          ...(isHttps ? { servername: hostname } : {})
+        },
+        (res) => {
+          let data = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            data += chunk;
+          });
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: data }));
+        }
+      );
+      const timeoutErr = new Error('Pinned request timed out after ' + timeoutMs + 'ms');
+      timeoutErr.name = 'TimeoutError';
+      req.setTimeout(timeoutMs, () => req.destroy(timeoutErr));
       req.on('error', reject);
       req.end(body);
     });

@@ -74,4 +74,23 @@ describe('security headers (cms-011)', () => {
     )!.value;
     expect(prodCsp).not.toContain("'unsafe-eval'");
   });
+
+  it('img-src is a superset of the optimizer allowlist (SYS3-SEC-006)', async () => {
+    // Exercise the drift the finding flagged: an API origin and a separate
+    // media host are optimizable but were previously absent from img-src.
+    vi.stubEnv('NEXT_PUBLIC_S3_ENDPOINT', 'https://cdn.myco.dev');
+    vi.stubEnv('NEXT_PUBLIC_API_BASE', 'https://api.clothmarket.pk/api/v1');
+    vi.stubEnv('NEXT_PUBLIC_MEDIA_BASE_URL', 'https://media.clothmarket.pk');
+    const { OPTIMIZABLE_IMAGE_ORIGINS } = await import('./image-host');
+    const { securityHeaders } = await import('./security-headers');
+    const csp = securityHeaders()[0].headers.find(
+      (h) => h.key === 'Content-Security-Policy-Report-Only'
+    )!.value;
+    const imgSrc = /img-src\s+([^;]+)/.exec(csp)?.[1] ?? '';
+    const hostSet = new Set(imgSrc.split(/\s+/).filter((s) => s && !s.startsWith("'")));
+    expect(OPTIMIZABLE_IMAGE_ORIGINS.length).toBeGreaterThanOrEqual(4);
+    for (const origin of OPTIMIZABLE_IMAGE_ORIGINS) {
+      expect(hostSet.has(`${origin.protocol}://${origin.hostname}`)).toBe(true);
+    }
+  });
 });

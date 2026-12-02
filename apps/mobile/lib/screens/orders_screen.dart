@@ -6,6 +6,7 @@ import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../widgets/async_states.dart';
 import '../widgets/freshness.dart';
+import '../widgets/manager_pin_dialog.dart';
 import '../widgets/notif_bell.dart';
 
 // F-12 / F-50: Direct status transitions exclude 'delivered' because delivery
@@ -116,8 +117,37 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Future<void> _act(Order order, String to) async {
+    String? elevationToken;
     try {
-      await api.post('/orders/${order.id}/status', {'to': to});
+      for (int attempt = 0; attempt < 2; attempt++) {
+        try {
+          await api.post(
+            '/orders/${order.id}/status',
+            {'to': to},
+            extra: elevationToken != null && elevationToken.isNotEmpty
+                ? {'X-Elevation-Token': elevationToken}
+                : const {},
+          );
+          break;
+        } on ApiException catch (e) {
+          // SYS3-MOB-002: cancelling a PAID order is a money-path mutation
+          // gated server-side (owner/manager/admin or PIN elevation). Prompt
+          // only on PIN_REQUIRED — the paid/unpaid decision stays server-side.
+          if (e.code == 'PIN_REQUIRED' && to == 'cancelled' && attempt == 0) {
+            if (!mounted) return;
+            final l10n = AppLocalizations.of(context)!;
+            final token = await promptManagerPinElevation(
+              context,
+              title: l10n.managerAuthorization,
+              reason: l10n.paidCancelElevationReason,
+            );
+            if (token == null) return;
+            elevationToken = token;
+            continue;
+          }
+          rethrow;
+        }
+      }
       setState(() {
         _future = _load();
       });
@@ -146,6 +176,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
         return l10n.statusDelivered;
       case 'returned':
         return l10n.statusReturned;
+      case 'refunded':
+        return l10n.statusRefunded;
       case 'cancelled':
         return l10n.statusCancelled;
       default:
@@ -259,10 +291,38 @@ class _OrdersScreenState extends State<OrdersScreen> {
       if (confirmed != true || parsed == null) return;
       collectedPaisa = parsed;
     }
+    String? elevationToken;
     try {
-      await api.post('/orders/${order.id}/cod-delivered', {
-        'cod_amount_paisa': collectedPaisa,
-      });
+      for (int attempt = 0; attempt < 2; attempt++) {
+        try {
+          await api.post(
+            '/orders/${order.id}/cod-delivered',
+            {'cod_amount_paisa': collectedPaisa},
+            extra: elevationToken != null && elevationToken.isNotEmpty
+                ? {'X-Elevation-Token': elevationToken}
+                : const {},
+          );
+          break;
+        } on ApiException catch (e) {
+          // SYS3-MOB-001: the COD cash-collection path is gated server-side
+          // (owner/manager/admin role OR a single-use PIN elevation token).
+          // Staff/cashier roles get 403 PIN_REQUIRED and must elevate to
+          // record the collected cash (parity with returns/void/stock).
+          if (e.code == 'PIN_REQUIRED' && attempt == 0) {
+            if (!mounted) return;
+            final l10n = AppLocalizations.of(context)!;
+            final token = await promptManagerPinElevation(
+              context,
+              title: l10n.managerAuthorization,
+              reason: l10n.codDeliveredElevationReason,
+            );
+            if (token == null) return;
+            elevationToken = token;
+            continue;
+          }
+          rethrow;
+        }
+      }
       setState(() {
         _future = _load();
       });

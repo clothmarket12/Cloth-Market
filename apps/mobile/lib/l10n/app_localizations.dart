@@ -565,6 +565,12 @@ abstract class AppLocalizations {
   /// **'Returned'**
   String get statusReturned;
 
+  /// No description provided for @statusRefunded.
+  ///
+  /// In en, this message translates to:
+  /// **'Refunded'**
+  String get statusRefunded;
+
   /// No description provided for @statusCancelled.
   ///
   /// In en, this message translates to:
@@ -931,6 +937,12 @@ abstract class AppLocalizations {
   /// **'Return request approved successfully.'**
   String get returnApproved;
 
+  /// No description provided for @returnAlreadyResolved.
+  ///
+  /// In en, this message translates to:
+  /// **'This return request was already resolved.'**
+  String get returnAlreadyResolved;
+
   /// No description provided for @managerAuthorization.
   ///
   /// In en, this message translates to:
@@ -948,6 +960,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'POS Returns require Manager PIN elevation.'**
   String get posReturnElevationReason;
+
+  /// No description provided for @codDeliveredElevationReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording COD cash collection requires Manager PIN elevation.'**
+  String get codDeliveredElevationReason;
+
+  /// No description provided for @paidCancelElevationReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelling a paid order reverses the sale and refunds the payment. Manager authorization is required.'**
+  String get paidCancelElevationReason;
 
   /// No description provided for @posReturnSuccess.
   ///
@@ -1896,6 +1920,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count} offline sale(s) for this shop are not synced yet. They will NOT sync while signed in to another shop.'**
   String pendingSalesLogoutBody(int count);
+
+  /// No description provided for @sessionExpiredPendingSales.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} unsynced sale(s) are waiting in this shop. Sign in to the SAME shop so they can sync.'**
+  String sessionExpiredPendingSales(int count);
 
   /// No description provided for @signOutAnyway.
   ///

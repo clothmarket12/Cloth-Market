@@ -206,4 +206,124 @@ void main() {
     expect(find.textContaining('confirmed'), findsNothing);
     expect(find.textContaining('storefront'), findsNothing);
   });
+
+  testWidgets('SYS3-MOB-001: COD delivered elevates with Manager PIN on PIN_REQUIRED',
+      (WidgetTester tester) async {
+    var deliverAttempts = 0;
+    bool pinVerifyCalled = false;
+
+    api.client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/cod-delivered')) {
+        deliverAttempts++;
+        if (deliverAttempts == 1) {
+          return http.Response(
+            jsonEncode({'code': 'PIN_REQUIRED', 'message': 'Manager elevation required'}),
+            403,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        expect(request.headers['x-elevation-token'], 'cod-tok-99');
+        return http.Response(jsonEncode({'ok': true}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/auth/pin/verify')) {
+        pinVerifyCalled = true;
+        return http.Response(
+          jsonEncode({'elevation_token': 'cod-tok-99'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.endsWith('/orders')) {
+        return http.Response(
+          jsonEncode({
+            'data': [
+              order(id: 'o-cod', number: 'ORD-2026-00001', status: 'shipped'),
+            ],
+            'meta': {'total': 1},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const OrdersScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mark Delivered'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+    await tester.pumpAndSettle();
+
+    // First attempt rejected with PIN_REQUIRED → elevation prompt.
+    expect(find.text('Manager Authorization'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+    await tester.tap(find.text('Authorize'));
+    await tester.pumpAndSettle();
+
+    expect(pinVerifyCalled, isTrue);
+    expect(deliverAttempts, 2);
+  });
+
+  testWidgets('SYS3-MOB-002: cancelling an order elevates with Manager PIN on PIN_REQUIRED',
+      (WidgetTester tester) async {
+    var statusAttempts = 0;
+    bool pinVerifyCalled = false;
+
+    api.client = MockClient((request) async {
+      if (request.method == 'POST' && request.url.path.endsWith('/status')) {
+        statusAttempts++;
+        if (statusAttempts == 1) {
+          return http.Response(
+            jsonEncode({'code': 'PIN_REQUIRED', 'message': 'Manager elevation required'}),
+            403,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        expect(request.headers['x-elevation-token'], 'cancel-tok-99');
+        return http.Response(jsonEncode({'ok': true}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && request.url.path.endsWith('/auth/pin/verify')) {
+        pinVerifyCalled = true;
+        return http.Response(
+          jsonEncode({'elevation_token': 'cancel-tok-99'}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path.endsWith('/orders')) {
+        return http.Response(
+          jsonEncode({
+            'data': [
+              order(id: 'o-1', number: 'ORD-2026-00001', status: 'pending'),
+            ],
+            'meta': {'total': 1},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      return http.Response('{"error":"not found"}', 404);
+    });
+
+    await tester.pumpWidget(localizedApp(const OrdersScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Cancelled'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Manager Authorization'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Manager PIN (4–6 digits)'), '1234');
+    await tester.tap(find.text('Authorize'));
+    await tester.pumpAndSettle();
+
+    expect(pinVerifyCalled, isTrue);
+    expect(statusAttempts, 2);
+  });
 }

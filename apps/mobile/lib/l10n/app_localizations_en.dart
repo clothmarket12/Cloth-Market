@@ -285,6 +285,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get statusReturned => 'Returned';
 
   @override
+  String get statusRefunded => 'Refunded';
+
+  @override
   String get statusCancelled => 'Cancelled';
 
   @override
@@ -505,6 +508,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get returnApproved => 'Return request approved successfully.';
 
   @override
+  String get returnAlreadyResolved =>
+      'This return request was already resolved.';
+
+  @override
   String get managerAuthorization => 'Manager Authorization';
 
   @override
@@ -514,6 +521,14 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get posReturnElevationReason =>
       'POS Returns require Manager PIN elevation.';
+
+  @override
+  String get codDeliveredElevationReason =>
+      'Recording COD cash collection requires Manager PIN elevation.';
+
+  @override
+  String get paidCancelElevationReason =>
+      'Cancelling a paid order reverses the sale and refunds the payment. Manager authorization is required.';
 
   @override
   String get posReturnSuccess => 'POS Return processed successfully.';
@@ -1102,6 +1117,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String pendingSalesLogoutBody(int count) {
     return '$count offline sale(s) for this shop are not synced yet. They will NOT sync while signed in to another shop.';
+  }
+
+  @override
+  String sessionExpiredPendingSales(int count) {
+    return '$count unsynced sale(s) are waiting in this shop. Sign in to the SAME shop so they can sync.';
   }
 
   @override

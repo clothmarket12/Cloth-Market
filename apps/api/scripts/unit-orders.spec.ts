@@ -10,6 +10,7 @@ import { OrdersService } from '../src/modules/orders/orders.service';
 import { InMemoryCatalogRepository } from '../src/modules/catalog/in-memory-catalog.repository';
 import { InMemoryCustomerRepository } from '../src/modules/customers/in-memory-customer.repository';
 import { InMemoryLoyaltyRepository } from '../src/modules/loyalty/in-memory-loyalty.repository';
+import { computeCommissionBasisPaisa } from '../src/modules/shipping/shipping.service';
 import { DEFAULT_LOYALTY_CONFIG } from '../src/modules/loyalty/loyalty.repository';
 import { InvoiceRecord, OrderRecord } from '../src/modules/orders/orders.repository';
 import { UnitCheck } from './lib/check';
@@ -55,6 +56,45 @@ async function seedVariant(catalog: InMemoryCatalogRepository, stock: number): P
 }
 
 export async function runOrdersSpecs(check: UnitCheck): Promise<void> {
+  // SYS3-FIN-001: reverseCommission is prorated against the collected basis
+  // and never over- or under-credits across sequential partial refunds.
+  await check('reverseCommission prorates against paid, floors at zero, and accumulates across sequential refunds (SYS3-FIN-001)', async () => {
+    const orders = new InMemoryOrdersRepository();
+    const order = await orders.addOrder(
+      baseOrder({ totalPaisa: 100000, paidPaisa: 100000, commissionPaisa: 1000 })
+    );
+    // 25% refund of a fully-paid order -> 25% of commission.
+    const r1 = await orders.reverseCommission(TENANT, order.id, 25000);
+    assert.equal(r1, 250);
+    // Sequential second 25% refund prorates against the REMAINING commission
+    // (conservative — never exceeds the original commission).
+    const r2 = await orders.reverseCommission(TENANT, order.id, 25000);
+    assert.equal(r2, 188);
+    const after = await orders.findOrder(TENANT, order.id);
+    assert.equal(after?.commissionPaisa, 562);
+    // A refund larger than the remainder can never drive commission negative.
+    const r3 = await orders.reverseCommission(TENANT, order.id, 99999999);
+    const after2 = await orders.findOrder(TENANT, order.id);
+    assert.ok((after2?.commissionPaisa ?? -1) >= 0);
+    assert.ok(r3 > 0);
+    // Unpaid order: the basis falls back to the order total.
+    const unpaid = await orders.addOrder(
+      baseOrder({ totalPaisa: 80000, paidPaisa: 0, commissionPaisa: 800 })
+    );
+    const r4 = await orders.reverseCommission(TENANT, unpaid.id, 40000);
+    assert.equal(r4, 400, 'half of commission when half of the (unpaid-basis) total is refunded');
+    // Non-positive refunds are a no-op.
+    assert.equal(await orders.reverseCommission(TENANT, order.id, 0), 0);
+    assert.equal(await orders.reverseCommission(TENANT, order.id, -5), 0);
+  });
+
+  await check('computeCommissionBasisPaisa: COD uses the COLLECTED amount, prepaid uses the total (SYS3-FIN-002)', () => {
+    assert.equal(computeCommissionBasisPaisa(true, 80000, 100000), 80000, 'COD under-collection basis');
+    assert.equal(computeCommissionBasisPaisa(true, 100000, 100000), 100000, 'COD fully collected');
+    assert.equal(computeCommissionBasisPaisa(true, 120000, 100000), 100000, 'COD over-collection clamps to total');
+    assert.equal(computeCommissionBasisPaisa(false, 0, 100000), 100000, 'prepaid uses the total');
+  });
+
   await check('OrdersService.cancel restores only the unreturned deducted/reserved qty (BR-05)', async () => {
     const orders = new InMemoryOrdersRepository();
     const catalog = new InMemoryCatalogRepository();

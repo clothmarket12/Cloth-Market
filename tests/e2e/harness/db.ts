@@ -203,6 +203,17 @@ async function runMigrateSuper(repoRoot: string, appUrl: string, superUrl: strin
  * behavior is unchanged from the previous flow.
  */
 export async function createEphemeralDatabase(prefix = 'clothmarket_e2e'): Promise<EphemeralDatabase> {
+  // SYS3-TST-002: in CI the least-privilege RLS/GRANT gate must actually run.
+  // A missing E2E_APP_ROLE silently downgrades the ephemeral app connection to
+  // a super-capable role, which skips every negative check while the job stays
+  // green. Fail loudly instead of degrading the gate.
+  if (process.env.CI && !process.env.E2E_APP_ROLE) {
+    throw new Error(
+      'E2E_APP_ROLE must be set when running in CI: without it the ephemeral app connection ' +
+        'downgrades to a super-capable role and the least-privilege RLS/GRANT gate silently skips.'
+    );
+  }
+
   const repoRoot = getRepoRoot();
   const { baseAppUrl, baseSuperUrl } = resolveDbUrls(repoRoot);
   const maintenanceUrl = replaceDbInUrl(baseSuperUrl, 'postgres');

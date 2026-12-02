@@ -285,6 +285,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get statusReturned => 'واپس شدہ';
 
   @override
+  String get statusRefunded => 'ریفنڈ شدہ';
+
+  @override
   String get statusCancelled => 'منسوخ شدہ';
 
   @override
@@ -505,6 +508,10 @@ class AppLocalizationsUr extends AppLocalizations {
   String get returnApproved => 'واپسی کی درخواست کامیابی سے منظور کر لی گئی۔';
 
   @override
+  String get returnAlreadyResolved =>
+      'یہ واپسی کی درخواست پہلے ہی حل ہو چکی ہے۔';
+
+  @override
   String get managerAuthorization => 'مینیجر کی اجازت';
 
   @override
@@ -514,6 +521,14 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get posReturnElevationReason =>
       'پوس واپسی کے لیے مینیجر پن کی اجازت درکار ہے۔';
+
+  @override
+  String get codDeliveredElevationReason =>
+      'COD نقد وصولی درج کرنے کے لیے مینیجر پن کی اجازت درکار ہے۔';
+
+  @override
+  String get paidCancelElevationReason =>
+      'ادا شدہ آرڈر منسوخ کرنے سے سیل واپس ہو جاتی ہے اور ادائیگی رقم واپس ہوتی ہے۔ مینیجر کی اجازت درکار ہے۔';
 
   @override
   String get posReturnSuccess => 'پوس واپسی کامیابی سے مکمل ہو گئی۔';
@@ -1101,6 +1116,11 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String pendingSalesLogoutBody(int count) {
     return 'اس دکان کی $count آف لائن سیلز ابھی سنک نہیں ہوئیں۔ کسی دوسری دکان میں سائن اِن ہونے پر یہ سنک نہیں ہوں گی۔';
+  }
+
+  @override
+  String sessionExpiredPendingSales(int count) {
+    return 'اس دکان کی $count غیر سنک شدہ سیلز منتظر ہیں۔ انہیں سنک کرنے کے لیے اسی دکان میں سائن اِن کریں۔';
   }
 
   @override

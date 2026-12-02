@@ -8,6 +8,7 @@ import 'deep_links.dart';
 import 'l10n/app_localizations.dart';
 import 'locale.dart';
 import 'observability/redaction.dart';
+import 'offline_queue.dart';
 import 'screens/dev_login.dart';
 import 'screens/home_shell.dart';
 
@@ -95,9 +96,20 @@ class _ClothMarketAppState extends State<ClothMarketApp> {
   }
 
   void _handleSessionExpired() {
+    // SYS3-MOB-005: a hard-401 bounce must apply the same pending-sales guard
+    // as the explicit sign-out flow. If offline-queued sales (cash collected)
+    // are unsynced, surface the count on the login screen so the operator
+    // re-enters the SAME shop instead of silently stranding tenant-scoped
+    // sales in another shop's queue.
+    final unsynced = pendingSales.items
+        .where((s) => s.status == 'pending' || s.status == 'failed')
+        .length;
     _navigatorKey.currentState?.pushAndRemoveUntil(
       MaterialPageRoute<void>(
-        builder: (_) => const DevLoginScreen(sessionExpired: true),
+        builder: (_) => DevLoginScreen(
+          sessionExpired: true,
+          pendingSalesCount: unsynced,
+        ),
       ),
       (route) => false,
     );

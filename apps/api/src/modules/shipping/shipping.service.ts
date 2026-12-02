@@ -1,6 +1,7 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { UnitOfWork } from '../../database/unit-of-work';
+import { withTx } from '../../database/tx-context';
 import { BillingRepository } from '../billing/billing.repository';
 import { CustomerRepository } from '../customers/customer.repository';
 import { WebhooksService } from '../integrations/webhooks.service';
@@ -27,6 +28,13 @@ export interface CourierBookingResult {
   warning?: string;
 }
 
+// SYS3-FIN-002: commission basis — the amount actually COLLECTED for COD
+// (under-collection is legal and must not attract commission on the portion
+// the shop never received), the invoice total for prepaid.
+export function computeCommissionBasisPaisa(codFlag: boolean, codAmountPaisa: number, totalPaisa: number): number {
+  return codFlag ? Math.min(codAmountPaisa, totalPaisa) : totalPaisa;
+}
+
 @Injectable()
 export class ShippingService {
   constructor(
@@ -40,6 +48,12 @@ export class ShippingService {
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
     @Optional() private readonly customers?: CustomerRepository
   ) {}
+
+  // SYS3-API-003: in-process booking-claim fallback for the no-DataSource
+  // (dev/test) mode. The production claim is a DB row (shipment_booking_claims,
+  // migration 084) so it is atomic across instances; the in-memory Set only
+  // needs to serialize within one process.
+  private readonly bookingClaims = new Set<string>();
 
   private async resolveShopName(tenantId: string): Promise<string> {
     if (!this.dataSource?.isInitialized) return 'ClothMarket Shop';
@@ -63,6 +77,7 @@ export class ShippingService {
       return new HttpException(message, 404);
     }
     if (message === 'INVALID_TRANSITION') return new HttpException(message, 409);
+    if (message === 'PAYMENT_ALREADY_RECORDED') return new HttpException(message, 409);
     throw err;
   }
 
@@ -155,15 +170,44 @@ export class ShippingService {
 
     const startedAt = Date.now();
     try {
-      const res = await fetch(gatewayUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
-        signal: AbortSignal.timeout(5000),
-        // Review fix (c): never follow redirects — the validated URL must
-        // stay the destination (webhook parity).
-        redirect: 'manual'
-      });
+      let res: { ok: boolean; status: number; statusText: string; json: () => Promise<Record<string, unknown>> };
+      if (resolvedAddresses && resolvedAddresses.length > 0) {
+        // SYS3-SEC-002: route tenant-supplied base URLs through the same
+        // pinned-address connect webhook delivery uses, so the socket can only
+        // reach the addresses assertSafeUrl validated moments earlier — the
+        // plain fetch below would re-resolve DNS and reopen the rebinding
+        // window. The platform env default (no tenant baseUrl) stays a trusted
+        // config and keeps the global fetch path.
+        const pinned = await this.webhooks.postPinnedJson(
+          gatewayUrl,
+          resolvedAddresses,
+          { 'Content-Type': 'application/json' },
+          JSON.stringify(params),
+          5000
+        );
+        res = {
+          ok: pinned.status >= 200 && pinned.status < 300,
+          status: pinned.status,
+          statusText: '',
+          json: async () => {
+            try {
+              return JSON.parse(pinned.body || '{}') as Record<string, unknown>;
+            } catch {
+              return {} as Record<string, unknown>;
+            }
+          }
+        };
+      } else {
+        res = await fetch(gatewayUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+          signal: AbortSignal.timeout(5000),
+          // Review fix (c): never follow redirects — the validated URL must
+          // stay the destination (webhook parity).
+          redirect: 'manual'
+        });
+      }
 
       if (!res.ok) {
         const isTransient = res.status >= 500 || res.status === 429;
@@ -276,6 +320,48 @@ export class ShippingService {
     );
   }
 
+  // SYS3-API-003: atomically claim the right to book this order's courier. The
+  // DB path uses an INSERT ... ON CONFLICT (order_id) DO NOTHING so concurrent
+  // fulfills serialize BEFORE the external gateway call instead of both
+  // booking then racing on transition('shipped'). The no-DB path uses a
+  // process-local Set (single-instance dev/test mode).
+  private async claimBooking(tenantId: string, orderId: string): Promise<boolean> {
+    if (this.dataSource?.isInitialized) {
+      return withTx(this.dataSource, async (em) => {
+        await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+        // Prune stale claims left behind by a crashed runner before claiming.
+        await em.query(
+          `DELETE FROM shipment_booking_claims WHERE order_id = $1::uuid AND claimed_at < now() - interval '15 minutes'`,
+          [orderId]
+        );
+        const rows: { order_id: string }[] = await em.query(
+          `INSERT INTO shipment_booking_claims (tenant_id, order_id) VALUES ($1, $2::uuid)
+           ON CONFLICT (order_id) DO NOTHING RETURNING order_id::text AS order_id`,
+          [tenantId, orderId]
+        );
+        return Array.isArray(rows) && rows.length > 0;
+      });
+    }
+    if (this.bookingClaims.has(orderId)) return false;
+    this.bookingClaims.add(orderId);
+    return true;
+  }
+
+  private async releaseBooking(tenantId: string, orderId: string): Promise<void> {
+    if (this.dataSource?.isInitialized) {
+      try {
+        await withTx(this.dataSource, async (em) => {
+          await em.query('SELECT set_config($1, $2, true)', ['app.tenant_id', tenantId]);
+          await em.query('DELETE FROM shipment_booking_claims WHERE order_id = $1::uuid', [orderId]);
+        });
+      } catch {
+        // best-effort: the claim expires on its own in 15 minutes
+      }
+      return;
+    }
+    this.bookingClaims.delete(orderId);
+  }
+
   // FR-SHP-002 / F-24 / PR4-02 / F-053: Validate order state before booking external courier,
   // then persist transition and shipment atomically inside UnitOfWork.
   async fulfill(tenantId: string, orderId: string, courier: string, trackingNo: string, by: string): Promise<unknown> {
@@ -285,6 +371,17 @@ export class ShippingService {
       const allowed = TRANSITIONS[precheck.status] ?? [];
       if (!allowed.includes('shipped')) {
         throw new HttpException('INVALID_TRANSITION', 409);
+      }
+
+      // SYS3-API-003: claim BEFORE the external booking so two concurrent
+      // fulfills cannot both reach the gateway (the loser gets a clean 409
+      // instead of issuing a duplicate courier booking that is never rolled
+      // back). The claim is released whether the transition succeeds or fails.
+      if (!(await this.claimBooking(tenantId, orderId))) {
+        throw new HttpException(
+          { code: 'FULFILLMENT_IN_PROGRESS', message: 'This order is already being fulfilled' },
+          409
+        );
       }
 
       // shp-03 (2.16): attempt a gateway booking whenever the tenant has an
@@ -303,7 +400,7 @@ export class ShippingService {
         }
       }
 
-      return await this.uow.run(async () => {
+      const result = await this.uow.run(async () => {
         const order = await this.orders.transition(tenantId, orderId, 'shipped', by, { trackingNo: effectiveTrackingNo });
         const shipment = await this.shipping.createShipment(
           tenantId,
@@ -335,7 +432,10 @@ export class ShippingService {
         });
         return { order, shipment, courierBooking: booking ?? null };
       });
+      await this.releaseBooking(tenantId, orderId);
+      return result;
     } catch (err) {
+      await this.releaseBooking(tenantId, orderId);
       throw this.mapError(err);
     }
   }
@@ -347,6 +447,17 @@ export class ShippingService {
       return await this.uow.run(async () => {
         const existing = await this.orders.findOrder(tenantId, orderId);
         if (!existing) throw new HttpException('ORDER_NOT_FOUND', 404);
+        // SYS3-API-008: COD collection must follow a real shipment. Reject any
+        // order that was never shipped (mirrors fulfill's source-state
+        // precheck) so commission, loyalty and spend cannot be recorded for an
+        // order with no courier booking. verifyPickup remains the
+        // confirmed/processing -> delivered pickup reconciliation path.
+        if (existing.status !== 'shipped') {
+          throw new HttpException(
+            { code: 'INVALID_TRANSITION', message: 'COD delivery requires a shipped order' },
+            409
+          );
+        }
         if (!existing.codFlag && codAmountPaisa > 0) {
           throw new HttpException(
             { code: 'NOT_COD_ORDER', message: 'Only COD orders can record a positive COD collection amount' },
@@ -381,7 +492,14 @@ export class ShippingService {
           const sub = await this.billing.getSubscription(tenantId);
           const plans = await this.billing.listPlans();
           const plan = plans.find((p) => p.id === sub?.planId);
-          const rawCommission = Math.round((order.totalPaisa * (plan?.commissionBps ?? 0)) / 10000);
+// SYS3-FIN-002: commission is charged on the amount actually
+          // COLLECTED, not the invoice total. COD under-collection is legal
+          // (the endpoint only rejects > total), so a shop must not be charged
+          // commission on the tax/shipping/under-collected portion it never
+          // received. Prepaid online orders collected the full total at
+          // checkout, so the basis is unchanged for them.
+          const commissionBasisPaisa = computeCommissionBasisPaisa(existing.codFlag, codAmountPaisa, order.totalPaisa);
+          const rawCommission = Math.round((commissionBasisPaisa * (plan?.commissionBps ?? 0)) / 10000);
           const commissionPaisa =
             plan?.commissionCapPaisa != null
               ? Math.min(rawCommission, plan.commissionCapPaisa)

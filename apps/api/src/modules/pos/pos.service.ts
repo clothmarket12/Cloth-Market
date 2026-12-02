@@ -738,6 +738,15 @@ export class PosService {
           'pos checkout'
         );
 
+        // SYS3-API-001: upsert the customer BEFORE fulfillCheckout so a
+        // first-time POS buyer's customer row exists when addOrder resolves
+        // orders.customer_id (mirrors storefront checkout, which upserts
+        // first). Previously POS wrote the order before the upsert, so a
+        // brand-new phone left customer_id NULL forever.
+        if (phone) {
+          await this.customers.upsertByPhone(tenantId, { phone, ...(customerName ? { name: customerName } : {}) });
+        }
+
         const now = new Date().toISOString();
         // ARCH-011 (6.4): document writes through the orders domain facade —
         // order (sequence allocated at insert), loyalty linkage, sale invoice
@@ -775,7 +784,6 @@ export class PosService {
         });
 
         if (phone) {
-          await this.customers.upsertByPhone(tenantId, { phone, ...(customerName ? { name: customerName } : {}) });
           await this.customers.touchOnOrder(tenantId, phone, totalPaisa);
           const earned = loyaltyCfg.enabled ? Math.floor(totalPaisa / loyaltyCfg.earnDivisorPaisa) : 0;
           if (earned > 0) {

@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import LangToggle from '../../../../components/LangToggle';
 import { accountTrackHref } from '@/lib/account-track';
+import { randomId } from '@/lib/id';
 import {
   attemptForFailure,
   checkoutRecoveryHref,
@@ -46,7 +47,7 @@ export default function CheckoutClient() {
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   // M-02 / P4-M05 / F-066: one idempotency key per checkout configuration — preserved on 409/429/5xx/network retries.
-  const [idemKey, setIdemKey] = useState(() => crypto.randomUUID());
+  const [idemKey, setIdemKey] = useState(() => randomId());
   const [zones, setZones] = useState<
     { id: string; city: string; chargePaisa: number; freeAbovePaisa?: number; deliveryDays: number }[]
   >([]);
@@ -109,8 +110,12 @@ export default function CheckoutClient() {
       const z: unknown = await zonesRes.json();
       const zoneList = Array.isArray(z) ? z : [];
       setZones(zoneList);
-      if (zoneList.length === 1 && !zoneId) {
-        setZoneId(zoneList[0].id);
+      if (zoneList.length === 1) {
+        // SYS3-WEB-005: auto-select the sole zone via a functional setter so
+        // `zoneId` is not a dependency of loadCheckoutData — changing the zone
+        // must not re-fetch the zone list + shop metadata (the list is
+        // independent of the selection).
+        setZoneId((cur) => cur || zoneList[0].id);
       }
       if (shopInfo?.tax_classes) {
         setTaxClasses(shopInfo.tax_classes);
@@ -123,7 +128,7 @@ export default function CheckoutClient() {
     } finally {
       setZonesLoading(false);
     }
-  }, [slug, zoneId, t]);
+  }, [slug, t]);
 
   useEffect(() => {
     void loadCheckoutData();
@@ -224,7 +229,7 @@ export default function CheckoutClient() {
     // SYS2-SF-001: do NOT mint a new key while an attempt is unresolved — the
     // changed payload then surfaces IDEMPOTENCY_KEY_REUSED (an explicit
     // warning) instead of creating a second order.
-    setIdemKey((key) => idempotencyKeyForEdit(ambiguous, key, () => crypto.randomUUID()));
+    setIdemKey((key) => idempotencyKeyForEdit(ambiguous, key, () => randomId()));
   };
 
   const normalizedPhone = normalizePhone(phone);
@@ -239,13 +244,13 @@ export default function CheckoutClient() {
     setDevCode(undefined);
     setLoyaltyError('');
     // payload (redeem_points) changes; SYS2-SF-001 applies as in changeQty.
-    setIdemKey((key) => idempotencyKeyForEdit(ambiguous, key, () => crypto.randomUUID()));
+    setIdemKey((key) => idempotencyKeyForEdit(ambiguous, key, () => randomId()));
   };
 
   // SYS2-SF-001: the customer explicitly accepted that a previous attempt may
   // have succeeded. Only now is a fresh key minted for the new order.
   const startNewOrder = () => {
-    setIdemKey(crypto.randomUUID());
+    setIdemKey(randomId());
     setAmbiguous(null);
     setNewOrderIntent(true);
     setError('');
@@ -363,7 +368,7 @@ export default function CheckoutClient() {
               : t('checkout.placeFailed');
         setError(msg);
         // F-066 (now via the shared helper): preserve the key on 429 too.
-        setIdemKey((key) => idempotencyKeyAfterFailure(kind, key, () => crypto.randomUUID()));
+        setIdemKey((key) => idempotencyKeyAfterFailure(kind, key, () => randomId()));
         return;
       }
       setOrder({
@@ -667,7 +672,7 @@ export default function CheckoutClient() {
                       setRedeemPoints(e.target.value);
                       // payload changes with redemption; SYS2-SF-001 applies.
                       setIdemKey((key) =>
-                        idempotencyKeyForEdit(ambiguous, key, () => crypto.randomUUID())
+                        idempotencyKeyForEdit(ambiguous, key, () => randomId())
                       );
                     }}
                   />

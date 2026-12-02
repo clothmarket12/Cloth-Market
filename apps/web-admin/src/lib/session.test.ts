@@ -3,7 +3,7 @@
 // AbortError is mapped to a clear human-readable timeout message so callers'
 // finally blocks always clear their busy state.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetchWithRefresh, REQUEST_TIMEOUT_MS, RequestTimeoutError } from './session';
+import { buildAdminHeaders, fetchWithRefresh, REQUEST_TIMEOUT_MS, RequestTimeoutError } from './session';
 
 const fetchMock = vi.fn();
 
@@ -117,5 +117,26 @@ describe('cross-tab refresh serialization (AUD-C4-026)', () => {
     } finally {
       Reflect.deleteProperty(navigator, 'locks');
     }
+  });
+});
+
+describe('buildAdminHeaders dev-identity gating (SYS3-ADM-001)', () => {
+  it('sends Authorization — not the dev marker — when a token is stored', () => {
+    localStorage.setItem('cm-admin-token', 'jwt-token');
+    const headers = buildAdminHeaders(true);
+    expect(headers.Authorization).toBe('Bearer jwt-token');
+    expect(headers['X-Dev-User-Id']).toBeUndefined();
+  });
+
+  it('falls back to the dev-identity header only in DEV builds', () => {
+    const headers = buildAdminHeaders(true);
+    expect(headers['X-Dev-User-Id']).toBe('admin-1');
+    expect(headers['Content-Type']).toBe('application/json');
+  });
+
+  it('sends Content-Type only in production builds (no dev-identity marker)', () => {
+    const headers = buildAdminHeaders(false);
+    expect(headers['X-Dev-User-Id']).toBeUndefined();
+    expect(Object.keys(headers)).toEqual(['Content-Type']);
   });
 });

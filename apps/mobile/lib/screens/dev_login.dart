@@ -11,11 +11,20 @@ import 'home_shell.dart';
 /// Authentication & connection screen supporting both OTP/JWT login (F-01, F-02)
 /// and local dev identity headers when running against a development server.
 class DevLoginScreen extends StatefulWidget {
-  const DevLoginScreen({super.key, this.sessionExpired = false});
+  const DevLoginScreen({
+    super.key,
+    this.sessionExpired = false,
+    this.pendingSalesCount = 0,
+  });
 
   /// mob-15: set when the app was bounced here after a hard 401 so the
   /// staff member knows why they must sign in again.
   final bool sessionExpired;
+
+  /// SYS3-MOB-005: number of unsynced offline-queued sales for the shop the
+  /// operator was in when the session expired. Shown as a warning banner so
+  /// they re-enter the SAME shop (a different shop strands those sales).
+  final int pendingSalesCount;
 
   @override
   State<DevLoginScreen> createState() => _DevLoginScreenState();
@@ -325,6 +334,34 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                     child: Text(
                       _statusMessage ?? l10n.sessionExpiredNotice,
                       style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                // SYS3-MOB-005: warn about unsynced offline sales before the
+                // operator can sign into a DIFFERENT shop and strand them.
+                if (widget.pendingSalesCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF3E0),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFC47F17)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.warning_amber_rounded,
+                              color: Color(0xFFC47F17)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              l10n.sessionExpiredPendingSales(
+                                  widget.pendingSalesCount),
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 const SizedBox(height: 8),

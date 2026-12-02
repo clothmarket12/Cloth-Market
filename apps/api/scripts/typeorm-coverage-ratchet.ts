@@ -14,7 +14,7 @@
 // runs do not flap, while a wholesale regression (e.g. a newly added untested
 // query block dropping several points, or the c8 glob breaking to 0) fails.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 interface FileBucket {
@@ -35,6 +35,7 @@ const TOLERANCE = 3; // percentage points
 // These two must be exercised by the repo-parity contract, else the run is
 // broken (wrong cwd/glob or the contract no longer imports the repo).
 const REQUIRED = ['orders/typeorm-orders.repository.ts', 'catalog/typeorm-catalog.repository.ts'];
+const SRC_MODULES_DIR = join(__dirname, '..', 'src', 'modules');
 
 function relativeKey(normalized: string): string | undefined {
   const marker = 'modules/';
@@ -59,6 +60,36 @@ export function summarizeTypeorm(summary: Record<string, unknown>): Record<strin
   return out;
 }
 
+/** Filesystem path of a summarized typeorm repo key (e.g. `orders/typeorm-orders.repository.ts`). */
+export function typeormSourcePath(key: string): string {
+  return join(SRC_MODULES_DIR, key);
+}
+
+/** True when a summarized typeorm repo's source file exists and is non-empty. */
+export function sourceFileHasContent(key: string): boolean {
+  try {
+    return statSync(typeormSourcePath(key)).size > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * SYS3-TST-001: keys of typeorm repos measured at a 0% lines floor whose source
+ * file is non-empty. A fresh 0 for a repo that has real code almost always means
+ * the repo-parity run stopped importing it — --update refuses to write the
+ * toothless floor (mirrors the in-memory ratchet's zeroFloorRefusals).
+ */
+export function zeroFloorTypeormRefusals(
+  fresh: Record<string, { lines: number; functions: number }>,
+  hasSourceContent: (key: string) => boolean
+): string[] {
+  return Object.entries(fresh)
+    .filter(([, v]) => v.lines === 0)
+    .filter(([key]) => hasSourceContent(key))
+    .map(([key]) => key);
+}
+
 /** Pure comparison with tolerance; returns failure strings (empty = pass). */
 export function ratchetTypeorm(
   fresh: Record<string, { lines: number; functions: number }>,
@@ -67,6 +98,14 @@ export function ratchetTypeorm(
   const failures: string[] = [];
   for (const required of REQUIRED) {
     if (!fresh[required]) failures.push(`${required}: absent from the coverage summary (repo-parity did not exercise it)`);
+  }
+  // SYS3-TST-001: a typeorm repo present in the fresh summary but absent from
+  // the baseline is a NEW (or renamed/re-added) SQL repository — it must not
+  // ship green without a committed floor (mirrors the in-memory ratchet).
+  for (const key of Object.keys(fresh)) {
+    if (!baseline.patterns[key]) {
+      failures.push(`${key}: new typeorm repository with no baseline floor (run \`ts-node scripts/typeorm-coverage-ratchet.ts --update\` to add it)`);
+    }
   }
   for (const [key, floors] of Object.entries(baseline.patterns)) {
     const current = fresh[key];
@@ -101,6 +140,20 @@ function main(): void {
         process.exitCode = 1;
         return;
       }
+    }
+    // SYS3-TST-001: never write a 0% lines floor for a repo whose source file
+    // has real code — that is a repo-parity run that stopped importing it, not
+    // a genuinely untested repo. --force is the conscious bypass (same escape
+    // the in-memory ratchet offers).
+    const zeroFloors = zeroFloorTypeormRefusals(fresh, sourceFileHasContent);
+    if (!process.argv.includes('--force') && zeroFloors.length > 0) {
+      console.error(
+        'Refusing to write a 0% lines floor for typeorm repo(s) with non-empty source: ' +
+          zeroFloors.join(', ') +
+          '. The repo-parity:typeorm suite did not exercise them. Add contract cases and re-try, or pass --force for a conscious 0 floor.'
+      );
+      process.exitCode = 1;
+      return;
     }
     const baseline: TypeormBaseline = {
       note:

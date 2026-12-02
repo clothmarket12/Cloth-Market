@@ -466,7 +466,7 @@ export class AdminController {
     const ctx = this.requireAdmin();
     const shop = await this.admin.findShopById(shopId);
     if (!shop) throw new HttpException('SHOP_NOT_FOUND', 404);
-    const session = this.admin.openSupportSession(shop, dto.reason, ctx.userId);
+    const session = await this.admin.openSupportSession(shop, dto.reason, ctx.userId);
     this.audit.record({
       actor: ctx.userId,
       tenantId: shop.tenantId,

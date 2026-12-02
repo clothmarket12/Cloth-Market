@@ -94,6 +94,12 @@ export class RefundAccountingService {
       await this.orders.markPaymentsRefunded?.(input.tenantId, input.orderId, input.clawbackReason);
     }
 
+    // SYS3-FIN-001 / BR-16: refunds reduce commission. Reverse the order's
+    // commission proportionally to the refunded share of the collected amount
+    // (recorded in commission_reversals), so the monthly statement locks the
+    // post-refund figure instead of a 100% commission on a returned order.
+    await this.orders.reverseCommission?.(input.tenantId, input.orderId, input.amountPaisa);
+
     if (input.customerPhone && input.amountPaisa > 0) {
       // P4-H03: reverse spend; decrement order count only on a full return.
       await this.customers.reverseOnRefund(input.tenantId, input.customerPhone, input.amountPaisa, input.isFullReturn);

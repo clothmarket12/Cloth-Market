@@ -215,9 +215,15 @@ export default function App() {
     }
   }, [buildShopsPath, buildAuditPath, loadOutbox]);
 
-  // Initial data load — fetch-on-mount pattern.
+  // Initial data load — fetch-on-mount pattern. SYS3-ADM-001: skip the burst
+  // while unauthenticated — with no token the five /admin reads would all 401
+  // and paint a spurious error banner. The login card runs refresh() itself
+  // after a successful sign-in. Reads storage directly so this stays a
+  // mount-only gate (not a hasToken-change effect, which would double-fire
+  // alongside the login card's own refresh).
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- async fetch kicked off on mount
+    if (!safeStorageGet('cm-admin-token')) return;
     void refresh();
   }, [refresh]);
 
@@ -402,6 +408,21 @@ export default function App() {
     };
   }, []);
 
+  // SYS3-ADM-001: boot session gate — an unauthenticated boot renders ONLY the
+  // login card (no shell, no empty-tab flash, no 401 burst). The login card
+  // flips hasToken on success; the session-expired handler flips it back to the
+  // login card when a refresh fails mid-session.
+  if (!hasToken) {
+    return (
+      <div className="shell">
+        <main className="content">
+          <h1 className="sr-only">ClothMarket — Platform admin</h1>
+          <LoginCard setError={setError} setHasToken={setHasToken} setShowLogin={setShowLogin} refresh={refresh} />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <>
       <div className="shell">
@@ -460,7 +481,6 @@ export default function App() {
             </button>
           </p>
         )}
-        {showLogin && <LoginCard setError={setError} setHasToken={setHasToken} setShowLogin={setShowLogin} refresh={refresh} />}
         {tab === 'shops' && (
           <ShopsTab
             shops={shops} plans={plans}

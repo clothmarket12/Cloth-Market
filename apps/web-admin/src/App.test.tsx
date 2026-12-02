@@ -23,6 +23,10 @@ const fetchMock = vi.fn();
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
+  localStorage.clear();
+  // SYS3-ADM-001: the boot gate renders only the login card without a token,
+  // so shell-rendering tests sign in first via a stored access token.
+  localStorage.setItem('cm-admin-token', 'test-access-token');
 });
 
 afterEach(() => {
@@ -75,7 +79,18 @@ describe('web-admin App', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
   });
 
-  it('AUD-C3-027: still renders the shell when localStorage.getItem throws', async () => {
+  it('SYS3-ADM-001: an unauthenticated boot renders only the login card and fires no admin requests', async () => {
+    localStorage.clear();
+    render(<App />);
+
+    expect(await screen.findByText('Admin OTP + 2FA Sign In')).toBeTruthy();
+    expect(screen.queryByText('ClothMarket · Admin')).toBeNull();
+    // The boot gate skips the unauthenticated data burst entirely.
+    const adminCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/'));
+    expect(adminCalls).toHaveLength(0);
+  });
+
+  it('AUD-C3-027: still paints (the login card) when localStorage.getItem throws', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/admin/shops')) return jsonResponse(200, emptyPage());
@@ -92,14 +107,15 @@ describe('web-admin App', () => {
       throw new Error('unexpected fetch: ' + url);
     });
     // A browser with storage blocked throws on every localStorage read; the
-    // guarded boot path must still paint the console instead of crashing.
+    // guarded boot path must still paint (now the login card, since no token
+    // can be read) instead of crashing.
     const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError: storage is blocked');
     });
     try {
       render(<App />);
-      expect(await screen.findByText('ClothMarket · Admin')).toBeTruthy();
-      expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
+      expect(await screen.findByText('Admin OTP + 2FA Sign In')).toBeTruthy();
+      expect(screen.queryByText('ClothMarket · Admin')).toBeNull();
     } finally {
       spy.mockRestore();
     }
@@ -316,8 +332,9 @@ describe('web-admin App', () => {
 
     render(<App />);
 
-    // Open the login card, fill the form and trigger sign-in.
-    fireEvent.click(await screen.findByRole('button', { name: /Sign in \(JWT/ }));
+    // SYS3-ADM-001: an unauthenticated boot renders the login card directly
+    // (no shell), so fill the form and trigger sign-in without opening it.
+    await screen.findByText('Admin OTP + 2FA Sign In');
     fireEvent.change(screen.getByPlaceholderText('Admin phone'), { target: { value: '03009999999' } });
     fireEvent.change(screen.getByPlaceholderText('6-digit OTP'), { target: { value: '123456' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify & Sign In' }));

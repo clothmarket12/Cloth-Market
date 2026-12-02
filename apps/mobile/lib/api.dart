@@ -424,22 +424,38 @@ class ApiClient {
     );
   }
 
-  Future<List<ReturnRequest>> getReturns({String? status}) async {
-    final qs = status != null && status.isNotEmpty && status.toLowerCase() != 'all'
-        ? '?status=${status.toLowerCase()}'
-        : '';
-    final res = await get('/returns$qs');
+  /// SYS3-MOB-003: one page of return requests plus the server meta.total so
+  /// the Returns tab can page through every request (the server default was a
+  /// silent 50, stranding the 51st+ pending return).
+  Future<ReturnsPage> getReturns({
+    String? status,
+    int page = 1,
+    int pageSize = 20,
+  }) async {
+    final params = <String>[
+      'page=$page',
+      'page_size=$pageSize',
+      if (status != null && status.isNotEmpty && status.toLowerCase() != 'all')
+        'status=${Uri.encodeComponent(status.toLowerCase())}',
+    ];
+    final res = await get('/returns?${params.join('&')}');
     if (res is Map && res['data'] is List) {
-      return (res['data'] as List<dynamic>)
+      final list = (res['data'] as List<dynamic>)
           .map((e) => ReturnRequest.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
+      final meta = res['meta'];
+      final total = meta is Map && meta['total'] is num
+          ? (meta['total'] as num).toInt()
+          : list.length;
+      return ReturnsPage(items: list, total: total);
     }
     if (res is List) {
-      return res
+      final list = res
           .map((e) => ReturnRequest.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList();
+      return ReturnsPage(items: list, total: list.length);
     }
-    return [];
+    return const ReturnsPage(items: [], total: 0);
   }
 
   Future<dynamic> approveReturn(
@@ -817,6 +833,14 @@ class CheckoutIdempotencyProbe {
 class ProductPage {
   const ProductPage({required this.items, required this.total});
   final List<Product> items;
+  final int total;
+}
+
+/// SYS3-MOB-003: one page of return requests plus the server meta.total so
+/// the Returns tab can page through every request (server default was 50).
+class ReturnsPage {
+  const ReturnsPage({required this.items, required this.total});
+  final List<ReturnRequest> items;
   final int total;
 }
 

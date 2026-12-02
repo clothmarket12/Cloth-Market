@@ -502,6 +502,8 @@ const urStrings = {
   'status.inactive': 'غیر فعال',
   'status.refund': 'رقم واپسی',
   'status.replace': 'تبدیلی',
+  'status.dispute_refund': 'تنازع رقم واپسی',
+  'status.refunded': 'رقم واپس کی گئی',
 
   /* ---------- Display labels for API enums (UX-012) ---------- */
   'source.pos': 'POS',

@@ -45,8 +45,18 @@ export class ReportsService {
   private window(from?: string, to?: string): { fromDate: Date; toDate: Date } {
     // F-050: Default 'Today' window aligns to PKT (UTC+05:00) day boundaries instead of server-local TZ.
     const pktToday = getPktDayRange();
-    const fromDate = from ? new Date(from) : pktToday.fromDate;
-    const toDate = to ? new Date(to) : new Date();
+    // SYS3-API-005: explicit bare YYYY-MM-DD dates expand through the same
+    // PKT-aware helper listOrders uses (getPktDayRange), so /reports/* and
+    // /orders agree on the same logical day. Previously explicit dates parsed
+    // as UTC midnight, shifting the window -5h relative to /orders.
+    let fromDate: Date;
+    let toDate: Date;
+    try {
+      fromDate = from ? getPktDayRange(from, from).fromDate : pktToday.fromDate;
+      toDate = to ? getPktDayRange(to, to).toDate : new Date();
+    } catch {
+      throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
+    }
     if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime()) || fromDate > toDate) {
       throw new HttpException({ code: 'INVALID_DATE_RANGE', message: 'Invalid from/to date parameters' }, 400);
     }

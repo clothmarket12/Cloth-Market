@@ -277,3 +277,66 @@ describe('getStoredUserPhone (UX-005)', () => {
     expect(getStoredUserPhone()).toBe('');
   });
 });
+
+describe('authenticatedBlobFetch (SYS3-XSYS-001)', () => {
+  function makeJwt(expOffsetMs: number): string {
+    const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    const body = btoa(
+      JSON.stringify({
+        tenant_id: 't-1',
+        sub: 'owner-1',
+        role: 'owner',
+        exp: Math.floor((Date.now() + expOffsetMs) / 1000)
+      })
+    )
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    return header + '.' + body + '.sig';
+  }
+
+  it('replays a 401 export once after a successful refresh', async () => {
+    vi.resetModules();
+    const { authenticatedBlobFetch, saveSession } = await import('./api');
+    saveSession(makeJwt(60_000), 'rt-1');
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { code: 'TOKEN_EXPIRED' }))
+      .mockResolvedValueOnce(jsonResponse(200, { access_token: 'new-token', refresh_token: 'rt-2' }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    const res = await authenticatedBlobFetch('/reports/sales?format=csv');
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/auth/refresh');
+    expect(localStorage.getItem('cm-dashboard-token')).toBe('new-token');
+  });
+
+  it('returns the 401 unchanged when the refresh is rejected (caller surfaces the error)', async () => {
+    vi.resetModules();
+    const { authenticatedBlobFetch, saveSession } = await import('./api');
+    saveSession(makeJwt(60_000), 'rt-revoked');
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(401, { code: 'TOKEN_EXPIRED' }))
+      .mockResolvedValueOnce(jsonResponse(401, { code: 'REFRESH_INVALID' }));
+    const res = await authenticatedBlobFetch('/reports/sales?format=csv');
+    expect(res.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // export + refresh, no replay
+  });
+
+  it('refreshes before the first attempt when the stored token is not a valid session', async () => {
+    vi.resetModules();
+    const { authenticatedBlobFetch, saveSession } = await import('./api');
+    // 'old-token' is not a JWT, so isSessionValid() is false and the helper
+    // must refresh before it ever issues the download.
+    saveSession('old-token', 'rt-1');
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { access_token: 'new-token', refresh_token: 'rt-2' }))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true }));
+    const res = await authenticatedBlobFetch('/reports/sales?format=csv');
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/auth/refresh');
+  });
+});

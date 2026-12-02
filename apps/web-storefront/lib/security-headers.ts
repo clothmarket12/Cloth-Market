@@ -1,4 +1,4 @@
-import { IMAGE_HOST, IMAGE_PROTOCOL } from './image-host';
+import { OPTIMIZABLE_IMAGE_ORIGINS } from './image-host';
 
 // cms-011: baseline response security headers for every storefront route.
 // CSP ships Report-Only first: an enforced nonce-based CSP forces dynamic
@@ -15,7 +15,11 @@ export const CSP_REPORT_PATH = '/api/csp-report';
 
 const API_ORIGIN = (process.env.NEXT_PUBLIC_API_BASE ?? 'http://localhost:3000/api/v1')
   .replace(/\/api\/v1\/?$/, '');
-const IMG_ORIGIN = `${IMAGE_PROTOCOL}://${IMAGE_HOST}`;
+// SYS3-SEC-006: derive img-src from the single optimizer allowlist (the same
+// OPTIMIZABLE_IMAGE_ORIGINS CardImage and next.config.images.remotePatterns
+// use) so promoting the Report-Only CSP to enforced cannot block local-media
+// images served from the API/media origin. The two lists can no longer drift.
+const IMG_ORIGINS = OPTIMIZABLE_IMAGE_ORIGINS.map((o) => `${o.protocol}://${o.hostname}`);
 
 export function securityHeaders() {
   const isDev = process.env.NODE_ENV === 'development';
@@ -23,7 +27,7 @@ export function securityHeaders() {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob: ${IMG_ORIGIN}`,
+    `img-src 'self' data: blob: ${IMG_ORIGINS.join(' ')}`,
     "font-src 'self'",
     `connect-src 'self' ${API_ORIGIN}`,
     "object-src 'none'",
