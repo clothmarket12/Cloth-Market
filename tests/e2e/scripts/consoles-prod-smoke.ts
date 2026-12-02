@@ -177,11 +177,13 @@ async function main(): Promise<void> {
         label: 'web-admin',
         server: admin,
         assertLoginRendered: async (page) => {
+          // SYS3-ADM-001 boot gate: the production bundle renders the
+          // OTP+2FA login card directly (no shell heading / toggle pre-auth).
           await page.getByText('Admin OTP + 2FA Sign In').waitFor({
             state: 'visible',
             timeout: 60_000
           });
-          await page.getByRole('button', { name: /Sign in \(JWT \+ 2FA\)/ }).waitFor({
+          await page.getByPlaceholder('Admin phone').waitFor({
             state: 'visible',
             timeout: 60_000
           });
