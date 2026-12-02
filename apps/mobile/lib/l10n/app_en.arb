@@ -5,6 +5,7 @@
   "devLoginSubtitle": "Staff OTP Sign-In & Dev Connection",
   "apiBaseUrl": "API base URL",
   "devBaseUrlHelp": "Emulator: 10.0.2.2 · iOS sim: localhost · Device: PC LAN IP",
+  "devBaseUrlHelpRelease": "Emulator: 10.0.2.2 · iOS sim: localhost · Self-hosted: use https",
   "chipEmulator": "Emulator",
   "chipUsbAdbReverse": "USB (adb reverse)",
   "chipLan": "LAN {ip}",

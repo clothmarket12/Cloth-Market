@@ -160,4 +160,50 @@ describe('PosScreen money rendering (qa-07)', () => {
     expect(probes.length).toBeGreaterThan(0);
     expect(screen.queryByText(/Sale complete/)).toBeNull();
   });
+
+  it('SYS-UX-014: names the tenant tax rate instead of a hardcoded 17%', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/pos/tax-classes')) return jsonResponse(200, { tax_classes: [{ code: 'std', rate_bps: 500 }] });
+      if (url.includes('/products?search=')) return jsonResponse(200, { data: [PRODUCT] });
+      return jsonResponse(200, {});
+    });
+    renderPos();
+    await addProductToCart();
+    // 500 bps (5%) on Rs 1,000.00 → Rs 50.00 tax, not the old hardcoded 17%.
+    expect(await screen.findByText(/Tax \(5% GST\): \+Rs 50\.00/)).toBeTruthy();
+    expect(screen.queryByText(/17% GST/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Charge Rs 1,050\.00/ })).toBeTruthy();
+  });
+
+  it('SYS-UX-014: falls back to the neutral label when lines mix two non-zero rates', async () => {
+    const LUXURY = {
+      id: 'p-2',
+      name: 'Silk Scarf',
+      taxClass: 'luxury',
+      variants: [{ id: 'v2', sku: 'SKU-2', pricePaisa: 100000, stock: 5, lowStockThreshold: 0 }]
+    };
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/pos/tax-classes')) {
+        return jsonResponse(200, { tax_classes: [{ code: 'std', rate_bps: 1700 }, { code: 'luxury', rate_bps: 2500 }] });
+      }
+      if (url.includes('/products?search=Kurta')) return jsonResponse(200, { data: [PRODUCT] });
+      if (url.includes('/products?search=Scarf')) return jsonResponse(200, { data: [LUXURY] });
+      return jsonResponse(200, {});
+    });
+    renderPos();
+    fireEvent.change(screen.getByPlaceholderText(/Search name or SKU/), { target: { value: 'Kurta' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(screen.getByText('Embroidered Kurta')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.change(screen.getByPlaceholderText(/Search name or SKU/), { target: { value: 'Scarf' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(screen.getByText('Silk Scarf')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    // 17% + 25% mix → no single rate to name; the neutral label must render.
+    expect(await screen.findByText(/Tax \(GST\): \+Rs 420\.00/)).toBeTruthy();
+    expect(screen.queryByText(/17% GST/)).toBeNull();
+    expect(screen.queryByText(/25% GST/)).toBeNull();
+  });
 });

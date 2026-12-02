@@ -7,11 +7,16 @@
 // of surfacing in a merchant's shop.
 //
 // SYS2-TST-006: the fixture is the SINGLE source of truth both sides consume —
-// the API-side contract suite (apps/api) POSTs this exact file to a live
-// ephemeral checkout after seeding var-1/var-2. The tests below therefore also
-// enforce that the fixture is a VALID SingleCheckoutDto (integer qty /
-// amountPaisa / discount value, allowed discount type, phone shape), so a
-// hand-edit here cannot silently produce something the server rejects.
+// the API-side contract check is apps/api/scripts/e2e.ts section 46
+// ("46. SYS-TST-011: offline replay payload contract"). It seeds the two
+// variants the fixture's `var-1`/`var-2` item placeholders reference, then
+// POSTs this exact file to POST /pos/checkout (rebinding only those two
+// placeholders onto the seeded UUIDs, in order) and asserts the live API
+// accepts it and honors the committed discount/customer/payments. The tests
+// below therefore also enforce that the fixture is a VALID SingleCheckoutDto
+// (integer qty / amountPaisa / discount value, allowed discount type, phone
+// shape), so a hand-edit here cannot silently produce something the server
+// rejects.
 //
 // Deliberately asserted:
 //   - items carry only variantId + qty (the server re-resolves price/tax/

@@ -1,4 +1,4 @@
-# ClothMarket — Release Notes v1.0 (cycle 5, QA/release-readiness)
+# ClothMarket — Release Notes v1.0 (cycle 6, QA/release-readiness)
 
 ## Release stance
 
@@ -34,23 +34,11 @@
 
 ## Verification performed in this cycle
 
-Current baselines at HEAD (the five-cycle audit program + system audit):
-
-| Check | Result |
-| --- | --- |
-| API unit (ts-node runner) | 339 suites |
-| API e2e (4 shards, strict validation gate) | 616 checks, 0 failed |
-| Contract / openapi | 164 / 206 |
-| Financial / challenger / prod-auth | 16 / 83 / 35 |
-| Concurrency / repo-parity | 6 / 14 |
-| Coverage ratchet | 16 modules, all floors green |
-| Browser tiers (Playwright tier1-4) | 26 tests |
-| web-dashboard unit (vitest) + build | 180 + build |
-| web-admin unit (vitest) + build | 57 + build |
-| storefront vitest + build + prerender | 100 + 600 pages |
-| Flutter analyze / tests | clean / 118 |
-| Harness checks | 18/18 |
-| Budgets / env-drift / deps | 23 paths / 92 keys / pass |
+Suite counts are single-sourced in [`TEST_READY.md`](../TEST_READY.md) (the
+canonical baseline at HEAD). Every gate in that file is mirrored by
+`.github/workflows/ci.yml` (plus `security.yml`, `codeql.yml`,
+`workflow-lint.yml` and the weekly `restore-drill.yml`), and master CI is
+all-green.
 
 ## Fixes landed in this cycle (QA & release readiness)
 

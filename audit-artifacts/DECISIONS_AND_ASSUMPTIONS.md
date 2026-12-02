@@ -32,4 +32,37 @@ Significant decisions with alternatives, selection rationale, risks and assumpti
 - **AUD-C1-004** (TOTP lockout): `consume` moved after the platform-admin gate so the pending-secret branch's failed-attempt increment is effective; enroll-required branch retains an explicit consume. Correct OTP+TOTP still verifies after 1-2 TOTP failures (peekVerify doesn't increment on a match).
 - **AUD-C1-002** (strict TS): error wave fixed honestly (i18n Messages index, test-only closure cast, workspace narrowing) — no `as any`.
 - **AUD-C1-048** (ratchet): c8 now runs with `--all --include src/**`, so the 16-module floors are computed over ALL source (absolute percentages dropped vs. the old loaded-only numbers; floors are enforced at the new values and can only rise).
-- Not Verified (environment, not defects): AUD-C1-049 (GitHub credentials of other accounts), AUD-C1-050 (restore-drill run history) — both need the owner's authenticated session.
+
+## Owner-verify items (GitHub-side, not verifiable from the working tree)
+
+These two findings live only in GitHub's authenticated state, so no code change
+can close them; they require the owner's session. Record the outcome in each
+`Outcome` field when the check is performed.
+
+### AUD-C1-049 — remote repo reachability + owner credentials (Medium)
+
+- **Status:** UNVERIFIABLE from the working tree (remote/credential state is
+  GitHub-side, not repo state).
+- **Manual steps:**
+  1. Run `git remote -v` and confirm the remote is
+     `https://github.com/clothmarket12/Cloth-Market.git`.
+  2. Open the repo on GitHub and confirm it is reachable (not deleted, renamed,
+     or made private-and-inaccessible) and that the owner account still holds
+     owner/admin access under Settings → Collaborators and teams.
+  3. Confirm an authenticated fetch succeeds (`git fetch origin`) with the
+     owner's credentials, and record the outcome here.
+- **Outcome:** Pending owner verification.
+
+### AUD-C1-050 — restore-drill run history (Low)
+
+- **Status:** UNVERIFIABLE from the working tree (the drill runs only as a
+  scheduled GitHub Actions cron — `restore-drill.yml` cron `0 3 * * 0` plus
+  `workflow_dispatch` — with no in-repo run record).
+- **Manual steps:**
+  1. GitHub → Actions → select the `restore-drill` workflow.
+  2. Confirm scheduled runs have executed recently (weekly) and the latest run
+     is green; record the last successful drill date here.
+  3. (Optional) trigger `Run workflow` once to prove `workflow_dispatch` works,
+     or add an in-repo run log/artifact so the drill becomes verifiable from
+     source instead of only from Actions history.
+- **Outcome:** Pending owner verification.

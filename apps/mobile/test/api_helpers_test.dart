@@ -88,6 +88,37 @@ void main() {
     });
   });
 
+  group('isReleaseAndroidCleartextHost / isCleartextAllowedForCurrentBuild (SYS-MOB-002)', () {
+    test('release allow-list accepts only the NSC whitelist literals', () {
+      expect(isReleaseAndroidCleartextHost('localhost'), isTrue);
+      expect(isReleaseAndroidCleartextHost('127.0.0.1'), isTrue);
+      expect(isReleaseAndroidCleartextHost('10.0.2.2'), isTrue);
+      expect(isReleaseAndroidCleartextHost('10.0.3.2'), isTrue);
+      expect(isReleaseAndroidCleartextHost(' 10.0.2.2 '), isTrue);
+      // A real self-hosted LAN shop IP is NOT in the release allow-list.
+      expect(isReleaseAndroidCleartextHost('192.168.1.50'), isFalse);
+      expect(isReleaseAndroidCleartextHost('10.0.0.5'), isFalse);
+      expect(isReleaseAndroidCleartextHost('172.16.0.5'), isFalse);
+      expect(isReleaseAndroidCleartextHost('169.254.1.2'), isFalse);
+      expect(isReleaseAndroidCleartextHost('8.8.8.8'), isFalse);
+      expect(isReleaseAndroidCleartextHost('example.com'), isFalse);
+    });
+
+    test('current-build guard (test runner = non-release) keeps the private-LAN rule',
+        () {
+      // flutter test runs in debug mode on the host platform, so the
+      // non-release branch applies: broader private LAN/loopback/link-local
+      // hosts are accepted, public hosts are not.
+      expect(isCleartextAllowedForCurrentBuild('10.0.2.2'), isTrue);
+      expect(isCleartextAllowedForCurrentBuild('192.168.1.50'), isTrue);
+      expect(isCleartextAllowedForCurrentBuild('172.16.0.5'), isTrue);
+      expect(isCleartextAllowedForCurrentBuild('169.254.1.2'), isTrue);
+      expect(isCleartextAllowedForCurrentBuild('localhost'), isTrue);
+      expect(isCleartextAllowedForCurrentBuild('8.8.8.8'), isFalse);
+      expect(isCleartextAllowedForCurrentBuild('example.com'), isFalse);
+    });
+  });
+
   test('SYS-SEC-003: a secure-storage failure is surfaced, never silent', () async {
     const channel =
         MethodChannel('plugins.it_nomads.com/flutter_secure_storage');

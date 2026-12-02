@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { applyLoyaltyRedemption, PAISA_PER_POINT, type TaxClassConfig } from '@clothmarket/shared';
+import { applyLoyaltyRedemption, PAISA_PER_POINT, resolveTaxRateBps, type TaxClassConfig } from '@clothmarket/shared';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { API, api, boundedFetch, formatPaisa, getActiveTenantId, getAuthHeaders, getStoredUserPhone } from '../lib/api';
 import type { CartLine, InvoiceLookup, OrderLineLookup, OrderLookup, Product } from '../lib/api';
@@ -316,6 +316,24 @@ export default function PosScreen() {
   const discountPaisa = totals.discountPaisa;
   const taxPaisa = totals.taxPaisa;
   const total = totals.totalPaisa;
+  // SYS-UX-014: name the applied class rate on the tax line. When every taxable
+  // cart line resolves to the SAME non-zero rate, show it ("Tax (17% GST)" for a
+  // 1700 bps class); mixed/zero-rate carts fall back to the neutral, rate-agnostic
+  // "Tax (GST)" label (mirrors the completed mobile fix). The rate comes from the
+  // tenant tax classes already fetched for the totals, never a hardcoded 17%.
+  const singleAppliedTaxRateBps = useMemo(() => {
+    const rates = new Set<number>();
+    for (const l of cart) {
+      if (l.unitPricePaisa * l.qty <= 0) continue;
+      const rate = resolveTaxRateBps(l.taxClass, taxClasses);
+      if (rate <= 0) continue;
+      rates.add(rate);
+      if (rates.size > 1) return null;
+    }
+    return rates.size === 1 ? [...rates][0] : null;
+  }, [cart, taxClasses]);
+  // 1700 bps -> "17", 1750 bps -> "17.5", 500 bps -> "5".
+  const formatRateBps = (bps: number): string => String(bps / 100);
   // loy-04: client mirror of the server cap in PosService.checkout
   // (loyalty.repository PAISA_PER_POINT = 100). The server recomputes
   // authoritatively — this only drives the displayed total/change/tendered.
@@ -640,7 +658,13 @@ export default function PosScreen() {
           />
         </div>
         {discountPaisa > 0 && <p>{t('pos.discountLine', { amount: formatPaisa(discountPaisa) })}</p>}
-        {taxPaisa > 0 && <p>{t('pos.taxLine', { amount: formatPaisa(taxPaisa) })}</p>}
+        {taxPaisa > 0 && (
+          <p>
+            {singleAppliedTaxRateBps !== null
+              ? t('pos.taxLineRate', { rate: formatRateBps(singleAppliedTaxRateBps), amount: formatPaisa(taxPaisa) })
+              : t('pos.taxLine', { amount: formatPaisa(taxPaisa) })}
+          </p>
+        )}
         <input
           aria-label={t('pos.customerPhoneLabel')}
           placeholder={t('pos.customerPhoneOptional')}

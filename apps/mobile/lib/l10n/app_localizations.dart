@@ -122,6 +122,12 @@ abstract class AppLocalizations {
   /// **'Emulator: 10.0.2.2 · iOS sim: localhost · Device: PC LAN IP'**
   String get devBaseUrlHelp;
 
+  /// No description provided for @devBaseUrlHelpRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'Emulator: 10.0.2.2 · iOS sim: localhost · Self-hosted: use https'**
+  String get devBaseUrlHelpRelease;
+
   /// No description provided for @chipEmulator.
   ///
   /// In en, this message translates to:

@@ -399,3 +399,101 @@ export async function checkoutStorefrontOrder(
   );
   return res.data;
 }
+
+/**
+ * Walks a storefront COD order to 'delivered' so payment is recorded and
+ * `paid_paisa > 0` (a prerequisite for the dispute-refund remedy, which
+ * rejects unpaid orders with NOTHING_TO_REFUND). Storefront checkout creates
+ * the order 'pending'; /fulfill only accepts 'processing', so the direct
+ * transitions pending -> confirmed -> processing run first, then fulfill
+ * (courier + tracking) -> shipped, then cod-delivered records the collection.
+ * Mirrors tests/e2e/tier4/t4-storefront.spec.ts's delivery walk.
+ */
+export async function deliverStorefrontCodOrder(
+  ownerClient: ApiClient,
+  order: { id: string; totalPaisa: number },
+  opts: { courier?: string; trackingNo?: string } = {}
+): Promise<void> {
+  for (const to of ['confirmed', 'processing'] as const) {
+    const step = await ownerClient.post(`/orders/${order.id}/status`, { to });
+    assert.equal(
+      step.status,
+      200,
+      `order ${order.id} status -> ${to} failed: HTTP ${step.status} ${step.rawText}`
+    );
+  }
+  const fulfill = await ownerClient.post(`/orders/${order.id}/fulfill`, {
+    courier: opts.courier ?? 'tcs',
+    tracking_no: opts.trackingNo ?? `E2E-${order.id.slice(0, 8)}`
+  });
+  assert.equal(
+    fulfill.status,
+    200,
+    `order ${order.id} fulfill failed: HTTP ${fulfill.status} ${fulfill.rawText}`
+  );
+  const delivered = await ownerClient.post(`/orders/${order.id}/cod-delivered`, {
+    cod_amount_paisa: order.totalPaisa
+  });
+  assert.equal(
+    delivered.status,
+    200,
+    `order ${order.id} cod-delivered failed: HTTP ${delivered.status} ${delivered.rawText}`
+  );
+}
+
+export interface StorefrontDisputeFixture {
+  id: string;
+  order_number: string;
+  status: string;
+}
+
+/**
+ * Files a public customer order dispute (POST /storefront/disputes). The order
+ * is resolved by number + customer phone (the phone used at checkout), exactly
+ * like the storefront tracking screen's "Report a problem" flow.
+ */
+export async function createStorefrontDispute(
+  publicClient: ApiClient,
+  opts: { slug: string; orderNumber: string; phone: string; reason?: string }
+): Promise<StorefrontDisputeFixture> {
+  const res = await publicClient.post<StorefrontDisputeFixture>('/storefront/disputes', {
+    order_number: opts.orderNumber,
+    reason: opts.reason ?? 'Item arrived damaged',
+    phone: opts.phone,
+    slug: opts.slug
+  });
+  assert.equal(
+    res.status,
+    201,
+    `Storefront dispute create failed for order ${opts.orderNumber}: HTTP ${res.status} ${res.rawText}`
+  );
+  return res.data;
+}
+
+export interface StorefrontContentReportFixture {
+  id: string;
+  target_type: string;
+  target_id: string;
+  status: string;
+}
+
+/**
+ * Files a public content report (POST /storefront/reports) for a shop (slug)
+ * or product (id). Anonymous reporters are allowed, so no phone is required.
+ */
+export async function createStorefrontContentReport(
+  publicClient: ApiClient,
+  opts: { targetType: 'shop' | 'product'; targetId: string; reason?: string }
+): Promise<StorefrontContentReportFixture> {
+  const res = await publicClient.post<StorefrontContentReportFixture>('/storefront/reports', {
+    target_type: opts.targetType,
+    target_id: opts.targetId,
+    reason: opts.reason ?? 'Misleading listing'
+  });
+  assert.equal(
+    res.status,
+    201,
+    `Storefront content report create failed for ${opts.targetType}/${opts.targetId}: HTTP ${res.status} ${res.rawText}`
+  );
+  return res.data;
+}

@@ -23,6 +23,10 @@ class AppLocalizationsUr extends AppLocalizations {
       'ایمولیٹر: 10.0.2.2 · آئی او ایس سم: localhost · ڈیوائس: پی سی لین آئی پی';
 
   @override
+  String get devBaseUrlHelpRelease =>
+      'ایمولیٹر: 10.0.2.2 · آئی او ایس سم: localhost · سیلف ہوسٹڈ: https';
+
+  @override
   String get chipEmulator => 'ایمولیٹر';
 
   @override

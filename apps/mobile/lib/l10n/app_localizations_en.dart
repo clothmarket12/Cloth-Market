@@ -23,6 +23,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Emulator: 10.0.2.2 · iOS sim: localhost · Device: PC LAN IP';
 
   @override
+  String get devBaseUrlHelpRelease =>
+      'Emulator: 10.0.2.2 · iOS sim: localhost · Self-hosted: use https';
+
+  @override
   String get chipEmulator => 'Emulator';
 
   @override

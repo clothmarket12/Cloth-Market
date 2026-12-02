@@ -2,7 +2,19 @@ import { api } from './api';
 import type { SupportLink, Shop } from '../types';
 
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-export const DASHBOARD_ORIGIN = (metaEnv.VITE_DASHBOARD_URL ?? 'http://localhost:3003').replace(/\/$/, '');
+
+/**
+ * SYS2-ADM-003: the shop-workspace support deep-link origin must never default
+ * to localhost in a shipped (production) bundle. A production build takes the
+ * origin ONLY from the build-time VITE_DASHBOARD_URL; when it is unset the
+ * support link is surfaced as unavailable (and no session is minted) instead
+ * of opening a dead localhost URL. Dev/test keep the localhost:3003 default so
+ * the console stays runnable without env; release.yml's bundle gate verifies a
+ * production bundle never carries that origin.
+ */
+export const DASHBOARD_ORIGIN = (
+  metaEnv.VITE_DASHBOARD_URL ?? (import.meta.env.PROD ? '' : 'http://localhost:3003')
+).replace(/\/$/, '');
 
 /**
  * ADM-007: mint the audited one-time support-session link and open it in a
@@ -19,6 +31,14 @@ export async function openSupportDashboardTab(args: {
   setError: (message: string) => void;
 }): Promise<void> {
   const { shop, tab, workspaceReason, clearSupportLink, setSupportLink, setError } = args;
+  if (!DASHBOARD_ORIGIN) {
+    // SYS2-ADM-003: no dashboard origin configured for this (production)
+    // build. Do not mint — the audited session would open a dead URL.
+    setError(
+      'Support dashboard URL is not configured (VITE_DASHBOARD_URL is unset); support access is unavailable in this build.'
+    );
+    return;
+  }
   clearSupportLink();
   const preOpened = window.open('about:blank', '_blank');
   if (preOpened) {

@@ -2168,11 +2168,12 @@ async function runUnitTests(): Promise<void> {
     assert.equal(validatePlatformSetting('gateway.mode', 'live').code, 'SETTING_RESERVED');
     assert.equal(validatePlatformSetting('pos.pin_threshold_paisa', '100').code, 'SETTING_RESERVED');
     assert.equal(validatePlatformSetting('announcement.text', 'hi').code, 'SETTING_RESERVED');
+    assert.equal(validatePlatformSetting('sms.gateway_url', 'https://sms.example.com/key-4242').code, 'SETTING_RESERVED');
     assert.equal(validatePlatformSetting('Bad Key!', 'x').code, 'SETTING_INVALID_VALUE');
     // Only wired keys are writable.
     assert.equal(PLATFORM_SETTINGS_SCHEMA['shop.auto_approve'].reserved, undefined);
     assert.equal(PLATFORM_SETTINGS_SCHEMA['audit.retention_days'].reserved, undefined);
-    assert.equal(PLATFORM_SETTINGS_SCHEMA['sms.gateway_url'].reserved, undefined);
+    assert.equal(PLATFORM_SETTINGS_SCHEMA['sms.gateway_url'].reserved, true);
   });
 
   await check('adm-19 validatePlatformSetting: boolean/integer/string validation + normalization', () => {
@@ -2182,11 +2183,6 @@ async function runUnitTests(): Promise<void> {
     assert.equal(validatePlatformSetting('audit.retention_days', '3651').ok, false);
     assert.equal(validatePlatformSetting('audit.retention_days', '1.5').ok, false);
     assert.deepEqual(validatePlatformSetting('audit.retention_days', ' 365 '), { ok: true, value: '365' });
-    assert.deepEqual(validatePlatformSetting('sms.gateway_url', 'https://sms.example.com/key-4242'), {
-      ok: true,
-      value: 'https://sms.example.com/key-4242'
-    });
-    assert.equal(validatePlatformSetting('sms.gateway_url', 'ftp://x').ok, false);
     // Empty clears back to the schema default (the console's Reset action).
     assert.deepEqual(validatePlatformSetting('audit.retention_days', ''), { ok: true, value: '' });
   });

@@ -119,6 +119,12 @@ const ALLOW_UNKNOWN_READS: Record<string, string> = {
   // real configuration keys are documented in the templates).
   PROD_NEXT_API_BASE: 'release.yml step variable (repository variable)',
   PROD_VITE_API_URL: 'release.yml step variable (repository variable)',
+  // SYS2-ADM-003: release.yml dashboard-origin gate step variables — computed
+  // inside the job (github.ref_type, vars.VITE_DASHBOARD_URL); the real
+  // VITE_DASHBOARD_URL build key is documented in the templates.
+  IS_TAG: 'release.yml step variable (startsWith github.ref, refs/tags/v)',
+  PROD: 'release.yml bash PROD_VITE_DASHBOARD_URL shell-word prefix (static scan artifact)',
+  PROD_VITE_DASHBOARD_URL: 'release.yml step variable (repository variable)',
   SYFT_SHA256: 'release.yml pinned syft checksum',
   SYFT_VERSION: 'release.yml pinned syft version',
   TARGET_DB: 'restore-drill.yml step variable'

@@ -5,6 +5,7 @@
   "devLoginSubtitle": "اسٹاف او ٹی پی سائن اِن اور ڈیو کنکشن",
   "apiBaseUrl": "اے پی آئی بیس یو آر ایل",
   "devBaseUrlHelp": "ایمولیٹر: 10.0.2.2 · آئی او ایس سم: localhost · ڈیوائس: پی سی لین آئی پی",
+  "devBaseUrlHelpRelease": "ایمولیٹر: 10.0.2.2 · آئی او ایس سم: localhost · سیلف ہوسٹڈ: https",
   "chipEmulator": "ایمولیٹر",
   "chipUsbAdbReverse": "یو ایس بی (adb ریورس)",
   "chipLan": "لین {ip}",
