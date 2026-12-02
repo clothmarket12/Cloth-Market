@@ -1,4 +1,4 @@
-import { safeStorageGet, safeStorageRemove, safeStorageSet } from './safeStorage';
+import { safeSessionStorageGet, safeSessionStorageRemove, safeSessionStorageSet, safeStorageGet, safeStorageRemove, safeStorageSet } from './safeStorage';
 
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
 export const API = metaEnv.VITE_API_URL ?? 'http://localhost:3000/api/v1';
@@ -6,6 +6,10 @@ export const DEFAULT_TENANT_ID = '11111111-1111-4111-8111-111111111111';
 // Dev identity headers (see tenant.middleware.ts). dash-01: they are only ever
 // sent by Vite dev builds; production builds always carry a Bearer JWT instead.
 export const HEADERS = { 'Content-Type': 'application/json', 'X-Dev-Tenant-Id': DEFAULT_TENANT_ID, 'X-Dev-User-Id': 'owner-1' };
+// SYS4-SEC-004: the refresh token is the long-lived credential; it is stored in
+// sessionStorage (per-tab, cleared on tab close) rather than persistent
+// localStorage, so a stolen 7-day credential does not survive a browser restart.
+// The short-lived access token stays in localStorage for the boot gate.
 export const REFRESH_KEY = 'cm-dashboard-refresh';
 export const USER_KEY = 'cm-dashboard-user';
 
@@ -87,8 +91,8 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | null 
 }
 
 export function getStoredRefreshToken(): string | null {
-  // AUD-C3-027: guarded storage read.
-  return safeStorageGet(REFRESH_KEY);
+  // AUD-C3-027: guarded storage read; SYS4-SEC-004: session-scoped.
+  return safeSessionStorageGet(REFRESH_KEY);
 }
 
 export function getStoredUser(): SessionUser | null {
@@ -119,10 +123,10 @@ export function saveSession(
   user?: SessionUser | null
 ): void {
   if (typeof window === 'undefined') return;
-  // AUD-C3-027: guarded storage writes.
+  // AUD-C3-027: guarded storage writes; SYS4-SEC-004: refresh is session-scoped.
   safeStorageSet('cm-dashboard-token', accessToken);
-  if (refreshToken) safeStorageSet(REFRESH_KEY, refreshToken);
-  else safeStorageRemove(REFRESH_KEY);
+  if (refreshToken) safeSessionStorageSet(REFRESH_KEY, refreshToken);
+  else safeSessionStorageRemove(REFRESH_KEY);
   // dash-21 review fix: an explicit null user argument REMOVES the stored
   // identity (rotation responses without `user` must not leave a stale one).
   if (user) safeStorageSet(USER_KEY, JSON.stringify(user));
@@ -133,9 +137,9 @@ export function saveSession(
 
 export function clearSession(): void {
   if (typeof window === 'undefined') return;
-  // AUD-C3-027: guarded storage removals.
+  // AUD-C3-027: guarded storage removals; SYS4-SEC-004: refresh is session-scoped.
   safeStorageRemove('cm-dashboard-token');
-  safeStorageRemove(REFRESH_KEY);
+  safeSessionStorageRemove(REFRESH_KEY);
   safeStorageRemove(USER_KEY);
 }
 
@@ -153,15 +157,13 @@ export function isSessionValid(): boolean {
 
 let refreshInFlight: Promise<boolean> | null = null;
 
-// AUD-C4-026: the refresh token is a consume-once secret shared by every tab of
-// this origin through localStorage. `refreshInFlight` only dedupes concurrent
-// 401s INSIDE one JS context; two tabs would still rotate the same token and
-// the loser's 401 would wipe the shared session. Serialize the rotation across
-// tabs with the Web Locks API, re-reading the token INSIDE the lock so a tab
-// that queued behind another tab's rotation adopts the fresh token instead of
-// replaying the revoked one. The fallback (no Locks API) keeps the per-tab
-// single-flight behaviour — no storage side effects, so it is safe in private
-// or insecure contexts where `navigator.locks` is unavailable.
+// AUD-C4-026 / SYS4-SEC-004: the refresh token now lives in sessionStorage
+// (per-tab), so two tabs no longer share it. The Web Locks serialization below
+// is retained as defense-in-depth: it dedupes concurrent 401s within a tab and
+// re-reads the token INSIDE the lock so a queued rotation adopts the winner's
+// fresh token instead of replaying a revoked one. The fallback (no Locks API)
+// keeps per-tab single-flight behaviour — no storage side effects, so it is
+// safe in private or insecure contexts where `navigator.locks` is unavailable.
 async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   if (locks && typeof locks.request === 'function') {

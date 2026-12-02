@@ -32,3 +32,39 @@ export function safeStorageRemove(key: string): void {
     // Storage unavailable — nothing to clear.
   }
 }
+
+// SYS4-SEC-004: the long-lived refresh token is the highest-value theft target
+// on these surfaces, so it is kept OUT of persistent localStorage and stored in
+// sessionStorage instead — it dies with the tab instead of surviving browser
+// restarts. These helpers are the guarded sessionStorage equivalents of the
+// localStorage helpers above (same SecurityError/SSR degradation).
+
+/** Read a session-scoped string, or null when storage is unavailable or the key is absent. */
+export function safeSessionStorageGet(key: string): string | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Persist a session-scoped value; a blocked store silently keeps it in-memory only. */
+export function safeSessionStorageSet(key: string, value: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // Storage unavailable (private mode / blocked) — value applies this session.
+  }
+}
+
+/** Remove a session-scoped key; a blocked store has nothing to clear. */
+export function safeSessionStorageRemove(key: string): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // Storage unavailable — nothing to clear.
+  }
+}

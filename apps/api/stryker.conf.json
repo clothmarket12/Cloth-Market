@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
-  "//": "qa-08 (6.10): opt-in mutation testing scoped to the money modules only. Each mutant runs the shared vitest suite (packages/shared tax/loyalty/format) AND the api unit suite (which exercises pos/pricing.ts). Kept out of the default CI build job on purpose — this is a slow, scheduled/developer tool. Run via `pnpm test:mutation`.",
+  "//": "qa-08 (6.10): opt-in mutation testing scoped to the money modules only. Each mutant runs the shared vitest suite (packages/shared tax/loyalty/format) AND the api unit suite (which exercises pos/pricing.ts). Kept out of the default CI build job on purpose — this is a slow, scheduled/developer tool. Run via `pnpm test:mutation`. SYS4-TST-002: thresholds.break=70 makes a surviving-mutant score below 70 fail the scheduled/on-demand money-module pass (was null = informational only).",
   "testRunner": "command",
   "commandRunner": {
     "command": "pnpm --filter @clothmarket/shared test -- --run && node -e \"process.env.NODE_ENV='test'; require('ts-node/register'); require('./scripts/unit.spec.ts')\""
@@ -17,7 +17,7 @@
   "thresholds": {
     "high": 80,
     "low": 60,
-    "break": null
+    "break": 70
   },
   "reporters": ["progress", "clear-text"],
   "cleanTempDir": true,

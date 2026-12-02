@@ -8,7 +8,15 @@ export interface MarketplaceParams {
   city: string;
   /** Positive paisa cap, or null when max_price is absent/0/invalid. */
   maxPricePaisa: number | null;
-  /** True when at least one of q/city/max_price is set on the URL. */
+  /**
+   * True when a marketplace product search should run: q or max_price is set.
+   * A city-only URL (`?city=Lahore#shops`) is a SHOP-DIRECTORY filter (cms-008
+   * resolves `city` server-side in page.tsx and passes it to ShopDirectory
+   * only), so `city` alone must NOT trigger the product-search fan-out.
+   * SYS4-WEB-002: `?city=` has a single owner — the directory. `city` still
+   * rides along as a search modifier when a search is otherwise active
+   * (e.g. the `?q=Khadi&city=Karachi` bento link).
+   */
   present: boolean;
 }
 
@@ -21,7 +29,7 @@ export function parseMarketplaceParams(params: SearchParamSource): MarketplacePa
   const q = params.get('q') ?? '';
   const city = params.get('city') ?? '';
   const maxPricePaisa = Number(params.get('max_price') ?? 0) || null;
-  return { q, city, maxPricePaisa, present: Boolean(q || city || maxPricePaisa) };
+  return { q, city, maxPricePaisa, present: Boolean(q || maxPricePaisa) };
 }
 
 /**

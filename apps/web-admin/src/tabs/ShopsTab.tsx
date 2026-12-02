@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
 import { authenticatedBlobFetch } from '../lib/session';
+import { Bdi } from '../lib/bidi';
+import { shopStatusLabel, subscriptionStatusLabel } from '../lib/shop-status';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
 import { SupportLinkNotice } from './SupportLinkNotice';
 import { ShopRowActions } from './ShopRowActions';
@@ -110,7 +112,7 @@ export default function ShopsTab(props: {
     <>
     <div className="notice info" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
       <span className="small">
-        <b>Support session</b> for {workspace.shop.name} — reason: “{workspace.reason}” · read-only support access · every dashboard tab is a new audited session · each link's one-time code expires in{' '}
+        <b>Support session</b> for <Bdi>{workspace.shop.name}</Bdi> — reason: “<Bdi>{workspace.reason}</Bdi>” · read-only support access · every dashboard tab is a new audited session · each link's one-time code expires in{' '}
         {Math.max(1, Math.round(workspace.session.expires_in / 60))} minute(s); dashboard access lasts 15 minutes
       </span>
       <button className="btn small" onClick={() => void props.openDashboardTab(workspace.shop, 'today')}>
@@ -129,26 +131,26 @@ export default function ShopsTab(props: {
     <div className="card" style={{ marginBottom: 16 }}>
       <div className="row2" style={{ marginBottom: 12 }}>
         <button className="btn small ghost" onClick={props.closeWorkspace}>← Back to shops</button>
-        <span className={'badge ' + ((props.shopDetail?.status ?? workspace.shop.status) === 'approved' ? 'ok' : (props.shopDetail?.status ?? workspace.shop.status) === 'suspended' ? 'warn' : 'info')}>{(props.shopDetail?.status ?? workspace.shop.status)}</span>
-        <span className="small muted">/{props.shopDetail.slug} · created {formatPktDateTime(props.shopDetail.createdAt)}</span>
+        <span className={'badge ' + ((props.shopDetail?.status ?? workspace.shop.status) === 'approved' ? 'ok' : (props.shopDetail?.status ?? workspace.shop.status) === 'suspended' ? 'warn' : 'info')}>{shopStatusLabel(props.shopDetail?.status ?? workspace.shop.status)}</span>
+        <span className="small muted">/<Bdi>{props.shopDetail.slug}</Bdi> · created {formatPktDateTime(props.shopDetail.createdAt)}</span>
       </div>
       <h3>Owner</h3>
       {props.shopDetail.owner ? (
-        <p className="small">{props.shopDetail.owner.name} · {props.shopDetail.owner.phone}{props.shopDetail.owner.email ? ' · ' + props.shopDetail.owner.email : ''}</p>
+        <p className="small"><Bdi>{props.shopDetail.owner.name}</Bdi> · <Bdi>{props.shopDetail.owner.phone}</Bdi>{props.shopDetail.owner.email ? ' · ' + props.shopDetail.owner.email : ''}</p>
       ) : (
         <p className="small muted">No active owner role assignment for this shop.</p>
       )}
       <h3>Settings</h3>
       <p className="small">
-        City: {props.shopDetail.settings.city || '—'} · Phone: {props.shopDetail.settings.phone || '—'} · Address: {props.shopDetail.settings.address || '—'} · Invoice prefix: {props.shopDetail.settings.invoice_prefix}
+        City: <Bdi>{props.shopDetail.settings.city || '—'}</Bdi> · Phone: <Bdi>{props.shopDetail.settings.phone || '—'}</Bdi> · Address: <Bdi>{props.shopDetail.settings.address || '—'}</Bdi> · Invoice prefix: <Bdi>{props.shopDetail.settings.invoice_prefix}</Bdi>
       </p>
       <h3>Subscription</h3>
-      <p className="small">{props.shopDetail.planName}{props.shopDetail.subscriptionCycle ? ' · ' + props.shopDetail.subscriptionCycle : ''}{props.shopDetail.subscriptionStatus ? ' · ' + props.shopDetail.subscriptionStatus : ''}</p>
+      <p className="small">{props.shopDetail.planName}{props.shopDetail.subscriptionCycle ? ' · ' + props.shopDetail.subscriptionCycle : ''}{props.shopDetail.subscriptionStatus ? ' · ' + subscriptionStatusLabel(props.shopDetail.subscriptionStatus) : ''}</p>
       {/* SYS2-ADM-002: a pending payment must show WHAT is being verified so
           "Verify payment" is not a blind activation. */}
       {props.shopDetail.subscriptionStatus === 'pending_payment' && (
         <p className="small">
-          Payment ref: <b>{props.shopDetail.subscriptionPaymentRef ?? '—'}</b> · Requested:{' '}
+          Payment ref: <b><Bdi>{props.shopDetail.subscriptionPaymentRef ?? '—'}</Bdi></b> · Requested:{' '}
           {props.shopDetail.subscriptionRequestedAt ? formatPktDateTime(props.shopDetail.subscriptionRequestedAt) : '—'}
         </p>
       )}
@@ -252,17 +254,17 @@ export default function ShopsTab(props: {
       <tbody>
         {props.shops.map((s) => (
           <tr key={s.id}>
-            <td>{s.name}</td>
-            <td>/{s.slug}</td>
-            <td>{s.city}</td>
-            <td>{s.planName}</td>
+            <td><Bdi>{s.name}</Bdi></td>
+            <td><Bdi>/{s.slug}</Bdi></td>
+            <td><Bdi>{s.city}</Bdi></td>
+            <td><Bdi>{s.planName}</Bdi></td>
             <td>
               <span className={'badge ' + (s.status === 'approved' ? 'ok' : s.status === 'suspended' ? 'warn' : 'info')}>
-                {s.status}
+                {shopStatusLabel(s.status)}
               </span>
               {s.status === 'suspended' && s.suspendedReason && (
                 <div className="small" style={{ color: 'var(--muted)', marginTop: 4 }}>
-                  “{s.suspendedReason}”
+                  “<Bdi>{s.suspendedReason}</Bdi>”
                 </div>
               )}
             </td>
@@ -350,7 +352,7 @@ export default function ShopsTab(props: {
             <td>{formatPktDateTime(a.at)}</td>
             <td>
               {a.actorLabel ?? a.actor}
-              {a.tenantName && <div className="small muted">{a.tenantName}</div>}
+              {a.tenantName && <div className="small muted"><Bdi>{a.tenantName}</Bdi></div>}
             </td>
             <td>{a.action}</td>
             <td>{a.resource}</td>

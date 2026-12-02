@@ -278,6 +278,11 @@ export default function SecurityScreen() {
   return (
     <div>
       {isOwner && !canMutate && <ReadOnlyBanner />}
+      {/* SYS4-DSH-001: the 2FA status/enroll/disable endpoints reject scoped
+          support tokens (TOKEN_SCOPE_INVALID), so hide the whole 2FA card in a
+          read-only support session instead of showing controls that always 403. */}
+      {!scoped && (
+      <>
       <div className="card" style={{ marginBottom: 14 }}>
         <strong>{t('security.accountPhone')}</strong>
         <div className="search-row" style={{ marginTop: 8 }}>
@@ -324,6 +329,8 @@ export default function SecurityScreen() {
           </div>
           {disableResult && <p className="muted" style={{ marginTop: 8 }}>{disableResult}</p>}
         </div>
+      )}
+      </>
       )}
 
       {canSetPin && (
@@ -418,6 +425,11 @@ export default function SecurityScreen() {
         </div>
       )}
 
+      {/* SYS4-SEC-002: Merchant Onboarding (Request OTP + Register shop) is a
+          real write (POST /shops/register). It must not be offered during a
+          read-only scoped support session, matching the canMutate gate on the
+          sibling mutation panels. */}
+      {!scoped && (
       <div className="card" style={{ marginTop: 14 }}>
         <strong>{t('security.merchantOnboarding')}</strong>
         <div className="form" style={{ marginTop: 8 }}>
@@ -457,6 +469,7 @@ export default function SecurityScreen() {
         </div>
         {regMsg && <p className={regOk ? 'ok' : 'error'} style={{ marginTop: 8 }}>{regMsg}</p>}
       </div>
+      )}
     </div>
   );
 }

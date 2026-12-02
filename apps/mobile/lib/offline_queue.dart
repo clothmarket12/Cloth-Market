@@ -59,6 +59,22 @@ Map<String, dynamic> buildCheckoutReplayPayload(PendingSale sale) => {
       'payments': sale.payments,
     };
 
+/// SYS4-MOB-003: derive the offline discount payload (the DiscountDto
+/// `{type, value}` shape) from the EXACT integer amount-discount paisa, not
+/// `percentValue * 100`. A comma-formatted amount discount (e.g. '1,500')
+/// double-parses to 0, so deriving from the double would silently drop a
+/// discount the display and online charge both applied.
+Map<String, dynamic>? buildOfflineDiscount(
+  String type,
+  double percentValue,
+  int amountPaisa,
+) {
+  if (type == 'percent') {
+    return percentValue > 0 ? {'type': type, 'value': percentValue.round()} : null;
+  }
+  return amountPaisa > 0 ? {'type': type, 'value': amountPaisa} : null;
+}
+
 /// SYS-MOB-001: the committed total from a checkout response/receipt.
 /// Prefers the explicit top-level `total_paisa` the API adds for offline
 /// reconciliation, falling back to the canonical nested `order.totalPaisa`
@@ -382,11 +398,16 @@ class PendingSalesStore extends ChangeNotifier {
   /// background sync committed it while the Modify Items dialog was open), so
   /// the caller keeps the dialog open and shows an error rather than claiming
   /// the edit was applied.
+  ///
+  /// SYS4-MOB-001: [customerPhone] corrects a stranded phone that the API
+  /// would reject at replay time. `null` keeps the existing value; a
+  /// (possibly empty) string replaces it — an empty string clears the phone.
   Future<bool> updateSaleItems(
     String id, {
     required List<Map<String, dynamic>> items,
     required List<Map<String, dynamic>> payments,
     int? netPaidPaisa,
+    String? customerPhone,
   }) async {
     final idx = _items.indexWhere((s) => s.id == id);
     if (idx != -1) {
@@ -401,6 +422,9 @@ class PendingSalesStore extends ChangeNotifier {
             0,
             (sum, p) => sum + (((p['amountPaisa'] ?? 0) as num).toInt()),
           );
+      final effectivePhone = customerPhone == null
+          ? old.customerPhone
+          : (customerPhone.trim().isEmpty ? null : customerPhone.trim());
       _items[idx] = PendingSale(
         id: old.id,
         items: items,
@@ -410,7 +434,7 @@ class PendingSalesStore extends ChangeNotifier {
         tenantId: old.tenantId,
         userId: old.userId,
         discount: old.discount,
-        customerPhone: old.customerPhone,
+        customerPhone: effectivePhone,
         elevationToken: old.elevationToken,
         netPaidPaisa: effectiveNetPaidPaisa,
         status: 'pending',

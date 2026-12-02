@@ -777,4 +777,114 @@ void main() {
     await api.loadTaxClasses(force: true);
     expect(calls, 2);
   });
+
+  testWidgets('SYS4-MOB-001: an invalid customer phone blocks charge until cleared',
+      (WidgetTester tester) async {
+    api.client = checkoutMock();
+    await searchAndAdd(tester);
+    await tester.ensureVisible(find.text('Exact'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exact'));
+    await tester.pumpAndSettle();
+    final charge = chargeButton();
+    await tester.ensureVisible(charge);
+    await tester.pumpAndSettle();
+
+    // Customer phone — target by its hint, not its positional index (the
+    // discount controls above it can add/remove fields across revisions).
+    final phoneField = find.widgetWithText(TextField, '03001234567');
+    await tester.enterText(phoneField, '0345'); // too short for PHONE_PATTERN
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<FilledButton>(charge).onPressed, isNull);
+    expect(find.textContaining('Customer phone is invalid'), findsOneWidget);
+
+    // Clearing the optional field re-enables charge.
+    await tester.enterText(phoneField, '');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(charge).onPressed, isNotNull);
+  });
+
+  testWidgets(
+      'SYS4-MOB-003: a comma-formatted amount discount commits the exact paisa online',
+      (WidgetTester tester) async {
+    final discountValues = <int>[];
+    api.client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'GET' && path.endsWith('/products')) {
+        return http.Response(
+            jsonEncode({'data': [productJson], 'meta': {'total': 1}}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/pos/carts')) {
+        return http.Response(jsonEncode({'id': 'cart-1'}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/items')) {
+        return http.Response(jsonEncode({'totalPaisa': 150000}), 201,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/discount')) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        discountValues.add((body['value'] as num).toInt());
+        return http.Response('{}', 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.method == 'POST' && path.endsWith('/checkout')) {
+        // 150000 net at the discounted total (taxClass zero).
+        return http.Response(
+            jsonEncode({
+              'order': {
+                'id': 'o-1',
+                'number': 'ORD-2026-00001',
+                'totalPaisa': 150000,
+                'status': 'paid',
+              },
+              'invoice': {
+                'id': 'i-1',
+                'number': 'INV-2026-00001',
+                'totalPaisa': 150000,
+              },
+              'total_paisa': 150000,
+              'change_due_paisa': 0,
+            }),
+            200,
+            headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{"message":"not found"}', 404,
+          headers: {'content-type': 'application/json'});
+    });
+
+    await searchAndAdd(tester);
+    // Add a second unit so the Rs 1,500 discount leaves a non-zero total.
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+
+    // Switch the discount unit to rupees.
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rupees').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).at(1), '1,500');
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Exact'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Exact'));
+    await tester.pumpAndSettle();
+    final charge = chargeButton();
+    await tester.ensureVisible(charge);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Charge Rs 1,500.00'), findsOneWidget);
+
+    await tester.tap(charge);
+    await tester.pumpAndSettle();
+
+    // The exact comma-aware paisa (150000), never `double * 100` of a
+    // double.tryParse('1,500') == null -> 0.
+    expect(discountValues, [150000]);
+    expect(find.text('Sale complete'), findsOneWidget);
+  });
 }

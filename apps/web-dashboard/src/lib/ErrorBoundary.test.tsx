@@ -12,6 +12,7 @@ function Bomb(): never {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -37,7 +38,7 @@ describe('ErrorBoundary (dash-03)', () => {
 
   it('clears the stored session when Sign out is clicked in the fallback', () => {
     localStorage.setItem('cm-dashboard-token', 'stale');
-    localStorage.setItem('cm-dashboard-refresh', 'rt');
+    sessionStorage.setItem('cm-dashboard-refresh', 'rt');
     render(
       <I18nProvider>
         <ErrorBoundary>
@@ -47,6 +48,6 @@ describe('ErrorBoundary (dash-03)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(localStorage.getItem('cm-dashboard-token')).toBeNull();
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBeNull();
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBeNull();
   });
 });

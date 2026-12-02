@@ -81,13 +81,15 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
   /// already carries a platform-aware, actionable message (https vs. per-shop
   /// network-security-config entry), so it is surfaced verbatim rather than
   /// flattened to the generic localized string.
-  String _errorMessage(Object error) {
+  /// SYS4-MOB-004: [l10n] is captured synchronously before the caller's await
+  /// so the error path never dereferences a deactivated widget's context.
+  String _errorMessage(Object error, AppLocalizations l10n) {
     if (error is ApiException && error.code == 'CLEARTEXT_HOST_REJECTED') {
       return error.message;
     }
     final text = error.toString();
     if (text.contains('CLEARTEXT') || text.toLowerCase().contains('cleartext')) {
-      return AppLocalizations.of(context)!.cleartextBlocked;
+      return l10n.cleartextBlocked;
     }
     return text;
   }
@@ -110,11 +112,11 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
   }
 
   Future<void> _requestOtp() async {
+    final l10n = AppLocalizations.of(context)!;
     setState(() {
       _busy = true;
       _statusMessage = null;
     });
-    final l10n = AppLocalizations.of(context)!;
     try {
       api.baseUrl = _base.text.trim();
       final res = await api.post('/auth/otp/request', {
@@ -125,16 +127,19 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
       if (devCode != null) {
         _otp.text = devCode;
       }
+      if (!mounted) return;
       setState(() =>
           _statusMessage = devCode != null ? l10n.otpSentDevCode(devCode) : l10n.otpSent);
     } catch (e) {
-      setState(() => _statusMessage = _errorMessage(e));
+      if (!mounted) return;
+      setState(() => _statusMessage = _errorMessage(e, l10n));
     } finally {
-      setState(() => _busy = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _verifyOtpAndContinue() async {
+    final l10n = AppLocalizations.of(context)!;
     setState(() {
       _busy = true;
       _statusMessage = null;
@@ -165,9 +170,10 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
         MaterialPageRoute<void>(builder: (_) => const HomeShell()),
       );
     } catch (e) {
-      setState(() => _statusMessage = _errorMessage(e));
+      if (!mounted) return;
+      setState(() => _statusMessage = _errorMessage(e, l10n));
     } finally {
-      setState(() => _busy = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 

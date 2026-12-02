@@ -35,29 +35,46 @@ Future<bool> shareInvoicePdf(BuildContext context, String invoiceId) async {
     final safe = invoiceId.trim().replaceAll(RegExp(r'[^\w.-]'), '_');
     final file = File('${dir.path}/invoice-${safe.isEmpty ? 'receipt' : safe}.pdf');
     await file.writeAsBytes(bytes, flush: true);
-    if (!context.mounted) return false;
-    // iPad requires a popover anchor for the share sheet.
-    final box = context.findRenderObject() as RenderBox?;
-    final origin =
-        box == null ? null : box.localToGlobal(Offset.zero) & box.size;
-    final result = await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path, mimeType: 'application/pdf')],
-        subject: 'Invoice ${invoiceId.trim()}',
-        sharePositionOrigin: origin,
-      ),
-    );
-    if (result.status == ShareResultStatus.unavailable) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(
-                  AppLocalizations.of(context)!.receiptShareUnavailable)),
-        );
+    // SYS4-MOB-006: the temp PDF is handed to the share sheet and then
+    // deleted in the finally below, so the app temp directory does not
+    // accumulate one PDF per shared/printed receipt for the life of the
+    // install.
+    try {
+      if (!context.mounted) return false;
+      // iPad requires a popover anchor for the share sheet.
+      final box = context.findRenderObject() as RenderBox?;
+      final origin =
+          box == null ? null : box.localToGlobal(Offset.zero) & box.size;
+      final result = await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/pdf')],
+          subject: 'Invoice ${invoiceId.trim()}',
+          sharePositionOrigin: origin,
+        ),
+      );
+      if (result.status == ShareResultStatus.unavailable) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+                content: Text(
+                    AppLocalizations.of(context)!.receiptShareUnavailable)),
+          );
+        }
+        return false;
       }
+      return true;
+    } catch (e) {
+      if (context.mounted) _showReceiptError(context, e);
       return false;
+    } finally {
+      // SYS4-MOB-006: best-effort cleanup; the share sheet holds its own copy
+      // once handed off, so the file is safe to delete.
+      try {
+        await file.delete();
+      } catch (_) {
+        // Ignore: temp files are OS-clearable.
+      }
     }
-    return true;
   } catch (e) {
     if (context.mounted) _showReceiptError(context, e);
     return false;

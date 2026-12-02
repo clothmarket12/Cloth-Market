@@ -2,12 +2,14 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
+import 'scanner_screen.dart' show ScannerScreen;
+
 
 import '../api.dart';
 import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../offline_queue.dart';
+import '../phone.dart';
 import '../tax.dart';
 import '../widgets/ltr_text.dart';
 import '../widgets/notif_bell.dart';
@@ -40,6 +42,12 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
   String get chargeDiscountType => _discountType;
   @override
   double get chargeDiscountValue => _discountValue;
+  @override
+  // SYS4-MOB-003: the exact integer amount-discount paisa (comma-aware, <=2
+  // decimals) already used for display and the online charge. The offline
+  // queue must persist the same integer so a comma-formatted amount discount
+  // is not silently dropped from the replay.
+  int get chargeDiscountAmountPaisa => _discountAmountPaisa ?? 0;
   @override
   int get chargeNetTotal => _total;
   @override
@@ -87,6 +95,12 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
 
   bool get _discountInvalid =>
       _discountType == 'amount' && _discountAmountPaisa == null;
+
+  /// SYS4-MOB-001: the optional customer phone must satisfy the server's
+  /// PHONE_PATTERN at capture time. A phone that passes here but would 400 on
+  /// replay can never be committed once queued offline, so it is rejected up
+  /// front (the cashier can clear the field or fix it).
+  bool get _customerPhoneInvalid => !isValidCustomerPhone(_customer.text);
 
   int get _discountPaisa => _discountType == 'percent'
       ? (_subtotal * _discountValue / 100).round()
@@ -175,6 +189,10 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
   }
 
   Future<void> _searchProducts() async {
+    // SYS4-MOB-004: capture localization synchronously before the first await
+    // so a post-await setState can never look up a deactivated widget's
+    // ancestor after sign-out/close.
+    final l10n = AppLocalizations.of(context)!;
     setState(() => _busy = true);
     try {
       // cs-08: route search through getProductsPage so the offline catalog
@@ -186,6 +204,7 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
         status: 'active',
       );
       final products = page.items;
+      if (!mounted) return;
       setState(() {
         _results = products;
         _error = null;
@@ -197,16 +216,17 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
       // unfiltered browse put in the shared cache.
       final cached =
           await api.loadCachedCatalog(query: _search.text, onlyActive: true);
+      if (!mounted) return;
       if (cached.isNotEmpty) {
         setState(() {
           _results = cached;
-          _error = AppLocalizations.of(context)!.offlineCatalog(cached.length);
+          _error = l10n.offlineCatalog(cached.length);
         });
       } else {
         setState(() => _error = e.toString());
       }
     } finally {
-      setState(() => _busy = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -215,7 +235,19 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
     // SYS-MOB-004: defense in depth — a draft/archived product is not sellable
     // (the server would reject the replay with PRODUCT_UNAVAILABLE after the
     // cash and goods already changed hands offline).
-    if (product.status != 'active') return;
+    // SYS4-MOB-007: surface the decline instead of a silent no-op so a cashier
+    // scanning a draft/archived SKU sees why nothing happened.
+    if (product.status != 'active') {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                AppLocalizations.of(context)!.productNotForSale(product.name)),
+          ),
+        );
+      }
+      return;
+    }
     final existing = _cart.where((l) => l.variantId == variant.id).toList();
     if (existing.isNotEmpty) {
       if (existing.first.qty >= variant.stock) {
@@ -320,7 +352,14 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
           {'variantId': line.variantId, 'qty': line.qty},
         );
       }
-      if (_discountValue > 0 && !_discountInvalid) {
+      // SYS4-MOB-003: gate on the exact integer amount-discount paisa too —
+      // a comma-formatted amount discount leaves _discountValue == 0 even
+      // though _discountAmountPaisa (and the displayed total) carry the real
+      // discount, so gating on _discountValue alone would silently drop it.
+      final hasDiscount = _discountType == 'percent'
+          ? _discountValue > 0
+          : (_discountAmountPaisa ?? 0) > 0;
+      if (hasDiscount && !_discountInvalid) {
         final discountPayloadValue = _discountType == 'percent'
             ? _discountValue.round()
             : (_discountAmountPaisa ?? 0);
@@ -656,10 +695,12 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
           TextField(
             controller: _customer,
             textDirection: TextDirection.ltr,
+            onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
                 labelText: l10n.customerPhoneOptional,
                 hintText: '03001234567',
-                border: const OutlineInputBorder()),
+                border: const OutlineInputBorder(),
+                errorText: _customerPhoneInvalid ? l10n.invalidCustomerPhone : null),
           ),
           const SizedBox(height: 12),
           Text(l10n.cashReceived, style: Theme.of(context).textTheme.titleMedium),
@@ -699,40 +740,16 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
             ),
           const SizedBox(height: 12),
           FilledButton(
-            onPressed:
-                (_cart.isEmpty || _receivedPaisa < _total || _busy || _discountInvalid) ? null : _charge,
+            onPressed: (_cart.isEmpty ||
+                    _receivedPaisa < _total ||
+                    _busy ||
+                    _discountInvalid ||
+                    _customerPhoneInvalid)
+                ? null
+                : _charge,
             child: Text(l10n.chargeTotal(formatPaisa(_total))),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class ScannerScreen extends StatefulWidget {
-  const ScannerScreen({super.key});
-
-  @override
-  State<ScannerScreen> createState() => _ScannerScreenState();
-}
-
-class _ScannerScreenState extends State<ScannerScreen> {
-  bool _popped = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(AppLocalizations.of(context)!.scanBarcode)),
-      body: MobileScanner(
-        onDetect: (capture) {
-          if (_popped) return;
-          final code =
-              capture.barcodes.isNotEmpty ? capture.barcodes.first.rawValue : null;
-          if (code != null) {
-            _popped = true;
-            Navigator.of(context).pop(code);
-          }
-        },
       ),
     );
   }

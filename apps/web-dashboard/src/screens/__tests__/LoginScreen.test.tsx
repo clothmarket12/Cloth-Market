@@ -87,7 +87,7 @@ describe('LoginScreen (dash-01)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => expect(onAuthed).toHaveBeenCalledTimes(1));
     expect(localStorage.getItem('cm-dashboard-token')).toBe(accessToken);
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-1');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-1');
   });
 
   it('shows the API error code and stays on the form when verify is rejected', async () => {

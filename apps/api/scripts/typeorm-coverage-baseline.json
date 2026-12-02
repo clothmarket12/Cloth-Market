@@ -1,7 +1,7 @@
 {
-  "note": "SYS-TST-003: per-file floors for the TypeORM persistence layer, measured by instrumenting repo-parity:typeorm with c8. Regenerate via `ts-node scripts/typeorm-coverage-ratchet.ts --update`.",
-  "generated": "2026-12-01T01:05:58.069Z",
-  "tolerance": 3,
+  "note": "SYS-TST-003: per-file floors for the TypeORM persistence layer, measured by instrumenting repo-parity:typeorm with c8. Regenerate via `ts-node scripts/typeorm-coverage-ratchet.ts --update`. SYS4-TST-006: servicePatterns floors the DB-backed service branches the suite exercises.",
+  "generated": "2026-12-02T21:24:17.348Z",
+  "tolerance": 1,
   "patterns": {
     "billing/typeorm-billing.repository.ts": {
       "lines": 98.93,
@@ -12,20 +12,34 @@
       "functions": 51.61
     },
     "customers/typeorm-customer.repository.ts": {
-      "lines": 85.76,
-      "functions": 94.73
+      "lines": 85.53,
+      "functions": 95
     },
     "loyalty/typeorm-loyalty.repository.ts": {
       "lines": 95.63,
       "functions": 100
     },
     "orders/typeorm-orders.repository.ts": {
-      "lines": 50.89,
-      "functions": 52.27
+      "lines": 58.32,
+      "functions": 58.69
     },
     "shipping/typeorm-shipping.repository.ts": {
       "lines": 46.35,
       "functions": 65
+    }
+  },
+  "servicePatterns": {
+    "common/billing/subscription-gate.ts": {
+      "lines": 92.68,
+      "functions": 100
+    },
+    "notifications/notifications.service.ts": {
+      "lines": 51.44,
+      "functions": 41.66
+    },
+    "pos/pos.service.ts": {
+      "lines": 27.76,
+      "functions": 42.85
     }
   }
 }

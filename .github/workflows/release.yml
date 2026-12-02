@@ -14,9 +14,10 @@ name: Release
 # VITE_API_URL, VITE_DASHBOARD_URL). PRODUCTION TAGS MUST SET THESE REPO
 # VARIABLES; unset variables fall back to the localhost/dev values so a
 # workflow_dispatch build stays runnable for smoke-testing. A release gate
-# fails the tag build if a bundle that was given a production API origin still
-# contains the localhost fallback, and (SYS2-ADM-003) fails a v* tag whose
-# admin bundle still contains the localhost:3003 dashboard-origin fallback.
+# fails a v* tag whose bundle still contains the localhost fallback (the
+# API-origin check is FORCED on tags — SYS4-CI-001), and (SYS2-ADM-003) fails a
+# v* tag whose admin bundle still contains the localhost:3003 dashboard-origin
+# fallback.
 #
 # SYS2-TST-001 / SYS2-DEP-001: publication is ORDERED after the tag CI battery.
 # A v* tag starts ci.yml, security.yml, workflow-lint.yml and codeql.yml
@@ -89,6 +90,12 @@ jobs:
         # SYS-DEP-001: when a production origin was supplied for an app, its
         # shipped client bundle must not still contain the localhost default
         # (that would mean the value was not threaded through the build).
+        # SYS4-CI-001: on a v* tag the API-origin check is FORCED even when the
+        # VITE_API_URL / NEXT_PUBLIC_API_BASE repo variables are unset — an
+        # unset variable falls back to http://localhost:3000/api/v1 at build
+        # time, so a tag pushed without the variable would otherwise ship
+        # admin+dashboard bundles hard-wired to localhost and this gate would
+        # be skipped in exactly the failure case.
         # SYS2-ADM-003: the shop-workspace support deep link must never fall
         # back to localhost:3003 in a shipped tag. On a v* tag the dashboard
         # origin is always a production value, so any localhost:3003 in the
@@ -114,17 +121,17 @@ jobs:
               exit 1
             fi
           }
-          if [ -n "$PROD_NEXT_API_BASE" ]; then
+          if [ "$IS_TAG" = "true" ] || [ -n "$PROD_NEXT_API_BASE" ]; then
             check_bundle storefront apps/web-storefront/.next/static/chunks 'http://localhost:3000/api/v1'
           fi
-          if [ -n "$PROD_VITE_API_URL" ]; then
+          if [ "$IS_TAG" = "true" ] || [ -n "$PROD_VITE_API_URL" ]; then
             check_bundle dashboard apps/web-dashboard/dist 'http://localhost:3000/api/v1'
             check_bundle admin apps/web-admin/dist 'http://localhost:3000/api/v1'
           fi
           if [ "$IS_TAG" = "true" ] || [ -n "$PROD_VITE_DASHBOARD_URL" ]; then
             check_bundle admin apps/web-admin/dist 'http://localhost:3003'
           fi
-          echo "release gate: no localhost fallback in client bundles that had a production origin"
+          echo "release gate: no localhost fallback in client bundles that had a production origin (forced on tags)"
 
       - name: "Release gate: tag CI battery must be green (all required workflows)"
         # SYS2-TST-001 / SYS2-DEP-001: the localhost bundle gate above proves

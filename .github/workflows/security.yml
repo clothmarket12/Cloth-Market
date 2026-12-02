@@ -42,18 +42,43 @@ jobs:
           # branch runs consume.
           cache: ${{ github.ref_type == 'branch' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile
-      - name: Fail on high/critical advisories in the workspace lockfile
-        # Baseline verified 2026-11-29 (4 low / 9 moderate, zero high).
-        # Keep this a hard gate: add an `audit` allowlist only for a reviewed,
-        # documented exception.
-        run: pnpm audit --audit-level=high --ignore GHSA-333x-w4r6-6crp
-        # FULL-GRAPH audit retained. The single ignored advisory is the
-        # dev-only cross-spawn Windows command-injection (GHSA-333x-w4r6-6crp):
-        # patching it breaks execa/stryker's ESM imports and its consumers are
-        # exclusively dev tools (stryker/c8/nestjs-cli). Every OTHER high or
-        # critical advisory still fails the gate; the ignored one stays
-        # visible via Dependabot alerts. Revisit when stryker/execa support
-        # cross-spawn >=7.1.0.
+      - name: Fail on moderate/high/critical advisories in the workspace lockfile
+        # SYS4-CI-002: gate moderate+ (was high-only, so the 9-11 moderate
+        # advisories were never gated). Baseline re-verified 2026-12-03
+        # (5 low / 11 moderate, zero high/critical). The 11 moderates are
+        # individually triaged and allowlisted below; a NEW moderate/high/
+        # critical advisory that is not allowlisted fails this gate (and the
+        # release gate polls this job's conclusion). Lows stay below the gate.
+        run: |
+          pnpm audit --audit-level=moderate \
+            --ignore GHSA-333x-w4r6-6crp \
+            --ignore GHSA-2g4f-4pwh-qvx6 \
+            --ignore GHSA-5v7r-6r5c-r473 \
+            --ignore GHSA-j47w-4g3g-c36v \
+            --ignore GHSA-36xv-jgw5-4q75 \
+            --ignore GHSA-w5hq-g745-h8pq \
+            --ignore GHSA-w74x-v6f9-j3xg \
+            --ignore GHSA-wjr9-j795-jxcr \
+            --ignore GHSA-g3hv-75wg-m249 \
+            --ignore GHSA-3g3m-2fjr-6pw4 \
+            --ignore GHSA-c859-jr93-m5j4 \
+            --ignore GHSA-6jpm-p5cq-9q44
+        # FULL-GRAPH audit retained. Allowlist (triaged 2026-12-03, all moderate,
+        # zero high/critical):
+        #   GHSA-333x-w4r6-6crp  cross-spawn   dev-only (stryker/c8/nestjs-cli) Windows cmd injection
+        #   GHSA-2g4f-4pwh-qvx6  ajv          ReDoS via `$data`; build/test schema validation, `$data` unused
+        #   GHSA-5v7r-6r5c-r473  file-type    ASF-parser infinite loop; build-time detection of trusted inputs
+        #   GHSA-j47w-4g3g-c36v  file-type    ZIP decompression bomb; build-time detection, no untrusted uploads
+        #   GHSA-36xv-jgw5-4q75  @nestjs/core injection <=11.1.17; fix is the Nest 11 major upgrade (tracked)
+        #   GHSA-w5hq-g745-h8pq  uuid         v3/v5/v6 buf bounds check; no caller-supplied buffers used
+        #   GHSA-w74x-v6f9-j3xg  fast-uri     scheme spoofing; transitive (ajv), parse-only
+        #   GHSA-wjr9-j795-jxcr  fast-uri     host confusion; transitive (ajv), no host canonicalization
+        #   GHSA-g3hv-75wg-m249  minimatch    globparts amplification; build/dev globbing, not user input
+        #   GHSA-3g3m-2fjr-6pw4  glob         AbortSignal bypass; build tooling
+        #   GHSA-c859-jr93-m5j4  minimatch    escape() over/under-match; build/dev glob escaping
+        #   GHSA-6jpm-p5cq-9q44  terser       sourcemap sourceContent leak; build-time minifier, non-secret source
+        # Every other moderate/high/critical advisory still fails the gate; the
+        # ignored ones stay visible via Dependabot alerts.
       - name: License inventory (informational)
         run: pnpm licenses list --json > licenses.json || true
       - name: Show license inventory summary

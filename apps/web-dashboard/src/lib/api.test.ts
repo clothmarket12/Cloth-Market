@@ -11,12 +11,14 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
   fetchMock.mockReset();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe('api() session lifecycle (dash-03)', () => {
@@ -32,7 +34,7 @@ describe('api() session lifecycle (dash-03)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(String(fetchMock.mock.calls[1][0])).toContain('/auth/refresh');
     expect(localStorage.getItem('cm-dashboard-token')).toBe('new-token');
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-2');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-2');
   });
 
   it('notifies session expiry once and clears tokens when refresh is rejected', async () => {
@@ -47,7 +49,7 @@ describe('api() session lifecycle (dash-03)', () => {
     await expect(api('/orders')).rejects.toMatchObject({ status: 401, code: 'TOKEN_EXPIRED' });
     expect(listener).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem('cm-dashboard-token')).toBeNull();
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBeNull();
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBeNull();
   });
 
   it('treats revocation 403 codes as session-fatal', async () => {
@@ -199,7 +201,7 @@ describe('support-session expiry (AUD-C4-023)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).not.toContain('/auth/refresh');
     expect(localStorage.getItem('cm-dashboard-token')).toBe('owner-access');
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('owner-refresh');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('owner-refresh');
     expect(localStorage.getItem('cm-dashboard-user')).not.toBeNull();
     // Only the in-memory support token is dropped.
     expect(getSupportToken()).toBeNull();
@@ -241,8 +243,8 @@ describe('cross-tab refresh serialization (AUD-C4-026)', () => {
         return jsonResponse(200, {});
       });
       localStorage.setItem('cm-dashboard-token', 'old-access');
-      localStorage.setItem('cm-dashboard-refresh', 'rt-1');
-      // Two module instances stand in for two tabs sharing localStorage.
+      sessionStorage.setItem('cm-dashboard-refresh', 'rt-1');
+      // Two module instances stand in for two tabs sharing storage.
       vi.resetModules();
       const tabA = await import('./api');
       vi.resetModules();
@@ -253,7 +255,7 @@ describe('cross-tab refresh serialization (AUD-C4-026)', () => {
       expect(requested).toContain('cm-refresh');
       // Exactly one live refresh token remains and both tabs saved the newest.
       expect(valid.size).toBe(1);
-      expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-new-' + n);
+      expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-new-' + n);
     } finally {
       Reflect.deleteProperty(navigator, 'locks');
     }

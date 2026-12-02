@@ -1,13 +1,22 @@
 import { OPTIMIZABLE_IMAGE_ORIGINS } from './image-host';
 
 // cms-011: baseline response security headers for every storefront route.
-// CSP ships Report-Only first: an enforced nonce-based CSP forces dynamic
-// rendering of every page (Next 16 CSP guide), regressing the Phase 4
-// ISR/static contract (4.15, 4.24, 4.25). AUD-C1-021: violations are now
-// actually delivered — `report-uri` (universal) and `report-to csp` (CSP3,
-// driven by the Reporting-Endpoints header) both point at the tiny collector
-// in app/api/csp-report/route.ts, so the collect-then-tighten loop is real.
-// frame-ancestors enforcement meanwhile comes from X-Frame-Options: DENY.
+// SYS4-SEC-005: the CSP is now ENFORCED in production (Content-Security-Policy)
+// so the guest-PII / order-tracking surface gets real blocking for
+// default-src/connect-src/form-action/base-uri/object-src/frame-ancestors
+// instead of report-only telemetry. Development stays Report-Only because
+// `next dev` serves over http://localhost and its Fast-Refresh WebSocket
+// (ws://localhost) is not in connect-src — enforcing there would break HMR.
+// 'unsafe-inline' remains in script-src/style-src because the static/ISR
+// contract emits inline bootstrap scripts and React inline style attributes;
+// removing it requires per-request nonces (Next 16 forces dynamic rendering),
+// which would regress the Phase 4 ISR/static contract (4.15, 4.24, 4.25) and
+// is deferred to a deliberate nonce-migration pass. AUD-C1-021: violations
+// are delivered — `report-uri` (universal) and `report-to csp` (CSP3, driven
+// by the Reporting-Endpoints header) point at the collector in
+// app/api/csp-report/route.ts, and report-uri/report-to keep working on an
+// enforced policy (blocked violations are still reported). frame-ancestors
+// enforcement is doubled by X-Frame-Options: DENY.
 
 // AUD-C1-021: collector route served by this app (relative to the document
 // origin). Kept relative so the header is valid on every deployment host.
@@ -25,6 +34,9 @@ export function securityHeaders() {
   const isDev = process.env.NODE_ENV === 'development';
   const csp = [
     "default-src 'self'",
+    // SYS4-SEC-005: 'unsafe-inline' is retained for script/style because the
+    // static/ISR contract emits inline bootstrap scripts and inline style
+    // attributes; nonces would force dynamic rendering (see header comment).
     `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob: ${IMG_ORIGINS.join(' ')}`,
@@ -34,8 +46,8 @@ export function securityHeaders() {
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-    // Inert under Report-Only (CSP3 non-fetch directive) but retained so the
-    // eventual enforced promotion already carries the HTTPS upgrade.
+    // Inert under Report-Only (CSP3 non-fetch directive) but active once
+    // enforced in production; a no-op on the already-HTTPS host.
     'upgrade-insecure-requests',
     // AUD-C1-021: deliver violations to the same-origin collector. report-uri
     // covers non-Chromium engines; report-to covers CSP3 user agents that
@@ -53,7 +65,9 @@ export function securityHeaders() {
         { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' },
         // AUD-C1-021: names the `csp` group referenced by report-to.
         { key: 'Reporting-Endpoints', value: `csp="${CSP_REPORT_PATH}"` },
-        { key: 'Content-Security-Policy-Report-Only', value: csp }
+        // SYS4-SEC-005: enforce in production; keep Report-Only in dev so HMR
+        // (ws://localhost) is not blocked.
+        { key: isDev ? 'Content-Security-Policy-Report-Only' : 'Content-Security-Policy', value: csp }
       ]
     }
   ];

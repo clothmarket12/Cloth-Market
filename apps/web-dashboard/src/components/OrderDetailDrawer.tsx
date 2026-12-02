@@ -325,7 +325,11 @@ export default function OrderDetailDrawer({ orderId, statusLabel, onClose }: Pro
                     {detail.timeline.map((ev, idx) => (
                       <li key={idx}>
                         {statusLabel(ev.status)}
-                        {ev.by ? <span className="tl-by"> · {ev.by}</span> : null}
+                        {/* SYS4-XSYS-002: legacy rows may carry a bare UUID
+                            actor — mask it instead of leaking the identifier. */}
+                        {ev.by && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ev.by)
+                          ? <span className="tl-by"> · {ev.by}</span>
+                          : null}
                         {/* dash-10 review fix: dates render LTR like the other kv dates. */}
                         <span className="tl-time"><Ltr>{formatPktDateTime(ev.at)}</Ltr></span>
                       </li>

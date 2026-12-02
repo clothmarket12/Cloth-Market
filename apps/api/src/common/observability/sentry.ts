@@ -95,3 +95,17 @@ export function captureError(err: unknown, fields?: Record<string, unknown>): vo
     // Reporting must never disturb the response path.
   }
 }
+
+/**
+ * SYS4-OPS-001: ship a background/non-HTTP failure to Sentry and the
+ * structured log. Background workers (outbox, webhooks, schedulers) run
+ * detached from any request, so they cannot rely on the ProblemFilter's
+ * captureError call. Emits one redacted JSON log line (so PII scrubbing
+ * applies uniformly) and forwards the error to Sentry when initialized — a
+ * silent no-op without a DSN. Never throws.
+ */
+export function captureBackgroundError(err: unknown, context?: Record<string, unknown>): void {
+  const message = err instanceof Error ? err.message : String(err);
+  logJson('error', 'background-error', { error: message, ...context });
+  captureError(err, context);
+}

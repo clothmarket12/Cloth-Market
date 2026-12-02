@@ -315,6 +315,7 @@ export const en = {
   'orders.trackingPrompt': 'Tracking number:',
   'orders.courierBookingWarning': 'Courier booking warning: {message}',
   'orders.codCollectedPrompt': 'COD collected (Rs):',
+  'orders.codInvalidAmount': 'Enter a valid COD amount (a positive number with up to two decimal places).',
   'orders.pickupIssued': 'Pickup code issued: {code}. Share with customer and click Verify Pickup.',
   'orders.enterPickupCode': 'Enter 4-digit pickup code:',
   /* dash-10: order detail drawer + list filters */

@@ -165,7 +165,9 @@ describe('OrdersScreen (dash-10)', () => {
     });
     renderScreen();
     expect(await screen.findByText('ORD-2026-000124')).toBeTruthy();
-    expect(screen.getByText('Refunded')).toBeTruthy();
+    // SYS4-DSH-003: 'refunded' now also appears as a status-filter option, so
+    // the row badge and the filter <option> both render 'Refunded'.
+    expect(screen.getAllByText('Refunded').length).toBeGreaterThan(0);
     expect(screen.queryByText('refunded')).toBeNull();
   });
 

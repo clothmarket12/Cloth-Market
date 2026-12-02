@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+// cms-011 + SYS4-SEC-005: the CSP is enforced in production (and in the
+// vitest NODE_ENV=test default) and Report-Only in development. Read the
+// active CSP header regardless of mode so the assertions stay correct across
+// both.
+type Header = { key: string; value: string };
+
+const activeCsp = (headers: Header[]) => {
+  const byKey = Object.fromEntries(headers.map((h) => [h.key, h.value]));
+  return byKey['Content-Security-Policy'] ?? byKey['Content-Security-Policy-Report-Only'];
+};
+
 // cms-011: dynamic import AFTER stubbing env so the module-level IMG_ORIGIN /
 // API_ORIGIN constants pick up the stub (mirrors image-host.test.ts).
 describe('security headers (cms-011)', () => {
@@ -21,7 +32,7 @@ describe('security headers (cms-011)', () => {
     expect(byKey['X-Frame-Options']).toBe('DENY');
     expect(byKey['Strict-Transport-Security']).toContain('max-age=63072000');
     expect(byKey['Strict-Transport-Security']).toContain('includeSubDomains');
-    const csp = byKey['Content-Security-Policy-Report-Only'];
+    const csp = activeCsp(rules[0].headers);
     expect(csp).toContain("default-src 'self'");
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
@@ -34,29 +45,38 @@ describe('security headers (cms-011)', () => {
     expect(csp).toContain('http://localhost:3000');
   });
 
-  it('delivers CSP reports to the same-origin collector (AUD-C1-021)', async () => {
+  it('enforces the CSP outside development and reports violations to the collector (SYS4-SEC-005)', async () => {
     vi.stubEnv('NEXT_PUBLIC_API_BASE', undefined);
     const { securityHeaders, CSP_REPORT_PATH } = await import('./security-headers');
     expect(CSP_REPORT_PATH).toBe('/api/csp-report');
-    const byKey = Object.fromEntries(
-      securityHeaders()[0].headers.map((h) => [h.key, h.value])
-    );
+    const headers = securityHeaders()[0].headers;
+    const byKey = Object.fromEntries(headers.map((h) => [h.key, h.value]));
     // CSP3 group for Chromium…
     expect(byKey['Reporting-Endpoints']).toBe('csp="/api/csp-report"');
-    const csp = byKey['Content-Security-Policy-Report-Only'];
+    // Non-dev (vitest default NODE_ENV=test) ships the ENFORCED policy.
+    const csp = byKey['Content-Security-Policy'];
+    expect(csp).toBeDefined();
     expect(csp).toContain('report-to csp');
     // …and the universally supported legacy endpoint for other engines.
     expect(csp).toContain('report-uri /api/csp-report');
-    // Report-Only must remain the shipping mode (ISR/static contract).
+    // The Report-Only header is gone outside development.
+    expect(byKey['Content-Security-Policy-Report-Only']).toBeUndefined();
+  });
+
+  it('keeps the CSP Report-Only in development so HMR is not blocked (SYS4-SEC-005)', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const { securityHeaders } = await import('./security-headers');
+    const byKey = Object.fromEntries(
+      securityHeaders()[0].headers.map((h) => [h.key, h.value])
+    );
+    expect(byKey['Content-Security-Policy-Report-Only']).toBeDefined();
     expect(byKey['Content-Security-Policy']).toBeUndefined();
   });
 
   it('uses a custom S3 host in img-src', async () => {
     vi.stubEnv('NEXT_PUBLIC_S3_ENDPOINT', 'https://cdn.myco.dev');
     const { securityHeaders } = await import('./security-headers');
-    const csp = securityHeaders()[0].headers.find(
-      (h) => h.key === 'Content-Security-Policy-Report-Only'
-    )!.value;
+    const csp = activeCsp(securityHeaders()[0].headers);
     expect(csp).toContain('https://cdn.myco.dev');
     expect(csp).not.toContain('storage.clothmarket.pk');
   });
@@ -64,14 +84,10 @@ describe('security headers (cms-011)', () => {
   it('adds unsafe-eval to script-src in development only', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     const { securityHeaders } = await import('./security-headers');
-    const devCsp = securityHeaders()[0].headers.find(
-      (h) => h.key === 'Content-Security-Policy-Report-Only'
-    )!.value;
+    const devCsp = activeCsp(securityHeaders()[0].headers);
     expect(devCsp).toContain("'unsafe-eval'");
     vi.stubEnv('NODE_ENV', 'production');
-    const prodCsp = securityHeaders()[0].headers.find(
-      (h) => h.key === 'Content-Security-Policy-Report-Only'
-    )!.value;
+    const prodCsp = activeCsp(securityHeaders()[0].headers);
     expect(prodCsp).not.toContain("'unsafe-eval'");
   });
 
@@ -83,9 +99,7 @@ describe('security headers (cms-011)', () => {
     vi.stubEnv('NEXT_PUBLIC_MEDIA_BASE_URL', 'https://media.clothmarket.pk');
     const { OPTIMIZABLE_IMAGE_ORIGINS } = await import('./image-host');
     const { securityHeaders } = await import('./security-headers');
-    const csp = securityHeaders()[0].headers.find(
-      (h) => h.key === 'Content-Security-Policy-Report-Only'
-    )!.value;
+    const csp = activeCsp(securityHeaders()[0].headers);
     const imgSrc = /img-src\s+([^;]+)/.exec(csp)?.[1] ?? '';
     const hostSet = new Set(imgSrc.split(/\s+/).filter((s) => s && !s.startsWith("'")));
     expect(OPTIMIZABLE_IMAGE_ORIGINS.length).toBeGreaterThanOrEqual(4);

@@ -72,6 +72,11 @@ for (const scan of scanDirs) {
   for (const full of walkFiles(join(root, scan.dir), exts)) {
     const rel = full.slice(root.length + 1).split('\\').join('/');
     if (budgetedPaths.has(rel)) continue;
+    // SYS4-TST-003: the web/api scan surfaces keep their unit suites co-located
+    // (*.test.* / *.spec.*). The complexity budget targets shipped source, not
+    // test fixtures, so skip them (mirrors the coverage ratchet's source
+    // filter; the Dart mobile scans are unaffected — no such files under lib/).
+    if (/\.(test|spec)\.[jt]sx?$/.test(rel)) continue;
     const lines = countLines(readFileSync(full, 'utf8'));
     if (lines > scan.maxLines) {
       failures.push(`${rel}: ${lines} lines exceeds the ${scan.maxLines}-line scan threshold and has no budget entry (add a budget or split the file)`);

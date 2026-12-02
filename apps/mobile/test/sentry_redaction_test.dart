@@ -85,4 +85,33 @@ void main() {
     expect(event.breadcrumbs!.single.data!['body'], '[REDACTED]');
     expect(event.breadcrumbs!.single.data!['url'], '/orders/[REDACTED]');
   });
+
+  test('SYS4-MOB-005: redactSentryEvent scrubs the request subtree and contexts', () {
+    final event = SentryEvent(
+      message: SentryMessage('request failed'),
+      request: SentryRequest(
+        url: 'https://api.example.com/orders/03001234567?phone=03001234567',
+        method: 'POST',
+        queryString: 'phone=03001234567',
+        cookies: 'session=03001234567',
+        fragment: '03001234567',
+        headers: {'Authorization': 'Bearer 03001234567'},
+      ),
+    );
+    // Free-form / unknown context values are scrubbed; a typed device context
+    // object is left alone.
+    event.contexts['custom'] = {'phone': '03001234567'};
+    event.contexts['freeString'] = 'call 03001234567';
+
+    redactSentryEvent(event);
+
+    final request = event.request!;
+    expect(request.url, 'https://api.example.com/orders/[REDACTED]?phone=[REDACTED]');
+    expect(request.queryString, 'phone=[REDACTED]');
+    expect(request.cookies, 'session=[REDACTED]');
+    expect(request.fragment, '[REDACTED]');
+    expect(request.headers['Authorization'], 'Bearer [REDACTED]');
+    expect((event.contexts['custom'] as Map)['phone'], '[REDACTED]');
+    expect(event.contexts['freeString'], 'call [REDACTED]');
+  });
 }

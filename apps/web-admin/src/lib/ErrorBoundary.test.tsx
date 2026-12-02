@@ -11,6 +11,7 @@ function Bomb(): never {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -18,6 +19,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe('ErrorBoundary (AUD-C1-041)', () => {
@@ -35,7 +37,7 @@ describe('ErrorBoundary (AUD-C1-041)', () => {
 
   it('clears the stored admin session when Sign out is clicked', () => {
     localStorage.setItem('cm-admin-token', 'stale');
-    localStorage.setItem('cm-admin-refresh', 'rt');
+    sessionStorage.setItem('cm-admin-refresh', 'rt');
     render(
       <ErrorBoundary>
         <Bomb />
@@ -43,6 +45,6 @@ describe('ErrorBoundary (AUD-C1-041)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(localStorage.getItem('cm-admin-token')).toBeNull();
-    expect(localStorage.getItem('cm-admin-refresh')).toBeNull();
+    expect(sessionStorage.getItem('cm-admin-refresh')).toBeNull();
   });
 });

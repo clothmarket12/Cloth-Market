@@ -1133,4 +1133,23 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get cleartextBlocked =>
       'سادہ ایچ ٹی ٹی پی کنکشن مسدود ہے۔ https پتہ، یا localhost / نجی لین سرور کا پتہ استعمال کریں۔';
+
+  @override
+  String get invalidCustomerPhone =>
+      'کسٹمر کا فون نمبر غلط ہے — 10 سے 15 ہندسوں کا نمبر استعمال کریں یا اسے خالی چھوڑ دیں۔';
+
+  @override
+  String productNotForSale(String name) {
+    return '$name فروخت کے لیے دستیاب نہیں ہے (ڈرافٹ یا آرکائیو شدہ)۔';
+  }
+
+  @override
+  String get cameraPermissionDenied =>
+      'بارکوڈ اسکین کرنے کے لیے کیمرے کی اجازت درکار ہے۔ سیٹنگز میں کیمرے تک رسائی دیں۔';
+
+  @override
+  String get cameraUnavailable => 'اس ڈیوائس پر کیمرہ دستیاب نہیں ہے۔';
+
+  @override
+  String get openSettings => 'سیٹنگز کھولیں';
 }

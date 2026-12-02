@@ -45,6 +45,13 @@ export interface InvoicePdfData {
     type: 'sale' | 'credit' | 'subscription';
     totalPaisa: number;
     taxBreakdown: { taxClass: string; rateBps: number; amountPaisa: number }[];
+    // SYS4-XSYS-001: composition fields so the printed document reconciles to
+    // the grand total (items + tax + shipping - discount = TOTAL). Absent on
+    // legacy invoices (nullable columns, pre-backfill) — those render without
+    // the new rows, exactly as before.
+    subtotalPaisa?: number;
+    discountPaisa?: number;
+    shippingPaisa?: number;
     voided: boolean;
     voidReason?: string;
     createdAt: string;
@@ -148,6 +155,21 @@ function contentStream(d: InvoicePdfData): string {
       parts.push(pdfTextRight(formatPaisa(t.amountPaisa), RIGHT, rowY, 9));
       rowY -= 15;
     }
+  }
+
+  // SYS4-XSYS-001: discount/delivery rows so items + tax + shipping - discount
+  // reconciles to the grand total. Only rendered when the invoice carries the
+  // post-migration composition fields (legacy invoices render unchanged).
+  if (typeof inv.discountPaisa === 'number' && inv.discountPaisa > 0) {
+    rowY -= 3;
+    parts.push(pdfText('Discount', M, rowY, 9, { gray: 0.45 }));
+    parts.push(pdfTextRight(formatPaisa(-inv.discountPaisa), RIGHT, rowY, 9));
+    rowY -= 15;
+  }
+  if (typeof inv.shippingPaisa === 'number' && inv.shippingPaisa > 0) {
+    parts.push(pdfText('Delivery', M, rowY, 9, { gray: 0.45 }));
+    parts.push(pdfTextRight(formatPaisa(inv.shippingPaisa), RIGHT, rowY, 9));
+    rowY -= 15;
   }
 
   // Grand total.

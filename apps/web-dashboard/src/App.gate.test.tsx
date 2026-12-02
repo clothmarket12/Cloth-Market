@@ -31,6 +31,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
+  sessionStorage.clear();
   // adm-06: the in-memory support token is module state — clear it so no
   // test inherits another test's support session.
   clearSupportToken();
@@ -44,6 +45,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   fetchMock.mockReset();
   localStorage.clear();
+  sessionStorage.clear();
   clearSupportToken();
   window.history.replaceState({}, '', '/');
 });
@@ -133,7 +135,7 @@ describe('App session gate (dash-01)', () => {
       'cm-dashboard-token',
       makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111' }, -60_000)
     );
-    localStorage.setItem('cm-dashboard-refresh', 'rt-valid');
+    sessionStorage.setItem('cm-dashboard-refresh', 'rt-valid');
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/auth/refresh')) {
@@ -151,7 +153,7 @@ describe('App session gate (dash-01)', () => {
     });
     renderApp();
     expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy();
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-rotated');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-rotated');
   });
 
   it('falls back to the LoginScreen when refresh is rejected', async () => {
@@ -159,7 +161,7 @@ describe('App session gate (dash-01)', () => {
       'cm-dashboard-token',
       makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111' }, -60_000)
     );
-    localStorage.setItem('cm-dashboard-refresh', 'rt-revoked');
+    sessionStorage.setItem('cm-dashboard-refresh', 'rt-revoked');
     shellFetchMock();
     renderApp();
     expect(await screen.findByText('Sign in to your shop')).toBeTruthy();
@@ -371,7 +373,7 @@ describe('support code sessions (adm-06)', () => {
     await screen.findByRole('button', { name: 'Sign out' });
     // The support token lives in module memory only — localStorage stays clean.
     expect(localStorage.getItem('cm-dashboard-token')).toBeNull();
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBeNull();
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBeNull();
     expect(await screen.findByText(/Viewing shop “demo-shop”/)).toBeTruthy();
     const exchangeCalls = fetchMock.mock.calls.filter((c) =>
       String(c[0]).includes('/admin/support-session/exchange')
@@ -399,7 +401,7 @@ describe('support code sessions (adm-06)', () => {
   it('exitSupportSession never calls /auth/logout and preserves the stored owner session', async () => {
     const ownerToken = makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'owner-1' }, 60_000);
     localStorage.setItem('cm-dashboard-token', ownerToken);
-    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    sessionStorage.setItem('cm-dashboard-refresh', 'rt-owner');
     shellFetchMock();
     exchangeMock();
     window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE + '&shop=demo-shop');
@@ -409,13 +411,13 @@ describe('support code sessions (adm-06)', () => {
     const logoutCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/logout'));
     expect(logoutCalls.length).toBe(0);
     expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
   });
 
   it('AUD-C3-028: sign-out during a support session preserves the owner session and never calls /auth/logout', async () => {
     const ownerToken = makeJwt({ tenant_id: '11111111-1111-4111-8111-111111111111', sub: 'owner-1' }, 60_000);
     localStorage.setItem('cm-dashboard-token', ownerToken);
-    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    sessionStorage.setItem('cm-dashboard-refresh', 'rt-owner');
     shellFetchMock();
     exchangeMock();
     window.history.replaceState({}, '', '?support_code=' + SUPPORT_CODE + '&shop=demo-shop');
@@ -427,7 +429,7 @@ describe('support code sessions (adm-06)', () => {
     const logoutCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/auth/logout'));
     expect(logoutCalls.length).toBe(0);
     expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
   });
 
   it('the expiry timer clears the in-memory support token', async () => {
@@ -480,7 +482,7 @@ describe('legacy support_token boot (AUD-C4-024)', () => {
   it('registers the scoped token in module memory and never writes the owner slot', async () => {
     const ownerToken = ownerJwt();
     localStorage.setItem('cm-dashboard-token', ownerToken);
-    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    sessionStorage.setItem('cm-dashboard-refresh', 'rt-owner');
     shellFetchMock();
     const supportToken = scopedJwt();
     window.history.replaceState({}, '', '?support_token=' + supportToken + '&shop=demo-shop&tab=today');
@@ -489,7 +491,7 @@ describe('legacy support_token boot (AUD-C4-024)', () => {
     expect(getSupportToken()).toBe(supportToken);
     // The legacy token must NOT land in the owner's storage slot.
     expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
     expect(await screen.findByText(/Viewing shop “demo-shop”/)).toBeTruthy();
     // The support token is scrubbed from the URL; ?tab= survives.
     expect(window.location.search).toBe('?tab=today');
@@ -498,7 +500,7 @@ describe('legacy support_token boot (AUD-C4-024)', () => {
   it('sign-out ends only the support view and preserves the stored owner session', async () => {
     const ownerToken = ownerJwt();
     localStorage.setItem('cm-dashboard-token', ownerToken);
-    localStorage.setItem('cm-dashboard-refresh', 'rt-owner');
+    sessionStorage.setItem('cm-dashboard-refresh', 'rt-owner');
     shellFetchMock();
     window.history.replaceState({}, '', '?support_token=' + scopedJwt() + '&shop=demo-shop');
     renderApp();
@@ -508,7 +510,7 @@ describe('legacy support_token boot (AUD-C4-024)', () => {
     expect(logoutCalls.length).toBe(0);
     expect(getSupportToken()).toBeNull();
     expect(localStorage.getItem('cm-dashboard-token')).toBe(ownerToken);
-    expect(localStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
+    expect(sessionStorage.getItem('cm-dashboard-refresh')).toBe('rt-owner');
   });
 });
 

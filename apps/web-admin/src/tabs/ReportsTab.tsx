@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, formatPaisa, formatPktDateTime, toHundredths } from '../lib/api';
 import OrderCaseBlock from '../components/OrderCaseBlock';
+import { Bdi } from '../lib/bidi';
+import { shopStatusLabel } from '../lib/shop-status';
 import type { AdminReport, AdminReportsMeta, AdminReportsResponse, ReportDetail } from '../types';
+import { CaseHistoryTable } from './CaseHistoryTable';
 
 // Reports tab (ARCH-008): dispute/content case queue with filters, bulk actions, case detail, remedies, moderation.
 export default function ReportsTab(props: {
@@ -226,10 +229,11 @@ export default function ReportsTab(props: {
           <button className="btn small ghost" onClick={() => setReportDetail(null)}>Close</button>
         </div>
         <p className="small" style={{ margin: '0 0 8px' }}>
-          Reporter: {reportDetail.reporterName || '—'}{reportDetail.reporterPhone ? ' (' + reportDetail.reporterPhone + ')' : ''}
-          {' · '}Tenant: {reportDetail.tenantName || reportDetail.tenantId.slice(0, 8)}
+          Reporter: <Bdi>{reportDetail.reporterName || '—'}</Bdi>
+          {reportDetail.reporterPhone && <> (<Bdi>{reportDetail.reporterPhone}</Bdi>)</>}
+          {' · '}Tenant: <Bdi>{reportDetail.tenantName || reportDetail.tenantId.slice(0, 8)}</Bdi>
         </p>
-        <p className="small" style={{ margin: '0 0 8px' }}>“{reportDetail.reason}”</p>
+        <p className="small" style={{ margin: '0 0 8px' }}>“<Bdi>{reportDetail.reason}</Bdi>”</p>
         <p className="small" style={{ margin: '0 0 8px' }}>
           <span className={'badge ' + (reportDetail.status === 'open' ? 'warn' : reportDetail.status === 'resolved' ? 'ok' : 'muted')}>{reportDetail.status}</span>{' '}
           {reportDetail.outcome && <span className="badge info">{reportDetail.outcome}</span>}{' '}
@@ -239,42 +243,25 @@ export default function ReportsTab(props: {
             {reportDetail.resolvedAt ? ' · resolved ' + formatPktDateTime(reportDetail.resolvedAt) + (reportDetail.resolvedByName ? ' by ' + reportDetail.resolvedByName : '') : ''}
           </span>
         </p>
-        {reportDetail.resolution && <p className="small" style={{ margin: '0 0 8px' }}>Resolution: “{reportDetail.resolution}”</p>}
+        {reportDetail.resolution && <p className="small" style={{ margin: '0 0 8px' }}>Resolution: “<Bdi>{reportDetail.resolution}</Bdi>”</p>}
         {reportDetail.target?.order && <OrderCaseBlock order={reportDetail.target.order} />}
         {reportDetail.target?.product && (
           <div className="small">
-            Product: {reportDetail.target.product.name} · status{' '}
+            Product: <Bdi>{reportDetail.target.product.name}</Bdi> · status{' '}
             <span className={'badge ' + (reportDetail.target.product.status === 'active' ? 'ok' : 'muted')}>{reportDetail.target.product.status}</span>
-            {' · '}variants: {reportDetail.target.product.variants.map((v) => v.sku + ' (' + formatPaisa(v.pricePaisa) + ', stock ' + v.stock + ')').join('; ')}
-            {' · '}shop: {reportDetail.target.product.shop?.name ?? '—'}
+            {' · '}variants: {reportDetail.target.product.variants.map((v) => <Bdi key={v.sku}>{v.sku}</Bdi> + ' (' + formatPaisa(v.pricePaisa) + ', stock ' + v.stock + ')').join('; ')}
+            {' · '}shop: <Bdi>{reportDetail.target.product.shop?.name ?? '—'}</Bdi>
           </div>
         )}
         {reportDetail.target?.shop && (
           <div className="small">
-            Shop: {reportDetail.target.shop.name} (/{reportDetail.target.shop.slug}) · status{' '}
-            <span className={'badge ' + (reportDetail.target.shop.status === 'approved' ? 'ok' : 'warn')}>{reportDetail.target.shop.status}</span>
-            {reportDetail.target.shop.suspendedReason && <span style={{ color: 'var(--muted)' }}> — “{reportDetail.target.shop.suspendedReason}”</span>}
+            Shop: <Bdi>{reportDetail.target.shop.name}</Bdi> (<Bdi>/{reportDetail.target.shop.slug}</Bdi>) · status{' '}
+            <span className={'badge ' + (reportDetail.target.shop.status === 'approved' ? 'ok' : 'warn')}>{shopStatusLabel(reportDetail.target.shop.status)}</span>
+            {reportDetail.target.shop.suspendedReason && <span style={{ color: 'var(--muted)' }}> — “<Bdi>{reportDetail.target.shop.suspendedReason}</Bdi>”</span>}
           </div>
         )}
         {reportDetail.history.length > 0 && (
-          <div style={{ marginTop: 10 }}>
-            <h4 className="small">Case history</h4>
-            <div className="tablewrap">
-            <table>
-              <thead><tr><th>At</th><th>Actor</th><th>Action</th><th>Reason</th></tr></thead>
-              <tbody>
-                {reportDetail.history.map((h, i) => (
-                  <tr key={i}>
-                    <td className="small">{formatPktDateTime(h.at)}</td>
-                    <td className="small">{h.actor ?? '—'}</td>
-                    <td className="small">{h.action}</td>
-                    <td className="small">{h.reason ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            </div>
-          </div>
+          <CaseHistoryTable history={reportDetail.history} />
         )}
         {reportDetail.status === 'open' && (
           <div className="row2" style={{ marginTop: 12 }}>
@@ -283,8 +270,17 @@ export default function ReportsTab(props: {
                 <button className="btn small" disabled={reportBusy !== null} onClick={() => void actOnReport(reportDetail, 'resolve')}>Resolve</button>{' '}
                 <button className="btn small" disabled={reportBusy !== null} onClick={() => void ruleOnReport('ruled_buyer')}>Rule for buyer</button>{' '}
                 <button className="btn small" disabled={reportBusy !== null} onClick={() => void ruleOnReport('ruled_shop')}>Rule for shop</button>{' '}
-                <button className="btn small" disabled={reportBusy !== null} onClick={() => void remedyOnReport('refund')}>Refund</button>{' '}
-                <button className="btn small warn" disabled={reportBusy !== null} onClick={() => void remedyOnReport('cancel')}>Cancel order</button>{' '}
+                {/* SYS4-ADM-001: Refund/Cancel order are order-specific remedies;
+                    a dispute can target a product or shop instead, so only offer
+                    them when an order target actually exists. */}
+                {reportDetail.target?.order ? (
+                  <>
+                    <button className="btn small" disabled={reportBusy !== null} onClick={() => void remedyOnReport('refund')}>Refund</button>{' '}
+                    <button className="btn small warn" disabled={reportBusy !== null} onClick={() => void remedyOnReport('cancel')}>Cancel order</button>{' '}
+                  </>
+                ) : (
+                  <span className="small muted">No order target — refund/cancel unavailable.</span>
+                )}
               </>
             )}
             {reportDetail.kind === 'content' && (
@@ -349,9 +345,9 @@ export default function ReportsTab(props: {
             </td>
             {/* AUD-C1-042: real button (not a row onClick) — keyboard-reachable case detail. */}
             <td className="small truncate" title={r.targetType + ' #' + r.targetId}><button type="button" className="link" onClick={() => void openReportDetail(r.id)}>{r.targetType} #{r.targetId}</button></td>
-            <td>{r.tenantName || r.tenantId.slice(0, 8)}</td>
-            <td className="small">{r.reporterName || '—'}{r.reporterPhone ? ' (' + r.reporterPhone + ')' : ''}</td>
-            <td className="small truncate" title={r.reason}>{r.reason}</td>
+            <td><Bdi>{r.tenantName || r.tenantId.slice(0, 8)}</Bdi></td>
+            <td className="small"><Bdi>{r.reporterName || '—'}</Bdi>{r.reporterPhone && <> (<Bdi>{r.reporterPhone}</Bdi>)</>}</td>
+            <td className="small truncate" title={r.reason}><Bdi>{r.reason}</Bdi></td>
             <td>
               <span className={'badge ' + (r.status === 'open' ? 'warn' : r.status === 'resolved' ? 'ok' : 'muted')}>
                 {r.status}

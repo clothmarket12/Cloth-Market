@@ -1,5 +1,6 @@
-﻿import { Body, Controller, Get, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
+﻿import { Body, Controller, Get, Headers, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { Readable } from 'node:stream';
+import { JwtService } from '@nestjs/jwt';
 import { IsArray, ArrayMaxSize, ArrayMinSize, IsBoolean, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { AuditService } from '../../common/audit/audit.service';
@@ -775,10 +776,33 @@ export class RegisterShopDto {
 
 @Controller('shops')
 export class ShopPublicController {
-  constructor(private readonly admin: AdminService, private readonly audit: AuditService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly audit: AuditService,
+    private readonly jwt: JwtService
+  ) {}
 
   @Post('register')
-  async register(@Body() dto: RegisterShopDto) {
+  async register(@Body() dto: RegisterShopDto, @Headers('authorization') authorization?: string) {
+    // SYS4-SEC-002: POST /shops/register is public, but a scoped read-only
+    // support-session token must not be able to register a new shop. The
+    // tenant middleware treats this route as a tokenless passthrough, so the
+    // scoped claim is checked directly here (mirrors resolvePhone's
+    // TOKEN_SCOPE_INVALID default-deny in auth.controller.ts).
+    if (authorization?.startsWith('Bearer ')) {
+      let payload: Record<string, unknown>;
+      try {
+        payload = this.jwt.verify(authorization.slice(7)) as Record<string, unknown>;
+      } catch {
+        throw new HttpException({ code: 'AUTH_REQUIRED', message: 'Invalid or expired token' }, 401);
+      }
+      if (payload.scoped === true) {
+        throw new HttpException(
+          { code: 'TOKEN_SCOPE_INVALID', message: 'Read-only support tokens cannot register shops' },
+          403
+        );
+      }
+    }
     const result = await this.admin.registerShop({
       slug: dto.slug,
       name: dto.name,
