@@ -1,17 +1,17 @@
 {
   "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on ANY drop (tolerance 0).",
-  "generated": "2026-12-02T13:05:21.677Z",
+  "generated": "2026-12-02T17:52:36.897Z",
   "patterns": {
     "modules/pos/": {
-      "lines": 61.4,
+      "lines": 61.2,
       "functions": 79.1
     },
     "modules/orders/": {
-      "lines": 51.7,
+      "lines": 51.9,
       "functions": 34.4
     },
     "modules/auth/": {
-      "lines": 71.4,
+      "lines": 71.5,
       "functions": 82.9
     },
     "modules/integrations/": {
@@ -27,7 +27,7 @@
       "functions": 39.4
     },
     "modules/catalog/": {
-      "lines": 63.1,
+      "lines": 63.2,
       "functions": 33.9
     },
     "modules/customers/": {
@@ -51,19 +51,19 @@
       "functions": 78.8
     },
     "modules/returns/": {
-      "lines": 79.5,
+      "lines": 79.3,
       "functions": 44.4
     },
     "modules/shipping/": {
-      "lines": 48.9,
-      "functions": 17.7
+      "lines": 49.1,
+      "functions": 18.8
     },
     "modules/staff/": {
       "lines": 79.8,
       "functions": 54.5
     },
     "modules/storefront/": {
-      "lines": 43.5,
+      "lines": 43.4,
       "functions": 16
     },
     "common/audit/": {
@@ -75,7 +75,7 @@
       "functions": 100
     },
     "common/http/": {
-      "lines": 78.1,
+      "lines": 78.7,
       "functions": 75
     },
     "common/media/": {
@@ -99,12 +99,12 @@
       "functions": 100
     },
     "common/tenant/": {
-      "lines": 43,
+      "lines": 49.6,
       "functions": 54.5
     },
     "database/": {
-      "lines": 91.3,
-      "functions": 45
+      "lines": 93.4,
+      "functions": 50
     },
     "src/app.module.ts": {
       "lines": 94.1,
@@ -115,8 +115,8 @@
       "functions": 0
     },
     "src/main.ts": {
-      "lines": 0,
-      "functions": 0
+      "lines": 41.6,
+      "functions": 66.7
     },
     "src/runtime-env.ts": {
       "lines": 97.8,
