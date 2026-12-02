@@ -316,3 +316,11 @@ The fourth full-platform audit found **37 findings (0 Critical, 2 High, 12 Mediu
 **FINAL VERDICT — CI run 46983015246 (9ece4b4): ALL FIVE JOBS GREEN** (build, e2e, browser-e2e incl. tiers 1-4 + both production smokes, mobile, clean-checkout-smoke).
 
 Report: audit-artifacts/SYSTEM_AUDIT_REPORT_v4.html · Findings: system-findings-v4.json.
+
+## SYSTEM AUDIT v4 — ADVERSARIAL REVIEW + SURVIVOR FIXES (2026-12-03)
+
+The adversarial pass over the v4 fixes returned **31 CONFIRMED_FIXED, 6 PARTIAL, 0 REFUTED**. All 6 survivors re-fixed (c12edee): OPS-001 scheduler Sentry wiring (dunning/retention), MOB-004 mounted guards on _scan/_add, XSYS-004 per-row net-collected COD status + Refunded column + CSV inclusion, SEC-005 script-src-attr 'none' (RSC nonce migration documented), TST-004 1pt ratchet enforcement from the constant, TST-006 committed DB-backed service floors.
+
+**FINAL VERDICT — CI run 46991862252 (c12edee): ALL FIVE JOBS GREEN.**
+
+SRS updated to v1.4 (as-built) — Markdown + .docx (docs/SRS-ClothMarket.md/.docx). Customer mobile storefront scoped (docs/CustomerMobileStorefront-Scope.md).
