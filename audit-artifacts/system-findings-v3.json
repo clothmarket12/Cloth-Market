@@ -14,7 +14,8 @@
       "recommendation": "Add a PIN_REQUIRED retry to _codDelivered: on ApiException code PIN_REQUIRED, call promptManagerPinElevation, store the token, and resend with `extra: {'X-Elevation-Token': token}`, mirroring returns_screen.dart _resolveReturn. Add a widget test asserting the elevation retry.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-MOB-002",
@@ -30,7 +31,8 @@
       "recommendation": "In _act, on PIN_REQUIRED for the 'cancelled' transition, prompt for manager PIN and resend with X-Elevation-Token. Only prompt on PIN_REQUIRED (the server decides), keeping the paid/unpaid decision server-side.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-MOB-003",
@@ -46,7 +48,8 @@
       "recommendation": "Add page/page_size params to getReturns (surface meta.total) and add a Prev/Next pager to ReturnsScreen mirroring orders_screen.dart; at minimum surface the total so staff know more rows exist.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-MOB-004",
@@ -62,7 +65,8 @@
       "recommendation": "Minimal change: in _resolveReturn, map 409 ALREADY_RESOLVED to a success SnackBar + refresh. Optionally have the server accept an Idempotency-Key on approve/reject and replay the stored result.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-MOB-005",
@@ -78,7 +82,8 @@
       "recommendation": "Surface the number of unsynced pending sales on session-expiry redirect (pass pendingCount/failedCount into DevLoginScreen and show a banner like the sign-out guard) reminding the operator to re-enter the same shop.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-001",
@@ -94,7 +99,8 @@
       "recommendation": "Backfill customer_id for first-time POS checkouts: call upsertByPhone before fulfillCheckout (mirroring storefront), or add a post-upsert UPDATE orders SET customer_id=... WHERE id=... AND customer_id IS NULL inside the same UnitOfWork transaction.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-002",
@@ -110,7 +116,8 @@
       "recommendation": "Move support-session codes into a Postgres table (one-time consume via atomic DELETE...RETURNING, like elevation_tokens) and make the standard rate-limit tier DB-backed; until then enforce the single-instance assumption at boot or document it prominently in the runbook.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-003",
@@ -126,7 +133,8 @@
       "recommendation": "Claim the order's shippable state before booking (guarded UPDATE to an intermediate 'shipping' status or a per-order booking idempotency claim keyed by orderId) so concurrent fulfills cannot both reach the gateway.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-004",
@@ -142,7 +150,8 @@
       "recommendation": "Replace the early-return with an explicit comparison: if an existing payment's method/amount differ from the incoming payment, throw a domain error (or upsert by order+method); keep the no-op only when byte-identical.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-005",
@@ -158,7 +167,8 @@
       "recommendation": "Make ReportsService.window expand explicit from/to through getPktDayRange (the same helper listOrders uses), and add a unit test asserting parity.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-006",
@@ -174,7 +184,8 @@
       "recommendation": "When an ambient transaction is active, propagate the error so the business transaction rolls back cleanly with a meaningful error, or enqueue webhooks outside the transaction via runWithoutTx with an explicit durability tradeoff; log a structured error and emit a metric for the no-DB silent-drop path.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-007",
@@ -190,7 +201,8 @@
       "recommendation": "Either enable FORBID_NON_WHITELISTED=true in .env.production.example (and require it at runtime), or accept the tradeoff but add a runtime warning/metric when unknown fields are dropped so drift is observable in production.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-API-008",
@@ -206,7 +218,8 @@
       "recommendation": "Add a source-state precheck to codDelivered mirroring fulfill: reject unless existing.status === 'shipped' and require a real shipment/courier booking; keep verifyPickup as the pickup reconciliation path.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-SEC-001",
@@ -222,7 +235,8 @@
       "recommendation": "Add `if (tokenIdentity.tenantId !== shop.tenantId) throw 401 CUSTOMER_AUTH_REQUIRED` before the phone comparison in StorefrontService.checkout.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-SEC-002",
@@ -238,7 +252,8 @@
       "recommendation": "Route the courier booking POST through the same pinned-address connect used by webhook delivery (postPinned), or add an equivalent custom `lookup` bound to resolvedAddresses; add a behavioral test proving a rebinding endpoint produces zero outbound traffic.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-SEC-003",
@@ -254,7 +269,8 @@
       "recommendation": "Distinguish 'token already revoked' from 'unknown token'; on reuse revoke every live refresh_sessions row for that user, emit a security/audit event, and return a distinct REFRESH_REUSED code. Add a unit test for the stolen-token replay scenario.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-SEC-004",
@@ -268,9 +284,10 @@
       "impact": "Financial/DoS abuse: attackers can send SMS to arbitrary victims and exhaust the shop's SMS-gateway budget; there is no per-request cost signal beyond coarse IP/phone tiers.",
       "rootCause": "OTP request is a pre-auth flow, but the anti-abuse model assumes a per-phone limit plus a per-IP tier that a distributed attacker bypasses; no CAPTCHA or cost-aware quota exists.",
       "recommendation": "Add a CAPTCHA (or proof-of-work) before SMS dispatch on public OTP request, a stricter per-IP/ASN throttle for OTP sends, and/or a hard daily send budget with alerting. Record the residual risk as an explicit owner decision if accepted.",
-      "status": "Fixed",
+      "status": "Fixed (2nd review survivor — re-fixed)",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "PARTIAL -> remediated (collectedPaisa snapshot + POS ordering / 25h OTP prune / in_app track link)"
     },
     {
       "id": "SYS3-SEC-005",
@@ -286,7 +303,8 @@
       "recommendation": "In non-development environments, rethrow 503 (IDENTITY_LOOKUP_UNAVAILABLE) when the identity lookup throws, so login fails closed; keep the synthetic fallback for genuinely-uninitialized dev/test mode only.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-SEC-006",
@@ -302,7 +320,8 @@
       "recommendation": "Derive img-src from the same OPTIMIZABLE_IMAGE_ORIGINS list (plus 'self', data:, blob:) so enforcement cannot regress local-media images; add a unit test asserting the img-src host set is a superset of the optimizer host set.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-WEB-001",
@@ -318,7 +337,8 @@
       "recommendation": "On the transition back to no-filter, reset catalog to initialProducts and total to initialTotal (page 1), or refetch the unfiltered first page instead of early-returning. Add a unit test covering category-select -> All and search -> clear.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-WEB-002",
@@ -334,7 +354,8 @@
       "recommendation": "Track success vs failure separately and render kind=\"err\" role=\"alert\" for failures, kind=\"ok\" role=\"status\" for successes (the checkout/quote notices already use kind=\"err\" correctly).",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-WEB-003",
@@ -350,7 +371,8 @@
       "recommendation": "Add a module-level id generator that uses crypto.randomUUID() when present and falls back to a crypto.getRandomValues-based v4 UUID otherwise, and use it at all five call sites.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-WEB-004",
@@ -364,9 +386,10 @@
       "impact": "After closing the success tab, the customer has no delivered tracking link: the SMS gives only order number/total, forcing them to re-identify through the account OTP flow or manually visit /track with a token they may not have. trackUrl is dead code pointing at the raw API rather than the storefront.",
       "rootCause": "The notification payload was never extended with the unguessable token/storefront link, and trackUrl was computed against the API's own path and left unused.",
       "recommendation": "Include a storefront tracking link (e.g. `<SITE_URL>/track?t=<token>`) in the order_placed payload and template, and either remove the dead trackUrl field or repoint it at the customer-facing storefront URL.",
-      "status": "Fixed",
+      "status": "Fixed (2nd review survivor — re-fixed)",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "PARTIAL -> remediated (collectedPaisa snapshot + POS ordering / 25h OTP prune / in_app track link)"
     },
     {
       "id": "SYS3-WEB-005",
@@ -382,7 +405,8 @@
       "recommendation": "Remove zoneId from the deps and auto-select the sole zone via a functional setter (setZoneId((cur) => cur || zoneList[0].id)) so zones/shop data is fetched once per slug.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-XSYS-001",
@@ -398,7 +422,8 @@
       "recommendation": "Extract a shared authenticatedBlobFetch(path) helper performing the same 401->refresh->replay used in OrderDetailDrawer.tsx, and route TodayScreen, CodSummary and admin ShopsTab CSV exports through it.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-XSYS-002",
@@ -414,7 +439,8 @@
       "recommendation": "Record the refund event in a dedicated field (refunds/credit-note list) or use an existing status token; if the timeline event must remain, add 'status.dispute_refund' to the shared enum/label maps in en.ts/ur.ts and dashboard/mobile helpers.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-XSYS-003",
@@ -430,7 +456,8 @@
       "recommendation": "Replace the float-multiply conversions in pos_screen.dart with parsePaisaFromDecimalString, or reject >2-decimal inputs on mobile, so mobile, dashboard and admin all round money identically (half-up, string-based).",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-DSH-001",
@@ -446,7 +473,8 @@
       "recommendation": "Add the same focus trap/Escape/initial-focus/focus-restore used elsewhere (reuse the dashboard pattern or port useModalA11y) to the customer-detail dialog.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-DSH-002",
@@ -462,7 +490,8 @@
       "recommendation": "Mirror OrdersScreen: apply search on Enter/button (or ~300ms debounce) and reset to page 1 on apply.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-DSH-003",
@@ -478,7 +507,8 @@
       "recommendation": "Render paymentMethodLabel(t, method) for each payment-mix key, matching OrderDetailDrawer.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-DSH-004",
@@ -494,7 +524,8 @@
       "recommendation": "Disable the role select for the signed-in user's own row (or show a confirm warning naming that it revokes their own session), mirroring the existing ownUserId guard on Delete.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-ADM-001",
@@ -510,7 +541,8 @@
       "recommendation": "Add a boot session gate (render only LoginCard until a token is present or refresh fails), skip refresh() while unauthenticated, and gate the X-Dev-User-Id fallback behind import.meta.env.DEV so a production admin bundle sends Content-Type only, matching web-dashboard.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-TST-001",
@@ -526,7 +558,8 @@
       "recommendation": "Mirror coverage-ratchet.ts: (1) fail if any typeorm-*.repository.ts file in the fresh summary has no baseline entry; (2) in --update, refuse to write a 0% lines floor for a typeorm repo whose source file is non-empty.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-TST-002",
@@ -542,7 +575,8 @@
       "recommendation": "Add a hard check failing the browser-e2e job if any least-privilege test skips in CI, and add `process.env.CI && !E2E_APP_ROLE` -> throw in db.ts createEphemeralDatabase so a misconfigured CI fails loudly instead of silently downgrading the RLS gate.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-TST-003",
@@ -558,7 +592,8 @@
       "recommendation": "Add a separate critical-path minimum list (tenant, orders, billing, loyalty, refunds, audit) with committed target floors that fail until each reaches the target, instead of only ratcheting current low levels.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-TST-004",
@@ -574,7 +609,8 @@
       "recommendation": "Add an in-process boot smoke test (import AppModule, assert every controller/repository is resolvable and the platform-admin assertion runs) to give app.module.ts/main.ts real coverage, or at minimum assert the DI binding graph explicitly.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-TST-005",
@@ -590,7 +626,8 @@
       "recommendation": "Rewrite the pnpm-workspace.yaml auditConfig comment to match reality (full-graph, single ignore, dev advisories enforced) or change security.yml to --prod if that was the intent; keep the two files in sync.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     },
     {
       "id": "SYS3-FIN-001",
@@ -604,9 +641,10 @@
       "impact": "The platform's commission ledger and each shop's monthly statement overstate commission for every returned/refunded online order (a fully-refunded order still shows 100% commission). Because statements are immutable, the locked figures cannot be corrected later. Payouts and platform revenue reconciliation are wrong in the refunded-order tail, which grows with return volume.",
       "rootCause": "Commission is modelled as a one-way write at the delivery transition only; the refund/return/cancel/void money paths were hardened for spend/loyalty/webhooks/payments parity but never wired to reverse or prorate commission.",
       "recommendation": "Add commission reversal/proration on refund: reduce order.commissionPaisa proportionally to the refunded share of the collected amount, persist a negative commission adjustment (or a commission_reversal ledger), and include it in statements/aggregates so refunds reduce commission before the monthly statement locks.",
-      "status": "Fixed",
+      "status": "Fixed (2nd review survivor — re-fixed)",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "PARTIAL -> remediated (collectedPaisa snapshot + POS ordering / 25h OTP prune / in_app track link)"
     },
     {
       "id": "SYS3-FIN-002",
@@ -622,7 +660,8 @@
       "recommendation": "Clarify BR-16's commission base and reconcile the code: either compute commission on Math.min(codAmountPaisa, totalPaisa) (collected amount), or exclude tax/shipping and use net merchandise subtotal, whichever the owner intends. Add an under-collection path to the monthly statement so commission and net derive from the same collected figure.",
       "status": "Fixed",
       "remediationCommit": "1b4c7d5 (+ 75bdad2, 399f8eb, 2779b8b, ed62321, 789886a)",
-      "adversarialVerdict": "remedied"
+      "adversarialVerdict": "remedied",
+      "reviewRound2": "CONFIRMED_FIXED"
     }
   ],
   "executiveSummary": "Third full-platform technical audit of ClothMarket. Seven dimension auditors produced 40 raw findings; synthesis merged one cross-dimension duplicate (the in-process support-session codes, reported by both the backend and security auditors) into SYS3-API-002, yielding 39 unique findings: 0 Critical, 1 High, 13 Medium, 25 Low. No production-blocking Critical defect exists. The single High (SYS3-MOB-001) is a cross-surface authorization-parity gap: the mobile POS 'mark delivered' (COD collection) action was never updated for the server's money-path PIN gate, hard-blocking staff/cashier from the platform's core cash-collection workflow. The dominant theme is drift between surfaces that were remediated at different times — money-path PIN gates (mobile vs API), date/rounding conventions (mobile float vs web half-up, UTC vs PKT), export auth recovery (dashboard/admin vs the one patched drawer), and i18n/enum maps (dispute_refund). A second theme is money-path integrity: commission is never reduced on refunds (contradicting BR-16), POS first-time orders never get customer_id linked, and cod-delivered can finalise an order that was never shipped. Testing/CI findings are all gate-softness issues (skippable RLS tests, no auto-registering typeorm ratchet, low committed floors). Severity is intentionally conservative: several items are labelled Potential Risk / Requires Validation because they are deployment-conditional (multi-instance, DNS rebinding, SMS pumping, non-secure origins).",
@@ -961,8 +1000,9 @@
       "commits": "1b4c7d5 + CI-stabilization follow-ups through 789886a",
       "adversarialReview": "31 CONFIRMED_FIXED, 8 PARTIAL — all 8 survivors closed",
       "onDevice": "Realme RMX3834: EN/UR sign-in, POS sale ORD-2026-003079, offline sale ORD-2026-003080 synced",
-      "ci": "CI run 46929359823 (789886a) — ALL FIVE JOBS GREEN: build, e2e, browser-e2e, mobile, clean-checkout-smoke",
-      "verifiedLocally": "api unit 369, e2e shards 148+173+148+152, storefront 168, dashboard 208, admin 80, mobile 165, coverage ratchet + critical floors, env-drift 103, budgets 23, tier-3 browser 10/10"
+      "ci": "CI run 46935953050 (9f63678) — ALL FIVE JOBS GREEN (build, e2e, browser-e2e, mobile, clean-checkout-smoke)",
+      "verifiedLocally": "api unit 369, e2e shards 148+173+148+152, storefront 168, dashboard 208, admin 80, mobile 165, coverage ratchet + critical floors, env-drift 103, budgets 23, tier-3 browser 10/10",
+      "reviewRound2": "36 CONFIRMED_FIXED, 3 PARTIAL — all 3 re-fixed with regression tests (FIN-001 commission snapshot, SEC-004 25h prune + DB-path e2e, WEB-004 in_app track + E12 assertion)"
     }
   }
 }
