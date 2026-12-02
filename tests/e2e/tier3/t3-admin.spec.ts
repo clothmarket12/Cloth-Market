@@ -76,9 +76,11 @@ test.describe('t3-admin', () => {
     await clearOtpRateLimits(state.superUrl, E2E_PLATFORM_ADMIN_PHONE);
 
     await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
-    await expect(page.getByText('ClothMarket · Admin')).toBeVisible({ timeout: 60_000 });
+    // SYS3-ADM-001 boot gate: without a token the shell renders the OTP+2FA
+    // login card directly (no toggle) — the 'ClothMarket · Admin' shell
+    // heading appears after sign-in. Assert the login surface here.
+    await expect(page.getByPlaceholder('Admin phone')).toBeVisible({ timeout: 60_000 });
 
-    await page.getByRole('button', { name: /Sign in \(JWT \+ 2FA\)/ }).click();
     await page.getByPlaceholder('Admin phone').fill(E2E_PLATFORM_ADMIN_PHONE);
     await page.getByRole('button', { name: 'Request OTP' }).click();
 
@@ -100,6 +102,7 @@ test.describe('t3-admin', () => {
       await page.getByRole('button', { name: 'Verify & Sign In' }).click();
       try {
         await page.getByText('Sign out (JWT)').waitFor({ timeout: 8_000 });
+        await expect(page.getByText('ClothMarket · Admin')).toBeVisible({ timeout: 15_000 });
         signedIn = true;
       } catch {
         // SYS-UX-019: the banner is now a role=alert paragraph carrying the
@@ -126,9 +129,10 @@ test.describe('t3-admin', () => {
     await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible();
     await expect(page.getByText('Audit log (newest first)')).toBeVisible();
 
-    // adm-03 lifecycle: sign-out clears tokens and re-arms the login card.
+    // adm-03 lifecycle: sign-out clears tokens and re-arms the login card
+    // (the SYS3-ADM-001 boot gate renders it directly — no toggle label).
     await page.getByRole('button', { name: /Sign out \(JWT\)/ }).click();
-    await expect(page.getByText('Sign in (JWT + 2FA)')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByPlaceholder('Admin phone')).toBeVisible({ timeout: 30_000 });
   });
 
   test('approves, suspends and reactivates a shop with audit entries', async ({ page }) => {

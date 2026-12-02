@@ -268,8 +268,8 @@ async function main(): Promise<void> {
     });
     const reuseJson = await reuseRes.json().catch(() => ({}));
     check(
-      'old (rotated) refresh token reuse → 401 REFRESH_INVALID',
-      reuseRes.status === 401 && reuseJson.code === 'REFRESH_INVALID',
+      'old (rotated) refresh token reuse → 401 REFRESH_REUSED (family revoked)',
+      reuseRes.status === 401 && reuseJson.code === 'REFRESH_REUSED',
       [reuseRes.status, reuseJson.code]
     );
 
@@ -299,8 +299,8 @@ async function main(): Promise<void> {
     });
     const expiredRefJson = await expiredRefRes.json().catch(() => ({}));
     check(
-      'DB-expired refresh token → 401 REFRESH_INVALID (no in-memory fallback)',
-      expiredRefRes.status === 401 && expiredRefJson.code === 'REFRESH_INVALID',
+      'DB-expired refresh token → 401 REFRESH_REUSED (family revoked; no in-memory fallback)',
+      expiredRefRes.status === 401 && expiredRefJson.code === 'REFRESH_REUSED',
       [expiredRefRes.status, expiredRefJson.code]
     );
 
