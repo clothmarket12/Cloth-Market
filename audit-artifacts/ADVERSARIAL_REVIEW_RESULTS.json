@@ -4,7 +4,13 @@
     "reviewedHead": "b27096a",
     "reviewedAt": "2026-12-02",
     "scope": "All already-fixed findings across the five-cycle program (157) + system audit (93) + v2 audit (48) = 298 distinct findings",
-    "method": "10 read-only verifier agents, one per finding group; each fix re-located in the current tree and attacked across correctness, edge cases, concurrency, regressions and test coverage. Verdicts: CONFIRMED_FIXED / PARTIAL / REFUTED / REGRESSED / UNVERIFIABLE."
+    "method": "10 read-only verifier agents, one per finding group; each fix re-located in the current tree and attacked across correctness, edge cases, concurrency, regressions and test coverage. Verdicts: CONFIRMED_FIXED / PARTIAL / REFUTED / REGRESSED / UNVERIFIABLE.",
+    "remediation": {
+      "status": "REMEDIATED",
+      "commit": "3296671 (+ b5c2728, e442760)",
+      "verifiedBy": "CI run 46789093275 on e442760 — all jobs green",
+      "note": "All 1 refuted + 13 partial findings implemented to their full recommendations; the 2 unverifiable ones recorded as owner-verify items in DECISIONS_AND_ASSUMPTIONS.md."
+    }
   },
   "summary": {
     "total": 298,
