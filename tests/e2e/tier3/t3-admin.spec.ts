@@ -117,20 +117,14 @@ test.describe('t3-admin', () => {
         await expect(page.getByText('ClothMarket · Admin')).toBeVisible({ timeout: 15_000 });
         signedIn = true;
       } catch {
-        // SYS-UX-019: the banner is now a role=alert paragraph carrying the
-        // RAW API message (the old 'API error:' prefix was removed).
-        const apiError = page.locator('p.error[role="alert"]');
-        if (await apiError.isVisible().catch(() => false)) {
-          const text = (await apiError.textContent()) ?? '';
-          // The API's replay message is 'Two-factor code already used; wait
-          // for next code' — it never contains the literal 'TOTP', so the
-          // old regex never matched and the replay retry never ran. Match the
-          // real rendered text (plus TOTP_* codes for future messages).
-          if (/already used|two-factor|TOTP/i.test(text)) {
-            // Wait out the current 30s TOTP step, then retry with a fresh code.
-            await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 1_000);
-            continue;
-          }
+        // Decide from the SERVER response (verifyInfo carries status + body):
+        // TOTP_REPLAYED means another flow consumed this 30s step's code
+        // (the harness's earlier tiers login via the same platform admin).
+        // Wait out the step, then retry with a fresh code. Any other failure
+        // breaks the loop so the diagnostic surfaces the exact body.
+        if (/TOTP_REPLAYED/.test(verifyInfo)) {
+          await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 1_500);
+          continue;
         }
         break;
       }
