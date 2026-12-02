@@ -190,13 +190,13 @@ test.describe('t3-admin', () => {
     // exact:true — the shop name ('T3 Pending Shop …') and slug prefix
     // ('t3pending-…') both contain 'pending', so a substring match also hits
     // those cells.
-    await expect(row.getByText('pending', { exact: true })).toBeVisible();
+    await expect(row.getByText('Pending', { exact: true })).toBeVisible();
 
     // Approve/reactivate ask for confirmation through the in-app
     // 'Confirm action' alertdialog before the API call fires.
     await row.getByRole('button', { name: 'Approve' }).click();
     await page.getByRole('button', { name: 'Confirm' }).click();
-    await expect(row.getByText('approved', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByText('Approved', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     // Suspend asks for a reason through the in-app PromptModal. The modal
     // shows the question as a paragraph and labels its input 'Input value'
@@ -207,11 +207,11 @@ test.describe('t3-admin', () => {
     await expect(page.getByText('Suspension reason (recorded in the audit log):')).toBeVisible();
     await page.getByLabel('Input value').fill('Fraud suspicion');
     await page.getByRole('button', { name: 'OK' }).click();
-    await expect(row.getByText('suspended', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByText('Suspended', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     await row.getByRole('button', { name: 'Reactivate' }).click();
     await page.getByRole('button', { name: 'Confirm' }).click();
-    await expect(row.getByText('approved', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByText('Approved', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     // The durable audit log (migration 043) records the actions + reason.
     await expect(page.getByRole('heading', { name: 'Audit log (newest first)' })).toBeVisible();
@@ -279,7 +279,7 @@ test.describe('t3-admin', () => {
     await expect(page.getByText('Rejection reason (recorded in the audit log):')).toBeVisible();
     await page.getByLabel('Input value').fill('Spam onboarding');
     await page.getByRole('button', { name: 'OK' }).click();
-    await expect(row.getByText('suspended', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByText('Suspended', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     // Soft-delete through the API, then restore from the Deleted filter.
     const del = await admin.client.post(`/admin/shops/${shopId}/delete`, { reason: 'T3 restore case' });
@@ -288,7 +288,7 @@ test.describe('t3-admin', () => {
     await page.getByRole('button', { name: 'Deleted', exact: true }).click();
     const deletedRow = shopsTable.locator('tr', { hasText: shopName }).first();
     await expect(deletedRow).toBeVisible({ timeout: 30_000 });
-    await expect(deletedRow.getByText('deleted', { exact: true })).toBeVisible();
+    await expect(deletedRow.getByText('Deleted', { exact: true })).toBeVisible();
     // Approve/Suspend are invalid from 'deleted'; Restore is the only action.
     await expect(deletedRow.getByRole('button', { name: 'Approve' })).toBeDisabled();
     await expect(deletedRow.getByRole('button', { name: 'Suspend' })).toBeDisabled();
@@ -298,7 +298,7 @@ test.describe('t3-admin', () => {
     // The restored shop leaves the Deleted filter; confirm it is approved.
     await page.getByRole('button', { name: 'All', exact: true }).click();
     const restoredRow = shopsTable.locator('tr', { hasText: shopName }).first();
-    await expect(restoredRow.getByText('approved', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(restoredRow.getByText('Approved', { exact: true })).toBeVisible({ timeout: 30_000 });
 
     const shops = await admin.client.request<{ data: Array<{ id: string; status: string }> }>(
       'GET',
