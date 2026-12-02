@@ -28,6 +28,8 @@ overrides:
   # SYS2 Security: the cross-spawn advisory (GHSA-333x-w4r6-6crp) cannot be
   # overridden away — patching it breaks execa/stryker's ESM imports, and its
   # only consumers are DEV-ONLY tools (stryker/c8/nestjs-cli) that never ship.
-  # The SCA gate therefore audits the PRODUCTION dependency graph
-  # (pnpm audit --prod); dev-tooling advisories stay covered by Dependabot
-  # alerts instead.
+  # The SCA gate (.github/workflows/security.yml) audits the FULL dependency
+  # graph (`pnpm audit`, no --prod): the ignore above is the single reviewed,
+  # documented dev-only exception, and every OTHER high/critical advisory —
+  # including ones in dev-only dependencies — still fails the gate and stays
+  # visible via Dependabot alerts.

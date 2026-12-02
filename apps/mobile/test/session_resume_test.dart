@@ -167,4 +167,32 @@ void main() {
     expect(find.byType(DevLoginScreen), findsNothing);
     expect(api.accessToken, 'rotated-access');
   });
+
+  testWidgets('SYS3-MOB-005: a hard 401 shows the pending-sales banner on the login screen',
+      (tester) async {
+    api.accessToken = 'expired-access-token';
+    api.refreshToken = 'expired-refresh-token';
+    await pendingSales.enqueue(
+      id: 'sale-1',
+      items: [
+        {'variantId': 'v-1', 'qty': 1, 'unitPricePaisa': 10000, 'name': 'x', 'sku': 'S-1'},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 10000},
+      ],
+    );
+    api.client = MockClient((request) async {
+      return http.Response('{"message":"Invalid or expired token"}', 401,
+          headers: {'content-type': 'application/json'});
+    });
+    await tester.pumpWidget(const ClothMarketApp(signedIn: true));
+    for (var i = 0; i < 20; i += 1) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(find.byType(DevLoginScreen), findsOneWidget);
+    expect(find.byType(HomeShell), findsNothing);
+    // The session-expired redirect surfaces the unsynced-sale count so the
+    // operator re-enters the SAME shop instead of stranding the sale.
+    expect(find.textContaining('1 unsynced sale(s)'), findsOneWidget);
+  });
 }

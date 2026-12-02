@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
-import { API, boundedFetch, buildAdminHeaders } from '../lib/session';
+import { authenticatedBlobFetch } from '../lib/session';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
 import { SupportLinkNotice } from './SupportLinkNotice';
 import { ShopRowActions } from './ShopRowActions';
@@ -75,10 +75,7 @@ export default function ShopsTab(props: {
     props.setCsvBusy(true); props.setError('');
     try {
       // adm-15: the export honours the currently applied filters.
-      const res = await boundedFetch(API + props.buildAuditPath(null, 'csv'), {
-        method: 'GET',
-        headers: buildAdminHeaders()
-      });
+      const res = await authenticatedBlobFetch(props.buildAuditPath(null, 'csv'));
       if (!res.ok) {
         let detail = 'HTTP ' + res.status;
         try {

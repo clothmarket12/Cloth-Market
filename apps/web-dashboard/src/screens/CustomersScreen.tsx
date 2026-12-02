@@ -6,6 +6,7 @@ import { useI18n } from '../lib/i18n';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ReadOnlyBanner from '../components/ReadOnlyBanner';
 import { getSessionRole } from '../lib/role';
+import { useModalA11y } from '../lib/useModalA11y';
 
 interface Customer {
   id: string;
@@ -25,12 +26,63 @@ interface CustomerPage {
   meta: { page: number; page_size: number; total: number };
 }
 
+/**
+ * SYS3-DSH-001: the customer-detail dialog is a real modal — initial focus on
+ * the close button, Escape closes, Tab is trapped inside, and focus returns to
+ * the "View" button that opened it. Reuses the same shared useModalA11y the
+ * other dashboard dialogs (ConfirmDialog, PlanPill) use.
+ */
+function CustomerDetailDialog({ detail, onClose }: { detail: Customer; onClose: () => void }) {
+  const { t } = useI18n();
+  const dialogRef = useModalA11y<HTMLDivElement>(onClose);
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('customers.detailTitle')}
+        ref={dialogRef}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="dialog-head">
+          <span className="dialog-title">{detail.name || detail.phone}</span>
+          <button className="btn small" onClick={onClose}>{t('customers.detailClose')}</button>
+        </div>
+        <p className="muted">{t('customers.detailPhone')}: <Ltr>{detail.phone}</Ltr></p>
+        <p className="muted">{t('customers.detailEmail')}: {detail.email || '—'}</p>
+        <p className="muted">{t('customers.detailNotes')}: {detail.notes || '—'}</p>
+        <div>
+          <b>{t('customers.detailAddresses')}</b>
+          {detail.addresses.length === 0 ? (
+            <p className="muted">{t('customers.detailNoAddresses')}</p>
+          ) : (
+            <ul>{detail.addresses.map((a, i) => <li key={i}><Ltr>{a}</Ltr></li>)}</ul>
+          )}
+        </div>
+        <p className="muted">
+          {t('customers.detailOrders')}: <Ltr>{detail.totalOrders}</Ltr> · {t('customers.detailTotalSpent')}: <Ltr>{formatPaisa(detail.totalSpentPaisa)}</Ltr>
+        </p>
+        <p className="muted">
+          {t('customers.detailLastOrder')}: <Ltr>{detail.lastOrderAt ? formatPktDateTime(detail.lastOrderAt) : '—'}</Ltr>
+        </p>
+        <p className="muted">
+          {t('customers.detailCreated')}: <Ltr>{formatPktDateTime(detail.createdAt)}</Ltr>
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function CustomersScreen() {
   const { t } = useI18n();
   // cs-06: POST /customers/merge is OwnerGuard on the server.
   const { isOwner, canMutate } = getSessionRole();
   const [customers, setCustomers] = useState<Customer[]>([]);
+  // SYS3-DSH-002: applied query vs live input — search applies on submit
+  // (Enter/button) instead of refetching the full list on every keystroke.
   const [q, setQ] = useState('');
+  const [qInput, setQInput] = useState('');
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState({ page: 1, page_size: 20, total: 0 });
   const [selected, setSelected] = useState<string[]>([]);
@@ -55,8 +107,13 @@ export default function CustomersScreen() {
       .finally(() => setBusy(false));
   }, []);
 
-  // oxlint-disable-next-line react/set-state-in-effect -- fetch-on-mount + refetch on filter change
+  // oxlint-disable-next-line react/set-state-in-effect -- fetch-on-mount + refetch on applied filter/page change
   useEffect(() => refresh(q, page), [refresh, q, page]);
+
+  const applySearch = () => {
+    setPage(1);
+    setQ(qInput.trim());
+  };
 
   const toggle = (id: string) =>
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id].slice(0, 2)));
@@ -116,10 +173,14 @@ export default function CustomersScreen() {
       {error && <p className="error">{error}</p>}
       <div className="row">
         <input
+          type="text"
+          aria-label={t('common.search')}
           placeholder={t('customers.searchPlaceholder')}
-          value={q}
-          onChange={(e) => { setQ(e.target.value); setPage(1); }}
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') applySearch(); }}
         />
+        <button className="btn small" onClick={applySearch}>{t('common.search')}</button>
         {canMutate && (
           <button
             className="btn"
@@ -189,42 +250,7 @@ export default function CustomersScreen() {
       </div>
       {detailBusy && <p className="muted">{t('common.loading')}</p>}
       {detailError && !detail && <p className="error" role="alert">{detailError}</p>}
-      {detail && (
-        <div className="dialog-backdrop" onClick={() => setDetail(null)}>
-          <div
-            className="dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t('customers.detailTitle')}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="dialog-head">
-              <span className="dialog-title">{detail.name || detail.phone}</span>
-              <button className="btn small" onClick={() => setDetail(null)}>{t('customers.detailClose')}</button>
-            </div>
-            <p className="muted">{t('customers.detailPhone')}: <Ltr>{detail.phone}</Ltr></p>
-            <p className="muted">{t('customers.detailEmail')}: {detail.email || '—'}</p>
-            <p className="muted">{t('customers.detailNotes')}: {detail.notes || '—'}</p>
-            <div>
-              <b>{t('customers.detailAddresses')}</b>
-              {detail.addresses.length === 0 ? (
-                <p className="muted">{t('customers.detailNoAddresses')}</p>
-              ) : (
-                <ul>{detail.addresses.map((a, i) => <li key={i}><Ltr>{a}</Ltr></li>)}</ul>
-              )}
-            </div>
-            <p className="muted">
-              {t('customers.detailOrders')}: <Ltr>{detail.totalOrders}</Ltr> · {t('customers.detailTotalSpent')}: <Ltr>{formatPaisa(detail.totalSpentPaisa)}</Ltr>
-            </p>
-            <p className="muted">
-              {t('customers.detailLastOrder')}: <Ltr>{detail.lastOrderAt ? formatPktDateTime(detail.lastOrderAt) : '—'}</Ltr>
-            </p>
-            <p className="muted">
-              {t('customers.detailCreated')}: <Ltr>{formatPktDateTime(detail.createdAt)}</Ltr>
-            </p>
-          </div>
-        </div>
-      )}
+      {detail && <CustomerDetailDialog detail={detail} onClose={() => setDetail(null)} />}
       {mergeTargets && (
         <ConfirmDialog
           title={t('customers.mergeTitle')}

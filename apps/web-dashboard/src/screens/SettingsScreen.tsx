@@ -143,6 +143,11 @@ function StaffPanel({ canMutate }: { canMutate: boolean }) {
                   <select
                     value={s.role}
                     aria-label={t('settings.staff.changeRoleLabel', { name: s.name || s.phone })}
+                    // SYS3-DSH-004: mirror the Delete self-guard — the signed-in
+                    // owner cannot silently demote themselves (which the server
+                    // accepts whenever another owner exists, then revokes their
+                    // refresh token and locks them out of Settings).
+                    disabled={s.userId === ownUserId}
                     onChange={(e) => void changeRole(s.userId, e.target.value)}
                   >
                     {ROLES.map((r) => (

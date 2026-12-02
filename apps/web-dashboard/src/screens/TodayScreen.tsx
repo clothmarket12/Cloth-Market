@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { API, api, boundedFetch, formatPaisa, getAuthHeaders } from '../lib/api';
+import { api, authenticatedBlobFetch, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
+import { paymentMethodLabel } from '../lib/labels';
 
 /** Tabs an undone onboarding step can navigate to (fixed API→tab mapping). */
 type OnboardTab = 'catalog' | 'shipping' | 'security';
@@ -220,7 +221,7 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
     setExportError('');
     try {
       const { endpoint, format, fallback } = EXPORT_JOBS[job];
-      const res = await boundedFetch(`${API}/reports/${endpoint}?format=${format}`, { headers: getAuthHeaders() });
+      const res = await authenticatedBlobFetch(`/reports/${endpoint}?format=${format}`);
       if (!res.ok) {
         let message = res.statusText;
         try {
@@ -346,7 +347,7 @@ export default function TodayScreen({ onNavigate }: TodayScreenProps) {
       <h3>{t('today.paymentMix')}</h3>
       {Object.entries(kpis.paymentMix).map(([method, paisa]) => (
         <div className="line" key={method}>
-          <span>{method}</span>
+          <span>{paymentMethodLabel(t, method)}</span>
           <strong><Ltr>{formatPaisa(paisa)}</Ltr></strong>
         </div>
       ))}

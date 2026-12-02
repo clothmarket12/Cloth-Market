@@ -75,9 +75,22 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
   String? _cartIdempotencyKey;
 
   int get _subtotal => _cart.fold(0, (sum, l) => sum + l.totalPaisa);
+  // SYS3-XSYS-003: the rupee-amount discount parses through the EXACT
+  // string parser (same half-up, <=2-decimal contract as the dashboard's
+  // toHundredths). Invalid (>2-decimal) input yields null — Charge disables
+  // instead of silently committing a different amount.
+  int? get _discountAmountPaisa {
+    final text = _discount.text.trim();
+    if (text.isEmpty) return 0;
+    return parsePaisaFromDecimalString(text);
+  }
+
+  bool get _discountInvalid =>
+      _discountType == 'amount' && _discountAmountPaisa == null;
+
   int get _discountPaisa => _discountType == 'percent'
       ? (_subtotal * _discountValue / 100).round()
-      : (_discountValue * 100).round().clamp(0, _subtotal);
+      : (_discountAmountPaisa ?? 0).clamp(0, _subtotal);
   // cs-01 + cs-02: net-of-discount tax at the tenant's configured rates — the
   // same model PosService.totals records (shared defaults until the fetch
   // resolves / offline).
@@ -107,8 +120,12 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
         : value.toString();
   }
 
-  // F-31: Parse decimal rupee amounts properly instead of rejecting fractional input.
-  int get _receivedPaisa => ((double.tryParse(_received.text.trim()) ?? 0) * 100).round();
+  // F-31 + SYS3-XSYS-003: decimal rupees parse through the shared
+  // parsePaisaFromDecimalString — exact string parsing, <=2 fraction digits,
+  // identical half-up behavior across mobile/dashboard/admin. Invalid or
+  // >2-decimal input yields null -> 0 (the Charge button disables on NaN
+  // downstream, mirroring the dashboard's toHundredths reject).
+  int get _receivedPaisa => parsePaisaFromDecimalString(_received.text) ?? 0;
 
   /// SYS2-MOB-003 / SYS2-CON-001: normalize the discount at INPUT time so the
   /// displayed totals, the cart-discount payload and the offline queue all use
@@ -303,10 +320,10 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
           {'variantId': line.variantId, 'qty': line.qty},
         );
       }
-      if (_discountValue > 0) {
+      if (_discountValue > 0 && !_discountInvalid) {
         final discountPayloadValue = _discountType == 'percent'
             ? _discountValue.round()
-            : (_discountValue * 100).round();
+            : (_discountAmountPaisa ?? 0);
         var elevationToken = '';
         for (var attempt = 0; ; attempt += 1) {
           try {
@@ -683,7 +700,7 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
           const SizedBox(height: 12),
           FilledButton(
             onPressed:
-                (_cart.isEmpty || _receivedPaisa < _total || _busy) ? null : _charge,
+                (_cart.isEmpty || _receivedPaisa < _total || _busy || _discountInvalid) ? null : _charge,
             child: Text(l10n.chargeTotal(formatPaisa(_total))),
           ),
         ],

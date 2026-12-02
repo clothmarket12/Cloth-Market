@@ -36,13 +36,22 @@ export class ApiError extends Error {
   }
 }
 
-export function buildAdminHeaders(): Record<string, string> {
+export function buildAdminHeaders(
+  isDev: boolean = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true
+): Record<string, string> {
   // AUD-C3-027: guarded storage read (blocked storage degrades to dev headers).
   const token = safeStorageGet(ADMIN_TOKEN_KEY);
   if (token) {
     return { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
   }
-  return { 'Content-Type': 'application/json', 'X-Dev-User-Id': 'admin-1' };
+  // SYS3-ADM-001: dev identity headers only ever leave DEV builds — a
+  // production bundle without a JWT sends Content-Type only (matching
+  // web-dashboard's getAuthHeaders), so prod traffic never carries the
+  // misleading X-Dev-User-Id marker. `isDev` is a parameter (defaulting to the
+  // Vite DEV flag) so the production branch is directly unit-testable.
+  return isDev
+    ? { 'Content-Type': 'application/json', 'X-Dev-User-Id': 'admin-1' }
+    : { 'Content-Type': 'application/json' };
 }
 
 export function getStoredAdminRefresh(): string | null {
@@ -160,6 +169,17 @@ async function runRefresh(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// SYS3-XSYS-001: authenticated blob downloads (audit CSV export) — same
+// 401 -> refresh -> replay contract as the dashboard's authenticatedBlobFetch.
+export async function authenticatedBlobFetch(path: string): Promise<Response> {
+  const doFetch = () => boundedFetch(API + path, { headers: buildAdminHeaders() });
+  let res = await doFetch();
+  if (res.status === 401 && (await refreshAccessToken())) {
+    res = await doFetch();
+  }
+  return res;
 }
 
 export function refreshAccessToken(): Promise<boolean> {

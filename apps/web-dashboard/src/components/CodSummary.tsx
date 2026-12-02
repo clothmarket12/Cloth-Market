@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { formatPktDateTime } from '@clothmarket/shared';
-import { API, api, boundedFetch, formatPaisa, getAuthHeaders } from '../lib/api';
+import { api, authenticatedBlobFetch, formatPaisa } from '../lib/api';
 import { Ltr } from '../lib/bidi';
 import { useI18n } from '../lib/i18n';
 
@@ -74,7 +74,7 @@ export default function CodSummary({ refreshKey }: CodSummaryProps) {
     setExporting(true);
     setExportError('');
     try {
-      const res = await boundedFetch(`${API}/reports/cod?format=csv`, { headers: getAuthHeaders() });
+      const res = await authenticatedBlobFetch('/reports/cod?format=csv');
       if (!res.ok) {
         // Surface the API's message (e.g. REPORT_TOO_LARGE) like TodayScreen;
         // fall back to the bare status when the body is not JSON.

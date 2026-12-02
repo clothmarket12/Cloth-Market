@@ -41,8 +41,10 @@ const TEMPLATES: Record<string, { en: string; ur: string }> = {
     ur: 'فروخت {order} مکمل ہوئی — {total}۔ ہمارے ساتھ خریداری کا شکریہ!'
   },
   order_placed: {
-    en: 'Order {order} placed — total {total}.',
-    ur: 'آرڈر {order} درج ہو گیا — کل رقم {total}۔'
+    // SYS3-WEB-004: the confirmation carries the public tracking link so the
+    // customer can follow the order without hunting for the track page.
+    en: 'Order {order} placed — total {total}. Track: {track}',
+    ur: 'آرڈر {order} درج ہو گیا — کل رقم {total}۔ ٹریکنگ: {track}'
   },
   order_shipped: {
     en: 'Your order {order} is on its way. Tracking: {tracking}',

@@ -1,3 +1,7 @@
+// SYS3-TST-004: the AppModule DI-graph smoke reads Nest decorator metadata
+// (Reflect.getMetadata); reflect-metadata must be loaded before any @Module /
+// @Controller decorator evaluates.
+import 'reflect-metadata';
 import * as assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -144,12 +148,14 @@ import {
   nonModulePatterns,
   patternForModule,
   ratchetCoverage,
+  ratchetCriticalMinimums,
   summarizeByPattern,
   zeroFloorRefusals
 } from './coverage-ratchet';
-import { ratchetTypeorm, summarizeTypeorm } from './typeorm-coverage-ratchet';
+import { ratchetTypeorm, summarizeTypeorm, zeroFloorTypeormRefusals } from './typeorm-coverage-ratchet';
 import { runPdfGoldenSpecs } from './unit-pdf-golden.spec';
 import { runOrdersSpecs } from './unit-orders.spec';
+import { runTenantMiddlewareSpecs } from './unit-tenant-middleware.spec';
 import { runReturnsSpecs } from './unit-returns.spec';
 import { runNotificationsSpecs } from './unit-notifications.spec';
 import { runCatalogSpecs } from './unit-catalog.spec';
@@ -943,7 +949,10 @@ async function runUnitTests(): Promise<void> {
     assert.deepEqual(txCalls[0].params, ['otp_rate:03001234567']);
     assert.equal(txCalls[1].sql.includes('DELETE FROM otp_rate_windows'), true);
     assert.equal(txCalls[2].sql.includes('WITH recent AS'), true);
-    assert.equal(txCalls[3].sql.includes('INSERT INTO otp_rate_windows'), true);
+    // SYS3-SEC-004: the daily send budget is checked after the window status,
+    // before the window row is inserted.
+    assert.equal(txCalls[3].sql.includes("interval '24 hours'"), true);
+    assert.equal(txCalls[4].sql.includes('INSERT INTO otp_rate_windows'), true);
   });
 
   await check('DB-005: COOLDOWN_ACTIVE inside the lock transaction throws 429 and inserts nothing', async () => {
@@ -1105,18 +1114,123 @@ async function runUnitTests(): Promise<void> {
     assert.equal(status, 429); // clamped until the global reset_at
   });
 
+  await check('withTx retries serialization failures and withRead resets its tenant GUC (cycle-4 reliability)', async () => {
+    // tx-context 68-69: the 40001 retry path (transient serialization).
+    let attempts = 0;
+    const fakeEm = { query: async () => undefined } as never;
+    const fakeDs = {
+      transaction: async (fn: (em: never) => Promise<unknown>) => {
+        attempts += 1;
+        if (attempts < 3) {
+          const err = new Error('could not serialize access') as Error & { code: string };
+          err.code = '40001';
+          throw err;
+        }
+        return fn(fakeEm);
+      }
+    } as never;
+    const result = await withTx(fakeDs, async () => 'retried-ok');
+    assert.equal(result, 'retried-ok');
+    assert.equal(attempts, 3, 'two retries then success');
+    // tx-context 107-108: the GUC reset failure is logged, never thrown.
+    const failResetEm = {
+      query: async (sql: string) => {
+        if (sql.includes("set_config('app.tenant_id'") && sql.includes('false')) {
+          throw new Error('reset failed');
+        }
+        return undefined;
+      }
+    } as never;
+    const readDs = {
+      transaction: async (fn: (em: unknown) => Promise<unknown>) => fn(failResetEm),
+      createQueryRunner: () => ({
+        connect: async () => undefined,
+        query: (sql: string) => (failResetEm as { query: (s: string) => Promise<unknown> }).query(sql),
+        release: async () => undefined
+      })
+    } as never;
+    const readRes = await withRead(readDs, '11111111-1111-4111-8111-111111111111', async () => 'read-ok');
+    assert.equal(readRes, 'read-ok');
+  });
+
+  await check('SYS3-TST-004: the CORS origin checker allows the allowlist + tunnel hosts and denies strangers', async () => {
+    const { buildCorsOriginChecker, buildUploadsSetHeaders } = await import('../src/main');
+    const checkOrigin = (origin: string | undefined): boolean => {
+      let ok = false;
+      buildCorsOriginChecker()(origin, (_e, o) => { ok = o === true; });
+      return ok;
+    };
+    // Default allowlist + no-Origin requests.
+    assert.equal(checkOrigin(undefined), true);
+    assert.equal(checkOrigin('http://localhost:3001'), true);
+    assert.equal(checkOrigin('http://localhost:3003'), true);
+    assert.equal(checkOrigin('https://evil.example'), false);
+    // Explicit tunnel-host list (cloudflared quick tunnels).
+    const prev = process.env.ALLOW_TUNNEL_HOSTS;
+    process.env.ALLOW_TUNNEL_HOSTS = 'demo.trycloudflare.com';
+    try {
+      assert.equal(checkOrigin('https://demo.trycloudflare.com'), true);
+      assert.equal(checkOrigin('https://other.trycloudflare.com'), false, 'only the explicit host, never a wildcard');
+    } finally {
+      if (prev === undefined) delete process.env.ALLOW_TUNNEL_HOSTS; else process.env.ALLOW_TUNNEL_HOSTS = prev;
+    }
+    // /uploads immutable-cache + cross-origin headers.
+    const headers: Record<string, string> = {};
+    buildUploadsSetHeaders()({ setHeader: (n, v) => { headers[n] = v; } });
+    assert.equal(headers['Cross-Origin-Resource-Policy'], 'cross-origin');
+    assert.equal(headers['Cache-Control'], 'public, max-age=31536000, immutable');
+  });
+
+  await check('SYS3-API-002: the rate limiter warns at boot when the standard tier is per-process in production', async () => {
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const { RateLimitMiddleware } = await import('../src/common/http/rate-limit.middleware');
+      // Construction alone must not throw; the warning is emitted via logJson.
+      const mw = new RateLimitMiddleware(undefined, undefined);
+      assert.ok(mw);
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
+  });
+
+  await check('SYS3-SEC-004: per-phone daily OTP budget rejects with OTP_DAILY_LIMIT once exhausted', async () => {
+    const otp = new OtpService({ send: async () => {} });
+    const phone = '03009990001';
+    // Seed 20 in-memory daily sends spread beyond the 60s cooldown + 5/10min
+    // window so ONLY the daily cap trips.
+    const now = Date.now();
+    (otp as unknown as { requestTimes: Map<string, number[]> }).requestTimes.set(
+      phone,
+      Array.from({ length: 20 }, (_, i) => now - (i + 1) * 120_000)
+    );
+    let code: string | undefined;
+    try {
+      await otp.request(phone, 'login');
+    } catch (e) {
+      code = (e as { response?: { code?: string } })?.response?.code ?? (e as { message?: string })?.message;
+    }
+    assert.equal(code, 'OTP_DAILY_LIMIT');
+  });
+
   // 6. Notification template rendering (E12: bilingual EN/UR catalogue)
   await check('renderTemplate substitutes EN placeholders', () => {
     assert.equal(
+      renderTemplate('order_placed', 'en', { order: 'ORD-42', total: 1500, track: 'https://clothmarket.pk/track?t=abc' }),
+      'Order ORD-42 placed — total 1500. Track: https://clothmarket.pk/track?t=abc'
+    );
+    // SYS3-WEB-004: without a track payload the placeholder renders empty
+    // (missing placeholders are tolerated by design).
+    assert.equal(
       renderTemplate('order_placed', 'en', { order: 'ORD-42', total: 1500 }),
-      'Order ORD-42 placed — total 1500.'
+      'Order ORD-42 placed — total 1500. Track: '
     );
   });
 
   await check('renderTemplate renders the Pakistani Urdu template', () => {
     assert.equal(
-      renderTemplate('order_placed', 'ur', { order: 'ORD-42', total: 1500 }),
-      'آرڈر ORD-42 درج ہو گیا — کل رقم 1500۔'
+      renderTemplate('order_placed', 'ur', { order: 'ORD-42', total: 1500, track: 'https://clothmarket.pk/track?t=abc' }),
+      'آرڈر ORD-42 درج ہو گیا — کل رقم 1500۔ ٹریکنگ: https://clothmarket.pk/track?t=abc'
     );
   });
 
@@ -3360,7 +3474,7 @@ async function runUnitTests(): Promise<void> {
     const service = new ShippingService(
       { findCourierProvider: async () => ({ id: 'p1', code: 'tcs', enabled: true, baseUrl: 'https://gw.example.test/book' }) } as any,
       {} as any, {} as any, {} as any, {} as any,
-      { assertSafeUrl: async () => ['203.0.113.9'] } as any,
+      { assertSafeUrl: async () => [] } as any,
       {} as any,
       undefined
     );
@@ -3385,6 +3499,45 @@ async function runUnitTests(): Promise<void> {
       // Non-string gateway fields are dropped; the merchant number survives.
       assert.equal(booking.gatewayBookingId, 'BK-43');
       assert.equal(booking.courierTrackingNo, 'M-1');
+    } finally {
+      (globalThis as { fetch?: unknown }).fetch = originalFetch;
+    }
+  });
+
+  await check('SYS3-SEC-002: bookCourier pins the outbound socket to the validated addresses (no plain fetch re-resolution)', async () => {
+    const originalFetch = (globalThis as { fetch?: unknown }).fetch;
+    // A plain global fetch reaching the gateway proves the pin was bypassed —
+    // it must never be called when the tenant base URL was validated to
+    // non-empty addresses.
+    let globalFetchCalled = false;
+    (globalThis as { fetch?: unknown }).fetch = async () => {
+      globalFetchCalled = true;
+      return { ok: true, status: 200, json: async () => ({ trackingNo: 'WRONG' }) } as any;
+    };
+    let pinnedCalls: Array<{ url: string; addresses: string[]; body: string }> = [];
+    const service = new ShippingService(
+      { findCourierProvider: async () => ({ id: 'p1', code: 'tcs', enabled: true, baseUrl: 'https://gw.example.test/book' }) } as any,
+      {} as any, {} as any, {} as any, {} as any,
+      {
+        assertSafeUrl: async () => ['203.0.113.9'],
+        postPinnedJson: async (url: string, addresses: string[], _h: unknown, body: string) => {
+          pinnedCalls.push({ url, addresses, body });
+          return { status: 200, body: JSON.stringify({ trackingNo: 'PINNED-1', bookingId: 'BK-PIN', status: 'booked' }) };
+        }
+      } as any,
+      {} as any,
+      undefined
+    );
+    try {
+      const booking = await service.bookCourier({ tenantId: 't1', orderId: 'o1', courier: 'tcs', trackingNo: 'M-1' });
+      assert.equal(booking.booked, true);
+      assert.equal(booking.courierTrackingNo, 'PINNED-1');
+      assert.equal(booking.gatewayBookingId, 'BK-PIN');
+      assert.equal(globalFetchCalled, false, 'plain fetch must not be used when addresses are pinned');
+      assert.equal(pinnedCalls.length, 1);
+      assert.equal(pinnedCalls[0].url, 'https://gw.example.test/book');
+      assert.deepEqual(pinnedCalls[0].addresses, ['203.0.113.9']);
+      assert.ok(pinnedCalls[0].body.includes('"orderId":"o1"'), 'booking body carries the order params');
     } finally {
       (globalThis as { fetch?: unknown }).fetch = originalFetch;
     }
@@ -5142,6 +5295,31 @@ async function runUnitTests(): Promise<void> {
       ),
       'missing required repo fails'
     );
+    // SYS3-TST-001: a typeorm repo present in the fresh summary but absent from
+    // the baseline must fail — no silent 0-floor auto-exemption for new SQL repos.
+    const withNewRepo = summarizeTypeorm({
+      ...summary,
+      'C:/x/src/modules/returns/typeorm-returns.repository.ts': {
+        lines: { covered: 0, total: 40, pct: 0 },
+        functions: { covered: 0, total: 4, pct: 0 }
+      }
+    });
+    assert.ok(
+      ratchetTypeorm(withNewRepo, baseline).some((f) => /returns\/typeorm-returns/.test(f)),
+      'new typeorm repo absent from baseline fails'
+    );
+    // ...and --update refuses a 0% lines floor only for repos with real source.
+    assert.deepEqual(
+      zeroFloorTypeormRefusals(
+        {
+          'orders/typeorm-orders.repository.ts': { lines: 0, functions: 0 },
+          'empty/typeorm-empty.repository.ts': { lines: 0, functions: 0 }
+        },
+        (key) => key.startsWith('orders/')
+      ),
+      ['orders/typeorm-orders.repository.ts'],
+      '0% floor refused only for non-empty source repos'
+    );
   });
 
   await check('AUD-C3-033: coverage ratchet refuses summary drift and unregistered modules', () => {
@@ -5193,6 +5371,111 @@ async function runUnitTests(): Promise<void> {
     });
     assert.equal(ratchet.ok, false);
     assert.match(ratchet.failures.join(' '), /lines dropped 80% < floor 90%/);
+  });
+
+  // SYS3-TST-003: critical-path minimums fail until each module reaches its
+  // target, instead of only ratcheting the current (low) anti-regression floor.
+  await check('SYS3-TST-003: critical-path minimums fail below target and pass at/above target', () => {
+    const critical = {
+      'common/tenant/': { lines: 80, functions: 80 },
+      'modules/orders/': { lines: 70, functions: 70 }
+    };
+    assert.deepEqual(
+      ratchetCriticalMinimums(
+        { 'common/tenant/': { lines: 43, functions: 54.5 }, 'modules/orders/': { lines: 90, functions: 90 } },
+        critical
+      ),
+      ['common/tenant/: lines 43% below critical target 80%', 'common/tenant/: functions 54.5% below critical target 80%'],
+      'below-target modules fail on lines and functions'
+    );
+    assert.deepEqual(
+      ratchetCriticalMinimums(
+        { 'common/tenant/': { lines: 80, functions: 80 }, 'modules/orders/': { lines: 70, functions: 70 } },
+        critical
+      ),
+      [],
+      'at/above-target modules pass'
+    );
+    assert.ok(
+      ratchetCriticalMinimums({}, critical).some((f) => /common\/tenant/.test(f)),
+      'critical pattern absent from the summary fails'
+    );
+  });
+
+  // SYS3-TST-004: assert the AppModule DI binding graph explicitly so the root
+  // module + HealthController wiring can no longer regress to 0% unseen.
+  await check('SYS3-TST-004: AppModule DI graph wires every feature module and HealthController', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDbUrl = process.env.DATABASE_URL;
+    try {
+      // In-memory mode (no DATABASE_URL) so importing the module graph never
+      // touches a live database; NODE_ENV=test keeps DatabaseModule.forRoot()
+      // from failing closed.
+      process.env.NODE_ENV = 'test';
+      delete process.env.DATABASE_URL;
+      const { AppModule } = await import('../src/app.module');
+      const { HealthController } = await import('../src/health.controller');
+
+      const imports = (Reflect.getMetadata('imports', AppModule) as unknown[]) ?? [];
+      const controllers = (Reflect.getMetadata('controllers', AppModule) as unknown[]) ?? [];
+      const moduleClasses = imports.filter((m) => typeof m === 'function');
+      const moduleNames = moduleClasses.map((m) => (m as { name: string }).name).sort();
+      for (const name of [
+        'AuditModule', 'ObservabilityModule', 'AuthModule', 'CatalogModule', 'CustomersModule',
+        'LoyaltyModule', 'IntegrationsModule', 'PublicApiModule', 'PosModule', 'OrdersModule',
+        'ReportsModule', 'ReturnsModule', 'ShippingModule', 'StorefrontModule', 'StaffModule',
+        'BillingModule', 'AdminModule', 'NotificationsModule'
+      ]) {
+        assert.ok(moduleNames.includes(name), `AppModule imports ${name}`);
+      }
+      assert.ok(controllers.includes(HealthController), 'HealthController is a root controller');
+      assert.equal(Reflect.getMetadata('path', HealthController), 'health', 'HealthController route prefix');
+      assert.equal(Reflect.getMetadata('path', HealthController.prototype.check), '/', 'health GET endpoint');
+
+      for (const mod of moduleClasses) {
+        const modControllers = (Reflect.getMetadata('controllers', mod) as unknown[]) ?? [];
+        const modProviders = (Reflect.getMetadata('providers', mod) as unknown[]) ?? [];
+        assert.ok(
+          modControllers.length > 0 || modProviders.length > 0,
+          `${(mod as { name: string }).name} declares controllers or providers`
+        );
+      }
+      // SYS3-TST-004 (tightened): each money-path module must wire its
+      // SPECIFIC core service/provider — a module that lost its service
+      // would still pass the any-non-empty check above but fail here.
+      const providerNamesByModule: Record<string, string[]> = {
+        AuthModule: ['AuthService', 'OtpService'],
+        AdminModule: ['AdminService'],
+        BillingModule: ['TypeOrmBillingRepository'],
+        PosModule: ['PosService'],
+        OrdersModule: ['OrdersService'],
+        ShippingModule: ['ShippingService'],
+        NotificationsModule: ['NotificationService'],
+        StorefrontModule: ['StorefrontService'],
+        ReportsModule: ['ReportsService'],
+        LoyaltyModule: ['TypeOrmLoyaltyRepository'],
+        ReturnsModule: ['ReturnsService'],
+        CustomersModule: ['TypeOrmCustomerRepository'],
+        CatalogModule: ['TypeOrmCatalogRepository']
+      };
+      for (const mod of moduleClasses) {
+        const name = (mod as { name: string }).name;
+        const required = providerNamesByModule[name];
+        if (!required) continue;
+        const modProviders = (Reflect.getMetadata('providers', mod) as unknown[]) ?? [];
+        const declared = new Set(
+          modProviders.filter((p) => typeof p === 'function').map((p) => (p as { name: string }).name)
+        );
+        for (const provider of required) {
+          assert.ok(declared.has(provider), `${name} wires its ${provider} (declared: ${[...declared].join(', ')})`);
+        }
+      }
+    } finally {
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+    }
   });
 
   await check('AUD-C3-012: a FULL dispute refund marks payments refunded (dispute_refund); a partial does not', async () => {
@@ -6260,8 +6543,155 @@ async function runUnitTests(): Promise<void> {
     ]);
   });
 
+  // ---- SYS3 (v3 audit) API remediation regression checks ----
+
+  await check('SYS3-API-004: recordPayment is a compare-and-noop, not a silent drop', async () => {
+    const repo = new InMemoryOrdersRepository();
+    const order = await repo.addOrder({
+      id: '11111111-1111-4111-8111-111111111111',
+      tenantId: 't1',
+      number: 'ORD-1',
+      source: 'pos',
+      status: 'delivered',
+      customerSnapshot: { phone: '03001112222' },
+      subtotalPaisa: 100000,
+      discountPaisa: 0,
+      taxPaisa: 0,
+      shippingPaisa: 0,
+      totalPaisa: 100000,
+      paidPaisa: 100000,
+      codFlag: true,
+      payments: [],
+      items: [],
+      timeline: [],
+      createdAt: new Date().toISOString()
+    });
+    await repo.recordPayment('t1', order.id, { method: 'cash', amountPaisa: 100000 });
+    // byte-identical re-record is a harmless retry
+    await repo.recordPayment('t1', order.id, { method: 'cash', amountPaisa: 100000 });
+    assert.equal((await repo.findOrder('t1', order.id))!.payments.length, 1, 'identical re-record is a no-op');
+    // a differing second payment must surface, not be dropped
+    await assert.rejects(
+      () => repo.recordPayment('t1', order.id, { method: 'cash', amountPaisa: 50000 }),
+      /PAYMENT_ALREADY_RECORDED/
+    );
+  });
+
+  await check('SYS3-FIN-001: reverseCommission prorates against the collected amount and floors at zero', async () => {
+    const repo = new InMemoryOrdersRepository();
+    const order = await repo.addOrder({
+      id: '22222222-2222-4222-8222-222222222222',
+      tenantId: 't1',
+      number: 'ORD-2',
+      source: 'storefront',
+      status: 'delivered',
+      customerSnapshot: { phone: '03001112222' },
+      subtotalPaisa: 0,
+      discountPaisa: 0,
+      taxPaisa: 0,
+      shippingPaisa: 0,
+      totalPaisa: 100000,
+      paidPaisa: 80000,
+      codFlag: true,
+      commissionPaisa: 10000,
+      payments: [],
+      items: [],
+      timeline: [],
+      createdAt: new Date().toISOString()
+    });
+    // refund of half the collected amount reverses half the commission.
+    const reversal = await repo.reverseCommission('t1', order.id, 40000);
+    assert.equal(reversal, 5000);
+    assert.equal((await repo.findOrder('t1', order.id))!.commissionPaisa, 5000);
+    // a second, larger refund cannot push commission below zero.
+    const second = await repo.reverseCommission('t1', order.id, 1000000);
+    assert.equal(second, 5000);
+    assert.equal((await repo.findOrder('t1', order.id))!.commissionPaisa, 0);
+    // zero/absent commission is a no-op.
+    const orderNoCommission = await repo.addOrder({
+      id: '33333333-3333-4333-8333-333333333333',
+      tenantId: 't1',
+      number: 'ORD-3',
+      source: 'pos',
+      status: 'delivered',
+      customerSnapshot: { phone: '03001112222' },
+      subtotalPaisa: 0,
+      discountPaisa: 0,
+      taxPaisa: 0,
+      shippingPaisa: 0,
+      totalPaisa: 50000,
+      paidPaisa: 50000,
+      codFlag: false,
+      payments: [],
+      items: [],
+      timeline: [],
+      createdAt: new Date().toISOString()
+    });
+    assert.equal(await repo.reverseCommission('t1', orderNoCommission.id, 50000), 0);
+  });
+
+  await check('SYS3-API-005: explicit report from/to expand through the PKT day range (parity with /orders)', async () => {
+    let capturedFrom: Date | undefined;
+    let capturedTo: Date | undefined;
+    const repo = {
+      countSalesOrders: async () => 0,
+      reportSummary: async (_t: string, from: Date, to: Date) => {
+        capturedFrom = from;
+        capturedTo = to;
+        return { orders: [], creditNotes: [] };
+      }
+    };
+    const svc = new ReportsService(repo as never, {} as CatalogRepository);
+    await svc.sales('t1', '2026-12-02', '2026-12-02');
+    // PKT = UTC+5, so the 2026-12-02 day is 2026-12-01T19:00:00Z .. 2026-12-02T18:59:59.999Z.
+    assert.equal(capturedFrom!.toISOString(), '2026-12-01T19:00:00.000Z');
+    assert.equal(capturedTo!.toISOString(), '2026-12-02T18:59:59.999Z');
+  });
+
+  await check('SYS3-SEC-003: refresh-token reuse of an already-revoked token revokes the family and returns REFRESH_REUSED', async () => {
+    const revokedUsers: string[] = [];
+    const fakeDs = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('UPDATE refresh_sessions rs')) return []; // already revoked -> zero rows
+        if (sql.includes('was_revoked')) return [{ user_id: 'u1', was_revoked: true }];
+        if (sql.includes('SET revoked_at = now() WHERE user_id')) {
+          revokedUsers.push('u1');
+          return [];
+        }
+        return [];
+      }
+    };
+    const auth = new AuthService(fakeDs as never);
+    await assert.rejects(
+      () => auth.rotateRefreshToken('stolen-token'),
+      (err: unknown) =>
+        err instanceof HttpException &&
+        (err.getResponse() as { code?: string }).code === 'REFRESH_REUSED'
+    );
+    assert.deepEqual(revokedUsers, ['u1'], 'the token family is revoked on detected reuse');
+  });
+
+  await check('SYS3-SEC-005: resolveIdentity fails closed (503) when the DB lookup throws outside development', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const fakeDs = { isInitialized: true, query: async () => { throw new Error('db down'); } };
+      const auth = new AuthService(fakeDs as never);
+      await assert.rejects(
+        () => auth.resolveIdentity('03001234567'),
+        (err: unknown) =>
+          err instanceof HttpException &&
+          (err.getResponse() as { code?: string }).code === 'IDENTITY_LOOKUP_UNAVAILABLE'
+      );
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
   // ---- qa-08 (6.10): per-module unit specs (services against repository seams) ----
   await runOrdersSpecs(check);
+  await runTenantMiddlewareSpecs(check);
   await runReturnsSpecs(check);
   await runNotificationsSpecs(check);
   await runCatalogSpecs(check);

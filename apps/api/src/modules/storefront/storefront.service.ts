@@ -493,6 +493,15 @@ export class StorefrontService {
           // missing/invalid), and it must match the order phone so a guest
           // cannot spend another customer's points by supplying their number.
           const tokenIdentity = this.resolveCustomerToken(input.authorization);
+          // SYS3-SEC-001: the token's tenant must match the shop being checked
+          // out, not just the phone. A customer session minted for shop A
+          // must not redeem points at shop B (points are per-tenant).
+          if (tokenIdentity.tenantId !== shop.tenantId) {
+            throw new HttpException(
+              { code: 'CUSTOMER_AUTH_REQUIRED', message: 'Redeeming loyalty points requires a customer session for this shop' },
+              401
+            );
+          }
           if (normalizePhone(tokenIdentity.phone) !== normalizedPhone) {
             throw new HttpException(
               { code: 'CUSTOMER_AUTH_REQUIRED', message: 'Redeeming loyalty points requires the verified customer session for this phone' },
@@ -600,7 +609,14 @@ export class StorefrontService {
           channel: 'sms',
           template: 'order_placed',
           recipient: normalizedPhone,
-          payload: { order: created.number, total: created.totalPaisa }
+          payload: {
+            order: created.number,
+            total: created.totalPaisa,
+            // SYS3-WEB-004: full customer-facing tracking link (the
+            // notification may travel over SMS, where relative paths are
+            // useless). PUBLIC_SITE_URL is documented in both env templates.
+            track: (process.env.PUBLIC_SITE_URL ?? '') + '/track?t=' + trackingToken
+          }
         });
         // E12: mirror the confirmation into the customer's in-app inbox so the
         // order is visible without SMS delivery (same template/payload).
@@ -616,7 +632,9 @@ export class StorefrontService {
           order: created,
           invoice,
           trackingToken,
-          trackUrl: '/api/v1/track/by-token/' + encodeURIComponent(trackingToken)
+          // SYS3-WEB-004: repoint the legacy trackUrl at the customer-facing
+          // storefront page (the by-token API path remains for TrackForm).
+          trackUrl: '/track?t=' + encodeURIComponent(trackingToken)
         };
         if (idempotencyKey) {
           await this.ordersService.completeCheckout(shop.tenantId, idempotencyKey, created.number, response, requestHash);

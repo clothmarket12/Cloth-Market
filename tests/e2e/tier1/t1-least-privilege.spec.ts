@@ -195,3 +195,14 @@ test.describe('t1-least-privilege', () => {
     }
   });
 });
+
+test.afterAll(() => {
+  // SYS3-TST-002: this spec is the only DB-level NEGATIVE RLS/GRANT gate in the
+  // gate battery. In CI it must never silently skip — a super-capable app-role
+  // fallback (E2E_APP_ROLE removed, app URL downgraded to a super role, or the
+  // role provisioned as superuser) would keep the browser-e2e job green while
+  // the tenant-isolation gate vanishes. Promote any skip to a hard failure.
+  if (process.env.CI && skipReason) {
+    throw new Error(`t1-least-privilege must not skip in CI: ${skipReason}`);
+  }
+});

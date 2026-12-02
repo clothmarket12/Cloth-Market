@@ -148,6 +148,27 @@ describe('OrdersScreen (dash-10)', () => {
     expect(within(screen.getByRole('dialog')).getByText('Pending', { exact: false })).toBeTruthy(); // timeline
   });
 
+  it('SYS3-XSYS-002: renders the refunded status through the localized label, never the raw token', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/orders?')) {
+        return jsonResponse(200, {
+          data: [
+            { ...ORDER, id: 'ord-2', number: 'ORD-2026-000124', status: 'refunded' },
+            ORDER
+          ],
+          meta: { total: 2 }
+        });
+      }
+      if (url.includes('/orders/')) return jsonResponse(200, DETAIL);
+      return jsonResponse(200, {});
+    });
+    renderScreen();
+    expect(await screen.findByText('ORD-2026-000124')).toBeTruthy();
+    expect(screen.getByText('Refunded')).toBeTruthy();
+    expect(screen.queryByText('refunded')).toBeNull();
+  });
+
   it('re-reads the order by id when the drawer opens', async () => {
     mockFetchRoutes();
     renderScreen();

@@ -103,7 +103,15 @@ export default function ShopBrowser(props: {
     const ctrl = new AbortController();
     setCatalogError('');
     if (skipInitialProducts && page === 1 && !debouncedQuery && !categoryId) {
-      // Server seeded the unfiltered first page.
+      // Server seeded the unfiltered first page. SYS3-WEB-001: returning to
+      // no-filter (category -> "All", or search -> clear) must also restore
+      // the seeded list/total — the previous filtered fetch mutated `catalog`,
+      // so without this the grid keeps showing the stale filtered result while
+      // "All" renders active. setLoadingProducts(false) also covers a filtered
+      // fetch aborted mid-flight by the transition.
+      setCatalog(initialProducts ?? []);
+      setTotal(initialTotal);
+      setLoadingProducts(false);
       return;
     }
     setLoadingProducts(true);

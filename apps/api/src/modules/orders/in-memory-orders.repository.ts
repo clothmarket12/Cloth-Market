@@ -176,7 +176,14 @@ export class InMemoryOrdersRepository extends OrdersRepository {
   ): Promise<void> {
     if (payment.amountPaisa <= 0) return;
     const order = await this.findOrder(tenantId, orderId);
-    if (!order || order.payments.length > 0) return;
+    if (!order) return;
+    // SYS3-API-004: parity with the TypeORM repository — a byte-identical
+    // re-record is a retry no-op; a differing second payment throws.
+    const existing = order.payments[0];
+    if (existing) {
+      if (existing.method === payment.method && existing.amountPaisa === payment.amountPaisa) return;
+      throw new Error('PAYMENT_ALREADY_RECORDED');
+    }
     order.payments.push(payment);
   }
 
@@ -510,6 +517,22 @@ export class InMemoryOrdersRepository extends OrdersRepository {
     const order = await this.findOrder(tenantId, orderId);
     if (order) order.paidPaisa = paidPaisa;
     return order;
+  }
+
+  // SYS3-FIN-001: parity with the TypeORM repository — prorated commission
+  // reversal on refund.
+  async reverseCommission(tenantId: string, orderId: string, refundPaisa: number): Promise<number> {
+    if (!Number.isFinite(refundPaisa) || refundPaisa <= 0) return 0;
+    const order = await this.findOrder(tenantId, orderId);
+    if (!order) return 0;
+    const commission = order.commissionPaisa ?? 0;
+    if (commission <= 0) return 0;
+    const paid = Math.max(order.paidPaisa, 0);
+    const basis = paid > 0 ? paid : Math.max(order.totalPaisa, 1);
+    const reversal = Math.min(commission, Math.max(0, Math.round((commission * refundPaisa) / basis)));
+    if (reversal <= 0) return 0;
+    order.commissionPaisa = Math.max(0, commission - reversal);
+    return reversal;
   }
 
   async findOrderPublic(number: string, phone: string): Promise<OrderRecord | undefined> {

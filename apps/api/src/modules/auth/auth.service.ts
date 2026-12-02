@@ -204,6 +204,16 @@ export class AuthService {
     } catch (err) {
       if (err instanceof HttpException) throw err;
       console.error('[auth] identity lookup failed:', err instanceof Error ? err.message : String(err));
+      // SYS3-SEC-005: fail CLOSED outside development. The synthetic identity
+      // here is only correct for the genuinely-uninitialized dev/test mode
+      // (handled above, before any query). A DB outage during a real lookup
+      // must 503 — never mint and sign a token for a non-DB-backed identity.
+      if (process.env.NODE_ENV !== 'development') {
+        throw new HttpException(
+          { code: 'IDENTITY_LOOKUP_UNAVAILABLE', message: 'Identity lookup is temporarily unavailable' },
+          503
+        );
+      }
       return {
         userId: deterministicUuidFromPhone(phone),
         phone,
@@ -504,6 +514,29 @@ export class AuthService {
         // DB, e.g. after a DB-side expiry). Mark the memory entry revoked so a
         // later DB outage can never resurrect a DB-dead session.
         if (memEntry) memEntry.revoked = true;
+        // SYS3-SEC-003: distinguish "already revoked" (a reuse/compromise
+        // signal) from "unknown/expired". A token that WAS revoked means it
+        // was already used or logged out, yet is being presented again —
+        // treat that as token theft and revoke the whole session family.
+        const reuseRows: { user_id: string; was_revoked: boolean }[] = await this.dataSource.query(
+          `SELECT rs.user_id::text AS user_id, (rs.revoked_at IS NOT NULL) AS was_revoked
+             FROM refresh_sessions rs
+            WHERE rs.token_hash = $1`,
+          [tokenHash]
+        );
+        const reuse = Array.isArray(reuseRows?.[0]) ? reuseRows[0] : reuseRows;
+        if (Array.isArray(reuse) && reuse.length > 0 && reuse[0]?.was_revoked) {
+          await this.revokeRefreshToken(undefined, reuse[0].user_id);
+          // AUD-C1-005: route through logJson so the redaction rules apply.
+          logJson('warn', 'REFRESH_TOKEN_REUSE', {
+            type: 'REFRESH_TOKEN_REUSE',
+            user_id: reuse[0].user_id
+          });
+          throw new HttpException(
+            { code: 'REFRESH_REUSED', message: 'Refresh token reuse detected; all sessions for this account were revoked' },
+            401
+          );
+        }
         return null;
       } catch (err) {
         if (err instanceof HttpException) throw err;

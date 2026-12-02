@@ -176,6 +176,7 @@
   "statusShipped": "Shipped",
   "statusDelivered": "Delivered",
   "statusReturned": "Returned",
+  "statusRefunded": "Refunded",
   "statusCancelled": "Cancelled",
   "statusRejected": "Rejected",
   "fulfillTitle": "Fulfill {number}",
@@ -329,9 +330,12 @@
   "fillPosReturnFields": "Please fill invoice, variant ID, and valid qty.",
   "returnRejected": "Return request rejected.",
   "returnApproved": "Return request approved successfully.",
+  "returnAlreadyResolved": "This return request was already resolved.",
   "managerAuthorization": "Manager Authorization",
   "returnsElevationReason": "Resolving return requests requires Manager PIN elevation.",
   "posReturnElevationReason": "POS Returns require Manager PIN elevation.",
+  "codDeliveredElevationReason": "Recording COD cash collection requires Manager PIN elevation.",
+  "paidCancelElevationReason": "Cancelling a paid order reverses the sale and refunds the payment. Manager authorization is required.",
   "posReturnSuccess": "POS Return processed successfully.",
   "posReturnKeyConflict": "A previous submission of this return has different details. Record it as a new return?",
 
@@ -756,6 +760,12 @@
   "pendingSalesLogoutTitle": "Unsynced sales for this shop",
   "pendingSalesLogoutBody": "{count} offline sale(s) for this shop are not synced yet. They will NOT sync while signed in to another shop.",
   "@pendingSalesLogoutBody": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "sessionExpiredPendingSales": "{count} unsynced sale(s) are waiting in this shop. Sign in to the SAME shop so they can sync.",
+  "@sessionExpiredPendingSales": {
     "placeholders": {
       "count": {"type": "int"}
     }

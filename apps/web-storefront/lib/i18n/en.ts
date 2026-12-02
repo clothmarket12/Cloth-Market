@@ -102,6 +102,7 @@ export const en: Messages = {
   'status.rejected': 'Rejected',
   'status.queued': 'Queued',
   'status.sent': 'Sent',
+  'status.dispute_refund': 'Dispute refund',
   'account.shopPrefix': 'Shop: {slug}',
   'account.orders': 'Orders ({count})',
   'account.noOrders': 'No orders yet.',

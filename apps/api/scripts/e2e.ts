@@ -1548,8 +1548,8 @@ async function main(): Promise<void> {
       idemJ1?.trackingToken
     );
     check(
-      'trackUrl points at the token route',
-      typeof idemJ1?.trackUrl === 'string' && idemJ1.trackUrl.includes('/track/by-token/'),
+      'trackUrl points at the customer-facing track page (SYS3-WEB-004)',
+      typeof idemJ1?.trackUrl === 'string' && idemJ1.trackUrl.startsWith('/track?t=') && idemJ1.trackUrl.includes(idemJ1?.trackingToken),
       idemJ1?.trackUrl
     );
     const tokTrack = await fetch(BASE + '/track/by-token/' + encodeURIComponent(idemJ1?.trackingToken ?? ''));

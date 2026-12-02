@@ -302,6 +302,10 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
         refundMethod: 'original', createdAt: new Date().toISOString()
       });
       await this.ordersRepo.setPaidPaisa(report.tenantId, order.id, Math.max(0, paid - refundPaisa));
+      // SYS3-FIN-001: a dispute refund reduces commission like every other
+      // refund path (returns/pos). No-op for orders that never earned
+      // commission (POS or not-yet-delivered).
+      await this.ordersRepo.reverseCommission?.(report.tenantId, order.id, refundPaisa);
       // AUD-C3-012: a FULL dispute refund must mirror the order-cancel fix
       // (AUD-C2-010) — otherwise payments.status stays 'paid' while paid_paisa
       // is 0 and a full credit note exists. markPaymentsRefunded joins the
@@ -363,7 +367,7 @@ private async refundDispute(reportId: string, amountPaisa: number, note: string 
       await em.query(
         `UPDATE orders SET timeline = COALESCE(timeline, '[]'::jsonb) || $3::jsonb, updated_at = now()
           WHERE id = $1::uuid AND tenant_id = $2::uuid`,
-        [order.id, report.tenantId, JSON.stringify([{ status: 'dispute_refund', at: new Date().toISOString(), by: actorUuid ?? undefined, amountPaisa: refundPaisa, note }])]
+        [order.id, report.tenantId, JSON.stringify([{ status: 'refunded', at: new Date().toISOString(), by: actorUuid ?? undefined, amountPaisa: refundPaisa, note }])]
       );
       const resolution = note ?? 'Dispute refund of ' + refundPaisa + ' paisa';
       const updRaw = await em.query(

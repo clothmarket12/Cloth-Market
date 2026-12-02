@@ -111,6 +111,34 @@ describe('CustomersScreen (dash-15)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('SYS3-DSH-001: the detail dialog focuses its close button and closes on Escape', async () => {
+    renderScreen();
+    fireEvent.click(await screen.findByRole('button', { name: 'View Sana' }));
+    await screen.findByRole('dialog');
+    // Initial focus lands on the close button (useModalA11y).
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Close' })).toBe(document.activeElement));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('SYS3-DSH-002: search applies on Enter/button, not per keystroke', async () => {
+    renderScreen();
+    await screen.findByText('Sana');
+    const callsBefore = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/customers?')).length;
+
+    const input = screen.getByPlaceholderText('Search name / phone');
+    fireEvent.change(input, { target: { value: 'Sana' } });
+    // Typing alone must not refetch the full list.
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).includes('/customers?')).length).toBe(callsBefore);
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/customers?'));
+      expect(calls.length).toBeGreaterThan(callsBefore);
+      expect(String(calls[calls.length - 1][0])).toContain('q=Sana');
+    });
+  });
+
   it('shows an error when the customer is not found', async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);

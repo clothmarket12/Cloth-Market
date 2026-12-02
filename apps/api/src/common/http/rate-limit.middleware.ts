@@ -1,6 +1,7 @@
 import { Inject, Injectable, NestMiddleware, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { DataSource } from 'typeorm';
+import { logJson } from '../observability/json-log';
 
 // H-07 / NFR-008 / F-36 / F-37: Fixed-window rate limiting backed by PostgreSQL
 // (rate_limit_buckets) with in-memory fallback when no DataSource is present.
@@ -38,13 +39,29 @@ export class RateLimitMiddleware implements NestMiddleware {
   private static readonly MEMORY_SWEEP_INTERVAL_MS = 60_000;
   private readonly hits = new Map<string, WindowEntry>(); // strict/checkout DB-down + no-DataSource fallback
   private readonly buckets = new Map<string, Bucket>(); // PERF-001 standard-tier fast path
+  // SYS3-API-002: the standard tier is a per-process token bucket reconciled
+  // to the shared store every RATE_LIMIT_SYNC_MS (10s default). Under
+  // multi-instance deployment each instance can admit up to its full local
+  // budget inside one sync window before the shared clamp lands, so the
+  // effective budget is (instances x max) for that window. Production must
+  // run ONE API instance (or accept the overshoot window) until the tier is
+  // moved to the shared Postgres counter path. A boot warning + runbook note
+  // document this (docs/Deployment-Runbook.md §8).
   private sweepTimer: NodeJS.Timeout | undefined;
   private lastFlushAt = 0;
 
   constructor(
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
     @Optional() @Inject(JwtService) private readonly jwt?: JwtService
-  ) {}
+  ) {
+    // SYS3-API-002: loud single-instance assumption — the standard tier is
+    // in-process and only eventually consistent across instances.
+    if (process.env.NODE_ENV === 'production') {
+      logJson('warn', 'RATE_LIMIT_SINGLE_INSTANCE_ASSUMPTION', {
+        note: 'standard tier is per-process (delta-synced every RATE_LIMIT_SYNC_MS); run one API instance or accept the overshoot window'
+      });
+    }
+  }
 
   use(req: any, res: any, next: () => void): void {
     const path: string = (req.originalUrl ?? req.url ?? '').split('?')[0];

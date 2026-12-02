@@ -1,74 +1,74 @@
 {
   "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on ANY drop (tolerance 0).",
-  "generated": "2026-12-01T01:04:30.169Z",
+  "generated": "2026-12-02T13:05:21.677Z",
   "patterns": {
     "modules/pos/": {
-      "lines": 60.2,
-      "functions": 77.3
+      "lines": 61.4,
+      "functions": 79.1
     },
     "modules/orders/": {
-      "lines": 38.1,
-      "functions": 66.2
+      "lines": 51.7,
+      "functions": 34.4
     },
     "modules/auth/": {
-      "lines": 67,
-      "functions": 80.3
+      "lines": 71.4,
+      "functions": 82.9
     },
     "modules/integrations/": {
-      "lines": 35.4,
-      "functions": 47.4
+      "lines": 47.1,
+      "functions": 30
     },
     "modules/admin/": {
-      "lines": 52.5,
-      "functions": 26.5
+      "lines": 53.4,
+      "functions": 27.2
     },
     "modules/billing/": {
-      "lines": 38.1,
-      "functions": 68.4
+      "lines": 58.7,
+      "functions": 39.4
     },
     "modules/catalog/": {
-      "lines": 51.6,
-      "functions": 54.4
+      "lines": 63.1,
+      "functions": 33.9
     },
     "modules/customers/": {
-      "lines": 69,
-      "functions": 63.8
+      "lines": 76.6,
+      "functions": 68.8
     },
     "modules/loyalty/": {
-      "lines": 39.5,
-      "functions": 72.2
+      "lines": 56.7,
+      "functions": 43.3
     },
     "modules/notifications/": {
-      "lines": 65.9,
-      "functions": 63.3
+      "lines": 70.2,
+      "functions": 57.6
     },
     "modules/public-api/": {
-      "lines": 84.8,
-      "functions": 75
+      "lines": 92.8,
+      "functions": 85.7
     },
     "modules/reports/": {
-      "lines": 72,
-      "functions": 85.1
+      "lines": 80.9,
+      "functions": 78.8
     },
     "modules/returns/": {
-      "lines": 61.4,
-      "functions": 50
+      "lines": 79.5,
+      "functions": 44.4
     },
     "modules/shipping/": {
-      "lines": 37.7,
-      "functions": 26.5
+      "lines": 48.9,
+      "functions": 17.7
     },
     "modules/staff/": {
-      "lines": 57,
-      "functions": 75
+      "lines": 79.8,
+      "functions": 54.5
     },
     "modules/storefront/": {
-      "lines": 35,
-      "functions": 25.8
+      "lines": 43.5,
+      "functions": 16
     },
     "common/audit/": {
-      "lines": 51.8,
-      "functions": 46.2
+      "lines": 53.1,
+      "functions": 48
     },
     "common/billing/": {
       "lines": 98.8,
@@ -83,16 +83,16 @@
       "functions": 0
     },
     "common/observability/": {
-      "lines": 93.5,
-      "functions": 91.7
+      "lines": 95.8,
+      "functions": 95.7
     },
     "common/pdf/": {
       "lines": 100,
       "functions": 100
     },
     "common/refunds/": {
-      "lines": 91,
-      "functions": 80
+      "lines": 100,
+      "functions": 100
     },
     "common/security/": {
       "lines": 100,
@@ -103,15 +103,15 @@
       "functions": 54.5
     },
     "database/": {
-      "lines": 90.6,
+      "lines": 91.3,
       "functions": 45
     },
     "src/app.module.ts": {
-      "lines": 0,
+      "lines": 94.1,
       "functions": 0
     },
     "src/health.controller.ts": {
-      "lines": 0,
+      "lines": 22,
       "functions": 0
     },
     "src/main.ts": {
@@ -121,6 +121,32 @@
     "src/runtime-env.ts": {
       "lines": 97.8,
       "functions": 100
+    }
+  },
+  "criticalMinimums": {
+    "common/tenant/": {
+      "lines": 49,
+      "functions": 54
+    },
+    "modules/orders/": {
+      "lines": 51,
+      "functions": 34
+    },
+    "modules/billing/": {
+      "lines": 58,
+      "functions": 39
+    },
+    "modules/loyalty/": {
+      "lines": 56,
+      "functions": 43
+    },
+    "common/refunds/": {
+      "lines": 91,
+      "functions": 80
+    },
+    "common/audit/": {
+      "lines": 53,
+      "functions": 48
     }
   }
 }

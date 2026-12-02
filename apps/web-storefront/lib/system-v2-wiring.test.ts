@@ -15,6 +15,7 @@ function source(relative: string): string {
 
 const checkout = source('[locale]/s/[slug]/checkout/CheckoutClient.tsx');
 const account = source('[locale]/account/AccountForm.tsx');
+const shop = source('[locale]/s/[slug]/ShopBrowser.tsx');
 
 // SYS2-SF-001: a lost checkout response must be recoverable without creating
 // a second order.
@@ -24,15 +25,15 @@ describe('checkout lost-response recovery wiring (SYS2-SF-001)', () => {
     expect(checkout).toContain('classifyCheckoutFailure(res.status, code)');
     expect(checkout).toMatch(/isAmbiguousFailure\(kind\)[\s\S]*?attemptForFailure\(idemKey, normalizedPhone, kind\)/);
     // The old silent-regeneration branch is gone.
-    expect(checkout).not.toMatch(/const preserveKey =[\s\S]*?setIdemKey\(crypto\.randomUUID\(\)\)/);
+    expect(checkout).not.toMatch(/const preserveKey =[\s\S]*?setIdemKey\(randomId\(\)\)/);
   });
 
   it('never mints a new key on a payload edit while an attempt is unresolved', () => {
     // changeQty, resetLoyalty and the redemption input all go through the helper.
-    const edits = checkout.match(/idempotencyKeyForEdit\(ambiguous, key, \(\) => crypto\.randomUUID\(\)\)/g);
+    const edits = checkout.match(/idempotencyKeyForEdit\(ambiguous, key, \(\) => randomId\(\)\)/g);
     expect(edits?.length).toBeGreaterThanOrEqual(3);
-    expect(checkout).not.toMatch(/setIdemKey\(crypto\.randomUUID\(\)\);\s*\/\/ payload/);
-    expect(checkout).toContain("idempotencyKeyAfterFailure(kind, key, () => crypto.randomUUID())");
+    expect(checkout).not.toMatch(/setIdemKey\(randomId\(\)\);\s*\/\/ payload/);
+    expect(checkout).toContain("idempotencyKeyAfterFailure(kind, key, () => randomId())");
   });
 
   it('warns the customer and offers status-check / explicit new-order actions', () => {
@@ -70,5 +71,35 @@ describe('dead i18n keys (SYS2-SF-004)', () => {
       expect(Object.prototype.hasOwnProperty.call(dictionary, 'checkout.zoneDays')).toBe(false);
       expect(Object.prototype.hasOwnProperty.call(dictionary, 'checkout.zonesRetry')).toBe(false);
     }
+  });
+});
+
+// v3 findings fixed in components that have no DOM test runner (see the note
+// in lib/a11y.test.ts): the page wiring is asserted from source.
+describe('v3 web wiring (SYS3)', () => {
+  it('checkout mints idempotency keys through the secure-context-safe generator (SYS3-WEB-003)', () => {
+    expect(checkout).toContain("import { randomId } from '@/lib/id';");
+    expect(checkout).not.toMatch(/crypto\.randomUUID/);
+    expect(checkout).toMatch(/useState\(\(\) => randomId\(\)\)/);
+  });
+
+  it('checkout no longer refetches zones when the selected zone changes (SYS3-WEB-005)', () => {
+    expect(checkout).toContain('setZoneId((cur) => cur || zoneList[0].id)');
+    expect(checkout).toContain('}, [slug, t]);');
+    expect(checkout).not.toContain('}, [slug, zoneId, t]);');
+  });
+
+  it('shop browser restores the seeded catalog on return to no-filter (SYS3-WEB-001)', () => {
+    expect(shop).toMatch(
+      /skipInitialProducts && page === 1 && !debouncedQuery && !categoryId[\s\S]*?setCatalog\(initialProducts \?\? \[\]\)/
+    );
+    expect(shop).toContain('setTotal(initialTotal)');
+    expect(shop).toContain('setLoadingProducts(false)');
+  });
+
+  it('account save failures render as alerts, not success banners (SYS3-WEB-002)', () => {
+    expect(account).toContain("type SaveNotice = { kind: 'ok' | 'err'; text: string } | null;");
+    expect(account).toContain("role={addressMsg.kind === 'ok' ? 'status' : 'alert'}");
+    expect(account).toContain("role={contactMsg.kind === 'ok' ? 'status' : 'alert'}");
   });
 });

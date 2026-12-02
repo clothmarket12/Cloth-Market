@@ -9,6 +9,7 @@ import '../widgets/async_states.dart';
 import '../widgets/freshness.dart';
 import '../widgets/manager_pin_dialog.dart';
 import '../widgets/notif_bell.dart';
+import '../widgets/return_card.dart';
 
 /// AUD-C2-022 / AUD-C3-023: persisted pending POS-return idempotency keys,
 /// keyed by the submission identity. A lost response followed by
@@ -92,6 +93,8 @@ class ReturnsScreen extends StatefulWidget {
 class _ReturnsScreenState extends State<ReturnsScreen> {
   String _statusFilter = 'pending'; // 'pending' | 'approved' | 'rejected' | 'all'
   String _searchQuery = '';
+  int _page = 1;
+  int _total = 0;
   late Future<List<ReturnRequest>> _future = _load();
   bool _isProcessing = false;
 
@@ -120,11 +123,19 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
   }
 
   Future<List<ReturnRequest>> _load() async {
-    final list = await api.getReturns(
+    final page = await api.getReturns(
       status: _statusFilter == 'all' ? null : _statusFilter,
+      page: _page,
+      pageSize: 20,
     );
+    // SYS3-MOB-003: the pager footer is a Column sibling of the FutureBuilder,
+    // so the total must be published through a parent rebuild (mirrors
+    // orders_screen _load).
+    if (mounted && page.total != _total) {
+      setState(() => _total = page.total);
+    }
     _lastLoadedAt = DateTime.now();
-    return list;
+    return page.items;
   }
 
   void _refresh() {
@@ -193,6 +204,19 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
       _refresh();
     } catch (e) {
       if (!mounted) return;
+      // SYS3-MOB-004: a lost-response retry hits the server's status guard
+      // (409 ALREADY_RESOLVED) — the resolve DID commit. Map it to an
+      // informative notice + refresh instead of a confusing red error.
+      if (e is ApiException && e.code == 'ALREADY_RESOLVED') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.returnAlreadyResolved),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+        _refresh();
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e is ApiException ? e.message : e.toString()),
@@ -337,13 +361,54 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
                     itemCount: filtered.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
-                      return _buildReturnCard(filtered[index]);
+                      final r = filtered[index];
+                      return ReturnCard(
+                        request: r,
+                        statusLabel: _statusLabel(r.status),
+                        resolutionText: r.resolution == null || r.resolution!.isEmpty
+                            ? ''
+                            : l10n.resolutionLine(_resolutionLabel(r.resolution!)),
+                        isPending: r.status.toLowerCase() == 'pending',
+                        isProcessing: _isProcessing,
+                        onResolve: (action) => _resolveReturn(r, action),
+                        onReject: () => _promptReject(r)
+                      );
                     },
                   );
                 },
               ),
             ),
           ),
+          // SYS3-MOB-003: Prev/Next pager driven by the server meta.total so
+          // every return request is reachable (mirrors orders_screen).
+          if (_total > 20)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: _page > 1
+                        ? () => setState(() {
+                              _page -= 1;
+                              _future = _load();
+                            })
+                        : null,
+                    child: Text(l10n.previous),
+                  ),
+                  Text(l10n.pageInfo(_page, _total)),
+                  TextButton(
+                    onPressed: _page * 20 < _total
+                        ? () => setState(() {
+                              _page += 1;
+                              _future = _load();
+                            })
+                        : null,
+                    child: Text(l10n.next),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
@@ -363,6 +428,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
         if (val) {
           setState(() {
             _statusFilter = value;
+            _page = 1;
             _future = _load();
           });
         }
@@ -399,135 +465,7 @@ class _ReturnsScreenState extends State<ReturnsScreen> {
     }
   }
 
-  Widget _buildReturnCard(ReturnRequest r) {
-    final l10n = AppLocalizations.of(context)!;
-    final isPending = r.status.toLowerCase() == 'pending';
-    final isApproved = r.status.toLowerCase() == 'approved';
-    final isRejected = r.status.toLowerCase() == 'rejected';
 
-    Color badgeColor = Colors.grey;
-    if (isPending) badgeColor = const Color(0xFFC47F17);
-    if (isApproved) badgeColor = Colors.green;
-    if (isRejected) badgeColor = Colors.red;
-
-    return Card(
-      elevation: 2,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        r.itemName.isNotEmpty ? r.itemName : l10n.returnRequestFallback,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                      ),
-                      if (r.sku.isNotEmpty)
-                        Text(
-                          l10n.skuLine(r.sku),
-                          style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-                        ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: badgeColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: badgeColor),
-                  ),
-                  child: Text(
-                    _statusLabel(r.status),
-                    style: TextStyle(
-                      color: badgeColor,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              l10n.orderCustomerLine(r.orderNumber, r.customerPhone),
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Text(
-                  l10n.qtyLine(r.requestedQty),
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    l10n.reasonLine(r.reason),
-                    style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-            if (r.resolution != null && r.resolution!.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                l10n.resolutionLine(_resolutionLabel(r.resolution!)),
-                style: const TextStyle(color: Colors.teal, fontWeight: FontWeight.bold, fontSize: 12),
-              ),
-            ],
-            if (r.createdAt.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                l10n.createdLine(formatPktDateTime(r.createdAt)),
-                style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
-              ),
-            ],
-            if (isPending) ...[
-              const Divider(height: 20),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    FilledButton.tonal(
-                      onPressed: _isProcessing ? null : () => _resolveReturn(r, 'refund'),
-                      child: Text(l10n.refund),
-                    ),
-                    const SizedBox(width: 6),
-                    FilledButton.tonal(
-                      onPressed: _isProcessing ? null : () => _resolveReturn(r, 'restock'),
-                      child: Text(l10n.restockAndRefund),
-                    ),
-                    const SizedBox(width: 6),
-                    FilledButton.tonal(
-                      onPressed: _isProcessing ? null : () => _resolveReturn(r, 'replace'),
-                      child: Text(l10n.replace),
-                    ),
-                    const SizedBox(width: 6),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.red.shade700,
-                        side: BorderSide(color: Colors.red.shade400),
-                      ),
-                      onPressed: _isProcessing ? null : () => _promptReject(r),
-                      child: Text(l10n.reject),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _RejectDialog extends StatefulWidget {

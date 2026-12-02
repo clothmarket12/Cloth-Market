@@ -86,6 +86,10 @@ export default function OrdersScreen() {
         return t('status.returned');
       case 'cancelled':
         return t('status.cancelled');
+      case 'dispute_refund':
+        return t('status.dispute_refund');
+      case 'refunded':
+        return t('status.refunded');
       default:
         return status;
     }

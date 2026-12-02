@@ -47,6 +47,12 @@ void main() {
     test('keeps exact paisa instead of rounding to whole rupees', () {
       expect(parsePaisaFromDecimalString('1500.50'), 150050);
       expect(parsePaisaFromDecimalString('1501'), 150100);
+      // SYS3-XSYS-003: >2 decimals are REJECTED (null) — the same contract as
+      // the dashboard's toHundredths, so a 1.005-style input can never commit
+      // different paisa on mobile vs web.
+      expect(parsePaisaFromDecimalString('1.005'), isNull);
+      expect(parsePaisaFromDecimalString('1.00'), 100);
+      expect(parsePaisaFromDecimalString('1.05'), 105);
       expect(parsePaisaFromDecimalString('0.05'), 5);
       expect(parsePaisaFromDecimalString(' 12.34 '), 1234);
       expect(parsePaisaFromDecimalString('1,500.50'), 150050);

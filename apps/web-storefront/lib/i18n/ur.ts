@@ -103,6 +103,7 @@ export const ur: Messages = {
   'status.rejected': 'مسترد',
   'status.queued': 'قطار میں',
   'status.sent': 'بھیجا گیا',
+  'status.dispute_refund': 'تنازع ریفنڈ',
   'account.shopPrefix': 'دکان: {slug}',
   'account.orders': 'آرڈرز ({count})',
   'account.noOrders': 'ابھی کوئی آرڈر نہیں۔',
