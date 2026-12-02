@@ -82,20 +82,31 @@ class ApiClient {
   String get _catalogSavedAtKey => 'cachedCatalogSavedAt_$tenantId';
   String get _taxClassesCacheKey => 'cachedTaxClasses_$tenantId';
 
-  /// SYS-MOB-002: cleartext HTTP is allowed to loopback / RFC1918 / link-local
-  /// hosts only (mirrors the Android network security config policy). Plain
-  /// http to a public host is rejected before any request leaves the device;
-  /// production endpoints must use https.
+  /// SYS-MOB-002: cleartext HTTP is allowed only where the platform's own
+  /// network policy permits it — on a RELEASE Android build that is the strict
+  /// main network security config whitelist (localhost + emulator host
+  /// aliases); everywhere else loopback / RFC1918 / link-local. Plain http to
+  /// any other host is rejected before a request leaves the device, so a
+  /// release build can never silently send HTTP to a host the OS will block.
   void _assertCleartextAllowed() {
     final uri = Uri.tryParse(baseUrl);
     if (uri == null || uri.scheme.toLowerCase() != 'http') return;
-    if (!isPrivateLanHost(uri.host)) {
-      throw ApiException(
-        'CLEARTEXT_HOST_REJECTED: plain HTTP is only allowed to localhost or '
-        'private LAN addresses; use https for ${uri.host}',
-        code: 'CLEARTEXT_HOST_REJECTED',
-      );
-    }
+    final host = uri.host;
+    if (isCleartextAllowedForCurrentBuild(host)) return;
+    final releaseAndroid = !kIsWeb &&
+        kReleaseMode &&
+        defaultTargetPlatform == TargetPlatform.android;
+    throw ApiException(
+      releaseAndroid
+          ? 'CLEARTEXT_HOST_REJECTED: this release build only allows plain '
+              'HTTP to ${kReleaseAndroidCleartextHosts.join(', ')}. Use an '
+              'https address for $host, or add $host to '
+              'android/app/src/main/res/xml/network_security_config.xml and '
+              'rebuild.'
+          : 'CLEARTEXT_HOST_REJECTED: plain HTTP is only allowed to localhost '
+              'or private LAN addresses; use https for $host',
+      code: 'CLEARTEXT_HOST_REJECTED',
+    );
   }
 
   Map<String, String> headersFor({String? overrideTenantId, String? overrideUserId}) {
@@ -857,6 +868,41 @@ bool isPrivateLanHost(String host) {
   if (a == 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
   if (a == 169 && b == 254) return true; // link-local
   return false;
+}
+
+/// SYS-MOB-002: the exact hosts the RELEASE Android network security config
+/// permits cleartext to (android/app/src/main/res/xml/network_security_config.xml).
+/// The config format has no CIDR/subnet syntax, so only these literals are
+/// allowed — a self-hosted shop on a specific LAN IP must be added to that file
+/// (or served over https) before a release build can reach it. A regression
+/// test asserts this set never drifts from the XML file.
+const Set<String> kReleaseAndroidCleartextHosts = {
+  'localhost',
+  '127.0.0.1',
+  '10.0.2.2', // Android emulator -> host
+  '10.0.3.2', // Genymotion -> host
+};
+
+/// SYS-MOB-002: true when [host] is one of the RELEASE Android cleartext
+/// allow-list hosts.
+bool isReleaseAndroidCleartextHost(String host) =>
+    kReleaseAndroidCleartextHosts.contains(host.trim().toLowerCase());
+
+/// SYS-MOB-002: whether cleartext HTTP to [host] is permitted by the
+/// platform's own network policy for the current build.
+///
+/// A RELEASE Android build carries the strict main network security config
+/// (cleartext only to [kReleaseAndroidCleartextHosts]); advertising or
+/// accepting any other host there would fail at the OS layer before the
+/// request leaves the device, so the client rejects it up front with an
+/// actionable message. Everywhere else — debug/profile Android (which ship a
+/// cleartext-any overlay) and all iOS builds (ATS NSAllowsLocalNetworking) —
+/// the broader loopback / RFC1918 / link-local rule applies.
+bool isCleartextAllowedForCurrentBuild(String host) {
+  if (!kIsWeb && kReleaseMode && defaultTargetPlatform == TargetPlatform.android) {
+    return isReleaseAndroidCleartextHost(host);
+  }
+  return isPrivateLanHost(host);
 }
 
 /// SYS-UX-013: exact decimal-rupee -> paisa parsing. Avoids double math, so

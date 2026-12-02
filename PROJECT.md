@@ -24,7 +24,7 @@
 | 11 | Catalog & Category CRUD | Full category lifecycle, product/variant CRUD, barcode lookup | M2 | F-11, F-16, F-49 |
 | 12 | Merchant Onboarding & Settings | Shop registration and settings endpoints & dashboard views | M2 | F-56, F-57 |
 | 13 | Mobile & Web Manifests | Camera usage permissions in iOS/Android manifests, debug-only cleartext | M2 | F-15, F-31 |
-| 14 | Cross-Platform Testing | Passing unit, E2E (175 checks), Flutter analyze/test, and lint suites | M3 | R1-R5 |
+| 14 | Cross-Platform Testing | Passing unit, E2E, Flutter analyze/test, and lint suites (suite counts in TEST_READY.md) | M3 | R1-R5 |
 | 15 | Multi-Replica Rate Limiting & Eviction | Tiered rate limiting with route keys and automatic table eviction | M4 | PR4-01, P5-B02 |
 | 16 | Distributed OTP Cooldown & Atomic Locks | 60-second OTP cooldown and atomic attempt counter across replicas | M4 | PR4-01, P5-B03, P5-B04 |
 | 17 | Database Migration 025 Outbox Defect Fix | Correct outbox_retry RPC removing non-existent locked_at/locked_by columns | M4 | P5-DB01 |
@@ -75,7 +75,7 @@
 - `apps/api/src/modules/catalog/`: Products, variants, categories, media upload.
 - `apps/api/src/modules/returns/`: Return requests management.
 - `apps/api/src/modules/shipping/`: Shipping providers, pickup codes, tracking.
-- `apps/api/migrations/`: SQL migration files (currently `001`..`078`; the authoritative ledger is the schema_migrations table).
+- `apps/api/migrations/`: SQL migration files (all migrations in `apps/api/migrations`; the authoritative ledger is the schema_migrations table).
 - `apps/mobile/lib/`: Flutter screens, offline queue, models, widgets, services.
 - `apps/mobile/test/`: Flutter widget & unit tests.
 - `apps/web-dashboard/src/`: Merchant dashboard screens and components.

@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:clothmarket_mobile/api.dart';
+
 void main() {
   test('SYS-MOB-002: the MAIN manifest points at the network security config',
       () {
@@ -24,6 +26,26 @@ void main() {
     expect(config, contains('<domain-config cleartextTrafficPermitted="true">'));
     expect(config, contains('>localhost<'));
     expect(config, contains('>10.0.2.2<'));
+  });
+
+  test('SYS-MOB-002: the Dart release allow-list mirrors the NSC domain-config 1:1',
+      () {
+    final config = File(
+            'android/app/src/main/res/xml/network_security_config.xml')
+        .readAsStringSync();
+    final domains = RegExp(r'<domain[^>]*>([^<]+)</domain>')
+        .allMatches(config)
+        .map((m) => m.group(1)!.trim())
+        .toList();
+    expect(domains, isNotEmpty);
+    expect(
+        domains.toSet(), kReleaseAndroidCleartextHosts,
+        reason: 'lib/api.dart kReleaseAndroidCleartextHosts must be the exact '
+            'domain-config host set the release build will actually permit');
+    // A drift that emptied BOTH sides would still satisfy set equality, so pin
+    // the concrete literal hosts too.
+    expect(kReleaseAndroidCleartextHosts,
+        {'localhost', '127.0.0.1', '10.0.2.2', '10.0.3.2'});
   });
 
   test('SYS-MOB-003: release is never debug-signed and fails without a keystore',

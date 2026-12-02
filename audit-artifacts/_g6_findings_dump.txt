@@ -1,0 +1,224 @@
+####################################################################################################
+KEY: database
+==========================================================================================
+ID: SYS-DB-001 SEV: Medium
+--- problem ---
+The pos_carts 'open' -> 'completed' lifecycle transition is a read-then-write with no row lock and no conditional UPDATE. The checkout endpoint treats the Idempotency-Key header as optional, so two concurrent checkouts of the same cart (double-tap, retry without a key, or a key-less client) both pass the status==='open' check at pos.service.ts:544 and both commit a full sale: order, invoice, payments, stock deduction, loyalty earn, customer counter bump, webhook and SMS.
+--- evidence ---
+loadCart (pos.service.ts:197-210) executes a plain SELECT from pos_carts without FOR UPDATE; the only guard is the in-memory check `if (cart.status !== 'open')` at pos.service.ts:544; the final write saveCartToDb (pos.service.ts:144-156) is an unconditional INSERT ... ON CONFLICT (id) DO UPDATE with no WHERE status='open' predicate. The stock guard (typeorm-catalog.repository.ts:745) and the loyalty advisory lock only bound the damage; they do not prevent the duplicate order. Loyalty earn 'earn_order' has no (reason, ref_id) dedupe (typeorm-loyalty.repository.ts:149-163), so points are awarded twice; touchOnOrder (typeorm-customer.repository.ts:363) increments counters twice. Web-dashboard and mobile do send idempotency keys, but the API contract permits key-less checkouts and the header is not required by any DTO/validation.
+--- location ---
+apps/api/src/modules/pos/pos.service.ts:543-544 (status check on a plain SELECT from loadCart, lines 181-215, no FOR UPDATE), pos.service.ts:138-156 (saveCartToDb unconditional upsert), pos.controller.ts:62-66 (optional idempotency-key header)
+==========================================================================================
+ID: SYS-DB-002 SEV: Low
+--- problem ---
+voidInvoice's ALREADY_VOIDED check is a TOCTOU race: two concurrent voids (different idempotency keys, or no key - the header is optional at invoice.controller.ts:79) both read voided=false. The second transaction blocks on the invoice row UPDATE until the first commits, then sets voided=true again and returns success instead of 409 ALREADY_VOIDED, because the UPDATE predicate does not re-check the flag.
+--- evidence ---
+Repository flow: `const i = await em.getRepository(InvoiceEntity).findOne(...)` (line 537), `if (i.voided) throw new Error('ALREADY_VOIDED')` (line 540), then unconditional `em.update(InvoiceEntity, {id}, {voided: true, voidReason: reason})` (line 541) with no `WHERE voided=false` and no FOR UPDATE on the invoice row. The downstream order lock (orders.service.ts:270 findOrderForUpdate + status guard at 271) protects stock/spend/clawback, but the `invoice.voided` webhook dispatch at orders.service.ts:332 is unconditional and fires for both void transactions.
+--- location ---
+apps/api/src/modules/orders/typeorm-orders.repository.ts:530-545 (findOne -> voided check -> unconditional em.update), apps/api/src/modules/orders/orders.service.ts:248-340 (optional 'void:' claim; unconditional invoice.voided dispatch at line 332)
+==========================================================================================
+ID: SYS-DB-003 SEV: Medium
+--- problem ---
+Customer identity is the raw phone string; there is no uniqueness on the normalized phone. Two rows with different spellings of the same number (the exact situation the /customers/merge flow exists to fix) both match the counter UPDATE predicates `phone=$3 OR phone=$4 OR normalize_pk_phone(phone)=$3` in touchOnOrder/addSpendOnCollection/reverseOnRefund, so counters double-apply and double-reverse. Additionally, when two variant-spelling rows exist and no canonical twin exists, normalizePhoneVariant's single UPDATE rewrites BOTH rows to the same canonical phone, violating UNIQUE (tenant_id, phone) and aborting the checkout transaction with 23505 (500) - contrary to its 'never crashed on' comment. The customers.user_id FK is never written (all four INSERT paths pass NULL), so history is phone-anchored only.
+--- evidence ---
+touchOnOrder (line 363): `UPDATE customers SET total_orders = total_orders + 1, ... WHERE tenant_id = $2 AND (phone = $3 OR phone = $4 OR normalize_pk_phone(phone) = $3)` - no LIMIT 1 and no restriction to a canonical row. normalizePhoneVariant (lines 92-101): one UPDATE whose WHERE matches every variant row and whose NOT EXISTS guard only checks for a canonical twin, not for multiple variants; a two-variant legacy pair therefore maps two rows onto one canonical value and Postgres raises 23505 mid-statement (unique checks are not deferred). 054 added only a non-unique expression index. user_id: `VALUES ($1, $2, NULL, ...)` at lines 179, 209, 233, 342; storefront binds users to customers purely by phone (storefront.service.ts:427, 1063, 1077).
+--- location ---
+apps/api/src/modules/customers/typeorm-customer.repository.ts:358-403 (counter UPDATE predicates), :86-103 (normalizePhoneVariant), :179/209/233/342 (user_id always NULL); apps/api/migrations/001_initial_schema.sql:119 (UNIQUE (tenant_id, phone) on raw text), 054_phone_expression_indexes.sql:25-26 (normalized index is NOT unique)
+==========================================================================================
+ID: SYS-DB-004 SEV: Low
+--- problem ---
+refresh_sessions (one INSERT per login, auth.service.ts:422), elevation_tokens, otp_challenges and otp_rate_windows rows are only ever removed by prune_expired_auth_tokens / prune_rate_limit_buckets, which no production process invokes: no scheduler, no admin endpoint, no opportunistic call. The RetentionSchedulerService prunes only outbox/notifications/audit (admin-audit.service.ts:58-70) and is itself disabled by default (RETENTION_SCHEDULER_ENABLED=false in .env.example:184). DunningSchedulerService and CartPrunerService are likewise default-off.
+--- evidence ---
+Repo-wide grep: `prune_expired_auth_tokens|prune_rate_limit_buckets` appears in src/ only as the function definitions and in scripts/e2e.ts:3569-3580 (test). auth.service.ts:422 INSERTs a refresh_sessions row per login; logout revokes (line 536) but never-used sessions stay. Expired rows are harmless for auth (expires_at is checked) but the tables grow unboundedly.
+--- location ---
+apps/api/migrations/025_pass5_hardening.sql:30 (prune_rate_limit_buckets), 027_remediation_phase0_4.sql:686 (prune_expired_auth_tokens); only caller is scripts/e2e.ts:3569; retention scheduler src/modules/admin/retention-scheduler.service.ts:37-44 env-gated off
+==========================================================================================
+ID: SYS-DB-005 SEV: Low
+--- problem ---
+Two code comments (and the allocateChange design rationale) claim a database constraint named payments_amount_paisa_check enforces the net-payment invariant (recorded payments sum exactly to the order total, no 0-paisa rows). A repo-wide search shows the name exists only in those comments: the only payments constraints are the per-row CHECK (amount_paisa > 0) in 001_initial_schema.sql:242 and the 042 composite FKs. The invariant is enforced purely by the checkout service (tendered >= total check at pos.service.ts:605 + allocateChange in pricing.ts).
+--- evidence ---
+`grep -rn payments_amount_paisa` across the monorepo (excluding node_modules/dist) returns exactly the two comment lines; `grep -n 'ALTER TABLE payments' migrations/*.sql` returns only 001 (RLS), 024 (FORCE RLS) and 042 (FKs). No trigger or constraint with that name exists in any migration file.
+--- location ---
+apps/api/src/modules/pos/pos.service.ts:614 and apps/api/src/modules/pos/pricing.ts:41 (comments reference payments_amount_paisa_check); no such constraint in any of migrations 001-074
+==========================================================================================
+ID: SYS-DB-006 SEV: Low
+--- problem ---
+next_tenant_seq runs as the app role against a FORCE-RLS table whose policy compares tenant_id to the app.tenant_id GUC. nextNumber() never sets the GUC itself; every current caller works only because an earlier call in the same ambient transaction set it (tryClaimCheckout, reserveForCheckout, findOrderForUpdate, or an explicit set_config in admin-case.service.ts:278). Any new caller that invokes nextNumber as its first DB statement in a fresh withTx transaction gets a 42501 RLS violation, since withTx does not set the GUC (only withRead and the per-repository scope() helpers do).
+--- evidence ---
+nextNumber body (lines 115-133) calls `SELECT next_tenant_seq($1, $2)` with no set_config; withTx (database/tx-context.ts:35-69) opens transactions without touching the GUC; new pooled connections start with the GUC reset to '' via the startup `options: '-c app.tenant_id='` (database.module.ts:107), and tenant_sequences is FORCE RLS (031). So the INSERT inside next_tenant_seq fails the WITH CHECK when nothing set the GUC first.
+--- location ---
+apps/api/src/modules/orders/typeorm-orders.repository.ts:113-134 (nextNumber never calls scope()); apps/api/migrations/001_initial_schema.sql:316-325 (next_tenant_seq SECURITY INVOKER), 031_rls_fail_closed.sql:13-17 (tenant_sequences FORCE RLS, fail-closed policy)
+==========================================================================================
+ID: SYS-DB-007 SEV: Medium
+--- problem ---
+Subscription expiry is not enforced on any request path: the dunning transition runs only under an env flag that defaults off, and even when it runs, a 'suspended' subscription blocks nothing - the tenant middleware enforces only tenants.status = 'approved' (tenant.middleware.ts:184-191), and POS/storefront checkout never consult the subscription. There is also no renewal logic anywhere in the codebase (grep 'renew' in billing/admin returns nothing), so current_period_end never advances after the first paid period.
+--- evidence ---
+platform_run_dunning (033:48-63) is the sole writer of status dunning/suspended; its only caller is DunningSchedulerService.runOnce (dunning-scheduler.service.ts:58), which returns immediately unless DUNNING_SCHEDULER_ENABLED==='true' (line 40); .env.example:166 ships DUNNING_SCHEDULER_ENABLED=false. No middleware, guard, or service reads subscriptions.status to block traffic - grep across src/ shows subscription reads only in the billing repository listing, commission computation (shipping.service.ts:381), and admin dashboards. A shop whose paid period lapses keeps operating indefinitely with no degradation.
+--- location ---
+apps/api/migrations/033_subscriptions_fail_closed.sql:44-61 (platform_run_dunning is the only dunning/suspend writer), src/modules/admin/dunning-scheduler.service.ts:40 (DUNNING_SCHEDULER_ENABLED !== 'true' -> no-op), .env.example:166 (default false), src/common/tenant/tenant.middleware.ts:181-191 (checks only tenants.status), no renewal path anywhere
+####################################################################################################
+KEY: security
+==========================================================================================
+ID: SYS-SEC-001 SEV: Low
+--- problem ---
+GET /pos/z-report is reachable by ANY tenant-authenticated role (staff included) and accepts a staff_id query parameter that returns another staff member's per-staff revenue aggregates. Every other money-sensitive POS capability (discounts above threshold, POS returns, invoice voids, negative-stock overrides) is gated by owner/manager role or PIN elevation, but z-report has no role check anywhere in the path. It is also not surfaced in any current client (no z-report usage in mobile/lib or web-dashboard/src), so it is a latent API-only disclosure surface.
+--- evidence ---
+Read-only inspection: pos.controller.ts:162-165 handler calls requireTenant() only and forwards from/to/staff_id verbatim; pos.service.ts zReport() performs no role check before calling orders.posAggregates; typeorm-orders.repository.ts:942-946 filters aggregates by created_by = staffId, confirming cross-staff querying works; grep for 'z-report|zReport' across apps/mobile/lib and apps/web-dashboard/src returns zero matches (no UI exposes it).
+--- location ---
+apps/api/src/modules/pos/pos.controller.ts:162-165; apps/api/src/modules/pos/pos.service.ts:1114-1160; apps/api/src/modules/orders/typeorm-orders.repository.ts:942-946
+==========================================================================================
+ID: SYS-SEC-002 SEV: Low
+--- problem ---
+The two Vite dashboards ship no Content-Security-Policy (no meta tag, no response headers) while persisting 30-day refresh JWTs and 12h access JWTs in localStorage. The API origin has helmet and the storefront ships CSP-Report-Only plus X-Frame-Options DENY plus HSTS, so the dashboards are the only web surface with no CSP at all. React's escaping is currently the sole XSS mitigation (grep confirms no dangerouslySetInnerHTML/innerHTML in dashboard source), so residual risk comes from future code rendering user content as HTML, a supply-chain-compromised dependency, or the third-party fonts stylesheet.
+--- evidence ---
+Read-only inspection: web-dashboard/index.html and web-admin/index.html heads contain only meta charset/viewport and font preconnects — no CSP meta; grep for 'Content-Security-Policy' across web-dashboard and web-admin source returns nothing; localStorage keys cm-dashboard-refresh / cm-admin-refresh confirmed at the cited lines; auth.service.ts:411 sets refresh expiry Date.now() + 30*24*60*60*1000.
+--- location ---
+apps/web-dashboard/index.html:1-13; apps/web-admin/index.html:1-13; apps/web-dashboard/src/lib/api.ts:9 (REFRESH_KEY 'cm-dashboard-refresh' in localStorage); apps/web-admin/src/lib/session.ts:13 (ADMIN_REFRESH_KEY); apps/api/src/modules/auth/auth.service.ts:411 (refresh session TTL 30 days); contrast apps/web-storefront/lib/security-headers.ts + next.config.ts:22-26 and apps/api/src/main.ts:36 (helmet)
+==========================================================================================
+ID: SYS-SEC-003 SEV: Low
+--- problem ---
+_writeSecret/_readSecret catch ANY FlutterSecureStorage exception and silently fall back to plaintext SharedPreferences. The fallback exists for tests/desktop, but it is not gated on platform: on a real Android/iOS release build where the Keystore/Keychain is unavailable or corrupted, the long-lived access + refresh JWTs are written to and read from unencrypted prefs — extractable via rooted-device access or adb backup — with no warning and no expiry of that downgrade. The dashboards and storefront have no equivalent silent downgrade path (their storage choices are explicit).
+--- evidence ---
+Read-only inspection: api.dart lines 800-833 show catch (_) { SharedPreferences...setString(key, value) } with no kIsWeb/Platform/kReleaseMode check in either helper; saveConnection (lines 835-856) routes apiAccessToken and apiRefreshToken through _writeSecret; _readSecret additionally always falls through to prefs whenever secure storage returns null.
+--- location ---
+apps/mobile/lib/api.dart:800-833 (_writeSecret/_readSecret fallback); apps/mobile/lib/api.dart:835-856 (saveConnection writes apiAccessToken/apiRefreshToken via _writeSecret)
+####################################################################################################
+KEY: performance
+==========================================================================================
+ID: SYS-PERF-001 SEV: Medium
+--- problem ---
+POS quote() and checkoutDirect() resolve each cart line with one sequential per-line findVariant/findVariantByCode/findVariantBySku query (each loading product+barcodes relations), while the batch helper findVariantsForCheckout (PERF-004) already serves the identical pricing job in the storefront path in a single query.
+--- evidence ---
+A scripted scan of every apps/api/src/modules/**/*.ts file for 'await <repo>.<findOne|find|query>' inside for-loops returned exactly two sites, both in pos.service.ts: line 448 loop calls catalog.findVariant (quote), line 781 loop calls catalog.findVariant/findVariantByCode/findVariantBySku (checkoutDirect). The batch helper exists at typeorm-catalog.repository.ts:190-228 and is used by storefront.service.ts:186-189 for the same job. quote() then adds getTenantTaxClasses (pos.service.ts:474) and loyalty.getConfig (pos.service.ts:488).
+--- location ---
+apps/api/src/modules/pos/pos.service.ts:448-473 (quote) and 781-819 (checkoutDirect)
+==========================================================================================
+ID: SYS-PERF-002 SEV: Medium
+--- problem ---
+The JSON report endpoints (/reports/sales, /reports/statements, /reports/cod) return every row in a 366-day window with no row cap and no pagination. Only the CSV/PDF export paths run assertWithinExportCap (default 20,000 rows, sales-export.ts:101-104).
+--- evidence ---
+reports.service.ts:70 states 'the JSON row lists stay uncapped (pagination parity is a separate finding)'; codData() comment: 'The JSON path is uncapped; only the CSV export checks the row cap'. window() allows up to 366 days (REPORT_MAX_WINDOW_DAYS, line 55-61). /reports/cod JSON is actively consumed by CodSummary on every dashboard Today mount (apps/web-dashboard/src/components/CodSummary.tsx:58).
+--- location ---
+apps/api/src/modules/reports/reports.service.ts:70, 124-127 (sales), 167-170 (statements), 309-314 (codReport)
+==========================================================================================
+ID: SYS-PERF-003 SEV: Medium
+--- problem ---
+orders.report() leftJoinAndSelects items and payments for EVERY order in the window and hydrates them as TypeORM entities, but both consumers (salesData, statementsData) map only scalar order fields (number, source, status, totals, paidPaisa, createdAt; statementsData uses payments[0].method only).
+--- evidence ---
+report() query builder joins 'o.items' and 'o.payments' with leftJoinAndSelect (typeorm-orders.repository.ts:784-791) with no take/limit; salesData maps only o.number/o.source/o.status/o.totalPaisa/o.paidPaisa/o.createdAt (reports.service.ts:257-265). The window can span 366 days.
+--- location ---
+apps/api/src/modules/orders/typeorm-orders.repository.ts:781-800 vs apps/api/src/modules/reports/reports.service.ts:246-267 and 210-244
+==========================================================================================
+ID: SYS-PERF-004 SEV: Medium
+--- problem ---
+Multiple read-only repository methods open full write transactions via withTx (BEGIN/COMMIT round trips + a transaction slot + the 40001 retry loop) while the dedicated autocommit read helper withRead (PERF-007) exists and is used by catalog and orders list reads.
+--- evidence ---
+tx-context.ts:71-83 documents withRead as the read path: 'no BEGIN/COMMIT round trips and no open transaction slot, so a single-statement read drops from 4 to 3 round trips and the pool no longer churns transactions for GET traffic'. Repository counts (grep): customers 15 withTx / 0 withRead, loyalty 8/0, shipping 19/0, billing 7/0. Storefront GET /s/:slug/zones routes to shipping.listZones (storefront.controller.ts:24-28) — a public GET that always opens a write transaction.
+--- location ---
+apps/api/src/modules/customers/typeorm-customer.repository.ts:112,140,149; apps/api/src/modules/loyalty/typeorm-loyalty.repository.ts:49-50,80-82; apps/api/src/modules/shipping/typeorm-shipping.repository.ts:60-61; apps/api/src/modules/orders/typeorm-orders.repository.ts:367-385
+==========================================================================================
+ID: SYS-PERF-005 SEV: Low
+--- problem ---
+countLowStock/listLowStock filter on the computed predicate stock <= low_stock_threshold (cross-column comparison), which no index can serve, so every /reports/kpis call scans all of the tenant's variant rows. Both methods run on every KPI request (reports.service.ts:98-99), and KPIs are fetched on every mobile Today-tab activation and every dashboard Today mount.
+--- evidence ---
+Query text at typeorm-catalog.repository.ts:616 and 629 ('WHERE tenant_id = $1 AND low_stock_threshold > 0 AND stock <= low_stock_threshold'). Variant indexes across migrations are (tenant_id, upper(sku)) 001:151, (tenant_id, id) 041, product_id 001:332 — none cover stock/low_stock_threshold. Mobile today_screen.dart:50-52 calls /dashboard/kpis on every tab activation (home_shell refetch pattern, SYS-PERF-007).
+--- location ---
+apps/api/src/modules/catalog/typeorm-catalog.repository.ts:613-621 (countLowStock) and 623-641 (listLowStock)
+==========================================================================================
+ID: SYS-PERF-006 SEV: Low
+--- problem ---
+listCustomers orders by totalSpentPaisa DESC filtered by tenant_id; no (tenant_id, total_spent_paisa DESC) index exists, so every page fetch sorts all tenant customer rows.
+--- evidence ---
+Query builder at typeorm-customer.repository.ts:125-131 (orderBy c.totalSpentPaisa DESC). Grep of all migrations for total_spent_paisa finds only the column definition (001_initial_schema.sql:115) — no index. Existing customer indexes are (tenant_id, phone) 001:329 and (tenant_id, id).
+--- location ---
+apps/api/src/modules/customers/typeorm-customer.repository.ts:125-131
+==========================================================================================
+ID: SYS-PERF-007 SEV: Low
+--- problem ---
+Every tab activation triggers a full page-1 refetch of the destination screen (plus an unreadBadge.load() HTTP call on every switch) with no freshness window — repeated switches within seconds each fire the same requests. Screens stay alive in an IndexedStack but refetch on activation.
+--- evidence ---
+home_shell.dart _setTab sets _tab.value (line 136) and calls unreadBadge.load() (line 138); stock_screen.dart _onTabChanged calls _refresh() unconditionally (lines 60-64), which sets _future = _load() (lines 135-140); today_screen.dart:42-48 does the same for /dashboard/kpis; orders_screen.dart:68-71 and returns_screen.dart:108-122 identical. unreadBadge has an in-flight guard (notif_bell.dart:17-19) but that only collapses concurrent requests, not sequential ones.
+--- location ---
+apps/mobile/lib/screens/home_shell.dart:133-139; stock_screen.dart:60-64 and 135-140; orders_screen.dart:68-71; returns_screen.dart:108-122; today_screen.dart:42-48
+==========================================================================================
+ID: SYS-PERF-008 SEV: Low
+--- problem ---
+Dashboard tabs are conditionally rendered (no keep-alive), so every tab switch unmounts the current screen and the revisit refetches all its data from scratch (Today = KPIs + 14-day trend + COD report) with no cache or TTL.
+--- evidence ---
+App.tsx renders exactly one screen per effectiveTab (lines 388-396); TodayScreen load() runs on mount and fetches kpis+trend via Promise.all (TodayScreen.tsx:169-195); CodSummary load() runs on mount and fetches /reports/cod JSON (CodSummary.tsx:57-68).
+--- location ---
+apps/web-dashboard/src/App.tsx:387-397; screens/TodayScreen.tsx:169-195; components/CodSummary.tsx:57-68
+==========================================================================================
+ID: SYS-PERF-009 SEV: Low
+--- problem ---
+The server cart-quote effect depends on the whole cart array, so each +/- click fires a new POST /s/:slug/cart/quote; in-flight requests are not aborted (only result-dropping via the cancelled flag), so rapid qty edits stack concurrent server-side quote computations.
+--- evidence ---
+Effect deps are [slug, cart, zoneId, zonesLoading, t] (CheckoutClient.tsx:149); getCartQuote is called without an AbortController (line 117); the cleanup only sets cancelled=true (lines 114, 148). Compare MarketplaceSearch.tsx:41-45 which aborts its predecessor.
+--- location ---
+apps/web-storefront/app/[locale]/s/[slug]/checkout/CheckoutClient.tsx:109-149
+==========================================================================================
+ID: SYS-PERF-010 SEV: Low
+--- problem ---
+The /uploads static serving config sets only Cross-Origin-Resource-Policy — no Cache-Control/maxAge — so images are re-validated per page view. Additionally, when a production deployment opts into local media (LOCAL_MEDIA_UPLOAD_ENABLED=true), returned image URLs live on the API host, which is NOT in the storefront image optimizer allowlist (only storage.clothmarket.pk + localhost), so CardImage renders unoptimized full-size originals (up to 5MB).
+--- evidence ---
+main.ts:95-102 setHeaders sets only CORP; image-host.ts OPTIMIZABLE_IMAGE_HOSTS = [IMAGE_HOST ('storage.clothmarket.pk' default), 'localhost']; CardImage.tsx:19 renders unoptimized={!isOptimizableImageUrl(props.src)}; uploadMedia builds the URL from PUBLIC_MEDIA_BASE_URL or the request host (catalog.controller.ts:440-446); uploads up to MAX_MEDIA_BYTES 5MB (media.config.ts).
+--- location ---
+apps/api/src/main.ts:95-102; apps/web-storefront/lib/image-host.ts; apps/api/src/modules/catalog/catalog.controller.ts:440-446
+==========================================================================================
+ID: SYS-PERF-011 SEV: Low
+--- problem ---
+Every unfiltered getProductsPage call decodes the cached 200-product JSON, unions the new page, re-encodes and rewrites the entire catalog string into SharedPreferences — even when the union did not change.
+--- evidence ---
+api.dart:525-534 runs the load-union-write cycle on every unfiltered browse page (page_size 20, so ~10 cache rewrites to page through a screenful); kMaxCachedCatalog = 200 (api.dart:23); cacheCatalog jsonEncodes the full list on each write (lines 546-562).
+--- location ---
+apps/mobile/lib/api.dart:525-534 and 546-562
+==========================================================================================
+ID: SYS-PERF-012 SEV: Low
+--- problem ---
+setInterval(kick, 1500) runs a dedicated DB transaction (outbox_requeue_stale + outbox_claim_batch) every 1.5 seconds regardless of queue emptiness; with N API replicas that is N x 40 claim transactions per minute of constant DB load and connection churn.
+--- evidence ---
+POLL_MS = 1500 (outbox.service.ts:15); timer set in onApplicationBootstrap (line 100); pollOnce calls claim() every tick (line 139) with no idle/empty branch; claim() opens this.dataSource.transaction and runs outbox_requeue_stale + outbox_claim_batch (lines 178-185).
+--- location ---
+apps/api/src/modules/notifications/outbox.service.ts:15, 98-101, 129-140, 178-185
+####################################################################################################
+KEY: builddeploy
+==========================================================================================
+ID: SYS-DEP-001 SEV: High
+--- problem ---
+The release workflow builds all three web apps with no API-origin env set, so NEXT_PUBLIC_API_BASE / VITE_API_URL / VITE_DASHBOARD_URL fall back to http://localhost:3000/api/v1 (and http://localhost:3003 for the admin deep link) and are INLINED into the shipped bundles at build time. deploy-release.sh downloads these CI-built artifacts and serves them as-is. In production, every client-side fetch (checkout, cart quote, OTP sign-in, account, shop catalog, marketplace search) goes to the VISITOR's own localhost:3000 and fails. The runbook's own §5 command 'NEXT_PUBLIC_API_BASE=https://api.example.com/api/v1 pnpm start' cannot rebake the client bundle (web-storefront/README.md:19 states the value is 'baked into client and server bundles'), so the documented workaround is ineffective. SSR only 'works by accident' on single-host deploys because the baked localhost:3000 happens to resolve to the co-located API; on any other topology (API on a different host/port behind a proxy, as §5 itself recommends) server-side catalog fetches also fail and pages render the documented noindex soft-empty shell. The CI prod-smoke passes precisely because the CI API runs on localhost:3000, masking the defect ('port 3000 matches the API_BASE baked into the CI storefront build', ci.yml browser-e2e comment). .env.production.example:258-262 documents the same localhost defaults and the env-drift gate cannot see the problem because the defaults are legitimate reads.
+--- evidence ---
+apps/web-storefront/lib/api.ts:13 'process.env.NEXT_PUBLIC_API_BASE ?? http://localhost:3000/api/v1'; apps/web-dashboard/src/lib/api.ts:4 and apps/web-admin/src/lib/session.ts:10 same fallback for VITE_API_URL; release.yml build step (line 46) sets no env and packages .next/dist at lines 66/71/73; web-storefront/README.md Environment table 'API base baked into client and server bundles'; Deployment-Runbook.md §5 documents a runtime NEXT_PUBLIC_API_BASE set that cannot reach the client bundle.
+--- location ---
+.github/workflows/release.yml:46 (pnpm -r build, no env) + 66/71/73 (tarballs ship .next/dist); apps/web-storefront/lib/api.ts:13; apps/web-dashboard/src/lib/api.ts:4; apps/web-admin/src/lib/session.ts:10; docs/Deployment-Runbook.md §5
+==========================================================================================
+ID: SYS-DEP-002 SEV: High
+--- problem ---
+deploy-release.sh provisions runtime dependencies by running `pnpm install --frozen-lockfile` in the single MIGRATION_CHECKOUT and then symlinking each release dir's node_modules to that checkout (ln -sfn $MIGRATION_CHECKOUT/apps/$app/node_modules $RELEASE_DIR/app/$app/node_modules). Every deploy therefore (a) rewrites the dependency tree of the CURRENTLY RUNNING release in place while it serves traffic (pnpm relinks top-level and .pnpm entries per the new lockfile; lazily-required modules can resolve mid-mutation states), and (b) corrupts every previously deployed release dir, whose symlinks now point at the newest tag's dependency versions. rollback-release.sh restores only the 'current' symlink and restarts services — it never re-provisions the target tag's dependencies. A rollback (including the rollback the deploy script itself instructs on health-gate failure) therefore runs old code against new-version dependencies: silent behavioral breakage for semver-compatible drift, hard boot failure for major bumps (the 30s health gate would then fail with no working path forward).
+--- evidence ---
+deploy-release.sh:97 '( cd "$MIGRATION_CHECKOUT" && env -u NODE_ENV pnpm install --frozen-lockfile )' followed by 99 'ln -sfn "$MIGRATION_CHECKOUT/apps/$app/node_modules" "$RELEASE_DIR/app/$app/node_modules"'; rollback-release.sh contains no pnpm install / provisioning step (only readlink, ln -sfn, systemctl restart at lines 60-75); deploy-release.sh's failure path tells the operator to roll back to PREVIOUS whose node_modules already point at the new checkout state.
+--- location ---
+scripts/deploy-release.sh:95-103 (symlink loop + shared-checkout install); scripts/rollback-release.sh:60-66 (no re-provisioning)
+==========================================================================================
+ID: SYS-DEP-003 SEV: Medium
+--- problem ---
+The Flutter app is the only client platform with no release-build gate and no artifact path. The CI mobile job stops at `flutter pub get --enforce-lockfile`, `flutter analyze`, `flutter test` — `flutter build` (apk/aab/ipa) never runs, so release-build failures (shrink/proguard, AndroidManifest, l10n generation drift, missing signing config, iOS Podfile issues) are undetectable until an operator builds for the stores. release.yml packages only api/storefront/dashboard/admin; the mobile app has no tarball, no versioning tie to the v* tag, and no runbook section (runbook §9 lists four payloads). The SPDX SBOM from `syft dir:.` does not catalog pubspec.lock (syft has no Dart cataloger), so the mobile dependency surface is invisible to supply-chain review. Dependabot also does not cover pub (documented).
+--- evidence ---
+ci.yml mobile job steps: 'flutter pub get --enforce-lockfile / flutter analyze / flutter test' with no build step; release.yml 'Package per-app payloads' step (lines 48-73) creates four tarballs, none mobile; Deployment-Runbook.md §9 'Release, deploy & rollback' mentions only the four web/API payloads; .github/dependabot.yml comment 'apps/mobile is Flutter (pub); Dependabot does not support pub'.
+--- location ---
+.github/workflows/ci.yml mobile job (pub get / analyze / test only); .github/workflows/release.yml (no mobile payload); docs/Deployment-Runbook.md §9 (mobile absent)
+==========================================================================================
+ID: SYS-DEP-004 SEV: Low
+--- problem ---
+CI pins Node 24 and pnpm 11.7.0 (packageManager field), but nothing states that contract for the machines that run the runbook: no package has an `engines` field (only tests/e2e/package.json pins node >=22.18.0), there is no .nvmrc, and the runbook's Build/Start sections never name a Node or pnpm version. deploy-release.sh runs `pnpm install --frozen-lockfile`, `pnpm migrate:super` (ts-node) and `node dist/main.js` directly on the host; an operator installing a wrong Node major (e.g. 18) gets install/build/runtime failures or subtle engine-dependent behavior in production with no warning — npm/pnpm emit no engine check because none is declared. Next 16 and the current lockfile assume a modern Node; nothing enforces it.
+--- evidence ---
+grep 'engines' across apps/*/package.json and packages/shared/package.json returns nothing (only tests/e2e/package.json:14 'node >=22.18.0'); no .nvmrc tracked (git ls-files | grep nvmrc empty); Deployment-Runbook.md §3 'pnpm install --frozen-lockfile; pnpm -r build' and §5 start commands contain no version statement; ci.yml setup-node: node-version 24, pnpm 11.7.0.
+--- location ---
+apps/*/package.json, packages/shared/package.json (no engines); docs/Deployment-Runbook.md §3/§5 (no Node/pnpm version); ci.yml setup-node (Node 24)
+==========================================================================================
+ID: SYS-DEP-005 SEV: Low
+--- problem ---
+The repo-root SHA256SUMS.txt is a hash manifest over the 20 .github/agents/*.agent.md files, but no workflow, script, or git hook ever verifies or regenerates it: the pre-commit hook (.githooks/pre-commit) only scans staged lines for secrets, CI references SHA256SUMS.txt only as the per-release checksum file (a different artifact), and no doc instructs anyone to update the root manifest. Agent files edited after the manifest was created therefore drift silently, giving the false impression of verified artifact integrity while the manifest itself is unmaintained dead config.
+--- evidence ---
+SHA256SUMS.txt (root) lists 20 'sha256  .github/agents/*.agent.md' entries; grep across scripts/, docs/, .github/workflows for 'SHA256SUMS.txt' matches only the release-artifact file (deploy-release.sh:58-59, release.yml:91, runbook:282) — no consumer of the root manifest; .githooks/pre-commit contains only the secret scan.
+--- location ---
+SHA256SUMS.txt (root, hashes of .github/agents/*.agent.md)

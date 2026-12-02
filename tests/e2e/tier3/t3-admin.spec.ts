@@ -7,11 +7,11 @@
 // admin-driven shop plan change asserted through the API, and the on-demand
 // dunning pass with its audit row.
 //
-// SYS2-ADM-004 residual coverage (recorded, not silently dropped): dispute
-// remedy/refund, content ban, user block + blocked-login, audit CSV export and
-// the support deep link remain vitest/API-suite-only. They need seeded order/
-// report fixtures that do not exist in the browser harness yet; add them as
-// follow-up tier3 specs rather than claiming the whole finding closed.
+// SYS-ADM-008 / SYS2-ADM-004: the five weightiest tier-3 admin flows now have
+// real browser coverage (previously vitest/API-suite-only) — dispute remedy
+// refund, content ban suspending the shop, user block + blocked-login, the
+// audit CSV export download, and the cross-origin support deep link. They seed
+// shops/orders/disputes/reports through the harness builders below.
 import fs from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { ApiClient } from '../harness/api-client.ts';
@@ -22,7 +22,17 @@ import {
   E2E_PLATFORM_ADMIN_TOTP_SECRET,
   seedOtpChallenge
 } from '../harness/db.ts';
-import { createApprovedShop, uniquePhone, uniqueSlug } from '../fixtures/builders.ts';
+import {
+  checkoutStorefrontOrder,
+  createApprovedShop,
+  createProductWithVariant,
+  createShippingZone,
+  createStorefrontContentReport,
+  createStorefrontDispute,
+  deliverStorefrontCodOrder,
+  uniquePhone,
+  uniqueSlug
+} from '../fixtures/builders.ts';
 
 test.setTimeout(240_000);
 
@@ -426,5 +436,245 @@ test.describe('t3-admin', () => {
     expect(auditRes.data.data.some((e) => e.action === 'admin.billing.dunning_run')).toBe(
       true
     );
+  });
+
+  // SYS-ADM-008 (1/5): dispute remedy refund. Seeds a shop + COD order through
+  // the harness, delivers it (so paid_paisa > 0 — the refund remedy rejects
+  // unpaid COD orders with NOTHING_TO_REFUND), files a public dispute, then
+  // drives the admin remedy flow through the console and asserts the refund.
+  test('dispute remedy refund resolves an open dispute through the console', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      superUrl: state.superUrl,
+      adminClient: admin.client
+    });
+    const product = await createProductWithVariant(shop.ownerClient, {
+      pricePaisa: 349000,
+      stock: 5
+    });
+    const zone = await createShippingZone(shop.ownerClient, { city: 'Lahore', chargePaisa: 0 });
+    const phone = uniquePhone('0321');
+    const order = await checkoutStorefrontOrder(client, {
+      slug: shop.slug,
+      items: [{ variantId: product.variants[0].id, qty: 1 }],
+      customerPhone: phone,
+      zoneId: zone.id
+    });
+    await deliverStorefrontCodOrder(shop.ownerClient, order.order);
+    const dispute = await createStorefrontDispute(client, {
+      slug: shop.slug,
+      orderNumber: order.order.number,
+      phone,
+      reason: 'Item damaged in transit'
+    });
+
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole('button', { name: /Reports/ }).click();
+    await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible({ timeout: 30_000 });
+
+    const caseButton = page.getByRole('button', { name: `order #${order.order.number}` });
+    await expect(caseButton).toBeVisible({ timeout: 30_000 });
+    await caseButton.click();
+
+    // Refund prefills the collected amount; accept it, then confirm the refund.
+    await expect(page.getByRole('button', { name: 'Refund' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Refund' }).click();
+    const refundPrompt = page.getByRole('dialog', { name: 'Input required' });
+    await expect(refundPrompt).toBeVisible();
+    await refundPrompt.getByRole('button', { name: 'OK' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+
+    // The case detail flips to resolved/refunded (outcome badge) — .first()
+    // because the queue row also renders the same outcome text.
+    await expect(page.getByText('refunded', { exact: true }).first()).toBeVisible({
+      timeout: 30_000
+    });
+
+    // Server-side confirmation of the refund state.
+    const detail = await admin.client.get<{ status: string; outcome: string; remedyPaisa: number }>(
+      `/admin/reports/${dispute.id}`
+    );
+    expect(detail.status).toBe(200);
+    expect(detail.data.status).toBe('resolved');
+    expect(detail.data.outcome).toBe('refunded');
+    // bigint fields serialize as strings in JSON (mrr-style) — compare numerically.
+    expect(Number(detail.data.remedyPaisa)).toBeGreaterThan(0);
+  });
+
+  // SYS-ADM-008 (2/5): content ban. Files a public shop-level content report,
+  // bans it through the console, and asserts the shop is suspended.
+  test('content ban suspends the reported shop through the console', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      superUrl: state.superUrl,
+      adminClient: admin.client
+    });
+    await createStorefrontContentReport(client, {
+      targetType: 'shop',
+      targetId: shop.slug,
+      reason: 'Misleading listing'
+    });
+
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole('button', { name: /Reports/ }).click();
+    await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible({ timeout: 30_000 });
+
+    const caseButton = page.getByRole('button', { name: `shop #${shop.slug}` });
+    await expect(caseButton).toBeVisible({ timeout: 30_000 });
+    await caseButton.click();
+
+    // Ban suspends the shop and blocks the owner account.
+    await expect(page.getByRole('button', { name: 'Ban' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Ban' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(page.getByText('ban', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+
+    // Server-side confirmation: the shop is suspended.
+    const shops = await admin.client.get<{ data: Array<{ id: string; status: string }> }>(
+      '/admin/shops'
+    );
+    expect(shops.status).toBe(200);
+    expect(shops.data.data.find((s) => s.id === shop.shopId)?.status).toBe('suspended');
+  });
+
+  // SYS-ADM-008 (3/5): user block + blocked-login. Blocks the shop owner
+  // through the console Users tab and asserts their next login is rejected
+  // with USER_BLOCKED.
+  test('blocking a user rejects their next login', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      superUrl: state.superUrl,
+      adminClient: admin.client
+    });
+
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    await page.getByRole('button', { name: /Users/ }).click();
+    await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible({ timeout: 30_000 });
+
+    await page.getByLabel('Search by name, phone or email').fill(shop.ownerPhone);
+    await page.getByRole('button', { name: 'Search' }).click();
+    const userRow = page.locator('tr', { hasText: shop.ownerPhone }).first();
+    await expect(userRow).toBeVisible({ timeout: 30_000 });
+    await userRow.getByRole('button', { name: 'Block' }).click();
+    await page.getByRole('button', { name: 'Confirm' }).click();
+    await expect(userRow.getByText('blocked', { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    // A fresh login attempt for the blocked owner is rejected.
+    await clearOtpRateLimits(state.superUrl, shop.ownerPhone);
+    const req = await client.post<{ expiresIn: number; devCode?: string }>('/auth/otp/request', {
+      phone: shop.ownerPhone,
+      purpose: 'login'
+    });
+    let code = req.data?.devCode;
+    if (!code) {
+      code = '654321';
+      await seedOtpChallenge(state.superUrl, shop.ownerPhone, 'login', code);
+    }
+    const verify = await client.post<{ code?: string; message?: string }>('/auth/otp/verify', {
+      phone: shop.ownerPhone,
+      purpose: 'login',
+      code
+    });
+    expect(verify.status).toBe(403);
+    expect(verify.data?.code).toBe('USER_BLOCKED');
+  });
+
+  // SYS-ADM-008 (4/5): audit CSV export. Registering + approving a fresh shop
+  // writes shop.register / auth.otp.verify / shop.approve rows all scoped to
+  // the same tenant_id, so filtering the export by that tenant yields a small
+  // (under the REPORT_MAX_EXPORT_ROWS cap) deterministic CSV. Clicking Export
+  // CSV must download that CSV with the expected audit rows.
+  test('audit CSV export downloads the expected rows', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      superUrl: state.superUrl,
+      adminClient: admin.client
+    });
+
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    await page.getByLabel('Audit tenant filter').fill(shop.shopId);
+    await page.getByRole('button', { name: 'Apply filters' }).click();
+    // Confirm the filtered audit rows are persisted before exporting.
+    await expect(page.getByText('shop.register', { exact: true })).toBeVisible({ timeout: 30_000 });
+
+    const downloadPromise = page.waitForEvent('download', { timeout: 30_000 });
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toBe('audit-log.csv');
+    const downloadPath = await download.path();
+    const csv = fs.readFileSync(downloadPath, 'utf8');
+    expect(csv).toContain('at,actor,tenant_id,action,resource,reason');
+    expect(csv).toContain('shop.register');
+    expect(csv).toContain('shop.approve');
+    expect(csv).toContain(`shop/${shop.shopId}`);
+  });
+
+  // SYS-ADM-008 (5/5): cross-origin support deep link. The admin console mints
+  // a one-time support code and opens the shop dashboard on a DIFFERENT origin
+  // (dashUrl); the dashboard exchanges the code and renders the audited
+  // read-only session.
+  test('cross-origin support deep link renders the audited read-only session', async ({ page }) => {
+    const state = loadRuntimeState();
+    const client = new ApiClient(state.apiUrl);
+
+    const admin = await loginAdmin(client, { superUrl: state.superUrl });
+    const shop = await createApprovedShop(client, {
+      superUrl: state.superUrl,
+      adminClient: admin.client
+    });
+
+    await seedAdminSession(page, admin.accessToken, admin.refreshToken);
+    await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shops' })).toBeVisible({ timeout: 60_000 });
+
+    // Open the shop workspace (mints the audited support-session, adm-25).
+    const shopsTable = page
+      .locator('.tablewrap')
+      .filter({ has: page.getByRole('columnheader', { name: 'Shop', exact: true }) })
+      .first();
+    const shopRow = shopsTable.locator('tr', { hasText: shop.name }).first();
+    await expect(shopRow).toBeVisible({ timeout: 30_000 });
+    await shopRow.getByRole('button', { name: 'Open workspace' }).click();
+    await expect(page.getByText('Reason for support access (recorded in the audit log):')).toBeVisible();
+    await page.getByLabel('Input value').fill('T3 support verification');
+    await page.getByRole('button', { name: 'OK' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Open Shop Dashboard (Read-only)' })
+    ).toBeVisible({ timeout: 30_000 });
+
+    // The deep link opens a NEW page on the dashboard origin; capture it and
+    // assert the read-only support session renders there.
+    const context = page.context();
+    const popupPromise = context.waitForEvent('page', { timeout: 30_000 });
+    await page.getByRole('button', { name: 'Open Shop Dashboard (Read-only)' }).click();
+    const dashPage = await popupPromise;
+    await expect(dashPage.getByText(/read-only Support Session token/)).toBeVisible({
+      timeout: 60_000
+    });
+    await expect(dashPage.getByRole('button', { name: 'Exit support session' })).toBeVisible();
   });
 });

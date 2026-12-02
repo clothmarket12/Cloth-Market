@@ -66,9 +66,35 @@ FAILS by design (the task-graph guard in `android/app/build.gradle.kts`).
 ## Android cleartext / LAN networking (SYS-MOB-002)
 
 The self-hosted API is typically plain HTTP on the shop LAN. The main manifest
-now points at `android/app/src/main/res/xml/network_security_config.xml`:
-cleartext stays blocked by default, and is permitted only for `localhost`,
-`127.0.0.1` and the emulator host aliases (`10.0.2.2`, `10.0.3.2`). Android's
-config format has no CIDR/subnet syntax, so a specific shop-server LAN IP must
-be added to that file (or reached over https) before a release build. The Dart
-client additionally refuses cleartext to any non-private host.
+points at `android/app/src/main/res/xml/network_security_config.xml`: cleartext
+stays blocked by default, and is permitted only for `localhost`, `127.0.0.1`
+and the emulator host aliases (`10.0.2.2`, `10.0.3.2`). Android's config format
+has no CIDR/subnet syntax, so it cannot wildcard the RFC1918 ranges — a
+specific shop-server LAN IP must be added to that file (or the server reached
+over https) before a release build can talk to it over HTTP.
+
+The client is honest about that policy, so the release UI never advertises an
+address the OS will refuse:
+
+- **Debug/profile builds** ship a cleartext-any overlay
+  (`android/app/src/debug/res/xml/network_security_config.xml`,
+  `android/app/src/profile/res/xml/network_security_config.xml`), so the login
+  screen shows the device LAN-IP quick-connect chip and the "Device: PC LAN IP"
+  hint for `flutter run` on a physical device.
+- **Release builds** keep the strict main config: the LAN-IP chip and hint are
+  hidden, and the Dart client (`lib/api.dart`
+  `isCleartextAllowedForCurrentBuild`) rejects cleartext to any host outside
+  the release allow-list before the request leaves the device, with an error
+  pointing at https or a per-shop network-security-config entry. Plain HTTP is
+  still permitted to the allow-listed emulator/localhost aliases only.
+- The release allow-list is mirrored 1:1 by `kReleaseAndroidCleartextHosts` in
+  `lib/api.dart`; `test/android_release_config_test.dart` fails if the Dart
+  constant and the XML file drift apart.
+
+To run a **self-hosted LAN shop over HTTP from a release APK**, either (a) put
+the server behind https, or (b) add that shop's specific LAN IP to the
+`<domain-config cleartextTrafficPermitted="true">` block of
+`android/app/src/main/res/xml/network_security_config.xml` and rebuild — one
+explicit IP per shop, never a subnet. On iOS, ATS local networking
+(`NSAllowsLocalNetworking` in `ios/Runner/Info.plist`) permits plain HTTP to
+private-LAN / `.local` hosts, so the broader private-LAN rule applies there.

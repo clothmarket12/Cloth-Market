@@ -36,7 +36,12 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
   @override
   void initState() {
     super.initState();
-    _detectLanIp();
+    // SYS-MOB-002: the LAN quick-connect chip (http://<lanIp>:3000) is
+    // debug-only — a RELEASE build's network security config blocks cleartext
+    // to arbitrary LAN IPs, so detecting (and advertising) one there would
+    // point staff at an address the OS refuses before the request leaves the
+    // device. Debug builds keep the hint via the debug NSC overlay.
+    if (kDebugMode) _detectLanIp();
   }
 
   Future<void> _detectLanIp() async {
@@ -63,7 +68,14 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
   /// SYS-MOB-002: translate the platform's raw
   /// "CLEARTEXT communication ... not permitted" exception into an actionable,
   /// localized message instead of showing staff an opaque client exception.
+  /// The Dart client's own guard rejection (code CLEARTEXT_HOST_REJECTED)
+  /// already carries a platform-aware, actionable message (https vs. per-shop
+  /// network-security-config entry), so it is surfaced verbatim rather than
+  /// flattened to the generic localized string.
   String _errorMessage(Object error) {
+    if (error is ApiException && error.code == 'CLEARTEXT_HOST_REJECTED') {
+      return error.message;
+    }
     final text = error.toString();
     if (text.contains('CLEARTEXT') || text.toLowerCase().contains('cleartext')) {
       return AppLocalizations.of(context)!.cleartextBlocked;
@@ -226,7 +238,11 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                   decoration: InputDecoration(
                     labelText: l10n.apiBaseUrl,
                     hintText: 'http://10.0.2.2:3000/api/v1',
-                    helperText: l10n.devBaseUrlHelp,
+                    // SYS-MOB-002: the debug hint advertises a device LAN IP,
+                    // which a RELEASE build's network security config blocks —
+                    // release users see only what the strict build allows.
+                    helperText:
+                        kDebugMode ? l10n.devBaseUrlHelp : l10n.devBaseUrlHelpRelease,
                     border: const OutlineInputBorder(),
                   ),
                 ),
@@ -243,7 +259,10 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                       label: Text(l10n.chipUsbAdbReverse),
                       onPressed: () => _setBase('http://localhost:3000/api/v1'),
                     ),
-                    if (_lanIp != null)
+                    // SYS-MOB-002: the LAN quick-connect chip is debug-only
+                    // (see initState) — release staff must use https or a
+                    // per-shop network-security-config entry.
+                    if (kDebugMode && _lanIp != null)
                       ActionChip(
                         label: Text(l10n.chipLan(_lanIp!)),
                         onPressed: () => _setBase('http://$_lanIp:3000/api/v1'),

@@ -1,0 +1,289 @@
+################################################################################
+{
+ "id": "SYS2-ADM-001",
+ "severity": "Medium",
+ "classification": "Confirmed Issue",
+ "category": "lifecycle-ui-buttons-vs-409-guards-reject-restore-unreachable",
+ "platform": "web-admin+api",
+ "location": "apps/web-admin/src/tabs/ShopsTab.tsx:263-269 (list buttons: Approve disabled only when approved, Suspend only when suspended), ShopsTab.tsx:151-153 (workspace buttons, same conditions), apps/web-admin/src/App.tsx:285-318 (act() supports only approve|suspend|reactivate), apps/api/src/modules/admin/admin.controller.ts:371-457 (assertShopLifecycle: approve/reject require pending, suspend requires approved, restore requires deleted)",
+ "problem": "The SYS-ADM-003 remediation added server-side source-state guards (409 INVALID_TRANSITION) but left the console on its old three-button model. Suspend is enabled for pending shops (guard requires 'approved') and Approve+Suspend are enabled for deleted shops (guards require 'pending'/'approved'), so every such click 409s after the confirm dialog. The /reject (pending-only, controller:397-399) and /restore (deleted-only, controller:455-457) endpoints still have ZERO console callers — grep for reject/restore/delete in apps/web-admin/src finds none — so onboarding rejection and deleted-shop restoration are now IMPOSSIBLE from the console. Before the guard, Suspend-on-pending performed rejection (mislabeled); the guard removed that path without adding the Reject button.",
+ "evidence": "ShopsTab.tsx:263 `disabled={... || s.status === 'approved'}` (Approve enabled for pending/suspended/deleted); :266 `disabled={... || s.status === 'suspended'}` (Suspend enabled for pending/deleted); :269 Reactivate only for suspended. admin.controller.ts:389/399/416/432/442/457 narrow each endpoint to its source state. App.tsx:285 `action: 'approve' | 'suspend' | 'reactivate'` and :318 posts only those three paths. grep -rn \"reject|restore|'delete'\" apps/web-admin/src → no API callers. t3-admin.spec.ts:115-190 exercises only pending→approve, approved→suspend, suspended→reactivate, so CI stays green while the failure paths are broken.",
+ "impact": "An operator cannot reject a spam/fraud pending shop or restore a mistakenly deleted shop from the console at all; clicking enabled buttons produces 409 errors after confirmation; two of the six audited lifecycle actions (shop.reject, shop.restore) remain unreachable, and the console's prior workaround was removed by the guard — a net capability regression for two lifecycle workflows with a misleading UI (enabled buttons that always fail).",
+ "rootCause": "The remediation implemented only the server half of SYS-ADM-003 (assertShopLifecycle guards) and did not add Reject/Restore/Delete buttons or status-aware disabled conditions to ShopsTab; the console's three-button model was left untouched against a now stricter API contract.",
+ "recommendation": "In ShopsTab, disable Suspend unless status==='approved' and Approve unless status==='pending'; render Reject (POST /admin/shops/:id/reject with reason) for pending rows and Restore (POST /admin/shops/:id/restore) for deleted rows; extend act() in App.tsx to map each button to its correct endpoint so audit actions stay truthful. Add tier3 coverage for reject + restore and assert the 409 buttons are disabled rather than erroring.",
+ "fixComplexity": "S",
+ "reportSection": "Broken/Dead/Wrong Workflows",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-ADM-002",
+ "severity": "Medium",
+ "classification": "Confirmed Issue",
+ "category": "verify-payment-ref-api-only-console-still-blind",
+ "platform": "web-admin+api",
+ "location": "apps/api/src/modules/admin/admin.service.ts:475-476 (shop detail now returns subscriptionPaymentRef + subscriptionRequestedAt), apps/web-admin/src/types.ts:21-35 (AdminShopDetail lacks both fields), apps/web-admin/src/tabs/BillingTab.tsx:40-49 + 206 (Verify payment button still blind; deferral comment still at :41)",
+ "problem": "The SYS-ADM-002 remediation exposed subscriptionPaymentRef and subscriptionRequestedAt in the shop-detail API response, but the console neither types nor renders them anywhere: grep for paymentRef across apps/web-admin/src matches only the deferral comment at BillingTab.tsx:41. The Verify payment button — the exact spot the first pass flagged — still activates a paid plan with no payment reference, amount, cycle or date on screen, and no confirm dialog naming the ref.",
+ "evidence": "admin.service.ts:475-476 `subscriptionPaymentRef: sub?.paymentRef ?? null, subscriptionRequestedAt: sub?.createdAt ?? null`; types.ts:21-35 AdminShopDetail ends at subscriptionStatus — no paymentRef field, so the API value is discarded as an unknown key; BillingTab.tsx:42 `verifySubscription` POSTs /subscription/verify blind and :41 still carries the 'deferred to item 2.3' comment; grep -rn paymentRef apps/web-admin/src → 1 hit (the comment). The remediation log (REMEDIATION_EXECUTION_LOG.md:198) records 'ADM-002 (payment_ref exposed in shop detail)' — true at the API boundary only.",
+ "impact": "The financially weightiest admin action (granting a paid plan on a payment_ref) remains blind in the console where the action happens: a mistyped or fraudulent ref passes verification unnoticed, and the remediation's verification claim does not hold end-to-end — the first-pass workflow gap is effectively still open for the console user.",
+ "rootCause": "Only the read-side API field was added; the console types, the BillingTab render and the verify confirm dialog were never updated, and the fix was verified at the API layer without checking console consumption.",
+ "recommendation": "Add subscriptionPaymentRef/subscriptionRequestedAt to AdminShopDetail (types.ts), render them next to the Verify payment button and in the workspace subscription row for pending_payment rows, and require a confirm dialog naming the ref before POST /subscription/verify.",
+ "fixComplexity": "S",
+ "reportSection": "Missing Features & Workflow Gaps",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-ADM-003",
+ "severity": "Low",
+ "classification": "Potential Risk",
+ "category": "release-gate-misses-dashboard-origin-fallback",
+ "platform": "web-admin+ci",
+ "location": ".github/workflows/release.yml:67-68 (VITE_DASHBOARD_URL fallback 'http://localhost:3003') vs release.yml:83-104 (check_bundle greps only 'http://localhost:3000/api/v1'), apps/web-admin/src/lib/support-session.ts:5 (DASHBOARD_ORIGIN falls back to 'http://localhost:3003')",
+ "problem": "The SYS-DEP-001 release gate fails a production bundle containing the localhost API fallback, but it checks only VITE_API_URL. The admin console's support deep-link origin (VITE_DASHBOARD_URL) defaults to http://localhost:3003; if the owner sets vars.VITE_API_URL but not vars.VITE_DASHBOARD_URL, the production admin bundle ships 'Open Shop Dashboard' links pointing at localhost:3003. The mint still succeeds and is audited, but the tab lands on a dead localhost URL.",
+ "evidence": "release.yml:68 `VITE_DASHBOARD_URL: ${{ vars.VITE_DASHBOARD_URL || 'http://localhost:3003' }}`; :86-96 check_bundle runs only against bundles containing 'http://localhost:3000/api/v1' and is invoked only for PROD_NEXT_API_BASE/PROD_VITE_API_URL — no grep for 'localhost:3003' and no dashboard-origin gate. support-session.ts:5 `const DASHBOARD_ORIGIN = (metaEnv.VITE_DASHBOARD_URL ?? 'http://localhost:3003')` — baked at build time, used for every support deep-link.",
+ "impact": "A misconfigured production release silently breaks the entire support-workspace deep-link feature from the admin console — every click mints and audits a support session whose link opens a dead localhost tab — which is exactly the class of bug the existing gate exists to catch, for the one env var it does not check.",
+ "rootCause": "The SYS-DEP-001 gate was scoped to API origins when written; the support-link origin env introduced by the ADM-007 remediation was not added to the gate.",
+ "recommendation": "Extend the release gate: when vars.VITE_DASHBOARD_URL is set, fail if apps/web-admin/dist still contains 'http://localhost:3003' (mirror check_bundle with the new needle); ideally also gate the fallback itself so a production tag without the variable fails loudly.",
+ "fixComplexity": "S",
+ "reportSection": "Broken/Dead/Wrong Workflows",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-ADM-004",
+ "severity": "Low",
+ "classification": "Confirmed Issue",
+ "category": "admin-console-e2e-coverage-remediation-not-landed",
+ "platform": "tests",
+ "location": "tests/e2e/tier3/t3-admin.spec.ts:55,115,195 (still exactly 3 test blocks); tests/e2e contains 5 spec files total (t1 x2, t2, t3-admin, t4-storefront) and none references /admin/billing/run-dunning, /admin/reports/:id/remedy, /admin/users, /admin/plans, the audit CSV export, or the admin-side support-session mint",
+ "problem": "Pass-1 finding SYS-ADM-008 (browser e2e covers only sign-in, approve/suspend/reactivate, outbox/ops metrics) was closed as fixed, but no remediation ever landed: the remediation commit a8d32e7 touches no e2e spec, REMEDIATION_EXECUTION_LOG.md has no ADM-008 entry, and no accepted decision is recorded in DECISIONS_AND_ASSUMPTIONS.md or docs/Release-Notes.md ('Deferred / owner decisions' section). The only later change to t3-admin.spec.ts (0a91451) is a TOTP-replay selector fix.",
+ "evidence": "grep -n 'test(' tests/e2e/tier3/t3-admin.spec.ts → 3 hits (lines 55, 115, 195), identical to the pass-1 count; find tests/e2e -name '*.spec.ts' → 5 files, no new admin tier; grep -rln 'run-dunning|reports/:id/remedy|/admin/users|audit-log.csv|support-session' tests/e2e/ → empty (only tier2 touches the dashboard side of the exchange); grep -rn ADM-008 in REMEDIATION_EXECUTION_LOG.md / DECISIONS_AND_ASSUMPTIONS.md / docs/Release-Notes.md → no closure or deferral record.",
+ "impact": "The financially and legally weightiest admin workflows (remedies/refunds, moderation/ban, user blocking, plan CRUD, dunning pass, CSV export, the cross-console support deep link) remain verified only by mocked-fetch unit tests; regressions with cross-system effects can pass the all-green master CI while breaking in production, and the '93/93 fixed' claim is inaccurate for this finding.",
+ "rootCause": "The remediation batches closed the finding administratively without adding the corresponding specs, and nothing re-verified the claim against the actual test tree at HEAD.",
+ "recommendation": "Add tier3 specs for: (1) dispute remedy refund end-to-end (order paid_paisa decreases + audit entry), (2) content ban suspending the shop and blocking the storefront, (3) user block then a blocked-login attempt, (4) plan create/deactivate visible on GET /plans, (5) dunning run + the support deep link opening the read-only dashboard. Reuse tests/e2e/harness builders, or explicitly record the coverage gap as an accepted owner decision.",
+ "fixComplexity": "M",
+ "reportSection": "Testing Gaps",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-ADM-005",
+ "severity": "Low",
+ "classification": "Requires Validation",
+ "category": "frame-ancestors-header-only-uncovered-in-prod",
+ "platform": "web-admin+web-dashboard+deploy",
+ "location": "apps/web-admin/vite.config.ts:47-60 and apps/web-dashboard/vite.config.ts:47-60 (frame-ancestors 'none' + X-Frame-Options DENY emitted only by configureServer/configurePreviewServer), apps/web-admin/index.html:7-14 (meta CSP cannot carry frame-ancestors — the comment admits header-only), docs/Deployment-Runbook.md (no CSP/X-Frame-Options instruction for the static console hosts)",
+ "problem": "The clickjacking defense added by the SEC-002 remediation is only emitted by Vite's dev/preview middleware. Production artifacts are static dist/ folders ('serve with any static server', release.yml packaging comment) and the meta CSP cannot express frame-ancestors, so whether the production consoles can be framed depends entirely on host configuration that is unprovisioned and that the deployment runbook never specifies (grep for frame-ancestors/X-Frame/CSP in Deployment-Runbook.md → zero hits).",
+ "evidence": "vite.config.ts (both apps) set the frame-ancestors header only inside configureServer/configurePreviewServer; the built dist/index.html contains only the meta tag (rewritten connect-src, no framing directive); docs/Deployment-Runbook.md has no mention of CSP headers for the static console hosts; the consoles hold 30-day refresh JWTs in localStorage, making a framed privileged UI a real (if low-probability) redress vector.",
+ "impact": "If the eventual deploy host serves dist/ without the header, a logged-in admin/dashboard page can be embedded cross-origin and UI-redressed (e.g. overlay attacks on confirm dialogs for suspend/refund actions); the remediation's framing protection silently does not exist in the production configuration path. Requires validation against the owner-provisioned host.",
+ "rootCause": "The SEC-002 remediation delivered frame-ancestors only through Vite middleware; the static production deployment path has no mechanism to inject response headers and no documented instruction to add one.",
+ "recommendation": "Document in Deployment-Runbook.md (and enforce at the host) that the admin/dashboard static hosts must send `Content-Security-Policy: ...; frame-ancestors 'none'` (or X-Frame-Options: DENY); optionally ship a host config snippet (nginx/vercel.json/netlify.toml) inside the release payload so the header travels with the bundle.",
+ "fixComplexity": "S",
+ "reportSection": "Authentication/RBAC/Security",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-backend-api-001",
+ "severity": "Medium",
+ "classification": "Confirmed Issue",
+ "category": "Subscription gate fails open: cancelled-expired and pending_payment-only tenants pass checkout",
+ "platform": "api",
+ "location": "apps/api/migrations/076_platform_dunning_details.sql:55-89 (tenant_subscription_state, ELSE 'ok' at :86); apps/api/src/common/billing/subscription-gate.ts:24-52; apps/api/src/modules/billing/typeorm-billing.repository.ts:255-266 (cancel keeps period end); apps/api/src/modules/billing/billing.controller.ts:55-75 (pending_payment capture); apps/api/src/modules/pos/pos.service.ts:593; apps/api/src/modules/storefront/storefront.service.ts:325",
+ "problem": "The SYS-DB-007 request-time gate blocks expired/suspended subscriptions, but its SQL function returns 'ok' for two lifecycle states it never matches: (a) a tenant whose subscription rows are all 'cancelled' with a past current_period_end — the owner-only self-serve cancel (POST /subscriptions/cancel, typeorm-billing.repository.ts:255-266) sets status='cancelled' while KEEPING the period end, so once the paid-through grace ends no branch matches and the ELSE returns 'ok' forever; platform_run_dunning (076:32-46) only transitions trial/active/dunning rows, so nothing ever re-blocks such a tenant. (b) 'pending_payment' rows (documented as 'grants NO entitlements', billing.repository.ts:14) are in no branch, so a tenant whose only row is pending_payment sells without any entitlement. The original SYS-DB-007 recommendation was to reject when current_period_end < now() and no future-end cancelled subscription exists — the implementation deviates for the cancelled-past case.",
+ "evidence": "migrations/076_platform_dunning_details.sql:63-86: the four WHEN EXISTS branches cover only cancelled+future-end, suspended, active/trial/dunning(+/-period); :86 ELSE 'ok'. typeorm-billing.repository.ts:262-266 sets status='cancelled' with currentPeriodEnd unchanged (only pending rows get a past period end, :265). billing.controller.ts:75 creates pending_payment rows. assertSubscriptionActive (subscription-gate.ts:41-52) blocks only state !== 'ok'. No accepted decision for these states exists in DECISIONS_AND_ASSUMPTIONS.md.",
+ "impact": "A shop that churns (self-serve owner cancel) keeps selling indefinitely once its final paid period ends — the exact revenue-leakage the SYS-DB-007 gate was built to close, reachable via a one-line cancel. Same for a shop left with only an unverified pending_payment request.",
+ "rootCause": "The state function's ELSE-'ok' fallback treats unrecognized states (cancelled-past, pending_payment-only) the same as 'no billing rows', contradicting the gate's own fail-closed philosophy (503 when unreadable).",
+ "recommendation": "Add explicit branches: a cancelled row whose period end is past, when no effective or future-end row exists, → 'expired'; a pending_payment-only tenant (no effective row) → 'expired' (or a dedicated 'pending' state the UI can explain). Keep 'ok' strictly for genuinely absent billing rows. Add regression tests for cancel-then-expire and pending-only tenants.",
+ "fixComplexity": "S",
+ "reportSection": "Broken/Dead/Wrong Workflows",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-backend-api-002",
+ "severity": "Medium",
+ "classification": "Confirmed Issue",
+ "category": "Dispute refund claws back earned points at the hardcoded default rate, not the tenant's earnDivisorPaisa",
+ "platform": "api",
+ "location": "apps/api/src/modules/admin/admin-case.service.ts:322 (POST /admin/reports/:id/remedy refund path, admin.controller.ts:701); compare apps/api/src/modules/orders/orders.service.ts:246-250 and 332-336; apps/api/src/common/refunds/refund-accounting.service.ts:96-99",
+ "problem": "refundDispute computes the earned-points clawback as floor(refundPaisa / EARN_DIVISOR_PAISA) using the legacy shared constant (100 paisa/point), while the three sibling reversal paths (cancel, void, returns) use the tenant's loyaltyCfg.earnDivisorPaisa from getConfig(). The same dispute function correctly uses the tenant config for the redeemed-points fallback (admin-case.service.ts:333-338), proving the config is available but not used on the earn side. Settings PATCH supports custom earnDivisorPaisa (loyalty.repository.ts:38-43 validates 1..1,000,000).",
+ "evidence": "admin-case.service.ts:11 imports EARN_DIVISOR_PAISA; :322 'const points = Math.floor(refundPaisa / EARN_DIVISOR_PAISA);'. orders.service.ts:246-250 and 332-336 compute clawback from '(await this.loyalty?.getConfig(tenantId)).earnDivisorPaisa'; refund-accounting.service.ts:96-99 same pattern for returns.",
+ "impact": "For any tenant with a custom earnDivisorPaisa, dispute refunds claw back the wrong number of earned points: divisor 50 → a 2000-paisa refund claws 20 points instead of 40 (20 free points remain); divisor 200 → claws 20 instead of 10 (customer loses 10 points). Point-ledger drift accumulates with every dispute refund for such tenants.",
+ "rootCause": "The dispute path escaped the per-tenant loyalty economics sweep (loy-02 / SYS-API-001-002): only its redeemed-points side was migrated to the tenant config.",
+ "recommendation": "Load the tenant config in refundDispute and use cfg.earnDivisorPaisa (identical to orders.service.cancel); add a regression test with a custom divisor.",
+ "fixComplexity": "S",
+ "reportSection": "Data Integrity & State Management",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-backend-api-003",
+ "severity": "Medium",
+ "classification": "Confirmed Issue",
+ "category": "openapi documents the PIN-elevation header as X-Pos-Elevation; every controller and client uses X-Elevation-Token",
+ "platform": "api",
+ "location": "docs/openapi.yaml:3015-3019 (components.parameters.PosElevation) + refs at 360, 465, 516, 547, 578, 632, 789, 2047; apps/api/src/modules/orders/invoice.controller.ts:78, returns/returns.controller.ts:41,52, pos/pos.controller.ts:37,92,140, catalog/catalog.controller.ts:200, orders/orders.controller.ts:103",
+ "problem": "The published contract declares the PIN-elevation header as 'X-Pos-Elevation' (component PosElevation, referenced on all money paths: stock adjust, returns approve/reject, invoice void, POS checkout, refunds), but all eight controller reads use @Headers('x-elevation-token'), every first-party client sends 'X-Elevation-Token' (web-dashboard PosScreen/ReturnsScreen/CatalogScreen, apps/mobile/lib/api.dart:395-505), and nothing in the codebase accepts 'X-Pos-Elevation' (repo-wide grep finds zero matches outside openapi.yaml). The spec's own prose contradicts the parameter ('Staff PIN (X-Elevation-Token) required...' at lines 384, 578, 806). Layer F of the coverage gate only checks Idempotency-Key headers, so CI cannot catch this drift.",
+ "evidence": "openapi.yaml:3015-3019 'PosElevation: name: X-Pos-Elevation'; refs on /products/.../stock/adjust (:360), /pos/returns (:516), /invoices/{id}/void (:547), /pos/checkout (:2047). Controllers: invoice.controller.ts:78, returns.controller.ts:41,52, pos.controller.ts:37,92,140, catalog.controller.ts:200, orders.controller.ts:103 all read 'x-elevation-token'. grep -rni 'x-pos-elevation' over apps/ and tests/ returns nothing.",
+ "impact": "An integrator generated from the spec sends X-Pos-Elevation on staff money flows and receives 403 PIN_REQUIRED — the documented integration path is broken on exactly the refund/void/adjust endpoints, and API discovery advertises a header no endpoint accepts.",
+ "rootCause": "A legacy header name survived in the spec while implementation and clients converged on X-Elevation-Token; the coverage gate has no header-name layer beyond Idempotency-Key.",
+ "recommendation": "Rename the openapi parameter to X-Elevation-Token (or add an Elevation component and reference it on the eight routes), align the prose, and extend the Layer F header check to assert documented header names match the controller @Headers() reads.",
+ "fixComplexity": "S",
+ "reportSection": "API & Database",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-backend-api-004",
+ "severity": "Low",
+ "classification": "Confirmed Issue",
+ "category": "Storefront checkout contract omits the new gate/loyalty status codes and still describes the legacy PAISA_PER_POINT cap",
+ "platform": "api",
+ "location": "docs/openapi.yaml /s/{slug}/checkout (responses 201 + 409 only; redeem_points description 'capped at ceil(total / PAISA_PER_POINT)'); apps/api/src/modules/storefront/storefront.service.ts:325 (403 SUBSCRIPTION_INACTIVE / 503 SUBSCRIPTION_CHECK_UNAVAILABLE), :480-497 (400 LOYALTY_DISABLED, 401 CUSTOMER_AUTH_REQUIRED, 409 INSUFFICIENT_POINTS, per-tenant paisaPerPoint cap)",
+ "problem": "The storefront checkout route documents only 201 and 409 (PRICE_CHANGED/PRODUCT_UNAVAILABLE/STOCK_INSUFFICIENT/CHECKOUT_IN_PROGRESS/IDEMPOTENCY_KEY_REUSED). The SYS-API-001/DB-007 fixes added four new status outcomes on this route — 400 LOYALTY_DISABLED, 401 CUSTOMER_AUTH_REQUIRED, 403 SUBSCRIPTION_INACTIVE, 503 SUBSCRIPTION_CHECK_UNAVAILABLE — none documented (the POS checkout route got the 403 documented at openapi.yaml:2098; storefront did not). The redeem_points description still says the cap is ceil(total / PAISA_PER_POINT) although the implementation now caps at the per-tenant paisaPerPoint (storefront.service.ts:490-495), and INSUFFICIENT_POINTS is missing from the 409 response line.",
+ "evidence": "openapi.yaml /s/{slug}/checkout responses block lists only '201' and '409' with five codes; the redeem_points description references the legacy constant. storefront.service.ts throws HttpException 400 LOYALTY_DISABLED (:481-485), 401 CUSTOMER_AUTH_REQUIRED (:468-471), 409 INSUFFICIENT_POINTS (:487-490), and subscription-gate.ts throws 403/503 (:41-52).",
+ "impact": "Consumers of the storefront contract cannot discover or handle the new failure modes (a suspended shop returns 403 where the spec promises only 201/409); generated clients and error-code tooling miss LOYALTY_DISABLED and CUSTOMER_AUTH_REQUIRED. Documentation-level; first-party clients unaffected.",
+ "rootCause": "The storefront checkout spec block was not updated when the loyalty economics (SYS-API-001) and the subscription gate (SYS-DB-007) landed on the storefront path; the coverage gate checks only success codes (Layer E), not documented error responses.",
+ "recommendation": "Add the 400/401/403/503 responses (and INSUFFICIENT_POINTS to the 409 line) to /s/{slug}/checkout and fix the redeem_points description to reference the tenant paisaPerPoint.",
+ "fixComplexity": "S",
+ "reportSection": "API & Database",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-backend-api-005",
+ "severity": "Low",
+ "classification": "Confirmed Issue",
+ "category": "Full dispute refund does not decrement the customer's total_orders counter (other full-reversal paths do)",
+ "platform": "api",
+ "location": "apps/api/src/modules/admin/admin-case.service.ts:324; apps/api/src/modules/customers/customer.repository.ts:87 (decrementOrderCount default false), typeorm-customer.repository.ts:419-426; compare apps/api/src/modules/orders/orders.service.ts:253 (cancel passes true) and apps/api/src/common/refunds/refund-accounting.service.ts:92 (returns pass isFullReturn)",
+ "problem": "refundDispute calls reverseOnRefund(tenantId, phone, refundPaisa) without the decrementOrderCount flag even when refundPaisa >= paid (a full refund, which also flips payments to refunded). Every other full-reversal path decrements total_orders: cancel passes true (orders.service.ts:253), void passes true (:336), returns pass isFullReturn (refund-accounting.service.ts:92). A fully refunded dispute therefore leaves the customer's total_orders one higher than their actual completed orders.",
+ "evidence": "admin-case.service.ts:324 'await this.customersRepo.reverseOnRefund(report.tenantId, phone, refundPaisa);' — flag omitted. customer.repository.ts:87 declares 'decrementOrderCount = false' default; typeorm-customer.repository.ts:426 uses it to subtract 1 from total_orders. cancel/void/returns all pass the flag.",
+ "impact": "Customer aggregate counters drift on full dispute refunds — the dashboard per-customer order count and any order-count-based segmentation stay inflated for that customer.",
+ "rootCause": "The dispute path was patched for money/loyalty parity (AUD-C3-012/AUD-C4-012) but the counter-decrement convention added to reverseOnRefund was not applied there.",
+ "recommendation": "Pass 'refundPaisa >= paid' as the fourth argument (mirroring refund-accounting's isFullReturn semantics); add a regression assertion for the counter.",
+ "fixComplexity": "S",
+ "reportSection": "Data Integrity & State Management",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-backend-api-006",
+ "severity": "Low",
+ "classification": "Potential Risk",
+ "category": "Earned-points clawback reconstructs points from paisa at the CURRENT earnDivisorPaisa; the sale-time earn count is never persisted (earn-side analogue of the fixed SYS-API-002)",
+ "platform": "api",
+ "location": "apps/api/src/modules/orders/orders.service.ts:246-250 (cancel), 332-336 (void); apps/api/src/common/refunds/refund-accounting.service.ts:96-99 (returns); apps/api/src/modules/admin/admin-case.service.ts:322 (dispute); earn at sale: apps/api/src/modules/pos/pos.service.ts:741, apps/api/src/modules/shipping/shipping.service.ts:403",
+ "problem": "Points are earned at sale as floor(total / the tenant's earnDivisorPaisa at that time), but every reversal path recomputes the clawback as floor(refundPaisa / the CURRENT earnDivisorPaisa) — no earned-point count is persisted on the order. If the tenant changes earnDivisorPaisa between the sale and a cancel/void/return/dispute, the clawback is asymmetric: divisor raised 100→200 means 10 earned but only 5 clawed (5 free points); divisor lowered 100→50 means 10 earned but 20 computed. SYS-API-002 fixed exactly this drift for the REDEEMED side by persisting loyalty_redeemed_points (migration 075); the earned side has no equivalent.",
+ "evidence": "orders.service.ts:247-250 'Math.floor(unrefundedPaisa / loyaltyCfg.earnDivisorPaisa)' with loyaltyCfg from getConfig (current config); same at :333-336 and refund-accounting.service.ts:96-99. Sale-time earn uses the then-current config: pos.service.ts:741, shipping.service.ts:403. typeorm-loyalty.repository.ts:218 floors the clawback at the current balance ('Math.min(Math.max(0, current), Math.max(0, points))'), so over-clawback silently keeps points rather than going negative.",
+ "impact": "Point-ledger drift whenever the earn rate changes between sale and reversal; customers gain points that do not correspond to refunded paisa (or lose points down to a zero floor).",
+ "rootCause": "The API-002 fix covered only the redeemed side; the earned side still reconstructs from paisa at the current rate.",
+ "recommendation": "Either persist the earned point count per order (column + migration mirroring 075) and claw back the exact count, or record the decision that earned-point clawbacks intentionally use the current rate capped at balance. Until then, document the asymmetry.",
+ "fixComplexity": "M",
+ "reportSection": "Data Integrity & State Management",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-DB-001",
+ "severity": "Medium",
+ "classification": "Confirmed Issue",
+ "category": "Entity lifecycle / state machine (subscriptions + gate)",
+ "platform": "API + Database (Postgres)",
+ "location": "apps/api/migrations/076_platform_dunning_details.sql:62-87 (tenant_subscription_state CASE, branch order); apps/api/src/modules/billing/typeorm-billing.repository.ts:97-101 (subscribe effective-reassign cancel leaves current_period_end untouched, contrast with the pending supersede at :89/:104 which zeroes it to 1s in the past); gate consumers apps/api/src/common/billing/subscription-gate.ts:19-49",
+ "problem": "tenant_subscription_state (the new SYS-DB-007 request gate) checks branch 1 'ANY cancelled row with current_period_end > now() -> ok' BEFORE the suspended/expired branches, and it reads ALL of the tenant's subscription rows (the subscriptions_one_active_idx unique index is partial - WHERE status IN ('trial','active','dunning') - so multiple retired 'cancelled' rows accumulate). The subscribe() admin-reassign path retires the old effective row WITHOUT zeroing its current_period_end (only the pending_payment supersede path zeroes it, with a comment explicitly warning about this exact resurrection). So after an admin reassigns a shop from a longer to a shorter cycle (e.g. yearly -> monthly), the retired yearly row keeps a future period end; when the new monthly row later goes dunning and then suspended, branch 1 fires first and the gate returns 'ok' - the suspended shop keeps selling for up to ~11 months.",
+ "evidence": "Read 076 lines 62-87: WHEN EXISTS cancelled+end>now THEN 'ok' precedes WHEN EXISTS suspended THEN 'suspended' and the expired branch. Read typeorm-billing.repository.ts:97-101: `update({ tenantId, status: In(['active','trial','dunning']) }, { status: 'cancelled', cancelReason: reassignReason, updatedAt: now })` - no currentPeriodEnd zeroing, unlike :88-89 and :103-104 which set currentPeriodEnd: past for pending rows with the comment 'clock-skew safe so the cancelled-but-within-period branch never resurrects it'. subscriptions_one_active_idx is partial (001_initial_schema.sql:81-82).",
+ "impact": "A dunning/suspended shop whose subscription the platform is actively trying to block (076's whole purpose) still passes the checkout gate on POS and storefront and keeps selling. The dunning/suspend notifications still fire, making the DB state and the enforced state diverge silently.",
+ "rootCause": "The gate evaluates a CASE over ALL rows with EXISTS-ANY semantics instead of mirroring getLatestSubscription's rank-the-latest-row semantics, and subscribe()'s effective-reassign path does not retire the superseded row's period end (asymmetric with the pending path, where the authors explicitly guarded against this resurrection).",
+ "recommendation": "Make the gate evaluate the LATEST row per tenant (ORDER BY created_at DESC LIMIT 1, or reuse the rank logic in getLatestSubscription at typeorm-billing.repository.ts:152-166) and/or zero current_period_end when subscribe() retires the effective row (mirror the pending path); evaluate suspended/expired before the cancelled-grace branch. Add a unit test for the yearly->monthly reassign scenario.",
+ "fixComplexity": "S",
+ "reportSection": "Data Integrity & State Management",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-DB-002",
+ "severity": "Medium",
+ "classification": "Potential Risk",
+ "category": "Entity lifecycle / state machine (billing gate)",
+ "platform": "API + Database (Postgres)",
+ "location": "apps/api/migrations/076_platform_dunning_details.sql:62-87 (CASE falls to ELSE 'ok' at line 86); apps/api/src/modules/billing/typeorm-billing.repository.ts:245-275 (cancel keeps current_period_end for non-pending rows)",
+ "problem": "A subscription row with status 'cancelled' whose current_period_end has passed (the paid-through grace has ended) matches no CASE branch and falls into the ELSE -> 'ok' bucket that was meant for tenants with NO billing rows. The same applies to 'pending_payment' rows. Since billing.cancel() only zeroes the period end for pending rows and there is no renewal path anywhere in the codebase, a shop that cancels keeps selling indefinitely with no billing gate - the same 'expired shops keep operating' failure mode SYS-DB-007 was remediated to stop, now via the cancelled state instead of the active state.",
+ "evidence": "Read 076 CASE: branch 1 = cancelled AND end > now() -> 'ok'; branch 2 = suspended; branch 3 = active/trial/dunning AND end >= now() -> 'ok'; branch 4 = active/trial/dunning AND end < now() -> 'expired'; ELSE 'ok'. 'cancelled AND end <= now()' matches only the ELSE. Read billing.cancel at typeorm-billing.repository.ts:259-268: only `...(wasPending ? { currentPeriodEnd: past } : {})` - a cancelled row from an active/trial/dunning state keeps its period end, which then passes. Grep for a renewal path: none exists (first-pass SYS-DB-007 confirmed).",
+ "impact": "A shop owner can cancel the subscription and continue selling through POS and storefront forever with no entitlement check - a billing-enforcement bypass that undermines the entire SYS-DB-007 remediation for the cancelled lifecycle path.",
+ "rootCause": "The CASE was designed for three buckets (grace-ok, suspended, expired) plus a no-rows default, but the no-rows ELSE also catches ended cancelled rows and pending_payment rows because no branch enumerates them.",
+ "recommendation": "Return 'expired' (or a distinct 'cancelled' value that assertSubscriptionActive maps to the same 403) for cancelled rows with current_period_end <= now(), and decide explicitly what pending_payment means at request time. If the intent is that cancelled shops may operate unbilled, record that as a product decision in DECISIONS_AND_ASSUMPTIONS.md instead of leaving it implicit in an ELSE.",
+ "fixComplexity": "S",
+ "reportSection": "Data Integrity & State Management",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-DB-003",
+ "severity": "Medium",
+ "classification": "Potential Risk",
+ "category": "Transactionality/Locking (cart mutation vs checkout)",
+ "platform": "API (NestJS + TypeORM)",
+ "location": "apps/api/src/modules/pos/pos.service.ts:216-241 (loadCart plain SELECT, no FOR UPDATE), :138-161 (saveCartToDb unconditional upsert `ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, ...`), :335 (addItem), :372 (setDiscount), :384 (updateLine), :393 (hold), :402 (release); the SYS-DB-001 claim at :183-205 guards only checkout-vs-checkout",
+ "problem": "The SYS-DB-001 fix serialized checkout-vs-checkout with claimCartForCheckout, but the cart MUTATION endpoints (addItem/updateLine/setDiscount/hold/release) still follow loadCart (plain SELECT) -> in-memory mutate -> saveCartToDb (unconditional upsert that overwrites status from the STALE in-memory object). A mutation whose loadCart ran while a checkout's claim was still uncommitted ('open' visible) blocks on the checkout's row lock and then, landing after the checkout commits 'completed', flips the cart back to 'open'/'held' with the mutated lines. A third checkout can then sell the same cart again: duplicate order, second stock deduction, double loyalty earn and customer counter bumps.",
+ "evidence": "Read loadCart DB branch (pos.service.ts:216-241): plain SELECT of pos_carts, no lock. Read saveCartToDb (138-161): INSERT ... ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, lines = EXCLUDED.lines, ... - unconditional, no WHERE guard. Read addItem (335), hold (393), release (402): all call saveCartToDb with the pre-mutation in-memory cart. claimCartForCheckout (183-205) only runs inside the checkout UOW, so it cannot protect these sibling endpoints.",
+ "impact": "Duplicate full sale for one cart (double stock deduction, double loyalty/commission/counter effects, duplicate webhooks) whenever a cashier action races the checkout completion - the exact outcome SYS-DB-001 was fixed to prevent, via a different entry point.",
+ "rootCause": "saveCartToDb is a write-blind upsert designed for the checkout's final 'completed' write; the mutation endpoints reuse it without re-validating or locking the DB row, so their stale status field wins on a lost update.",
+ "recommendation": "In the mutation endpoints, re-check the cart status inside the save transaction (e.g. a conditional upsert: DO UPDATE ... WHERE pos_carts.status IN ('open','held') with a zero-row 409 CART_COMPLETED, or SELECT ... FOR UPDATE then mutate), instead of trusting the earlier plain-SELECT status.",
+ "fixComplexity": "M",
+ "reportSection": "Data Integrity & State Management",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-DB-004",
+ "severity": "Low",
+ "classification": "Requires Validation",
+ "category": "Entity identity / unique-constraint race (customers)",
+ "platform": "API + Database (Postgres)",
+ "location": "apps/api/migrations/077_customers_normphone_unique.sql (CREATE UNIQUE INDEX CONCURRENTLY ... customers_tenant_normphone_uniq ON customers (tenant_id, (normalize_pk_phone(phone)))); apps/api/src/modules/customers/typeorm-customer.repository.ts:189-250 (upserts with ON CONFLICT (tenant_id, phone) only)",
+ "problem": "Migration 077 replaces the silent twin-row creation race with a hard uniqueness failure: when the FIRST order for a phone number arrives concurrently twice with different raw spellings of the same normalized number, both requests pass normalizePhoneVariant's NOT EXISTS guard (no existing row), both INSERT, and the second INSERT violates the new expression unique index. The upsert's ON CONFLICT clause targets only the raw (tenant_id, phone) constraint, so the 23505 is not handled; withTx retries only SQLSTATE 40001/40P01, so the error aborts the whole checkout transaction and surfaces as a transient 500. A client retry then self-heals (the row exists, normalizePhoneVariant moves it to canonical).",
+ "evidence": "Read the 077 index definition and the upsert paths: typeorm-customer.repository.ts:196 `ON CONFLICT (tenant_id, phone) DO UPDATE`, :225, :250, :358 - none target the expression index. Read tx-context.ts:41-56: the retry loop retries only code '40001'/'40P01'. The race needs a live DB with two concurrent variant-spelling inserts to demonstrate, hence Requires Validation.",
+ "impact": "Transient 500/aborted checkout in the rare double-device first-purchase race; the failure mode changed from silent counter corruption (SYS-DB-003) to a loud but unhandled constraint error - no data corruption, but the error path is ugly and untested.",
+ "rootCause": "The new unique expression index has no corresponding ON CONFLICT target in the upsert statements; the app was written when twins could exist and relies on the NOT EXISTS guard alone.",
+ "recommendation": "Catch 23505 on the customers upsert inside the checkout transaction and retry the upsert once as an UPDATE-by-normalized-phone (or add `ON CONFLICT ((tenant_id), (normalize_pk_phone(phone))) DO NOTHING` where the index supports inference), then validate the behavior with a concurrent e2e test.",
+ "fixComplexity": "S",
+ "reportSection": "API & Database",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-DB-005",
+ "severity": "Low",
+ "classification": "Confirmed Issue",
+ "category": "Maintenance / pruning (pos_carts retention)",
+ "platform": "Database (Postgres)",
+ "location": "apps/api/migrations/063_pos_cart_prune.sql:17-24 (pos_expire_stale_carts expires only status IN ('open','held')); apps/api/src/modules/pos/pos.service.ts:138-161 (every sale re-saves the cart with status 'completed'); CartPrunerService is env-gated default-off",
+ "problem": "Completed pos_carts rows are never pruned by anything: pos_expire_stale_carts (the only prune touching pos_carts) transitions only 'open'/'held' to 'expired' and deletes nothing, and no retention pass removes 'completed' or 'expired' rows. Each POS sale leaves one permanent row holding the full lines jsonb and totals. This is the same unbounded-growth class the first pass fixed for auth/queue tables (SYS-DB-004), but for the cart table it was never remediated.",
+ "evidence": "Read 063 predicate: `WHERE status IN ('open','held') AND updated_at < now() - make_interval(hours => max_age_hours)` - only an UPDATE to 'expired', no DELETE, no 'completed' handling. Grep of all migrations for pos_carts + prune/delete: only 023 grants and 063's function. The retention scheduler's runRetentionPass (admin-audit.service.ts:57-80) prunes outbox/notifications/audit/auth - not carts.",
+ "impact": "Unbounded table growth in production: one jsonb-heavy row per sale forever, degrading pos_carts scans (the PK lookups stay fast, but storage and any tenant-wide cart listing/backup costs grow linearly with sales volume).",
+ "rootCause": "The cart prune function was designed only to flip stale open carts to expired (a UX/correctness concern); nobody added a lifecycle for terminal states ('completed'/'expired') because the retention concern was raised only for auth/queue tables in the first pass.",
+ "recommendation": "Add a DELETE to the retention pass (or extend pos_expire_stale_carts) that removes 'completed' and 'expired' pos_carts older than a configurable window (e.g. 90 days, matching the outbox/notification retention pattern), behind the existing RETENTION_SCHEDULER_ENABLED gate.",
+ "fixComplexity": "S",
+ "reportSection": "Performance & Scalability",
+ "cycleStatus": "Fixed"
+}
+################################################################################
+{
+ "id": "SYS2-DB-006",
+ "severity": "Low",
+ "classification": "Confirmed Issue",
+ "category": "Test coverage (subscription gate)",
+ "platform": "API + Database (Postgres)",
+ "location": "apps/api/src/common/billing/subscription-gate.ts (assertSubscriptionActive); apps/api/migrations/076_platform_dunning_details.sql (tenant_subscription_state); apps/api/src/modules/admin/admin-plan.service.ts:163-202 (runDunning announcements)",
+ "problem": "The new subscription enforcement layer - tenant_subscription_state, assertSubscriptionActive, and the per-tenant dunning announcements - has zero behavioral test coverage anywhere. A repo-wide search for 'tenant_subscription_state', 'SUBSCRIPTION_INACTIVE' and 'SUBSCRIPTION_CHECK_UNAVAILABLE' across apps/api/src/**/*.spec.ts, apps/api/scripts/unit.spec.ts and tests/e2e returns only the implementation files themselves. This is why the SYS2-DB-001 branch-order hole and the SYS2-DB-002 cancelled-past-end hole shipped unnoticed: the gate's CASE matrix is pure untested SQL.",
+ "evidence": "Ran read-only greps: `grep -rn tenant_subscription_state apps/api/src scripts tests` hits only apps/api/src/common/billing/subscription-gate.ts (plus dist/coverage artifacts); `grep -rn 'SUBSCRIPTION_INACTIVE|SUBSCRIPTION_CHECK_UNAVAILABLE'` has no test hits; no tier spec in tests/e2e references the subscription gate. The migration-runner unit spec covers only marker/whitelist parsing (unit.spec.ts:3037-3089), not the function semantics.",
+ "impact": "The revenue-blocking gate can be wrong in production without any CI signal; every state-machine hole in it (superseded resurrection, cancelled-past-end default) requires manual inspection to discover.",
+ "rootCause": "The SYS-DB-007 remediation shipped the SQL function and the callers but no test plan entry; the e2e suites predate the gate and were not extended.",
+ "recommendation": "Add (1) unit tests against a real Postgres for the tenant_subscription_state matrix: active, expired, suspended, cancelled-future-end, cancelled-past-end, superseded cancelled + suspended, pending_payment, no rows; and (2) one tier e2e test asserting 403 SUBSCRIPTION_INACTIVE on checkout for a suspended shop and 503 fail-closed when the function errors.",
+ "fixComplexity": "S",
+ "reportSection": "Testing Gaps",
+ "cycleStatus": "Fixed"
+}

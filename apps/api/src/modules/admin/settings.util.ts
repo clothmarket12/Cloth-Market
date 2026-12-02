@@ -50,11 +50,10 @@ export interface PlatformSettingDefinition {
 // Writable keys have a real consumer today:
 //   shop.auto_approve        -> AdminService.registerShop auto-approval
 //   audit.retention_days     -> AdminService.runRetentionPass (prune_audit_log)
-// sms.gateway_url is writable for forward-compatibility but has NO consumer
-// yet: the notification worker reads the endpoint from environment variables
-// (SMS_GATEWAY_URL / SMS_API_URL / SMS_WEBHOOK_URL), which take precedence over
-// the stored value (SEC-011 single-source-of-truth). The stored value is
-// write-only (masked on read) and reserved until a consumer reads it.
+// sms.gateway_url is declared reserved (writes rejected): the notification
+// worker reads the endpoint from environment variables (SMS_GATEWAY_URL /
+// SMS_API_URL / SMS_WEBHOOK_URL), which take precedence over any stored value
+// (SEC-011 single-source-of-truth), and nothing consumes a stored value.
 // Reserved keys are documented but not wired: writing them would imply a
 // feature that does not exist.
 export const PLATFORM_SETTINGS_SCHEMA: Record<string, PlatformSettingDefinition> = {
@@ -77,7 +76,8 @@ export const PLATFORM_SETTINGS_SCHEMA: Record<string, PlatformSettingDefinition>
     pattern: /^https?:\/\/\S+$/,
     default: '',
     secret: false,
-    doc: 'Reserved: SMS gateway endpoint override. The notification worker reads SMS_GATEWAY_URL / SMS_API_URL / SMS_WEBHOOK_URL from the environment, which take precedence; the stored value is write-only (masked on read) and is not consumed yet.'
+    reserved: true,
+    doc: 'Reserved: SMS gateway endpoint override (not wired; writes rejected). The notification worker reads SMS_GATEWAY_URL / SMS_API_URL / SMS_WEBHOOK_URL from the environment, which take precedence; nothing consumes a stored value.'
   },
   'gateway.mode': {
     type: 'enum',

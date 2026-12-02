@@ -99,7 +99,7 @@ contains the `http://localhost:3000/api/v1` fallback.
 
 ```bash
 cd apps/api
-NODE_ENV=production pnpm migrate:super   # applies all pending migrations (ledger currently at 078), checksum-verified
+NODE_ENV=production pnpm migrate:super   # applies all pending migrations (see the schema_migrations ledger), checksum-verified
 ```
 
 - Migrations are immutable once applied (checksum ledger,
@@ -256,8 +256,8 @@ Workflows run on push/PR (security also weekly):
 
 1. `build` (.github/workflows/ci.yml) — pnpm install, lint, test, build across
    the monorepo (tests/e2e included in the workspace since 6.28)
-2. `e2e` (ci.yml) — migrations → API boot → e2e (290), challenger (59),
-   financial (14), prod-auth (10)
+2. `e2e` (ci.yml) — migrations → API boot → API e2e (dev-auth), challenger,
+   financial, prod-auth (suite counts single-sourced in `TEST_READY.md`)
 3. `browser-e2e` (ci.yml) — Playwright chromium + harness checks + tier specs
 4. `mobile` (ci.yml) — Flutter analyze + test
 5. `sca` (.github/workflows/security.yml) — `pnpm audit --audit-level=high` is a

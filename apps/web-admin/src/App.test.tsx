@@ -1460,7 +1460,8 @@ describe('Phase 6 adm-09/adm-15/adm-19 console wiring', () => {
     const rows = [
       { key: 'shop.auto_approve', set: false, preview: '••••', type: 'boolean', value: 'false', source: 'schema', doc: 'Auto approve' },
       { key: 'audit.retention_days', set: false, preview: '••••', type: 'integer', value: '730', source: 'schema', doc: 'Retention' },
-      { key: 'sms.gateway_url', set: true, preview: '••••4242', type: 'string', source: 'schema', doc: 'SMS endpoint' },
+      { key: 'future.webhook_url', set: false, preview: '••••', type: 'string', source: 'schema', doc: 'Webhook endpoint' },
+      { key: 'sms.gateway_url', set: true, preview: '••••4242', type: 'string', reserved: true, source: 'schema', doc: 'SMS endpoint' },
       { key: 'legacy.thing', set: true, preview: '••••', source: 'legacy', legacy: true }
     ];
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1490,7 +1491,11 @@ describe('Phase 6 adm-09/adm-15/adm-19 console wiring', () => {
     const toggle = await screen.findByRole('button', { name: 'Toggle shop.auto_approve' });
     expect(toggle.textContent).toBe('Off');
     expect(screen.getByLabelText('Value for audit.retention_days').getAttribute('placeholder')).toBe('730');
-    expect(screen.getByLabelText('Value for sms.gateway_url').getAttribute('type')).toBe('password');
+    expect(screen.getByLabelText('Value for future.webhook_url').getAttribute('type')).toBe('password');
+    // Reserved keys render read-only: no writable input, no Save/Reset controls.
+    expect(screen.getByText('Reserved — not yet wired')).toBeTruthy();
+    expect(screen.queryByLabelText('Value for sms.gateway_url')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save sms.gateway_url' })).toBeNull();
     // Legacy keys are read-only-labelled; the raw editor lives behind a disclosure.
     expect(screen.getByText('legacy')).toBeTruthy();
     expect(screen.getByText('Advanced (raw KV)')).toBeTruthy();
@@ -1511,7 +1516,7 @@ describe('Phase 6 adm-09/adm-15/adm-19 console wiring', () => {
   it('AUD-C1-036: typed Save is disabled for an empty/unchanged draft so clear stays behind Reset', async () => {
     const rows = [
       { key: 'audit.retention_days', set: true, preview: '••••', type: 'integer', value: '730', source: 'schema', doc: 'Retention' },
-      { key: 'sms.gateway_url', set: true, preview: '••••4242', type: 'string', source: 'schema', doc: 'SMS endpoint' }
+      { key: 'future.webhook_url', set: true, preview: '••••4242', type: 'string', source: 'schema', doc: 'Webhook endpoint' }
     ];
     fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input);

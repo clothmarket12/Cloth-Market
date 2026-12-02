@@ -123,6 +123,12 @@ export default function CatalogScreen() {
   const [status, setStatus] = useState('draft');
   const [variants, setVariants] = useState<VariantDraft[]>([emptyVariant()]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // AUD-C3-014: per-logical-adjustment Idempotency-Keys. A key is minted on the
+  // first +/- click for a given (product, variant, delta) and reused across
+  // re-clicks until the adjustment commits, so a lost response (timeout/5xx
+  // after commit) cannot double-apply the delta on retry. The key is dropped on
+  // success, so a later intentional click starts a fresh logical adjustment.
+  const adjustIdemKeys = useRef<Record<string, string>>({});
 
   // dash-12: product edit / variant edit / archive / category rename state.
   const [editProductId, setEditProductId] = useState<string | null>(null);
@@ -231,11 +237,15 @@ export default function CatalogScreen() {
 
   const adjust = async (productId: string, variantId: string, sku: string, delta: number) => {
     setError('');
-    // AUD-C3-014: one stable Idempotency-Key per submission, reused across the
-    // PIN-reprompt retries below. The server's 'adjust:' namespace replays the
-    // first application for a repeated key, so a lost response followed by a
-    // re-click cannot double-apply the delta (mirrors the mobile per-dialog key).
-    const idempotencyKey = crypto.randomUUID();
+    // AUD-C3-014: one Idempotency-Key per logical adjustment (per variant ×
+    // delta), minted on first use and reused across re-clicks until a definite
+    // success. The server's 'adjust:' namespace replays the first application
+    // for a repeated key, so a lost response (timeout/5xx after commit) followed
+    // by a re-click cannot double-apply the delta. The key is reused across the
+    // PIN-reprompt retries below, and only dropped once the adjustment commits —
+    // so a later, intentional +/− click starts a fresh logical adjustment.
+    const slot = productId + '|' + variantId + '|' + delta;
+    const idempotencyKey = adjustIdemKeys.current[slot] ?? (adjustIdemKeys.current[slot] = crypto.randomUUID());
     try {
       let elevationToken = '';
       for (let attempt = 0; ; attempt += 1) {
@@ -271,6 +281,7 @@ export default function CatalogScreen() {
           elevationToken = v.elevation_token;
         }
       }
+      delete adjustIdemKeys.current[slot];
       setNotice(t('catalog.stockAdjusted', { sku, delta: String(delta) }));
       void load();
     } catch (e) {

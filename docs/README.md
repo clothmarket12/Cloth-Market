@@ -29,7 +29,7 @@ bash scripts/install-git-hooks.sh   # pre-commit secret scan
 # 2. Install dependencies
 pnpm install
 
-# 3. Create the database schema (migrations 001-081)
+# 3. Create the database schema (applies all migrations in apps/api/migrations)
 pnpm --filter @clothmarket/api migrate:super
 
 # 4. Start the API
@@ -55,25 +55,9 @@ cd apps/web-dashboard && pnpm dev         # :3003
 
 ## Verification matrix
 
-| Suite | Command | Result (Phase 6) |
-| --- | --- | --- |
-| API unit | `pnpm --filter @clothmarket/api test` | 175/175 suites |
-| API e2e | `pnpm --filter @clothmarket/api test:e2e` | 486 checks, 4 parallel CI shards (e2e job; needs migrated dev DB) |
-| Challenger | `pnpm --filter @clothmarket/api test:challenger` | 83/83 |
-| Financial | `pnpm --filter @clothmarket/api test:financial` | 16/16 |
-| Contract | `pnpm --filter @clothmarket/api test:contract` | 164/164 |
-| OpenAPI coverage | `pnpm --filter @clothmarket/api test:openapi` | 202/202 |
-| Production-auth path | `pnpm --filter @clothmarket/api test:prod-auth` | CI (e2e job; needs migrated DB) |
-| Harness | `pnpm --filter @clothmarket/e2e test:harness` | 18/18 |
-| Browser E2E | `pnpm --filter @clothmarket/e2e test` | tiers 1-4: API smoke, dashboard, admin, storefront |
-| Storefront unit | `pnpm --filter @clothmarket/web-storefront test` | 49/49 |
-| Storefront prerender | `pnpm --filter @clothmarket/web-storefront test:prerender` | /[locale]/s/* static/ISR asserted |
-| Dashboard unit | `pnpm --filter @clothmarket/web-dashboard test` | 144/144 |
-| Admin unit | `pnpm --filter @clothmarket/web-admin test` | 34/34 |
-| Flutter | `cd apps/mobile && flutter test` | 90/90 |
-| Flutter analyze | `cd apps/mobile && flutter analyze` | clean |
-| Env-doc drift | `pnpm --filter @clothmarket/api check:env` | green (89 documented keys) |
-| Dependency usage | `pnpm deps:check` | green (all workspace packages) |
+Suite counts are single-sourced in [`TEST_READY.md`](../TEST_READY.md) at the
+repo root (the canonical baseline at HEAD); run each suite with the command
+listed there. CI (`.github/workflows/ci.yml`) mirrors the same battery.
 
 CI (`.github/workflows/ci.yml`) runs build + e2e + browser-e2e + mobile jobs on
 push/PR; `security.yml` adds dependency audit + full-history secret scanning,

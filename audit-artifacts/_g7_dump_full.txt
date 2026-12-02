@@ -1,0 +1,425 @@
+====================================================================================================
+{
+  "id": "SYS-TST-001",
+  "severity": "High",
+  "classification": "Confirmed Issue",
+  "category": "ci-gating",
+  "platform": "CI/CD",
+  "location": ".github/workflows/ci.yml (on.push.branches: [main, master]); .github/workflows/release.yml (build/publish only)",
+  "problem": "Release tags bypass every verification gate. ci.yml triggers only on branch pushes (main/master) and pull requests — a v* tag push matches neither — so pushing a release tag runs ONLY release.yml, which installs deps, builds, packages tarballs/SBOM and publishes the GitHub Release with zero test execution. Nothing anywhere in the release chain verifies that the tagged SHA ever passed the unit/coverage/e2e/security gates (deploy-release.sh has no check-runs/status verification either; only the production Environment protection on deploy.yml gates the later deploy step, not the artifact publication).",
+  "evidence": "ci.yml: `on: push: branches: [main, master]` with no `tags:` key (grep for 'tags' in ci.yml returns nothing); release.yml runs `pnpm install --frozen-lockfile`, `pnpm -r build`, package, and `gh release create` — no test step; scripts/deploy-release.sh greps show no check-runs/CI-status query.",
+  "impact": "A tag cut from a broken or unreviewed commit produces and publishes distributable release artifacts (and SBOM) that were never tested; the entire five-cycle gate program is silently bypassable by the release path. The published artifacts carry no test provenance.",
+  "rootCause": "The release workflow was designed as a build/package pipeline (DEV-015) without a gate dependency; the CI trigger filter omits tags, and tag creation itself is unguarded by branch protection.",
+  "recommendation": "Add `tags: ['v*']` to ci.yml's push trigger (so tagging runs the full gate battery), or add a release.yml gate step that queries `gh api repos/${{ github.repository }}/commits/<sha>/check-runs` and aborts the publish unless the full CI suite is green on the tagged commit.",
+  "fixComplexity": "S",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-002",
+  "severity": "Medium",
+  "classification": "Confirmed Issue",
+  "category": "coverage-ratchet",
+  "platform": "API",
+  "location": "apps/api/scripts/coverage-ratchet.ts (MODULES_DIR, missingModulePatterns, ratchetCoverage); apps/api/scripts/coverage-baseline.json",
+  "problem": "The coverage ratchet only tracks src/modules/*/<module>/ patterns. All 16 baseline entries are `modules/<name>/` — src/common/** (observability, refunds, audit, tenant, security, pdf, media, http), src/database/**, src/main.ts, src/app.module.ts, src/health.controller.ts and src/runtime-env.ts have NO floors, so their coverage can drop to zero without failing any gate. Security/money-relevant files in the unratcheted area are already at 0% in the instrumented unit run: common/tenant/tenant.middleware.ts 0/328 lines (tenant isolation layer 2 of 4, per its header comment), app.module.ts 0/68, health.controller.ts 0/50, main.ts 0/116.",
+  "evidence": "coverage-ratchet.ts: `patternForModule()` returns `modules/<name>/` and `ratchetCoverage()` iterates only `baseline.patterns`; coverage-baseline.json keys are exactly the 16 modules/* entries; local apps/api/coverage/coverage-summary.json shows tenant.middleware.ts 0/328, app.module.ts 0/68, health.controller.ts 0/50, main.ts 0/116, admin-plan.service.ts 11.4%, admin-audit.service.ts 26.7% — none of these can trip the ratchet.",
+  "impact": "A regression that deletes or breaks the tenant-scoping middleware, refund-accounting wiring (common/refunds currently 100% but unratcheted), audit service, or the request-id/metrics middleware chain would leave all 16 module floors green and pass CI with money/security-critical code untested.",
+  "rootCause": "The ratchet was designed around module directories only (ARCH-015), and the baseline generator registers only src/modules subdirectories; non-module source areas were never given floor patterns.",
+  "recommendation": "Extend the baseline with patterns for src/common/<area>/, src/database/, and the root files (main.ts, app.module.ts, health.controller.ts, runtime-env.ts, load-env.ts), auto-register new areas in --update mode the same way module dirs are, and regenerate floors so money/security code in common/refunds, common/tenant and common/audit is ratcheted.",
+  "fixComplexity": "S",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-003",
+  "severity": "Medium",
+  "classification": "Confirmed Issue",
+  "category": "coverage-ratchet",
+  "platform": "API",
+  "location": "apps/api/package.json (test:coverage → c8 over scripts/unit.spec.ts only); apps/api/src/modules/orders/typeorm-orders.repository.ts (0/1249 lines per coverage summary)",
+  "problem": "The TypeORM persistence layer — the SQL/query-building code that actually moves money in production — has zero measured statement coverage in the only instrumented run (the c8 unit suite). typeorm-orders.repository.ts 0/1249, typeorm-catalog 0/867, typeorm-customer 0/476, typeorm-shipping 0/494, typeorm-billing 0/277, typeorm-loyalty 0/251 are all at 0%, and the per-module floors (e.g. orders 36.6%, billing 38%, catalog 51.9%) are arithmetically satisfied by in-memory repository coverage. The live-DB suites (test:repo-parity:typeorm, test:e2e shards, contract, challenger) exercise these repos behaviorally but do not instrument coverage, so no numeric gate watches them.",
+  "evidence": "package.json: `test:coverage`: `c8 ... node -r ts-node/register scripts/unit.spec.ts && ts-node scripts/coverage-ratchet.ts` (unit suite only, NODE_ENV=test, no DB); local coverage-summary.json: `src/modules/orders/typeorm-orders.repository.ts: 0/1249 lines = 0.0%`, `typeorm-catalog.repository.ts: 0/867`, `typeorm-billing.repository.ts: 0/277`; ci.yml e2e job runs repo-parity/e2e/contract/challenger against live Postgres with no coverage instrumentation.",
+  "impact": "A wrong WHERE clause, missing tenant filter, or broken join inside a TypeORM repository method — exactly the class of bug that produces cross-tenant data leaks or incorrect money movement — can be introduced and ship with every gate green, because neither the ratchet nor any instrumented suite measures that code.",
+  "rootCause": "Coverage is only collected from the in-memory unit suite; the decision to run live-DB suites without c8 was never compensated with floors or instrumentation for the TypeORM layer.",
+  "recommendation": "Run one e2e shard (or the repo-parity:typeorm suite) under c8 (`c8 node -r ts-node/register scripts/repo-parity-typeorm.spec.ts`) and ratchet the typeorm-*.repository.ts files separately from the in-memory-derived module floors; alternatively add repository unit tests against the live Postgres in the e2e job and fold their coverage into the baseline.",
+  "fixComplexity": "M",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-004",
+  "severity": "Medium",
+  "classification": "Confirmed Issue",
+  "category": "test-environment",
+  "platform": "Web (dashboard/admin)",
+  "location": "tests/e2e/harness/servers.ts:422-424 (spawnNextDev / spawnViteDev for tiers 2-4); .github/workflows/ci.yml browser-e2e job (prod-smoke covers storefront only)",
+  "problem": "The browser e2e tiers exercise web-dashboard and web-admin exclusively against Vite DEV servers (`spawnViteDev` → `vite --port ... --strictPort`) and the storefront against `next dev`; the production-mode smoke test (test:prod-smoke) covers ONLY the storefront (`next start`). The dashboard/admin production bundles (built by `pnpm -r build` in CI) are never browser-exercised, so any prod-only behavior difference passes every gate. The apps do have prod-only code paths: web-dashboard LoginScreen.tsx:40,188 and SettingsScreen.tsx:93 gate devCode UI behind `import.meta.env.DEV`, and API base URLs come from Vite build-time `import.meta.env` (lib/api.ts:3-4) — none of which a dev-server test can verify in its production form.",
+  "evidence": "servers.ts: `spawnViteDev(dashDir, dashPort, dashEnv)` / `spawnViteDev(adminDir, adminPort, adminEnv)` called from startWebServers used by global-setup for tier2/tier3; ci.yml browser-e2e job runs `pnpm --dir tests/e2e test:prod-smoke` (storefront only, per its comment 'production-mode storefront smoke'); web-dashboard/src/screens/LoginScreen.tsx:40 `if (import.meta.env.DEV) setDevCode(...)`.",
+  "impact": "A regression that breaks the production dashboard/admin bundle (minification, env inlining of VITE_API_URL, asset paths, DEV-gated logic inverting) is invisible until a real deployment; the two admin-facing apps are the ones whose prod builds are unverified.",
+  "rootCause": "The harness chose dev servers for speed (hot reload of shared source) and added a prod smoke only for the storefront where ISR/SSR made it necessary; dashboard/admin prod parity was never added.",
+  "recommendation": "Add a dashboard/admin prod-smoke: build the Vite apps, serve dist/ with `vite preview` (strictPort), and assert boot + login render + one API roundtrip against the ephemeral prod-mode API, mirroring storefront-prod-smoke.ts.",
+  "fixComplexity": "M",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-005",
+  "severity": "Medium",
+  "classification": "Potential Risk",
+  "category": "flake-resilience",
+  "platform": "CI/e2e",
+  "location": "tests/e2e/playwright.config.ts:73-75 (retries: 0, workers: 1); .github/workflows/ci.yml browser-e2e job (no timeout-minutes)",
+  "problem": "The browser e2e gate runs with zero retries and a single worker against freshly booted Vite/Next DEV servers whose first-hit on-demand compilation can exceed the per-test 90s timeout (tier3 bumps to 240s, but tiers 1/2/4 stay at 90s) on a slow CI runner. Any single transient infra hiccup — cold dev-server compile, OTP SMS timing, postgres service warmup contention — reds the entire gate with no automatic retry. Conversely, neither the browser-e2e job nor the ts-node e2e job sets timeout-minutes, so a hung suite (no global deadline exists in scripts/e2e.ts; waits are per-check poll deadlines only) burns the 6-hour GitHub default before failing.",
+  "evidence": "playwright.config.ts: `fullyParallel: false, workers: 1, retries: 0, timeout: 90_000`; t3-admin.spec.ts: `test.setTimeout(240_000)`; ci.yml browser-e2e job and e2e job contain no `timeout-minutes` key (grep of ci.yml for timeout-minutes returns nothing); servers.ts boots `next dev`/`vite` dev servers per tier run.",
+  "impact": "Merge-blocking false reds on transient failures (costing a full 20+ minute re-run) and, in the hang case, wasted CI minutes and hours-long silent stalls on master pushes.",
+  "rootCause": "retries: 0 was chosen for determinism on shared-server suites, but no serial retry was added for CI; job-level timeouts were never applied when the suites grew.",
+  "recommendation": "Set `retries: process.env.CI ? 1 : 0` (serial retries keep shared-server safety) and add `timeout-minutes: 45` to the browser-e2e job and `timeout-minutes: 60` to the e2e job (plus a global deadline inside scripts/e2e.ts) so hangs fail fast.",
+  "fixComplexity": "S",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-006",
+  "severity": "Medium",
+  "classification": "Potential Risk",
+  "category": "observability-redaction",
+  "platform": "API",
+  "location": "apps/api/src/common/observability/sentry.ts (captureError); apps/api/src/common/http/problem.filter.ts:97-102,133",
+  "problem": "The Sentry path ships unredacted data. captureError() forwards the exception object (full message + stack trace) and the caller-supplied `extra` fields directly to @sentry/node with no application of the redaction rules that json-log.ts applies (recursive key masking of phone/recipient/token/secret/password/pin/otp/authorization/body/email). Sentry's built-in default scrubbing only masks credit-card-shaped numbers and a small secret list — Pakistani phone numbers and emails embedded in error messages or in extra fields are not scrubbed. ProblemFilter calls captureError on every 5xx (lines 97-102 for HttpExceptions with status/code, line 133 for unexpected errors), so any PII interpolated into an exception message leaves the environment raw.",
+  "evidence": "sentry.ts captureError: `activeModule.captureException(err, fields ? { extra: fields } : undefined)` — no redaction seam; problem.filter.ts:133 `captureError(exception, { method: req.method, url: ProblemFilter.logPath(req) })` where `exception` is an arbitrary Error; json-log.ts redactValue is only invoked by logJson, never by the Sentry path.",
+  "impact": "Once SENTRY_DSN is configured (the documented production step), error telemetry can exfiltrate customer PII (phone numbers are the platform's primary identifier) to a third-party SaaS with no scrubber in the pipeline — a compliance/security exposure that no test currently detects.",
+  "rootCause": "Sentry integration (DEV-014) was added after the redaction principle (6.24/AUD-C1-056) and reuses json-log's redaction only for stdout; the captureError seam has no scrub step.",
+  "recommendation": "Apply the same redactValue scrub to `fields` and to `err.message`/stack excerpts (regex-mask emails and phone shapes) inside captureError, or register a Sentry `beforeSend` hook in initSentry that scrubs exception messages and extra keys with the shared SENSITIVE_KEY_RE; add a unit check asserting captureException receives no raw phone/email.",
+  "fixComplexity": "S",
+  "reportSection": "Authentication/RBAC/Security",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-007",
+  "severity": "Low",
+  "classification": "Potential Risk",
+  "category": "observability-logging",
+  "platform": "API",
+  "location": "apps/api/src/common/observability/json-log.ts (SENSITIVE_KEY_RE, redactValue); apps/api/src/common/http/problem.filter.ts:126-129",
+  "problem": "Stdout JSON logging redacts only field KEYS, not string VALUES. Free-form strings — the `msg`, `detail`, `code` fields and the full error stack written for unexpected errors (problem.filter.ts:128-130 `error: exception.stack ?? exception.message`) — pass through unmasked because redactValue only recurses into objects/arrays and masks keys matching SENSITIVE_KEY_RE; it never inspects string content. The code comment at problem.filter.ts:126-127 explicitly acknowledges: 'redaction applies to the field KEYS, not the stack text'. Current throw sites interpolate no PII (only 2 backtick throws in src, both benign: database.module.ts:25, sms-gateway.service.ts:69), so the exposure is latent, but one future Error containing an interpolated phone/email/OTP makes the raw PII land in the structured log line unredacted.",
+  "evidence": "json-log.ts redactValue: `if (value === null || typeof value !== 'object') return value;` — strings returned untouched; problem.filter.ts:128-130 logs `{ error: exception.stack ?? exception.message }` where the `error` key is not in SENSITIVE_KEY_RE and the value is a raw stack string.",
+  "impact": "Latent PII leak into log collectors (stdout is the documented ingestion point, DEV-011) that no key-based test would catch; only manifests once an error message starts embedding customer data.",
+  "rootCause": "The redaction design chose key-based masking for structured fields and consciously left value strings unscrubbed.",
+  "recommendation": "Add a value-level scrub in redactValue: run string values through a masking regex for emails and phone-like digit runs (e.g. \\d{10,}) before emission, and add a unit check asserting a stack string containing a phone number comes out masked; keep it cheap to avoid hot-path cost.",
+  "fixComplexity": "S",
+  "reportSection": "Authentication/RBAC/Security",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-008",
+  "severity": "Medium",
+  "classification": "Potential Risk",
+  "category": "observability-metrics",
+  "platform": "API",
+  "location": "apps/api/src/common/observability/metrics.ts (counters, renderMetrics)",
+  "problem": "The in-process metrics surface measures only counts — requestsTotal, inFlight, 4xx/5xx totals, and per-route request counts — with no latency/duration histogram anywhere. The money paths (POS checkout, refunds, storefront checkout, webhook delivery) have no duration observation, so an endpoint that regresses from 50ms to 5s is invisible to the only first-party observability endpoint (GET /api/v1/metrics). Sentry traces would cover this but only once a DSN exists (no Sentry account yet per DEV-014's runbook note), leaving latency completely unobserved in the current production posture.",
+  "evidence": "metrics.ts: `const counters = { requestsTotal, inFlight, status4xx, status5xx }` and `byRoute` Map — no duration accumulation; renderMetrics() emits only clothmarket_http_requests_total/_in_flight/_4xx/_5xx/_by_route series; requestFinished(method, path, statusCode) signature has no duration parameter.",
+  "impact": "Performance regressions on checkout/refund/webhook endpoints cannot be detected, alerted, or triaged from platform observability; capacity and latency incidents would be discovered only via user reports.",
+  "rootCause": "DEV-011 scoped metrics to cheap zero-dependency counters and deferred richer telemetry to an OTel/Sentry adoption that has not happened.",
+  "recommendation": "Add a per-route duration histogram (e.g. clothmarket_http_request_duration_seconds with log-scale buckets) accumulated in requestFinished using the existing normalizeRoutePath label capping (already bounded to 1000 series) and expose it in renderMetrics; durations are cheap to record per request.",
+  "fixComplexity": "S",
+  "reportSection": "Performance & Scalability",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-009",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "ci-wiring",
+  "platform": "API",
+  "location": ".github/workflows/ci.yml (no METRICS_ENABLED / SENTRY_DSN in any job); apps/api/src/common/observability/metrics.controller.ts",
+  "problem": "The observability gates are never exercised in a live boot. METRICS_ENABLED and SENTRY_DSN are unset in every CI workflow and every e2e tier (grep across .github/workflows and tests/e2e finds no occurrence of METRICS_ENABLED), so the live-boot wiring — MetricsController registration in observability.module.ts/app.module.ts, initSentry() in main.ts:31, the requestIdMiddleware/metrics hook placement — is verified only by unit tests against isolated classes. A bootstrap regression (e.g. controller not registered, middleware ordering changed, Sentry init moved after NestFactory.create) would leave every gate green while the production observability surface silently disappears.",
+  "evidence": "grep -rn METRICS_ENABLED across tests/e2e and .github/workflows returns nothing; unit.spec.ts:5005-5012 tests the controller instance directly ('metrics controller: 404 when METRICS_ENABLED is off; Prometheus text when on') without a running app; main.ts:31 calls initSentry() whose only CI-exercised path is the no-DSN no-op.",
+  "impact": "A merge could ship with /api/v1/metrics dead or Sentry silently uninitialized in production, and the first signal would be a missing dashboard or missing error reports — the exact failure class the gates exist to prevent.",
+  "rootCause": "Unit coverage of observability components was treated as sufficient; no suite boots the API with the observability flags enabled.",
+  "recommendation": "Add one step (or a tier1 spec) that boots the ephemeral API with METRICS_ENABLED=true and asserts GET /api/v1/metrics returns 200, contains clothmarket_http_requests_total, and increments after a request; optionally boot one run with a throwaway SENTRY_DSN pointing at a local sink to prove the init path executes.",
+  "fixComplexity": "S",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-010",
+  "severity": "Low",
+  "classification": "Potential Risk",
+  "category": "mutation-testing",
+  "platform": "API",
+  "location": "apps/api/package.json (test:mutation → stryker run --inPlace; @stryker-mutator/core 8.7.1); .github/workflows/ci.yml (no mutation job)",
+  "problem": "Mutation testing is configured but wired to no gate. Stryker is a devDependency with a test:mutation script, yet no workflow (ci.yml, security.yml, or a scheduled job) ever runs it. Line coverage alone cannot detect weak assertions: a mutated `paisa` conversion, tax proration factor, or refund netSaleRatio that still passes the unit suite would go unnoticed, and the mutation score (which measures exactly that) is never computed for the money-path modules the platform has (billing, orders, returns, refund-accounting, loyalty).",
+  "evidence": "package.json: `\"test:mutation\": \"stryker run --inPlace\"` and devDependency `@stryker-mutator/core: ^8.7.1`; grep of .github/workflows/*.yml for 'stryker'/'mutation' returns nothing.",
+  "impact": "Assertion rot in the money-path unit suites (tests that assert too little) is invisible to every gate; coverage floors can rise while test strength declines.",
+  "rootCause": "Stryker was added as a developer tool without a CI schedule; full-repo mutation on every push is too slow, so it was left unautomated.",
+  "recommendation": "Add a weekly scheduled workflow (like restore-drill) running `stryker run` scoped to modules/billing, modules/orders, modules/returns and common/refunds with a committed kill-rate threshold (informational first, hard floor later).",
+  "fixComplexity": "M",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-011",
+  "severity": "Medium",
+  "classification": "Requires Validation",
+  "category": "cross-platform-contract",
+  "platform": "Mobile ↔ API",
+  "location": "apps/mobile/test/offline_queue_test.dart (MockClient-only HTTP); .github/workflows/ci.yml mobile job (flutter analyze + flutter test only); apps/mobile has no integration_test/ directory",
+  "problem": "The offline money path's cross-platform contract is tested only against mocks on each side. The mobile offline queue (PendingSale JSON → POST /pos/checkout with idempotency probe GET /pos/checkout/idempotency/) is verified in Dart only against http.testing MockClient handlers (offline_queue_test.dart), and the API side is verified by suites that build their payloads natively (concurrency.spec.ts idempotency checks, e2e.ts checkout sections). No single test replays the Dart-serialized payload against the live API, and the mobile CI job runs neither integration tests nor an emulator against an API (no integration_test package in pubspec.yaml, no flutter job with an API backend). A field-shape drift on either side (e.g. payments[] item keys, unitPricePaisa naming) passes every gate because each side tests against its own assumption of the contract.",
+  "evidence": "offline_queue_test.dart: `api.client = MockClient((request) async {...})` with hardcoded path/status assertions; pubspec.yaml has no integration_test dev-dependency and apps/mobile has no integration_test directory; ci.yml mobile job runs only `flutter pub get --enforce-lockfile`, `flutter analyze`, `flutter test`; api.ts (mobile) and pos.dto.ts are the only contract authorities, and DTO drift is caught only when API-side tests use API-native payloads.",
+  "impact": "The flagship offline-sales recovery flow — the money path that runs when connectivity fails — can silently break between app and server releases; a queued sale that 400s in the field would be discovered by merchants, not by CI.",
+  "rootCause": "Mobile has no integration-test harness wired to the ephemeral API used by the e2e job, and no fixture-sharing mechanism pins the serialized payload contract.",
+  "recommendation": "Validate the drift risk, then close it: emit a golden JSON fixture from the Dart PendingSale.toJson() serializer into a committed file, and add an API-side check (repo-parity or a small ts-node suite) that POSTs that exact fixture to a live ephemeral API asserting 201 + receipt shape; alternatively add a Dart integration test hitting the e2e harness API.",
+  "fixComplexity": "M",
+  "reportSection": "Mobile-Website-Admin-API Conflicts",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-TST-012",
+  "severity": "Low",
+  "classification": "Potential Risk",
+  "category": "browser-coverage",
+  "platform": "Web (web-admin)",
+  "location": "tests/e2e/tier3/t3-admin.spec.ts (3 tests); apps/web-admin/src/tabs/BillingTab.tsx, PlanFormModal.tsx, SubscribeFormModal.tsx",
+  "problem": "The web-admin browser tier covers only 3 flows: platform-admin OTP+TOTP sign-in, shop approve/suspend with audit entries, and outbox/ops metrics tabs. The admin's money-adjacent surfaces — BillingTab with PlanFormModal/SubscribeFormModal (plan/subscription lifecycle) and the reports tab — have vitest unit coverage (modals.test.tsx, ReportsTab.test.tsx) but zero browser e2e, so the admin subscription-management UI (a real money path: plan changes, subscription status) is never exercised end-to-end against the live API. Any integration defect (wrong endpoint, missing auth header refresh, modal state desync) passes all gates.",
+  "evidence": "tier3/t3-admin.spec.ts test list: 'platform admin signs in with OTP + TOTP and signs out', 'approves, suspends and reactivates a shop with audit entries', 'outbox and ops tabs render live metrics' — nothing for billing/plans; web-admin/src/tabs contains BillingTab.tsx and modals PlanFormModal.tsx/SubscribeFormModal.tsx with only unit tests (modals.test.tsx).",
+  "impact": "The admin-side subscription/plan flows (money path) can break between the web-admin app and the API without CI detection, since the only shared-surface verification is the thin tier3.",
+  "rootCause": "tier3 was sized to fix the qa-06 zero-test gap (auth/approval/outbox) and was never extended to the billing surface.",
+  "recommendation": "Add one tier3 spec: admin opens BillingTab, changes a shop's plan (or views subscription status) against the ephemeral API, and asserts the API state change — mirroring the existing tier2/tier3 harness patterns (seedAdminSession, ephemeral DB).",
+  "fixComplexity": "S",
+  "reportSection": "Testing Gaps",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-001",
+  "severity": "High",
+  "classification": "Confirmed Issue",
+  "category": "Storefront loyalty redemption uses hardcoded rate instead of tenant loyalty_config (wrong discount + wrong reversal)",
+  "platform": "api",
+  "location": "apps/api/src/modules/storefront/storefront.service.ts:463-468 (also 470-483); apps/api/src/modules/pos/pos.service.ts:579-604; packages/shared/src/loyalty.ts:6; apps/api/src/modules/admin/admin.controller.ts:869 + admin-shop.service.ts:349-355; apps/api/scripts/e2e.ts:1131",
+  "problem": "POS checkout caps and prices loyalty redemptions from the per-tenant config (loyaltyCfg.paisaPerPoint), but the storefront checkout still uses the legacy constant PAISA_PER_POINT (100 paisa) for both the max-points cap and the discount credited. A tenant that changes paisaPerPoint through PATCH /shop/settings (the e2e suite itself sets it to 50 at apps/api/scripts/e2e.ts:1131) gets storefront orders whose discount_paisa and total_paisa do not equal the value of the points actually debited from the ledger. It also has no enabled pre-gate: a disabled program surfaces as 409 INSUFFICIENT_POINTS (wrong code) instead of POS's 400 LOYALTY_DISABLED.",
+  "evidence": "storefront.service.ts:463 'const maxNeededPoints = Math.ceil(totalPaisa / PAISA_PER_POINT)' and :468 'loyaltyRedeemedPaisa = Math.min(totalPaisa, effectivePoints * PAISA_PER_POINT)', while :466 calls loyalty.redeem(effectivePoints) which debits points at the tenant rate. POS counterpart uses the config at pos.service.ts:595 and :600. PAISA_PER_POINT is the fixed 100 in packages/shared/src/loyalty.ts:6. The catch at storefront.service.ts:476-480 maps LOYALTY_DISABLED to 409 INSUFFICIENT_POINTS. The only storefront loyalty e2e runs after the rate is restored to 100, so the custom-rate path is untested. Client mirrors also hardcode the constant (CheckoutClient.tsx:169,509; PosScreen.tsx:315).",
+  "impact": "With paisaPerPoint below 100 the storefront over-credits (merchant revenue loss, order total understated vs the ledger); above 100 it under-credits the customer (points burned at less than their configured value). Because the order stores only loyalty_redeemed_paisa, later cancel/void/dispute reversals divide the wrong paisa by the current rate and credit back a different number of points than were spent. Financial misstatement plus customer-facing mischarge.",
+  "rootCause": "loy-02 made redemption rate per-tenant in the loyalty repository and the POS edge, but the storefront edge (and the shared client helper) were never migrated off the legacy constant; the openapi description also still documents ceil(total / PAISA_PER_POINT).",
+  "recommendation": "In StorefrontService.checkout, load cfg = await this.loyalty.getConfig(shop.tenantId), reject with 400 LOYALTY_DISABLED when !cfg.enabled, compute maxNeededPoints = ceil(totalPaisa / cfg.paisaPerPoint) and redeemedPaisa = effectivePoints * cfg.paisaPerPoint, and persist the redeemed POINT count on the order so reversals are exact. Update the shared helper/UI to accept the config, and add an e2e that redeems storefront points under a non-default paisaPerPoint (50 and 200).",
+  "fixComplexity": "S",
+  "reportSection": "Data Integrity & State Management",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-002",
+  "severity": "Medium",
+  "classification": "Confirmed Issue",
+  "category": "Loyalty reversal derives points from paisa at the CURRENT rate, not the sale-time rate",
+  "platform": "api",
+  "location": "apps/api/src/modules/orders/orders.service.ts:229-232 (cancel) and 319-321 (void); apps/api/src/modules/admin/admin-case.service.ts:325-335 (dispute refund); apps/api/migrations/040_loyalty_redeemed_paisa.sql:8",
+  "problem": "Reversal paths credit points back as Math.floor(order.loyaltyRedeemedPaisa / loyaltyCfg.paisaPerPoint) using the tenant's CURRENT config, but the order persists only the redeemed paisa, never the number of points spent or the rate that was in force. If a tenant changes paisaPerPoint between the sale and the cancel/void/refund, the reversal credits a different number of points than were debited (over- or under-credit). Combined with SYS-API-001 this can double the points for storefront orders.",
+  "evidence": "orders.service.ts:229-232 'const redeemedPaisa = order.loyaltyRedeemedPaisa ?? 0; ... Math.floor(redeemedPaisa / loyaltyCfg.paisaPerPoint)' (same at :319-321); admin-case.service.ts:328-334 identical pattern. Redemption at sale is loyalty.redeem(effectivePoints) (points), while only loyalty_redeemed_paisa is stored (migration 040:8); no redeemed-points column exists.",
+  "impact": "Point-ledger balance drift whenever the rate changes between sale and a money reversal; a customer can gain or lose points that do not correspond to the points actually spent. Silent (no error, no alert).",
+  "rootCause": "Reversals were implemented against a paisa-only field using the mutable current rate; the authoritative redemption unit (points) was never persisted on the order.",
+  "recommendation": "Add orders.loyalty_redeemed_points (set at checkout from effectivePoints) and reverse exactly that count in cancel/void/returns/dispute paths; keep loyalty_redeemed_paisa for reporting only. Backfill legacy rows is unnecessary (use paisa/rate as a fallback only when the new column is NULL).",
+  "fixComplexity": "M",
+  "reportSection": "Data Integrity & State Management",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-003",
+  "severity": "Medium",
+  "classification": "Confirmed Issue",
+  "category": "POST /pos/checkout idempotency: replay pre-check hashes a different payload than the stored cart-path hash, so retries always 409",
+  "platform": "api",
+  "location": "apps/api/src/modules/pos/pos.service.ts:743-758 (direct hash), 760-772 (outer replay check), 875-883 (delegates to checkout), 519-527 (inner cart-path hash); apps/api/src/modules/orders/typeorm-orders.repository.ts:726-730",
+  "problem": "checkoutDirect computes a request hash H_direct over items+discount+customer+payments+redeem and calls getCheckoutReplay(key, H_direct) before delegating to checkout(). checkout() recomputes a DIFFERENT hash H_plain over payments+customerPhone+redeemPoints only, claims and completes the idempotency row with H_plain. On any same-payload retry the outer pre-check compares H_direct against the stored H_plain and throws IDEMPOTENCY_KEY_REUSED (409), so the direct endpoint can never return the stored receipt; the outer pre-check is effectively dead for completed sales and actively converts a recoverable replay into a 409.",
+  "evidence": "pos.service.ts:743-758 hashes items/discount/customer/...; :762 getCheckoutReplay(key, requestHash); :875 calls this.checkout(..., idempotencyKey, ...) which at :519-527 hashes only payments/customerPhone/redeemPoints and stores that via completeCheckout. TypeORM repo:728-730 throws IDEMPOTENCY_KEY_REUSED on storedHash !== incoming. The mobile client works around it by probing GET /pos/checkout/idempotency/:key first (offline_queue.dart:430-434, pos_screen.dart:256-283); the dashboard does the same (PosScreen.tsx:429-441).",
+  "impact": "Any API consumer that follows the documented Idempotency-Key contract receives a 409 on every retry instead of the receipt, and must discover and implement a second, non-standard probe endpoint. A retry that races the probe (or a client that does not probe) surfaces a spurious conflict to the cashier for a sale that actually committed.",
+  "rootCause": "Two hash definitions for one key were introduced when the direct endpoint was layered on top of the cart-path checkout; the inner checkout owns the stored hash so the outer check can never match it. openapi also names a non-existent 409 code IDEMPOTENCY_CONFLICT.",
+  "recommendation": "Compute the request hash once in checkoutDirect (or pass it into checkout as an explicit parameter) so the same hash is used for the pre-check, the claim and completeCheckout; alternatively make the outer pre-check hash-agnostic like getCheckoutStatus. Update the openapi 409 description and add a concurrency test that re-fires POST /pos/checkout with the same key and asserts a byte-identical receipt.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-004",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "Duplicate order.cancelled webhook for POST /orders/:orderId/status",
+  "platform": "api",
+  "location": "apps/api/src/modules/orders/orders.controller.ts:155-160; apps/api/src/modules/orders/orders.service.ts:208-210",
+  "problem": "Cancelling through the generic status endpoint emits the order.cancelled webhook twice: OrdersService.cancel dispatches it inside the unit of work (added by AUD-C3-011), then OrdersController.status dispatches order.<status> for the same transition after cancel returns, producing a second outbox event with a different delivery id.",
+  "evidence": "orders.service.ts:208 'await this.webhooks?.dispatch(tenantId, 'order.cancelled', {...})'; orders.controller.ts:140-143 notifyMap includes cancelled and :155-160 dispatches order.cancelled again. The shipped/in-delivered branches of notifyMap are unreachable because DIRECT_ORDER_TRANSITIONS forces /fulfill and /cod-delivered, so only cancelled duplicates.",
+  "impact": "Webhook receivers see two order.cancelled events for one cancellation; consumers that are not deduped by order number can double-handle the event (e.g. double restock in an external system or duplicate customer messaging).",
+  "rootCause": "AUD-C3-011 added the service-level event without removing the older controller-level generic dispatch.",
+  "recommendation": "Drop 'cancelled' from the controller notifyMap (keep only the notification SMS there) or remove the controller webhook dispatch for statuses the service already emits; add a test that asserts exactly one order.cancelled event per cancellation.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-005",
+  "severity": "Medium",
+  "classification": "Confirmed Issue",
+  "category": "GET /customers response and query contract drift (documented array vs actual paged envelope)",
+  "platform": "api",
+  "location": "docs/openapi.yaml:841-856; apps/api/src/modules/customers/customers.controller.ts:87-105; apps/web-dashboard/src/screens/CustomersScreen.tsx:49",
+  "problem": "openapi documents GET /customers with only the q parameter and an array-of-Customer response, but the controller returns a {data, meta:{page,page_size,total}} envelope and accepts page, page_size and archived=1 parameters. The dashboard consumes the paged shape, so the live contract and the published contract disagree; this route is not covered by the openapi-coverage query-DTO layer (only 6 routes are).",
+  "evidence": "customers.controller.ts:87-105 reads q/page/page_size/archived and returns '{ data: result.data, meta: { page: p, page_size: size, total: result.total } }'; openapi.yaml:844-856 documents only q and 'schema: { type: array, items: Customer }'; CustomersScreen.tsx:49 calls /customers?q=&page=&page_size=20 and types the result as CustomerPage. openapi-coverage.spec.ts lists only 6 routes in QUERY_DTO_BY_ROUTE, so this drift passes CI.",
+  "impact": "External consumers generated from openapi will treat the response as an array and break, and cannot discover pagination or the archived filter, so they silently see at most the first page of customers.",
+  "rootCause": "Customers pagination (and soft-archive filtering) was added to the implementation without updating the published schema, and the coverage gate does not include this route.",
+  "recommendation": "Update openapi GET /customers to the paged envelope (reuse PageMeta), document page/page_size/archived, and add GET /customers to QUERY_DTO_BY_ROUTE (with a query DTO) so both directions are enforced in CI.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-006",
+  "severity": "Medium",
+  "classification": "Confirmed Issue",
+  "category": "GET /reports/sales/trend documents from/to but implements only days; from/to is silently ignored",
+  "platform": "api",
+  "location": "docs/openapi.yaml:2266-2274; apps/api/src/modules/reports/reports.controller.ts:72-77; apps/web-dashboard/src/screens/TodayScreen.tsx:176",
+  "problem": "The published contract for /reports/sales/trend takes from and to (date-time) and returns a series over that window. The controller binds only days (defaulted to 14, capped 90) and never reads from/to, so an API client passing the documented parameters receives the last 14 days with HTTP 200 and no indication the filter was ignored.",
+  "evidence": "reports.controller.ts:72-77 binds only 'days' (defaulted 14); openapi.yaml:2267-2271 documents from/to only (no days). The dashboard works only because it was written against the implementation: TodayScreen.tsx:176 calls '/reports/sales/trend?days=14'.",
+  "impact": "Silent wrong data for any consumer following the contract (e.g. a KPI chart requested for a past quarter shows the last 14 days). Because it is a 200 with plausible data, the error is not observable client-side.",
+  "rootCause": "The endpoint's window parameterization diverged from the spec and is outside the query-DTO coverage gate.",
+  "recommendation": "Accept from/to on the trend endpoint (preferred, matching the sibling reports) or document days in openapi and reject/ignore-warn on from/to; add the route to the query-coverage gate.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-007",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "Reports export contract drift: default format and required from/to differ from the spec",
+  "platform": "api",
+  "location": "docs/openapi.yaml:1447-1462 (sales) and 2275-2297 (statements); apps/api/src/modules/reports/reports.controller.ts:33-58 and 82-112",
+  "problem": "openapi documents /reports/sales and /reports/statements as requiring from and to and as format enum [csv,pdf] default csv. The controller treats from/to as optional (service defaults to the PKT today window) and defaults format to json, accepting json/csv/pdf. A consumer that omits from/to expecting a 400 gets a silent today-window export; a consumer relying on the documented csv default gets JSON.",
+  "evidence": "reports.controller.ts:42-44 defaults format to 'json' and accepts json/csv/pdf; openapi.yaml:1451-1456 marks from/to required and format enum [csv,pdf] default csv. ReportsService.window defaults when from/to absent. No dashboard call omits an explicit format, so the UI never relies on the documented default.",
+  "impact": "Contract mismatch for third-party exports: JSON returned where CSV is documented, and no validation error where the spec promises one; the behavior difference is silent.",
+  "rootCause": "The JSON-by-default behavior was introduced for UI previews (E13) without amending the export schemas.",
+  "recommendation": "Either document json as the default and from/to as optional on both endpoints, or enforce from/to and default csv; keep the two directions spec-tested.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-008",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "34 POST endpoints documented as 200 actually return 201 (Nest POST default)",
+  "platform": "api",
+  "location": "apps/api/src/modules/admin/admin.controller.ts:362 (approve), 547 (run-dunning), 585 (outbox retry), 638-703 (reports actions); apps/api/src/modules/auth/auth.controller.ts:55 (otp/request) and the other auth POSTs; apps/api/src/modules/notifications/notifications.controller.ts:39,47; apps/api/src/modules/billing/billing.controller.ts:49,129; apps/api/src/modules/pos/pos.controller.ts:113 (quote); docs/openapi.yaml:1606-1615, 2429-2433, 2777-2791, 63-77, 2670-2690, 2026-2055; tests/e2e/fixtures/builders.ts:124-133",
+  "problem": "A normalized route-vs-spec comparison shows 34 handlers documented with a single 2xx code of 200 but executed by Nest default (201 for POST) because only six handlers in the module tree carry @HttpCode. The divergence is baked into the e2e fixtures, which assert 201 for POST /admin/shops/{id}/approve while openapi says 200.",
+  "evidence": "Example: admin.controller.ts:362 '@Post('shops/:shopId/approve')' with no @HttpCode; openapi.yaml:1612-1615 documents responses 200; builders.ts:128-133 asserts 201. Same pattern for /auth/otp/request, notifications/read-all, subscriptions/subscribe and cancel, pos/quote, customers/merge, and the admin reports/outbox/billing actions.",
+  "impact": "Generated/strict clients that assert the documented status code reject successful calls; status-code-based SDK retry logic treats 201 as an error. Runtime behavior is otherwise fine (fetch res.ok is true for 201), so severity is documentation-level.",
+  "rootCause": "openapi documents intended 200 for idempotent-style POSTs; the API relies on Nest defaults and the coverage gate checks only route existence and request bodies, not success codes.",
+  "recommendation": "Either add @HttpCode(200) to the action-style POSTs (approve/suspend/reject/subscribe/otp/read-all/merge/quote/etc.) or update openapi to 201; add a CI layer that asserts each operation's documented success code against the controller's effective code.",
+  "fixComplexity": "M",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-009",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "Idempotency-Key is an undocumented client dependency on refund/void/adjust endpoints; stock-adjust response documents a field it does not return",
+  "platform": "api",
+  "location": "docs/openapi.yaml:339-370 (stock adjust), 520-556 (/pos/returns), 746-769 (/invoices/{id}/void), 1976-1980; apps/api/src/modules/pos/pos.controller.ts:87-91,136-141; apps/api/src/modules/orders/invoice.controller.ts:74-80; apps/api/src/modules/catalog/catalog.controller.ts:195-200,216-230",
+  "problem": "Three endpoints implement and rely on an Idempotency-Key header for safe retry after a lost response (returns: 'return:' namespace; void: 'void:' namespace; stock adjust: 'adjust:' namespace) but the published spec lists no such header for any of them. Conversely /pos/checkout declares Idempotency-Key required while the controller treats it as optional, so the header is dropped by generated clients and replay protection is lost exactly on the money paths. The stock-adjust 201 schema also documents movement_id, which the handler never returns.",
+  "evidence": "pos.controller.ts:136-141 reads idempotencyKey and pos.service.ts builds 'return:'+key; invoice.controller.ts builds 'void:'+key; catalog.controller.ts builds 'adjust:'+key and returns '{ variant_id, stock }' with no movement_id. openapi.yaml:342-345 lists no Idempotency-Key for adjust; :521-523 and :749-751 list none for returns/void; :1980 marks Idempotency-Key required for /pos/checkout whose controller parameter is optional.",
+  "impact": "Integrators generating clients from the spec cannot discover the replay protection the server requires for safe retries; a retried refund/void/adjust after a timeout will re-execute or 409 without the documented mechanism. Clients reading movement_id get undefined.",
+  "rootCause": "The namespaced idempotency work (APIDB-003, AUD-C2-023, AUD-C4-013) was added to controllers and comments but not to openapi, and the coverage gate does not diff header parameters.",
+  "recommendation": "Document Idempotency-Key on /pos/returns, /invoices/{invoiceId}/void and the stock-adjust endpoint (optional, format uuid), make it optional on /pos/checkout, remove movement_id from the adjust response schema (or return it), and extend the coverage gate to compare declared header parameters.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-010",
+  "severity": "Medium",
+  "classification": "Potential Risk",
+  "category": "Any tenant role can cancel a paid order (refund/credit note) with no manager role or PIN elevation",
+  "platform": "api",
+  "location": "apps/api/src/modules/orders/orders.controller.ts:93-95; apps/api/src/modules/orders/orders.service.ts:176-211; apps/api/src/modules/returns/returns.controller.ts:13-32; apps/api/src/modules/orders/invoice.controller.ts:88-95",
+  "problem": "POST /orders/:orderId/status has no role or PIN guard; tenant middleware admits owner, manager and staff for it. A transition to cancelled runs OrdersService.cancel, which for a paid order writes a credit note, marks payments refunded and zeroes paid_paisa. Comparable money mutations are gated: returns approve/reject require owner/manager or a PIN-elevated token, and invoice void requires a PIN elevation. A plain staff/cashier token can therefore issue a refund through cancel without the manager approval those other paths demand.",
+  "evidence": "orders.controller.ts:93-95 has only DTO validation, then branches to ordersService.cancel; orders.service.ts:176-211 writes the credit note and zeroes paid_paisa; returns.controller.ts:16-32 assertReturnAuthorized (role or PIN) and invoice.controller.ts:88-95 reject without X-Elevation-Token. No other guard exists on the orders controller.",
+  "impact": "Privilege inconsistency on a money path: a compromised or untrusted cashier account can cancel paid orders and generate refund records without elevation, bypassing the BR-12 manager-PIN control applied to returns and voids. Whether this violates the intended role matrix is not documented in openapi/API-Spec, hence Potential Risk.",
+  "rootCause": "The generic status endpoint was designed for order workflow transitions and later reused for cancel-with-refund (AUD-C2-010) without adopting the money-path authorization model.",
+  "recommendation": "Require owner/manager role or a PIN-elevated token (same assertReturnAuthorized helper) when the target status is cancelled on a paid order (or always), or split a dedicated POST /orders/:id/cancel money endpoint with PIN; document the permission in openapi. Confirm the intended role policy with the requirements owner before enforcing.",
+  "fixComplexity": "S",
+  "reportSection": "Authentication/RBAC/Security",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-011",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "Checkout customer object is unvalidated on both POS checkout paths; documented customer.name is ignored",
+  "platform": "api",
+  "location": "apps/api/src/modules/pos/dto/pos.dto.ts:73-74 (CheckoutDto) and 105-106 (SingleCheckoutDto); apps/api/src/modules/pos/pos.service.ts:573-574, 854, 879; docs/openapi.yaml:2008-2013",
+  "problem": "Both checkout DTOs declare customer?: { phone?: string } with only @IsOptional and no @ValidateNested/@Type, so the nested object bypasses class-validator entirely: no PHONE_PATTERN, no string type, no whitelist of nested keys. The value flows to normalizePhone and customers.upsertByPhone, so an arbitrary JSON value (number, object, array) is persisted as a customer phone; the documented name field on /pos/checkout is never read. This is inconsistent with the cart attach-customer path, whose CustomerDto enforces PHONE_PATTERN.",
+  "evidence": "pos.dto.ts:73-74 and 105-106 declare the inline object with no nested decorators; pos.service.ts:573-574 normalizes without rejecting non-phone values; normalizePhone stringifies without rejecting; openapi.yaml:2010-2013 documents phone and name. The contract suite strips these objects instead of validating them.",
+  "impact": "Junk or non-string customer identities can be created by an authenticated staff client, polluting the customer list/loyalty lookup and producing orders whose customerSnapshot.phone is not a valid phone (undeliverable SMS notifications, unusable tracking-by-phone). Documented customer.name is silently dropped.",
+  "rootCause": "The passthrough customer object predates the typed customer DTOs and was never given nested validation; tests were adapted to strip it rather than fix it.",
+  "recommendation": "Replace the inline object with a validated class (phone @Matches(PHONE_PATTERN), optional name @IsString) and add @ValidateNested/@Type on both DTOs; either persist name in customerSnapshot or remove it from the openapi request schema. Add a negative test that a numeric phone or extra nested key is rejected under FORBID_NON_WHITELISTED.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-012",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "POST /auth/otp/request response schema drift: documented session_token/expires_in vs actual expiresIn/devCode",
+  "platform": "api",
+  "location": "docs/openapi.yaml:63-77; apps/api/src/modules/auth/auth.controller.ts:55-57; apps/api/src/modules/auth/otp.service.ts:46-52; apps/web-dashboard/src/screens/LoginScreen.tsx:36",
+  "problem": "The published contract for the login entry point returns {session_token, expires_in}. The implementation returns OtpService.request's result directly, which is {expiresIn, devCode?} — session_token does not exist and the expiry field is camelCase. Every first-party client already depends on the implemented shape, so the spec is stale on the most widely used auth call.",
+  "evidence": "auth.controller.ts:55-57 returns this.otp.request(...) directly; otp.service.ts:46 types Promise<{ expiresIn: number; devCode?: string }>; openapi.yaml:68-76 documents session_token and expires_in. Dashboard LoginScreen.tsx:36 types the response as { expiresIn: number; devCode?: string }.",
+  "impact": "Anyone integrating auth from the spec reads undefined session_token/expires_in and may treat the call as failed; the real expiry and dev code are undiscoverable. Documentation-level, but on the mandatory first auth call.",
+  "rootCause": "The OTP service return shape was never matched to openapi; response shapes are outside the contract gate (which validates request bodies only).",
+  "recommendation": "Document the actual {expiresIn, devCode?} on /auth/otp/request (and note devCode is dev-only), or add an expires_in/session_token adapter if a stable public field name is preferred; consider a response-schema check in the contract suite.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}
+====================================================================================================
+{
+  "id": "SYS-API-013",
+  "severity": "Low",
+  "classification": "Confirmed Issue",
+  "category": "GET /returns pagination is implemented but undocumented (params and meta.page/page_size absent)",
+  "platform": "api",
+  "location": "docs/openapi.yaml:1223-1244; apps/api/src/modules/returns/returns.controller.ts:28-41; apps/api/src/modules/returns/returns.service.ts:28-33",
+  "problem": "The shop-side GET /returns accepts page and page_size (clamped to 1..200) and returns meta {total, page, page_size}, but the spec documents only status and meta.total. A client following the contract cannot discover pagination and will assume the first page (default 50) is the complete set once a shop accumulates more than 50 return requests.",
+  "evidence": "returns.controller.ts:28-41 reads status/page/page_size and passes them to returns.list; returns.service.ts:28-33 clamps size and returns meta {total, page, page_size}; openapi.yaml:1225-1244 lists only status and meta { total }. This route is not in the query-coverage layer.",
+  "impact": "Older pending returns can appear to be missing to an integrator that never paginates; meta.total compared with data.length silently under-reports.",
+  "rootCause": "Pagination was added (APIDB-015) without amending openapi and without a query DTO.",
+  "recommendation": "Document page/page_size and the full meta, and add a ReturnsListQueryDto to the coverage gate.",
+  "fixComplexity": "S",
+  "reportSection": "API & Database",
+  "cycleStatus": "Fixed"
+}

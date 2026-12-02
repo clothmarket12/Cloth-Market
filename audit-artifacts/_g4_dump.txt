@@ -1,0 +1,299 @@
+========== AUD-C4-001 [High] ==========
+--- category ---
+CI Gate Broken (e2e contract drift: category slug vs CategoryDto under FORBID_NON_WHITELISTED)
+--- location ---
+apps/api/scripts/e2e.ts:2704 and 3050 (POST /categories payloads) vs apps/api/src/modules/catalog/dto/catalog.dto.ts:184-211 (CategoryDto/UpdateCategoryDto, no slug field); ci.yml:212 FORBID_NON_WHITELISTED=true; main.ts:85 forbidNonWhitelisted wiring; git diff da64da6 removes 'slug' from both DTOs
+--- problem ---
+The master CI e2e job is deterministically red on every push: the e2e category tests POST { name, slug } to /categories, but Cycle-1 remediation commit da64da6 removed slug from CategoryDto (and UpdateCategoryDto). With the CI-only FORBID_NON_WHITELISTED=true, the ValidationPipe rejects the unknown field with 400 VALIDATION_ERROR on every category create; catId then falls back to '' so category PATCH/DELETE get 404, and the M-04 duplicate-slug test gets [400, VALIDATION_ERROR] instead of 409 DUPLICATE_RESOURCE. Categories have no slug column at all (createCategory takes {name,parentId,sortOrder}; uniqueness is lower(name) per tenant in typeorm-catalog.repository.ts:525-534), so the e2e payloads are a stale pre-audit contract. The failure exists on every CI run since da64da6 (2026-11-30 02:38) and the three remediation cycles shipped against a red gate because their verification batteries never include test:e2e or the Playwright tiers.
+--- evidence ---
+Failure dumps (api-suite-failures artifact of run 46404310222): 'category created (201)' detail 400, 'category updated (200)' 404, 'category DELETE succeeds (200)' 404, 'duplicate category slug returns 409 DUPLICATE_RESOURCE (M-04)' [400,VALIDATION_ERROR] — 7 lines, identical in runs 46400856188 (1e5abe3) and 46404109634 (256bee3) via --log-failed (lines 409-418, 676-685, 712). git diff da64da6^ da64da6 -- catalog.dto.ts shows '- slug?: string;' removed from both DTOs. e2e.ts:2704 posts {name:'E2E Category', slug:catSlug}. Shard results on the 1e5abe3 run: 'RESULTS: 148 passed, 0 failed' with the category checks failing only in the shards running section 25/26. 256bee3's commit message verification list (unit/contract/openapi/challenger/prod-auth/concurrency/financial) never mentions test:e2e.
+
+========== AUD-C4-002 [High] ==========
+--- category ---
+CI Gate Broken (browser-e2e counter-return test drives dialogs that no longer exist)
+--- location ---
+tests/e2e/tier2/t2-dashboard.spec.ts:196-205 (page.on('dialog') native-prompt handler) vs apps/web-dashboard/src/screens/PosScreen.tsx (AUD-C1-044 replaced window.prompt with in-app usePrompts()/PromptDialog)
+--- problem ---
+The browser-e2e (Playwright) job is deterministically red on the tier-2 counter-return test. The test registers a page.on('dialog') handler that answers NATIVE window.prompt dialogs ('Manager phone' / 'Manager PIN'), but commit da64da6 (AUD-C1-044) replaced the blocking native prompts with the in-app PromptDialog component (PosScreen.tsx: 'const { prompt, dialogs } = usePrompts()'; no more window.prompt). No native dialog event ever fires, the in-app PromptDialog waits forever for input nobody provides, obtainElevationToken never resolves, the return is never processed, and the expected 'Counter return processed for INV-2026-000001' text never appears — the test times out after 30s. The failure is the same on every observed run since da64da6 (46342090241, 46352937037, 46400856188, 46404109634, 46404310222).
+--- evidence ---
+Run 46400856188 log: '✘ 9 [tier2] t2-dashboard.spec.ts:168:3 counter-return: invoice lookup returns one unit under manager PIN (1.0m)' then 'expect(locator).toBeVisible() failed ... Locator: getByText('Counter return processed for INV-2026-000001') ... Error: element(s) not found' (timeout 30000ms) at t2-dashboard.spec.ts:219. Identical ✘ line in run 46342090241 (da64da6 push) and 46352937037 (e437c31). git diff da64da6^ da64da6 -- PosScreen.tsx shows '- const phone = window.prompt(...)' → '+ const phone = await prompt(...)' for both manager-phone and manager-PIN. The test's dialog handler (spec lines 196-205) was never updated.
+
+========== AUD-C4-003 [Medium] ==========
+--- category ---
+CI Gate Broken (gitleaks allowlist defeated by audit-artifact prose; weekly scan red again)
+--- location ---
+audit-artifacts/CYCLE_3_AUDIT_REPORT.html:85 and audit-artifacts/cycle3-findings.json:52 (committed in 256bee3) vs .gitleaks.toml allowlist entry E2E_TEST_JWT_SECRET\s*=\s*['"]e2e-test-jwt-secret-key-at-least-32-chars-long['"]
+--- problem ---
+The C3-004 allowlist fix (regexTarget='line') works for the source fixtures — proven by the green push scan on 1e5abe3 — but the Cycle-3 remediation commit itself committed audit artifacts that quote the e2e JWT fixture in prose ('E2E_TEST_JWT_SECRET = e2e-test-jwt-secret-key-at-least-32-chars-long', no quotes around the value), which the allowlist regex (requires ['"]...['"]) cannot match. The Security workflow's secret-scan job went red on the 256bee3 push, and the next Monday full-history schedule run will flag the same two lines — the exact permanently-red full-history scan condition C3-004 was filed to close. Push-event scans only cover the tip commit (--log-opts=-1), so the follow-up docs push scanned green and hid the failure.
+--- evidence ---
+Run 46404109555 (Security on 256bee3): gitleaks step X 'Leaks detected' with 2 findings in the SARIF artifact (downloaded): ruleId generic-api-key, FILE audit-artifacts/CYCLE_3_AUDIT_REPORT.html LINE 85 and audit-artifacts/cycle3-findings.json LINE 52, both at commit 256bee3; the log's Finding line shows the context '...e2e JWT fixture ('E2E_TEST_JWT_SECRET = REDACTED') has no entry at al...'. Repo-wide grep for the value matches only .gitleaks.toml, the two audit artifacts, and tests/e2e/harness/db.ts:381 (the allowlisted source form). The docs(audit) push scan (46404311131) succeeded in 28s because it only scanned that commit.
+
+========== AUD-C4-004 [Medium] ==========
+--- category ---
+CI Gate Red (CodeQL: repo code-scanning feature not enabled; runbook checklist omits the item)
+--- location ---
+.github/workflows/codeql.yml:19-26 (permissions now correct) vs repository settings (code scanning disabled) and docs/Deployment-Runbook.md 'One-time repo-admin checklist' (~line 246)
+--- problem ---
+The C3-003 permissions fix is real (actions: read is present and the failure mode changed), but the CodeQL workflow is STILL red on every trigger with a new root cause: 'Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.' The repo is private (gh repo view: isPrivate true), so enabling code scanning requires GitHub Advanced Security — an owner-only repo-setting action that no YAML can toggle. The runbook's one-time repo-admin checklist lists Dependabot, secret scanning + push protection, branch protection (which plans to REQUIRE CodeQL), the production Environment and DEPLOY_HOST — but it never mentions enabling code scanning/GHAS, so following the checklist produces a required-but-permanently-red check with no SARIF uploads to the security dashboard.
+--- evidence ---
+Runs 46400856289 (1e5abe3) and 46404109437 (256bee3): Analyze job X with annotations 'Please verify that the necessary features are enabled: Code scanning is not enabled for this repository' and 'This run of the CodeQL Action does not have permission to access the CodeQL Action API endpoints ... Code scanning is not enabled for this repository' — a different error from the C3-003 'Resource not accessible by integration'. Runbook checklist section read directly (line ~246); it mentions secret scanning but not code scanning. Repo visibility PRIVATE confirmed via gh CLI.
+
+========== AUD-C4-005 [Low] ==========
+--- category ---
+Deploy Story Ordering (migrate runs before node_modules provisioning; install exposed to NODE_ENV=production)
+--- location ---
+scripts/deploy-release.sh:74-78 (backup + migrate:super from MIGRATION_CHECKOUT) vs 94-100 (pnpm install --frozen-lockfile + node_modules symlinks run AFTER migrate); apps/api/package.json:20-22 (migrate:super runs via ts-node, a devDependency at line 63)
+--- problem ---
+deploy-release.sh runs 'NODE_ENV=production pnpm migrate:super' from MIGRATION_CHECKOUT at line 78 BEFORE the pnpm install provisioning at lines 94-100. On a fresh checkout (no node_modules — the exact state the C3-006 tag-check error message produces when it tells the operator to 'git -C $MIGRATION_CHECKOUT checkout $TAG' on a new clone, or any brand-new deploy host following the runbook), migrate fails with 'ts-node: not found' before the script ever installs anything. Secondary hazard: the provisioning install is exposed to the ambient environment — if the host exports NODE_ENV=production (conventional on a deploy host), pnpm omits devDependencies, ts-node is never installed, and migrate:super fails on every subsequent deploy too. The C2-003/C3-005 fixes answered payload completeness but left the migrate step dependent on an undocumented 'checkout is already fully installed' precondition.
+--- evidence ---
+Read order directly: line 78 '( cd "$MIGRATION_CHECKOUT/apps/api" && NODE_ENV=production pnpm migrate:super )' executes before line 96 '( cd "$MIGRATION_CHECKOUT" && pnpm install --frozen-lockfile )'. apps/api/package.json: migrate:super = 'ts-node scripts/migrate.ts --super'; ts-node is in devDependencies. The header documents no pre-installed-checkout precondition (only 'Requires: gh, PostgreSQL client tools, curl, pnpm on PATH'). Release/Deploy workflows have 0 runs ever, so this is latent but certain for the first real deploy from a fresh host.
+
+========== AUD-C4-006 [Low] ==========
+--- category ---
+Deploy/Rollback Story Asymmetry (rollback does not restart the storefront unit)
+--- location ---
+scripts/rollback-release.sh:55-62 (only SERVICE_NAME restart) vs scripts/deploy-release.sh:112-119 (opt-in STOREFRONT_SERVICE_NAME restart added by AUD-C3-005)
+--- problem ---
+The C3-005 fix made deploy-release.sh restart the storefront unit (STOREFRONT_SERVICE_NAME) so a release switches the SSR build, but rollback-release.sh was not updated: it switches the 'current' symlink and restarts only SERVICE_NAME (the API unit). After a rollback, the still-running storefront Node process keeps serving the NEWER build (next start holds the build in memory) against the rolled-back API — version skew precisely in the emergency path where operators need a clean revert. The storefront process only picks up the rolled-back build when something else restarts it.
+--- evidence ---
+grep STOREFRONT scripts/rollback-release.sh → zero matches; deploy-release.sh:116-119 has the opt-in restart. rollback-release.sh:57-61 symlinks current and restarts $SERVICE_NAME only. Both scripts are unexercised (0 Release/Deploy workflow runs), so this is latent but deterministic whenever STOREFRONT_SERVICE_NAME is configured.
+
+========== AUD-C4-007 [Medium] ==========
+--- category ---
+Authentication / Cross-system consistency (out-of-band reset vs in-process TOTP cache)
+--- location ---
+apps/api/src/modules/auth/auth.service.ts:585-596 (getTotpSecret), 634-652 (getTotpState), 681/683/731/802 (inMemoryTotp population); apps/api/scripts/admin.ts:50-117 (resetTotp); docs/Deployment-Runbook.md:155-175
+--- problem ---
+The C3-007 recovery tool clears totp_secret in Postgres from outside the process, but the running API holds an unbounded in-memory TOTP cache (inMemoryTotp, auth.service.ts:80) that it consults whenever the DB column is NULL. getTotpSecret returns `rows[0]?.totp_secret ?? mem?.active ?? null` (line 594) and getTotpState uses the same pattern (line 648) — the `??` chain falls back to the stale cached secret not only when the row is absent but also when the row exists with totp_secret = NULL (exactly the post-reset state). The cache is populated on every enroll/verify in the same process (setTotpSecret/confirmTotpSecret set it unconditionally, even with a live dataSource) and has no TTL and no invalidation path other than setTotpSecret(phone, null), which itself requires the current TOTP code the user no longer has. Result: on any API process that served the user's 2FA enrollment (the normal case), the documented recovery fails — login demands a code for the DISCARDED secret (TOTP_REQUIRED/TOTP_INVALID), /auth/2fa/verify demands current_code for the old secret before promoting the relayed pending secret (auth.controller.ts:450-456), and the platform-admin pending-promotion branch is skipped (auth.controller.ts:136, because gate.active is truthy from stale mem).
+--- evidence ---
+auth.service.ts:594 `return rows[0]?.totp_secret ?? mem?.active ?? null;` and :648 `active: rows[0]?.active ?? mem?.active ?? null` — in production (dataSource initialized) a row with NULL column evaluates `null ?? mem?.active`, yielding the stale secret. inMemoryTotp is a plain Map (line 80) set unconditionally before the DB write in setTotpSecret (681-683) and promoted in confirmTotpSecret (731); nothing clears it on reset, logout, or a timer. admin.ts resetTotp (50-117) performs only `UPDATE users SET totp_secret = NULL, pending_totp_secret = $2, totp_last_step = NULL` — out-of-process, cannot touch mem. Runbook (Deployment-Runbook.md:155-175) promises 'at their next login they enter the current code from the newly-provisioned authenticator' with no restart step mentioned.
+
+========== AUD-C4-008 [Low] ==========
+--- category ---
+Test coverage / regression protection for the 2FA re-enroll guard
+--- location ---
+apps/api/scripts/prod-auth.e2e.ts (zero /auth/2fa/enroll|verify references; only the admin pending-enroll login section at ~380-503); apps/api/scripts/unit.spec.ts:2730-2835 (in-memory only)
+--- problem ---
+The C3-008 recommendation had two clauses — unit coverage of the guard AND a prod-auth.e2e check that re-enroll with a valid token but absent/wrong current TOTP 401s. The unit clause landed (unit.spec.ts:2730-2835 exercises enroll2fa TOTP_REQUIRED/TOTP_INVALID, verify2fa replacement guard, and the stale-pending no-op), but the e2e clause was not implemented. All new unit tests construct AuthService with no dataSource ('in-memory TOTP store'), so the DB-side security branch — confirmTotpSecret's conditional UPDATE `AND pending_totp_secret = $2` and its mismatch no-op, plus the real-Postgres behavior of the enroll/verify flow — still has zero automated coverage. A regression to unconditional COALESCE promotion (the exact C2-005 hole) or to the pre-C2-005 verify2fa path would pass the full CI battery including prod-auth.
+--- evidence ---
+grep of apps/api/scripts/prod-auth.e2e.ts for '2fa/enroll|2fa/verify' returns nothing; the file's only TOTP coverage is the adm-01 pending-enroll login section (lines ~380-503). unit.spec.ts:2735 `const auth = new AuthService() as any; // no dataSource -> in-memory TOTP store` — both guard tests run against the in-memory map only; confirmTotpSecret's DB conditional UPDATE path is never executed. This mirrors the AUD-C2-035 and C3-008 precedents (fix implemented, mandated e2e test skipped).
+
+========== AUD-C4-009 [Low] ==========
+--- category ---
+Authentication / Account recovery completeness (sessions survive the reset)
+--- location ---
+apps/api/scripts/admin.ts:89-97 (resetTotp UPDATE — touches only users.totp_* columns); apps/api/src/modules/auth/auth.controller.ts:213-266 (refresh never re-checks TOTP for non-platform users)
+--- problem ---
+The C3-007 reset tool clears the TOTP columns but does not revoke the account's refresh_sessions. In the scenario where a reset is used to evict an attacker (attacker enrolled their own TOTP and holds a refresh token — the case where out-of-band reset matters most, beyond mere phone loss), the recovery is incomplete: refresh tokens live 30 days, /auth/refresh only re-checks TOTP for platform admins (auth.controller.ts:222-240, the isPlatformAdmin branch), so a non-admin attacker keeps full API access after the reset. Worse, the C2-005 guard is keyed on the ACTIVE secret: with active now NULL, a session holder can call /auth/2fa/enroll with no current_code (guard at auth.controller.ts:388-396 passes) and setTotpSecret overwrites the operator-relayed pending secret with the attacker's own, so the victim's later /auth/2fa/verify fails TOTP_INVALID against the now-overwritten pending value and the attacker controls the fresh factor. The reset thus silently fails to complete recovery exactly when the account is compromised rather than merely locked out.
+--- evidence ---
+admin.ts resetTotp UPDATE (lines ~89-97) sets totp_secret/pending_totp_secret/totp_last_step only — no `UPDATE refresh_sessions SET revoked_at = now() WHERE user_id = ...`. Refresh tokens are issued for 30 days (auth.service.ts issueRefreshToken TTL, cited in C3-007 evidence). auth.controller.ts:222 `if (identity.isPlatformAdmin)` guards the only TOTP re-check on refresh. enroll2fa guard: `if (active)` (line 389) — after reset getTotpSecret returns NULL (cold process), so no current-factor proof is demanded and the relayed pending secret is silently overwritten by setTotpSecret's unconditional `SET pending_totp_secret = $2`. The Runbook's own warning ('Never send the pending secret over the same channel that the 2FA protects') acknowledges the compromised-channel case but the tool handles only the lockout half of it.
+
+========== AUD-C4-010 [Low] ==========
+--- category ---
+Audit trail completeness (out-of-band factor removal)
+--- location ---
+apps/api/scripts/admin.ts:50-117 (resetTotp — stdout only); apps/api/src/common/audit/audit.service.ts:128-149 (record() API unused by the tool)
+--- problem ---
+The reset tool performs the most security-sensitive 2FA mutation in the system — out-of-band removal of an account's second factor — and leaves no trace in the platform's audit log (audit_log). The script writes via a raw superuser client and prints to stdout; it captures no operator identity and inserts no audit_log row. C3-009 established the invariant that 2FA activation/replacement must be audited (auth.2fa.confirm); the reset is the one 2FA mutation that bypasses the app's AuditService entirely, so the admin audit UI (AuditService.list/listPage) can never show that a factor was removed, by whom, or when. A misdirected reset (phone typo resetting the wrong account — the lookup is `ORDER BY created_at ASC LIMIT 1` with no ambiguity check) or misuse of PG_SUPER_URL credentials is undetectable after the fact.
+--- evidence ---
+resetTotp (admin.ts:50-117) ends with console.log of the secret and performs no INSERT; the only statements run are the user lookup SELECT and the users UPDATE. audit_log schema (migrations/001_initial_schema.sql:281; 043_audit_durability.sql:91) supports (actor, tenant_id, action, resource, before, after, reason) and the AuditService degrades non-UUID actors to actor_label in the after payload (audit.service.ts:181-204), so a script-side insert is feasible. The Runbook section (Deployment-Runbook.md:155-175) documents the procedure but no audit step.
+
+========== AUD-C4-011 [Low] ==========
+--- category ---
+Entity/state integrity (payments.status after full returns)
+--- location ---
+apps/api/src/common/refunds/refund-accounting.service.ts:61-110 (applyRefund); apps/api/src/modules/pos/pos.service.ts:1020-1064 (returnItems money block); apps/api/src/modules/returns/returns.service.ts:212-232 (approve money block)
+--- problem ---
+A FULL return through either channel (in-store PosService.returnItems or online ReturnsService.approve) zeroes paid_paisa via setPaidPaisa, writes a full credit note through RefundAccountingService.applyRefund, and reverses spend/loyalty — but never calls markPaymentsRefunded, so payments.status stays 'paid'. This is the exact stranded-payments class fixed by AUD-C2-010 (cancel path) and AUD-C3-012 (dispute path), left in place on the two returns channels that converge on applyRefund. The C3-012 fix and its recommendation did not sweep applyRefund, which is the shared convergence point of both return channels.
+--- evidence ---
+grep -rn markPaymentsRefunded apps/api/src (excluding specs and the definition) returns exactly 3 call sites: orders.service.ts:184 (cancel), orders.service.ts:300 (void), admin-case.service.ts:302 (dispute, added by C3-012). applyRefund (refund-accounting.service.ts:61-110) performs addCreditNote, reverseOnRefund, loyalty clawback, redeemReversal and the 'order.refunded' webhook but no payments update. returnItems calls setPaidPaisa(order.id, paid - amountPaisa) then applyRefund (pos.service.ts:1028-1054); on a full return amountPaisa = paid so paid_paisa becomes 0. returns.service.ts:228 does the same for online returns. markPaymentsRefunded (typeorm-orders.repository.ts:548-570) is the only writer of payments.status='refunded' and also zeroes orders.paid_paisa.
+
+========== AUD-C4-012 [Low] ==========
+--- category ---
+Cross-system consistency (refund webhook coverage on the dispute path)
+--- location ---
+apps/api/src/modules/admin/admin-case.service.ts:270-345 (refundDispute)
+--- problem ---
+AUD-C3-011 gave the cancel and void money paths webhook events ('order.refunded', 'order.cancelled', 'invoice.voided'), but the admin dispute refund path — explicitly listed in the C3-011 finding as part of the same known gap ('admin dispute refunds ... no webhook') — still dispatches nothing. A full dispute refund moves the same money as a cancel refund (full credit note, spend/loyalty reversal, now payments refunded after C3-012) with zero events on the webhook feed.
+--- evidence ---
+grep -c 'webhook|dispatch' apps/api/src/modules/admin/admin-case.service.ts returns 0 — the service has no WebhooksService injection and no dispatch call. Only three 'order.refunded' dispatch sites exist in apps/api/src: refund-accounting.service.ts:102, orders.service.ts:201 (cancel), orders.service.ts:304 (void). The C3-012 fix added markPaymentsRefunded at admin-case.service.ts:302 but not the webhook half. The updated refund-accounting.service.ts header (lines 1-9) states cancel/void/dispute 'now mirror this service's webhook + payments.status consistency' — for the dispute path only the payments.status half was applied, so the header overstates the parity.
+
+========== AUD-C4-013 [Low] ==========
+--- category ---
+API correctness / error handling (adjust idempotency namespace)
+--- location ---
+apps/api/src/modules/catalog/catalog.controller.ts:270-322 (runAtomic claim; catch at 313-321); apps/api/src/modules/catalog/typeorm-catalog.repository.ts:787-801 (tryClaimAdjust throws raw Error)
+--- problem ---
+All four idempotency namespaces map IDEMPOTENCY_KEY_REUSED to a 409: checkout (pos.service.ts:690-697), return (pos.service.ts:1066-1072), void (invoice.controller.ts:148-156). The adjust namespace maps it only in the PRE-CHECK (catalog.controller.ts:218-225); the claim inside runAtomic rethrows the raw Error('IDEMPOTENCY_KEY_REUSED') that tryClaimAdjust raises (typeorm-catalog.repository.ts:800) when a concurrent request with the same key but a different payload claimed first in the TOCTOU window between the pre-check and the claim. runAtomic's inner catch (313-321) only releases an unapplied claim and rethrows, and adjust() has no outer mapping catch, so the raw error reaches ProblemFilter as a redacted 500 INTERNAL_ERROR instead of the documented 409. Secondary namespace drift: tryClaimAdjust lacks the 24-hour prune that tryClaimCheckout performs (typeorm-orders.repository.ts:669-671), so stale adjust claims are only cleaned opportunistically when an unrelated checkout prunes the shared table.
+--- evidence ---
+adjust() ends with `return this.runAtomic(async () => {...})` and has no try/catch around it (catalog.controller.ts:270-322). The pre-check mapping (catalog.controller.ts:213-225) only wraps the initial getAdjustReplay. ProblemFilter (problem.filter.ts:59-66) maps non-HttpException errors to status 500, code INTERNAL_ERROR, detail 'An unexpected error occurred'. Contrast: pos.service.ts:690-697 and 1066-1072 and invoice.controller.ts:148-156 wrap the entire claim+mutation call in a catch that converts err.message === 'IDEMPOTENCY_KEY_REUSED' to HttpException(..., 409). The race is reachable when a client edits the delta and resubmits the same Idempotency-Key while the first request is still in flight (both pass the pre-check before either claims).
+
+========== AUD-C4-014 [Low] ==========
+--- category ---
+Entity/state integrity (return idempotency: client identity vs server hash mismatch)
+--- location ---
+apps/api/src/modules/pos/pos.service.ts:898-906 (return requestHash); apps/mobile/lib/screens/returns_screen.dart:25-31 (normalized identity); apps/api/src/modules/orders/typeorm-orders.repository.ts:367-377 (findInvoice normalizes the lookup)
+--- problem ---
+The C3-023 fix normalized the invoice string (trim + uppercase) in the client's persisted return identity so a re-typed casing after a lost response still finds the pending key — but the server-side requestHash still hashes the raw invoiceId string as sent by staff (computed before any invoice resolution). A committed return whose response was lost, followed by a re-entry with different casing ('inv-001' vs 'INV-001'), reuses the same key (normalized client identity) with a different server hash: the intended replay becomes a 409 IDEMPOTENCY_KEY_REUSED, and the new conflict dialog offers 'Record it as a new return?' without saying the earlier attempt may already have committed. If staff confirms, the return double-applies (second restock, second refund and credit note) — the exact failure the identity mechanism exists to prevent. The normalization goal stated in the fix comment ('a re-typed casing after a lost response still finds the pending key' so the server replays) is therefore not achieved; it 409s instead.
+--- evidence ---
+pos.service.ts:900-906 builds the hash from JSON.stringify({ invoiceId, items: [...variantId/qty/reason], refundMethod }) using the invoiceId exactly as sent; the hash is computed before findInvoice resolves anything. returns_screen.dart:25-26 _normalizePosReturnInvoice does invoice.trim().toUpperCase(), and _posReturnIdentity (28-31) keys the SharedPreferences entry with the normalized string, so both casings map to one stored key. findInvoice (typeorm-orders.repository.ts:367-377) trims and uppercases number lookups, so both casings resolve to the same invoice — only the hash differs. The C3-023 dialog (returns_screen.dart:671-694) prompts l10n.posReturnKeyConflict = 'A previous submission of this return has different details. Record it as a new return?' (app_en.arb:321) and on confirmation clears the key and submits with a fresh one — re-running the full return mutation server-side.
+
+========== AUD-C4-015 [Low] ==========
+--- category ---
+Entity/state integrity (idempotency TTL) + Cross-system consistency (in-memory/TypeORM parity)
+--- location ---
+apps/api/src/modules/orders/typeorm-orders.repository.ts:670-673 (prune) vs apps/api/src/modules/catalog/typeorm-catalog.repository.ts:787-839 (tryClaimAdjust/completeAdjust, no prune) vs apps/api/src/modules/catalog/in-memory-catalog.repository.ts:405-435 (no expiry)
+--- problem ---
+The adjust namespace shares checkout_idempotency with checkout/void/return claims, but the only prune is the opportunistic one inside tryClaimCheckout: 'DELETE FROM checkout_idempotency WHERE tenant_id = $1 AND created_at < now() - interval ''24 hours''' — it is namespace-blind and deletes COMPLETED claims of every namespace. Consequences: (a) a completed adjust claim (the replay source) is silently deleted once any checkout for the tenant runs after the 24h mark, so a staff retry arriving >24h after a committed-but-unacknowledged adjustment re-applies the delta and writes a duplicate stock_movements row — the exact double-apply the feature exists to prevent; IDEMPOTENCY_KEY_REUSED protection expires too. (b) The TTL is traffic-dependent: tenants that only adjust (no checkout traffic) never prune, so completed claims accumulate without bound and a stale incomplete claim (legacy pre-UoW row) can 409 ADJUST_IN_PROGRESS indefinitely. (c) The in-memory mirror never expires adjust claims at all, so the three implementations of one feature have three different replay horizons, contradicting the 'same claim/replay/complete/release semantics as checkout keys' contract documented at catalog.repository.ts:191-194 (the 24h horizon is never mentioned there or in migration 073's comment).
+--- evidence ---
+Read typeorm-orders.repository.ts:667-690: tryClaimCheckout runs the 24h DELETE inside its transaction; typeorm-catalog.repository.ts:787-839: tryClaimAdjust/getAdjustReplay/completeAdjust contain no prune and no created_at filter; in-memory-catalog.repository.ts:405-435: adjustClaimsByTenant map has no time-based expiry (the in-memory orders repo's L-09 prune at in-memory-orders.repository.ts:202-206 touches only its own checkoutKeys map); migration 073 comment (lines 8-10) documents the prune as checkout-scoped. The 24h window is spec'd as L-09 for checkout keys only; nothing pins the TTL for the adjust namespace.
+
+========== AUD-C4-016 [Low] ==========
+--- category ---
+Entity/state integrity (audit_log fabrication race)
+--- location ---
+apps/api/src/common/audit/audit.service.ts:240-244 (released-runner assumption in persist) vs apps/api/src/database/tx-context.ts:24-38 (Cycle-4 withTx retry loop)
+--- problem ---
+AuditService.persist is fire-and-forget and joins the ambient UoW transaction via AsyncLocalStorage. Its error handler treats ANY 'released' error from the ambient runner as proof that 'the caller committed between record() and this INSERT', and enqueues the row durably via audit_pending (fallbackToPending). That assumption is false: a query runner is also released after a ROLLBACK, so an audit INSERT that lands after a rolled-back transaction fabricated a durable audit row for a mutation that never happened. The Cycle-4 withTx retry loop widens this window: each deadlock/serialization retry attempt rolls back and releases its runner while its fire-and-forget audit INSERT may still be in flight, and the retried attempt records again — so one committed mutation can end up with one real plus one fabricated audit_log row.
+--- evidence ---
+audit.service.ts:210-246: record() calls 'void this.persist(entry)' without awaiting; persist captures the ambient manager, and on failure 'const released = /released/i.test(err.message); if (ambient && !released) return; await this.fallbackToPending(...)' with the comment at 237-244 claiming released implies committed. TypeORM releases the query runner both after COMMIT and after ROLLBACK (dataSource.transaction in tx-context.ts:30), so a rolled-back mutation is indistinguishable from a committed one at this check. The adjust flow in catalog.controller.ts:303 calls this.audit.record(...) inside the UoW callback between adjustStock and completeAdjust, and the retry loop (tx-context.ts:24-38, from commit 9738e0f) re-runs that callback up to 3 times.
+
+========== AUD-C4-017 [Low] ==========
+--- category ---
+Workflow correctness / link-i18n layer
+--- location ---
+apps/web-storefront/app/components/LangToggle.tsx:19-20
+--- problem ---
+LangToggle rebuilds the URL for the target locale from pathname + query only and never appends window.location.hash, so switching language drops any URL fragment. Reached fragments include the homepage anchors #shops and #about (bento card '/?city=Lahore#shops' and footer '#about'/#shops links land on them).
+--- evidence ---
+LangToggle.tsx:19-20: `const stripped = window.location.pathname.replace(/^\/(en|ur)(?=\/|$)/, '') || '/'; router.push(`/${next}${stripped}${window.location.search}`);` — window.location.hash is never read. LocaleLink/pages create anchored URLs (HomeClient.tsx:57 '/?city=Lahore#shops' -> '/en?city=Lahore#shops', HomeClient.tsx:106 '#about'), so a user can legitimately be sitting on an anchored URL when toggling locale.
+
+========== AUD-C4-018 [Low] ==========
+--- category ---
+Workflow correctness / Entity-state integrity (UI state vs URL)
+--- location ---
+apps/web-storefront/app/components/MarketplaceSearch.tsx:88-98
+--- problem ---
+The searchParams-sync effect resets q/city/maxPrice and re-searches only when at least one of the three params is present; there is no else-branch. Navigating back to a parameter-less home URL (browser Back from /en?q=Lawn to /en, or any same-route transition to plain /en) leaves the previous results grid, 'searched' state, and input text on screen while the URL shows a clean /en.
+--- evidence ---
+MarketplaceSearch.tsx:88-98: `useEffect(() => { const urlQ = ...; const urlCity = ...; const urlMaxPrice = ...; if (urlQ || urlCity || urlMaxPrice) { setQ(urlQ); setCity(urlCity); setMaxPricePaisa(urlMaxPrice); void search(urlQ, urlCity, urlMaxPrice); } }, [searchParams, search]);` — the absence of an else/reset branch is deterministic. Since the component sits in a stable position inside HomeClient's Suspense, param-only transitions reconcile rather than remount it, so state persists exactly when the effect skips.
+
+========== AUD-C4-019 [Low] ==========
+--- category ---
+Cross-system consistency / link layer (legacy deep links)
+--- location ---
+apps/web-storefront/proxy.ts:23-30
+--- problem ---
+The legacy /s/<slug>?product=<id> 308 redirect builds the Location from only the extracted slug/product and drops every other query parameter the incoming URL carried (utm_* / ref attribution params, q filter context, etc.).
+--- evidence ---
+proxy.ts:23-30: `const legacy = /^\/(en|ur)?\/?s\/([^/]+)\/?$/.exec(pathname); if (legacy) { const product = searchParams.get('product'); if (product) { return NextResponse.redirect(new URL(`/${legacy[1] ?? 'en'}/s/${legacy[2]}/p/${encodeURIComponent(product)}`, request.url), 308); } }` — `new URL(...)` receives no query string, so searchParams other than 'product' are discarded. Pre-existing behavior (the redirect predates Cycle 3; the Cycle-3 proxy change only updated comments/locale handling), but never reported in Cycles 1-3.
+
+========== AUD-C4-020 [Medium] ==========
+--- category ---
+Entity/state integrity
+--- location ---
+apps/mobile/lib/widgets/dead_letter_dialog.dart:320-367 (item edit controls) vs 451-495 (Save/quote handler)
+--- problem ---
+In Modify Items, the item edit controls (remove/add/delete IconButtons) stay enabled while the Save handler's POST /pos/quote is in flight — only the Save button is gated by `saving`. An edit made during the flight clears `quotedTotalPaisa` (the C3-020 invalidation), but the in-flight response then unconditionally sets `quotedTotalPaisa = paidPaisa` (line 474) and the handler records `payments=[{cash, paidPaisa}]` — the tap-time cart's price against the edited cart. The offline fallback has the same defect: `estimatedTotalPaisa` is captured from the builder execution at tap time (line 453) and reused at line 493, so a cart edited during the flight is also recorded against the stale estimate.
+--- evidence ---
+grep confirms `saving` is referenced only in the Save button gate (line 449) and its own state transitions, never in the three IconButtons at lines 320-337 (remove), 342-357 (add), 358-367 (delete), which call setSubState with no `saving` check. The quote response handler (lines 458-474) assigns `quotedTotalPaisa` with no cart-version check. Sequence: Save with cart A -> quote in flight -> user deletes an item (cart B) -> response for cart A lands -> New Total shows cart A's quote over cart B's rows -> updateSaleItems(items: B, payments: [{cash, T_A}], netPaidPaisa: T_A) at lines 549-554. On replay the server prices cart B at T_B: if T_B < T_A the cashier under-refunded the customer by T_A - T_B (drawer holds unrecorded excess); if T_B > T_A checkout returns INVALID_PAYMENT and the sale dead-letters again.
+
+========== AUD-C4-021 [Medium] ==========
+--- category ---
+Workflow correctness
+--- location ---
+apps/mobile/lib/offline_queue.dart:319-357 (updateSaleItems), 288-317 (discardSaleWithAudit); apps/mobile/lib/widgets/dead_letter_dialog.dart:549-563, 678-690; apps/mobile/lib/screens/home_shell.dart:70-79
+--- problem ---
+If the failed sale being edited leaves the device queue while the Modify Items dialog is open, the cashier's correction is silently dropped with a success message. The home-shell one-shot timer (armed whenever any pending sale exists) runs syncNow, whose candidate list includes 'failed' sales (offline_queue.dart:386-390); if the underlying conflict cleared (e.g. stock restocked from the web admin), the background sync commits the ORIGINAL cart and removes the sale. When the cashier then taps Save, updateSaleItems finds no matching id (idx == -1) and returns void without any signal; the dialog pops and shows 'Sale items modified and re-queued for sync.' unconditionally (lines 549-563). The same race makes discardSaleWithAudit a silent no-op that still shows 'saleDiscarded'.
+--- evidence ---
+offline_queue.dart:325-327 `final idx = _items.indexWhere((s) => s.id == id); if (idx != -1) {...}` — silent skip, void return, no error. dead_letter_dialog.dart:549-563 awaits updateSaleItems then unconditionally pops the dialog, calls syncNow and shows the success snackbar. home_shell.dart:77 arms `Timer(syncBackoff(_consecutiveOffline), _runSync)` on every pending-queue change (and on connectivity regain/resume, lines 51-58, 100-108), and syncNow candidates include failed sales, so a modal edit does not pause the background retry of the very sale being edited.
+
+========== AUD-C4-022 [Medium] ==========
+--- category ---
+Workflow correctness
+--- location ---
+apps/mobile/lib/offline_queue.dart:448-475 (403 transient classification), apps/mobile/lib/widgets/dead_letter_dialog.dart:743 vs 912-933 (resolution UI gated on 'failed' only), apps/mobile/lib/offline_queue.dart:348 (token preserved), server apps/api/src/modules/pos/pos.service.ts:307 (applyDiscount consumes token) and 814-840 (directCheckout peek)
+--- problem ---
+A queued sale whose elevation token was consumed loops in 'pending' forever with no resolution UI. The server's applyDiscount (POST /carts/:id/discount) consumes the single-use token (pos.service.ts:307, consume=true). When the subsequent checkout then 5xxes or drops (the exact network conditions that trigger offline queueing), pos_screen enqueues the sale WITH the already-consumed token (pos_screen.dart:275-278, verifiedElevationToken passed to _enqueueOfflineSale). Every replay via directCheckout fails the discount peek (pos.service.ts:814) with 403 PIN_REQUIRED, which syncNow classifies as transient (offline_queue.dart:469: `statusCode == 403` -> stays 'pending', retried every backoff tick). The dead-letter dialog renders resolution actions only for `status == 'failed'` sales (dead_letter_dialog.dart:743); a pending sale shows only a refresh IconButton (lines 921-931) — no Reconcile, no Modify, no Discard, no PIN re-prompt. updateSaleItems also preserves old.elevationToken (offline_queue.dart:348), so even a future Modify path would re-queue the burned token.
+--- evidence ---
+Chain verified end to end: pos.service.ts:307 `checkElevationAsync(elevationToken, 'pos_sensitive', tenantId, true)` consumes on discount apply; pos_screen.dart:275-279 enqueues with `verifiedElevationToken` on 5xx/network failure after the discount POST succeeded; syncNow replays via directCheckout (offline_queue.dart:430-447) whose peek at pos.service.ts:814 rejects a consumed token with 403 PIN_REQUIRED; offline_queue.dart:468-475 keeps 403 sales pending (comment even says 'auth' is assumed transient — PIN_REQUIRED is not transient because the token is single-use); dead_letter_dialog.dart:700-702 `failedSales = items.where(status == 'failed')` gates all resolution actions. No prior-cycle finding covers this (checked C1/C2/C3 index: only C1-029/C2-022/C2-023/C3-022 touch idempotency keys, none the burned-token loop).
+
+========== AUD-C4-023 [Medium] ==========
+--- category ---
+entity-state-integrity-support-expiry-wipes-owner-session
+--- location ---
+apps/web-dashboard/src/lib/api.ts:480-491 (notifySessionExpired), reached via api.ts:503-513; App.tsx:171-183 (listener); window created by apps/api/src/modules/admin/admin.service.ts:532-562 + apps/web-dashboard/src/App.tsx:135
+--- problem ---
+notifySessionExpired() calls clearSession() BEFORE notifying subscribers, so any 401 raised during an active adm-06 support session wipes the owner's stored access token, refresh token and cached user from localStorage — violating the module's own documented invariant ('the owner's stored session is never read, written or rotated while support mode is active', api.ts:56-58) and defeating the App listener's stated fallback ('an expired support token ... reload[s] so the stored owner session (if any) resumes on the next boot', App.tsx:173-176). The wipe runs before the listener's getSupportToken() guard, so the owner lands on the login screen and must re-authenticate with OTP. The trigger window is built into the design, not a pathological race: the scoped JWT is signed at mint time with expiresIn '15m' (admin.service.ts:540) but the one-time code can be exchanged up to 120s later (code TTL, admin.service.ts:529/543) and the dashboard computes supportExpiresAt from exchange-time + the constant expires_in 900 (admin.service.ts:561, App.tsx:135) — so the client's expiry overshoots the JWT exp by the mint-to-exchange delay plus any client/server clock skew. In that gap the 30s expiry tick has not fired, and NotificationBell (POLL_MS 30_000, rendered unconditionally in the sidebar) or any user click hits the expired scoped token; refreshAccessToken() returns false while support is active (api.ts:152), so api() calls notifySessionExpired() on the 401 (api.ts:513).
+--- evidence ---
+Read directly: api.ts:480-491 clearSession() executes unconditionally before the listener loop; api.ts:152 'if (getSupportToken()) return Promise.resolve(false);' so the 401 path falls to api.ts:513 'if (isSessionFatal(...)) notifySessionExpired();'; clearSession() removes cm-dashboard-token/cm-dashboard-refresh/cm-dashboard-user (api.ts:125-131); App.tsx:171-183 listener reloads expecting the stored owner session to resume. Server: admin.service.ts:532-545 mints JWT with expiresIn '15m' at openSupportSession, stores code with 120s TTL, returns expires_in 120 (code TTL); exchangeSupportCode (547-562) returns the pre-minted token with hard-coded expires_in 900. Middleware returns 401 'Invalid or expired token' on verify failure (tenant.middleware.ts:55-58). NotificationBell polls every 30s via api() (NotificationBell.tsx:25,142-151) and is rendered in every authed shell including support (App.tsx:288). App.gate.test.tsx has no test covering notifySessionExpired during a support session (grep of tests confirms; only the sign-out and expiry-tick paths are covered at lines 414-436).
+
+========== AUD-C4-024 [Low] ==========
+--- category ---
+permission-authorization-legacy-support-token-path-bypasses-adm-06-guards
+--- location ---
+apps/web-dashboard/src/App.tsx:83-97 (legacy ?support_token= boot), App.tsx:204-213 (signOut guard), api.ts:56-71 + api.ts:148-152 (refresh guard), api.ts:223-241 (logoutSession); server revoke: apps/api/src/modules/auth/auth.controller.ts:268-289 + auth.service.ts:529-541
+--- problem ---
+The retained legacy ?support_token= boot path stores the scoped support JWT in the owner's cm-dashboard-token slot (App.tsx:85 setAuthToken(legacySupportToken)) and never registers it as the in-memory support token (setSupportToken is not called on this path). Every adm-06 guard keys off getSupportToken() (module memory), so the legacy path bypasses them all: (a) the AUD-C3-028 sign-out guard does not engage — signOut (App.tsx:204-213) falls through to logoutSession(), which posts /auth/logout with the bearer = support token and body refresh_token = the owner's stored refresh token; revokeRefreshToken revokes by token hash with no bearer-ownership check (auth.service.ts:529-541: 'UPDATE refresh_sessions SET revoked_at = now() WHERE token_hash = $1'), so the owner's refresh token is revoked server-side and clearSession() wipes local storage — the exact defect AUD-C3-028 fixed for the code path, still open here; (b) a mid-view 401 calls refreshAccessToken() (its guard checks module memory only, api.ts:152), which rotates the OWNER's refresh token from within the read-only view and then replays requests with the freshly stored owner access token — the view silently switches wire identity to the owner's full-access session while the read-only support banner stays on screen, and getActiveTenantId() flips from the support shop to the owner's tenant; (c) supportExpiresAt is never armed, so the expiry tick never runs for this path. No in-repo producer mints support_token links anymor
+--- evidence ---
+App.tsx:83-86: 'if (legacySupportToken) { setAuthToken(legacySupportToken); setSupportActive(true); ... }' — setAuthToken writes cm-dashboard-token (api.ts:73-77); grep confirms setSupportToken is only called at App.tsx:139 (support-code path). api.ts:56-58 documents 'the support token lives in MODULE MEMORY only — it is never written to localStorage', which the legacy path contradicts by construction. App.tsx:206-209 (028 guard) checks getSupportToken() only. auth.controller.ts:268-289 reads userId from the bearer (sub='admin-support' for scoped tokens) and calls revokeRefreshToken(dto.refresh_token, userId); auth.service.ts:529-541 revokes the supplied hash unconditionally. Exiting the legacy view (exitSupportSession → reload) boots with the still-valid support token in storage and supportActive=false — a read-only shell with no banner.
+
+========== AUD-C4-025 [Low] ==========
+--- category ---
+workflow-correctness-strictmode-double-mount-breaks-support-code-exchange
+--- location ---
+apps/web-dashboard/src/main.tsx (StrictMode) + apps/web-dashboard/src/App.tsx:110-152 (exchange inside the mount effect, no single-flight guard) + apps/api/src/modules/admin/admin.service.ts:560 (one-time code deletion)
+--- problem ---
+The support-code exchange is a consume-once request placed directly inside the [] mount effect without a single-flight guard. React 18 dev StrictMode (enabled in main.tsx) runs mount effects twice (setup → cleanup → setup), so the exchange fires twice with the same code. The server deletes the code on the first successful exchange (admin.service.ts:560 'this.supportCodes.delete(...) // one-time'), so the second request gets 400 SUPPORT_CODE_INVALID; the second effect run then executes the fallback branch (setSupportActive(false) + runGate, App.tsx:121-124) while the first run's success is discarded by its cancelled flag (App.tsx:146 'if (!cancelled)'). Net result: in development builds, ?support_code= deep links never activate the support session — the app falls through to the owner's stored session or the login screen. The existing tests cannot catch this: they render <App /> without StrictMode and their fetch mock returns the same token for both requests instead of consuming the code.
+--- evidence ---
+main.tsx renders <StrictMode><ErrorBoundary><I18nProvider><App/></...>; App.tsx:68-152 is the mount effect (deps []) that dispatches the exchange via boundedFetch (App.tsx:123-128) and calls setSupportActive(true) eagerly (App.tsx:110); its cleanup only sets cancelled=true (App.tsx:149-151). admin.service.ts:560 deletes the code on first exchange. App.gate.test.tsx support-code tests (lines 347-413) render App directly (no StrictMode) and stub fetch with an idempotent mock, so the double-exchange is invisible to them.
+
+========== AUD-C4-026 [Low] ==========
+--- category ---
+entity-state-integrity-cross-tab-refresh-rotation-race
+--- location ---
+apps/web-dashboard/src/lib/api.ts:145-184 (refreshInFlight is per-tab only) and apps/web-admin/src/lib/session.ts:112-146 (same pattern) vs apps/api/src/modules/auth/auth.service.ts:462-520 (rotation revokes the old hash immediately)
+--- problem ---
+Refresh-token rotation is single-flight only within one tab's module instance. Two tabs/windows of the same console on the same origin share one localStorage refresh token but no cross-tab coordination (grep confirms zero 'storage' event listeners and no Web Locks usage in either console). Both tabs hold the same access JWT, so both hit 401 at roughly the same moment and each posts POST /auth/refresh with the same refresh token. The server's rotateRefreshToken does a single UPDATE that revokes the matched row and returns it (auth.service.ts:470-478); the second concurrent rotation matches zero rows and returns null → 401 (qa-18 comment, auth.service.ts:497-502). The losing tab then runs notifySessionExpired() (dashboard api.ts:513) or notifySessionExpired in session.ts:101-110 (admin), which clears the SHARED localStorage keys — including the fresh pair the winning tab just saved — and both tabs land on the login screen.
+--- evidence ---
+Dashboard refreshAccessToken reads getStoredRefreshToken() at call time and dedupes via module-scoped refreshInFlight (api.ts:145-183) — no cross-tab lock. Server rotation: auth.service.ts:470-478 UPDATE ... WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() RETURNING ...; zero-row → 'reject immediately' (auth.service.ts:497-502). No 'storage' event listener in apps/web-dashboard/src or apps/web-admin/src (grep: no matches); no navigator.locks usage. No prior-cycle finding covers multi-tab refresh races (cycle1-3 findings JSONs contain none).
+
+========== AUD-C4-027 [Medium] ==========
+--- category ---
+Logging / Redaction (capability token in error logs)
+--- location ---
+apps/api/src/common/http/problem.filter.ts:43 (logPath mask regex) vs apps/api/src/modules/storefront/storefront.controller.ts:138-145 and apps/api/src/modules/storefront/storefront.service.ts:381
+--- problem ---
+The C2-036 redaction mask only rewrites /track/by-token/<md5>, but the SAME unguessable per-order tracking token (trackingToken = randomBytes(16).toString('hex') at storefront.service.ts:381, exposed as trackUrl) is also accepted as a path parameter by the token-scoped return endpoint POST /api/v1/returns/by-token/:token (cms-002, storefront.controller.ts:138). When that route 5xxes — e.g. the DATABASE_UNAVAILABLE 503 thrown at storefront.service.ts:703, or any non-Http DB exception from public_create_return_request_by_token — ProblemFilter logs the RAW token into the JSON error log (problem.filter.ts:93 logJson msg via logPath, and 127-132 for non-Http exceptions) and into the Sentry captureError extra.url context. Key-based redaction (SENSITIVE_KEY_RE in json-log.ts) cannot help because the token sits inside the msg/url string, not a keyed field.
+--- evidence ---
+Read problem.filter.ts:37-45 — regex is /\/track\/by-token\/[0-9a-f]{32}(\/|$)/i, only the track prefix. storefront.controller.ts:138-145 routes POST returns/by-token/:token to createReturnByToken, and storefront.service.ts:381 generates one trackingToken reused for both flows (trackUrl built at line 553). http.exception 503 path at storefront.service.ts:703 guarantees a reachable 5xx on that route; problem.filter.ts:90-101 logs all HttpException status>=500 via logPath and captures Sentry context, and :123-132 logs non-Http exceptions the same way. Sentry captureError (sentry.ts) ships fields as extra without further URL scrubbing. grep of src confirms no other masking of returns/by-token exists.
+
+========== AUD-C4-028 [Low] ==========
+--- category ---
+Observability / Metrics Cardinality (slug collapse bypass)
+--- location ---
+apps/api/src/common/observability/metrics.ts:43-57 (SLUG_SEGMENT vs raw segment) and apps/api/src/common/observability/request-id.middleware.ts:40 (raw originalUrl)
+--- problem ---
+The C3-030 slug collapse matches SLUG_SEGMENT against the RAW URL segment; percent-encoded or non-DNS-label variants bypass it and mint one byRoute Map entry per unique value on the fully unauthenticated /s/ surface (the middleware records every response including 404s). Empirically verified by running normalizeRoutePath at HEAD: 'GET /api/v1/s/demo-shop/products' collapses to '/s/:slug/products', but 'GET /api/v1/s/demo%2dshop/products', 'GET /api/v1/s/demo%20shop/products' (raw form), 'GET /api/v1/s/d%C3%A9mo/products' and 'GET /api/v1/s/demo-shop%2Fextra/products' each stay verbatim and produce a distinct series — so an anonymous requester can still grow the in-memory map without bound by varying one encoded character, the exact vector C3-030 was filed to close. The C3-030/032 unit checks (unit.spec.ts:4551) cover only well-formed slugs.
+--- evidence ---
+Ran node -r ts-node/register against src/common/observability/metrics.ts at HEAD: encoded/unicode/non-DNS variants (demo%2dshop, d%C3%A9mo, demo-shop%2Fextra) all pass through unchanged as distinct route keys, while plain demo-shop collapses. request-id.middleware.ts:40 feeds req.originalUrl (raw request target) into requestFinished; middleware is app.use'd at main.ts:44 before routes so 404s record too. SLUG_SEGMENT = /^[a-z0-9][a-z0-9-]{1,63}$/i matches no % or unicode codepoint.
+
+========== AUD-C4-029 [Low] ==========
+--- category ---
+Test Coverage (untested destructive ops tool)
+--- location ---
+apps/api/scripts/admin.ts (resetTotp, ~81 lines added by AUD-C3-007)
+--- problem ---
+The new out-of-band TOTP reset tool — which clears totp_secret/pending_totp_secret/totp_last_step on production accounts and issues a fresh pending secret — shipped with zero automated coverage. No spec file references it (grep for reset-totp across apps/api/scripts/*.spec.ts returns nothing), the commit's verified battery omits it, and its safety guards (--confirm refusal, PG_SUPER_URL-required / no DATABASE_URL fallback, phone validation, blocked-account handling, usage die() paths) are pure logic that can regress silently. The admin:provision path has the same exposure, but reset-totp is the newly added destructive variant.
+--- evidence ---
+grep -rn reset-totp across apps/api/scripts and apps/api/src finds hits only in admin.ts itself (comment, usage and argv handling); no import of admin.ts in any spec (unit.spec.ts imports src modules and sibling unit-* aggregators only). Commit 256bee3's verified list (unit 305, financial 16, contract 164, openapi 206, challenger 83, prod-auth 28, concurrency 6, financial-selfcheck) contains no suite that exercises admin.ts.
+
+========== AUD-C4-030 [Low] ==========
+--- category ---
+Gate Coverage (complexity budgets ignore mobile)
+--- location ---
+scripts/file-budgets.json (zero mobile paths) vs apps/mobile/lib/widgets/dead_letter_dialog.dart (953 lines, +247 in Cycle 3) and apps/mobile/lib/screens/returns_screen.dart (848 lines)
+--- problem ---
+The ARCH-008 complexity-budget gate (scripts/check-file-budgets.mjs, run in the CI build job) contains only web-admin and api admin-service paths. The largest and fastest-growing UI file in the repo — the mobile dead-letter dialog (953 lines, grown by the C3-020/021/023 dialog-flow work; returns_screen.dart is 848) — sits entirely outside the gate, so the gate's own policy ('add paths for further splits as they land — budgets only ever tighten') has no teeth on the mobile app, and a green budget check gives false assurance of platform-wide complexity control.
+--- evidence ---
+Read scripts/file-budgets.json: entries are apps/web-admin/* and apps/api/src/modules/admin/* only. wc -l at HEAD: apps/mobile/lib/widgets/dead_letter_dialog.dart = 953, apps/mobile/lib/screens/returns_screen.dart = 848, apps/mobile/lib/screens/pos_screen.dart = 788. Cycle-3 commit grew dead_letter_dialog.dart by 247 lines without any budget consequence because no mobile file has one.

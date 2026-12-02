@@ -7,7 +7,14 @@
 import { safeStorageGet, safeStorageRemove, safeStorageSet } from './safeStorage';
 
 const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
-export const API = metaEnv.VITE_API_URL ?? 'http://localhost:3000/api/v1';
+// SYS2-ADM-003 (same treatment as support-session.ts): a PRODUCTION bundle
+// must never carry the localhost API fallback — release.yml's bundle gate
+// greps the built dist for it. Dev/test keep the default so the console
+// stays runnable without env; a production build takes the origin ONLY from
+// the build-time VITE_API_URL.
+export const API = (
+  metaEnv.VITE_API_URL ?? (import.meta.env.PROD ? '' : 'http://localhost:3000/api/v1')
+).replace(/\/$/, '');
 
 export const ADMIN_TOKEN_KEY = 'cm-admin-token';
 export const ADMIN_REFRESH_KEY = 'cm-admin-refresh';

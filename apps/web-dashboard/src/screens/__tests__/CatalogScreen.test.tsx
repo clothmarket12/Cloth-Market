@@ -472,6 +472,37 @@ describe('CatalogScreen (dash-12)', () => {
     expect((key as string).length).toBeGreaterThan(0);
   });
 
+  it('AUD-C3-014: reuses the same Idempotency-Key across re-clicks after a lost response', async () => {
+    const adjustHeaders: Record<string, string>[] = [];
+    let failFirst = true;
+    routeList(async (url, init) => {
+      if (url.includes('/products/p-1/variants/v-1/stock/adjust')) {
+        adjustHeaders.push((init?.headers ?? {}) as Record<string, string>);
+        if (failFirst) {
+          // A lost response: the server may have committed, but the client sees
+          // a network failure and must NOT mint a fresh key on the re-click.
+          failFirst = false;
+          throw new TypeError('Network request failed');
+        }
+        return jsonResponse(200, { stock: 5 });
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    renderCatalog();
+    await screen.findByText('Embroidered Kameez');
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 stock of SKU-1' }));
+    // The first attempt surfaces the network error and keeps its key.
+    await screen.findByRole('alert');
+    // A re-click is the SAME logical adjustment — it must reuse the same key so
+    // the server replays instead of double-applying.
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 stock of SKU-1' }));
+    await waitFor(() => expect(adjustHeaders.length).toBe(2));
+    const firstKey = adjustHeaders[0]['Idempotency-Key'];
+    expect(typeof firstKey).toBe('string');
+    expect((firstKey as string).length).toBeGreaterThan(0);
+    expect(adjustHeaders[1]['Idempotency-Key']).toBe(firstKey);
+  });
+
   it('dash-14: removes a category only after confirmation (DELETE /categories/:id)', async () => {
     let deleted = false;
     routeList(async (url, init) => {

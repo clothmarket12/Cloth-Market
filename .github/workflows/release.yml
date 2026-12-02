@@ -15,7 +15,8 @@ name: Release
 # VARIABLES; unset variables fall back to the localhost/dev values so a
 # workflow_dispatch build stays runnable for smoke-testing. A release gate
 # fails the tag build if a bundle that was given a production API origin still
-# contains the localhost fallback.
+# contains the localhost fallback, and (SYS2-ADM-003) fails a v* tag whose
+# admin bundle still contains the localhost:3003 dashboard-origin fallback.
 #
 # SYS2-TST-001 / SYS2-DEP-001: publication is ORDERED after the tag CI battery.
 # A v* tag starts ci.yml, security.yml, workflow-lint.yml and codeql.yml
@@ -84,35 +85,46 @@ jobs:
           VITE_DASHBOARD_URL: ${{ vars.VITE_DASHBOARD_URL || 'http://localhost:3003' }}
         run: pnpm -r build
 
-      - name: "Release gate: no localhost API fallback in production client bundles"
+      - name: "Release gate: no localhost fallback in production client bundles"
         # SYS-DEP-001: when a production origin was supplied for an app, its
         # shipped client bundle must not still contain the localhost default
         # (that would mean the value was not threaded through the build).
+        # SYS2-ADM-003: the shop-workspace support deep link must never fall
+        # back to localhost:3003 in a shipped tag. On a v* tag the dashboard
+        # origin is always a production value, so any localhost:3003 in the
+        # admin bundle means the variable was unset (the build step above falls
+        # back to it) or not threaded through — fail either way. Dispatch smoke
+        # builds keep the dev default and are exempt.
         env:
           PROD_NEXT_API_BASE: ${{ vars.NEXT_PUBLIC_API_BASE }}
           PROD_VITE_API_URL: ${{ vars.VITE_API_URL }}
+          PROD_VITE_DASHBOARD_URL: ${{ vars.VITE_DASHBOARD_URL }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           set -euo pipefail
           check_bundle() {
-            local label=$1 dir=$2
+            local label=$1 dir=$2 needle=$3
             if [ ! -d "$dir" ]; then
               echo "ERROR: expected build output missing: $dir" >&2
               exit 1
             fi
-            if grep -rq 'http://localhost:3000/api/v1' "$dir"; then
-              echo "ERROR: $label still contains the localhost API fallback after a production build:" >&2
-              grep -rl 'http://localhost:3000/api/v1' "$dir" >&2 || true
+            if grep -rq "$needle" "$dir"; then
+              echo "ERROR: $label still contains the localhost fallback ($needle) after a production build:" >&2
+              grep -rl "$needle" "$dir" >&2 || true
               exit 1
             fi
           }
           if [ -n "$PROD_NEXT_API_BASE" ]; then
-            check_bundle storefront apps/web-storefront/.next/static/chunks
+            check_bundle storefront apps/web-storefront/.next/static/chunks 'http://localhost:3000/api/v1'
           fi
           if [ -n "$PROD_VITE_API_URL" ]; then
-            check_bundle dashboard apps/web-dashboard/dist
-            check_bundle admin apps/web-admin/dist
+            check_bundle dashboard apps/web-dashboard/dist 'http://localhost:3000/api/v1'
+            check_bundle admin apps/web-admin/dist 'http://localhost:3000/api/v1'
           fi
-          echo "release gate: no localhost API fallback in client bundles that had a production origin"
+          if [ "$IS_TAG" = "true" ] || [ -n "$PROD_VITE_DASHBOARD_URL" ]; then
+            check_bundle admin apps/web-admin/dist 'http://localhost:3003'
+          fi
+          echo "release gate: no localhost fallback in client bundles that had a production origin"
 
       - name: "Release gate: tag CI battery must be green (all required workflows)"
         # SYS2-TST-001 / SYS2-DEP-001: the localhost bundle gate above proves
@@ -285,7 +297,29 @@ jobs:
           syft --version
 
       - name: Generate SBOM (SPDX JSON)
-        run: syft dir:. --exclude './.git/**' -o spdx-json=release/sbom.spdx.json
+        # SYS-DEP-003: syft scans one source per invocation and its whole-repo
+        # dir:. scan was not surfacing the mobile (Dart) dependency graph. Scan
+        # apps/mobile explicitly (the dart-pubspec-lock cataloger reads
+        # pubspec.lock) and merge its packages into the whole-repo SPDX so
+        # release/sbom.spdx.json covers both the Node/web and Dart graphs.
+        run: |
+          set -euo pipefail
+          syft dir:. --exclude './.git/**' -o spdx-json=release/sbom.spdx.json
+          syft dir:apps/mobile -o spdx-json=release/sbom-mobile.spdx.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const main = JSON.parse(fs.readFileSync('release/sbom.spdx.json', 'utf8'));
+          const mobile = JSON.parse(fs.readFileSync('release/sbom-mobile.spdx.json', 'utf8'));
+          const seen = new Set((main.packages ?? []).map((p) => p.SPDXID));
+          for (const pkg of mobile.packages ?? []) {
+            if (!seen.has(pkg.SPDXID)) {
+              main.packages.push(pkg);
+              seen.add(pkg.SPDXID);
+            }
+          }
+          fs.writeFileSync('release/sbom.spdx.json', JSON.stringify(main, null, 2));
+          NODE
+          rm -f release/sbom-mobile.spdx.json
 
       - name: Checksums
         run: |

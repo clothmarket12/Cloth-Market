@@ -36,6 +36,7 @@
 import { Client, QueryResultRow } from 'pg';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { config as loadEnv } from 'dotenv';
 import { join } from 'node:path';
 import { recordFailure } from './lib/failure-dump';
@@ -4589,14 +4590,13 @@ async function main(): Promise<void> {
       [e2eOwnerId, TENANT]
     );
 
+    // AUD-C1-016: sms.gateway_url is RESERVED — PATCH must reject it with
+    // SETTING_RESERVED instead of silently storing a value nothing consumes.
     const rawValue = 'https://sms.example.com/key-4242';
     const patch = await api('/admin/platform/settings', 'PATCH', { key: 'sms.gateway_url', value: rawValue }, adminH);
     check(
-      'E14 PATCH platform setting → 200 masked preview (•••• + last4)',
-      patch.status === 200 &&
-        patch.json?.key === 'sms.gateway_url' &&
-        patch.json?.set === true &&
-        patch.json?.preview === '••••4242',
+      'E14 PATCH reserved platform setting → 400 SETTING_RESERVED',
+      patch.status === 400 && patch.json?.code === 'SETTING_RESERVED',
       patch.json
     );
 
@@ -4604,10 +4604,22 @@ async function main(): Promise<void> {
     const entry = Array.isArray(list1.json) ? list1.json.find((s: any) => s.key === 'sms.gateway_url') : undefined;
     const bodyText = JSON.stringify(list1.json);
     check(
-      'E14 GET settings after PATCH → set: true and raw value never appears',
-      !!entry && entry.set === true && entry.preview === '••••4242' && !bodyText.includes(rawValue),
+      'E14 GET settings after rejected PATCH → reserved flag set and raw value masked',
+      !!entry && entry.reserved === true && !bodyText.includes(rawValue),
       entry
     );
+
+    // Keep the positive PATCH path covered with a writable setting (all
+    // setting values travel as strings — the DTO rejects non-strings).
+    const okPatch = await api('/admin/platform/settings', 'PATCH', { key: 'audit.retention_days', value: '731' }, adminH);
+    check(
+      'E14 PATCH writable platform setting → 200 set: true',
+      okPatch.status === 200 &&
+        okPatch.json?.key === 'audit.retention_days' &&
+        okPatch.json?.set === true,
+      okPatch.json
+    );
+    await api('/admin/platform/settings', 'PATCH', { key: 'audit.retention_days', value: '730' }, adminH);
 
     const badPatch = await api('/admin/platform/settings', 'PATCH', { key: 'Bad Key!', value: 'x' }, adminH);
     check(
@@ -5933,6 +5945,79 @@ async function main(): Promise<void> {
         invRes.status
       );
     }
+  }
+  }});
+
+  sections.push({ name: '46', deps: [], run: async () => {
+  console.log('\n=== 46. SYS-TST-011: offline replay payload contract (committed fixture → live checkout) ===');
+  {
+    // SYS-TST-011 / SYS2-TST-006: the mobile offline queue replays a queued
+    // sale via POST /pos/checkout with the exact JSON committed in
+    // apps/mobile/test/golden/offline_checkout_replay_payload.json (the same
+    // file the Dart golden test pins). POST that file to the live API after
+    // seeding the two variants its items reference, so server-side DTO drift
+    // (a field rename or type change in SingleCheckoutDto/AddItemDto) fails
+    // THIS gate instead of silently shipping. The fixture's `var-1`/`var-2`
+    // item placeholders are not UUIDs (variants.id is a uuid column and
+    // AddItemDto.variantId is @IsUUID), so they cannot be inserted directly —
+    // this check keeps the fixture's SHAPE authoritative and maps the two
+    // placeholders onto two freshly seeded catalog variants, in order.
+    const fixturePath = join(
+      __dirname, '..', '..', '..',
+      'apps', 'mobile', 'test', 'golden', 'offline_checkout_replay_payload.json'
+    );
+    let fixture: any;
+    try {
+      fixture = JSON.parse(readFileSync(fixturePath, 'utf8'));
+    } catch (err) {
+      check('SYS-TST-011: committed mobile replay fixture is readable at ' + fixturePath, false, String(err));
+      return;
+    }
+    check('SYS-TST-011: fixture carries the SingleCheckoutDto surface (device_id/items/payments)',
+      typeof fixture?.device_id === 'string' &&
+        Array.isArray(fixture?.items) && fixture.items.length === 2 &&
+        fixture.items.every((i: any) => typeof i?.variantId === 'string' && typeof i?.qty === 'number') &&
+        Array.isArray(fixture?.payments) && fixture.payments.length === 1,
+      fixture);
+
+    // Seed the var-1/var-2 pair as real catalog variants priced 150000 paisa:
+    // 2×150000 + 1×150000 = 450000 gross, so the fixture's 450000 cash tender
+    // covers the 10%-discounted 405000 total (zero-rated tax, no elevation PIN).
+    const replaySku1 = 'E2E-REPLAY-' + nowSuffix() + '-1';
+    const replaySku2 = 'E2E-REPLAY-' + nowSuffix() + '-2';
+    const prod1 = await api('/products', 'POST', {
+      name: 'E2E Replay Variant 1', taxClass: 'zero', status: 'active',
+      variants: [{ sku: replaySku1, pricePaisa: 150000, stock: 10 }]
+    });
+    const prod2 = await api('/products', 'POST', {
+      name: 'E2E Replay Variant 2', taxClass: 'zero', status: 'active',
+      variants: [{ sku: replaySku2, pricePaisa: 150000, stock: 10 }]
+    });
+    const v1 = prod1.json?.variants?.[0]?.id ?? '';
+    const v2 = prod2.json?.variants?.[0]?.id ?? '';
+    check('SYS-TST-011: seeded the two variants the fixture references',
+      prod1.status === 201 && prod2.status === 201 && !!v1 && !!v2,
+      [prod1.status, prod2.status, v1, v2]);
+
+    // Rebind the two item placeholders onto the seeded UUIDs, keeping every
+    // other byte of the committed fixture (field names and types) identical.
+    const replayBody = {
+      ...fixture,
+      items: (fixture.items as any[]).map((item: any, idx: number) => ({ ...item, variantId: idx === 0 ? v1 : v2 }))
+    };
+    const co = await api('/pos/checkout', 'POST', replayBody, { 'Idempotency-Key': uuid() });
+    check('SYS-TST-011: live API accepts the committed replay fixture (201 + receipt)',
+      co.status === 201 &&
+        typeof co.json?.order_number === 'string' &&
+        typeof co.json?.total_paisa === 'number' &&
+        typeof co.json?.order?.number === 'string',
+      [co.status, co.json]);
+    // 2×150000 + 1×150000 = 450000; 10% discount = 45000; zero tax => 405000.
+    check('SYS-TST-011: fixture discount/customer/payments were honored end-to-end (total 405000)',
+      co.json?.total_paisa === 405000 &&
+        co.json?.order?.totalPaisa === 405000 &&
+        co.json?.order?.discountPaisa === 45000,
+      [co.json?.total_paisa, co.json?.order?.totalPaisa, co.json?.order?.discountPaisa]);
   }
   }});
 
