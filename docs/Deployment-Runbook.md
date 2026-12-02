@@ -197,6 +197,16 @@ Health check: `GET /api/v1/health` → `{status:"ok", db:"ok", outbox_stuck:0}`.
 
 ## 6. Operational notes
 
+### Cart pruning (SYS-MOB-005)
+
+Stale POS carts are expired by the pruner (open/held rows age into 'expired'
+via migration 063, then the retention scheduler's `pos_prune_terminal_carts`
+deletes terminal rows). `CART_PRUNE_ENABLED=true` is the DEFAULT in
+`.env.production.example` — the pruner runs in production out of the box. Set
+`CART_PRUNE_ENABLED=false` only to deliberately disable retention (carts then
+accumulate unbounded).
+
+
 - Graceful shutdown is enabled (`enableShutdownHooks`); the outbox worker
   drains in-flight batches on SIGTERM.
 - The outbox worker runs in-process; keep it enabled unless a dedicated worker
