@@ -619,13 +619,19 @@ export class StorefrontService {
           }
         });
         // E12: mirror the confirmation into the customer's in-app inbox so the
-        // order is visible without SMS delivery (same template/payload).
+        // order is visible without SMS delivery (same template/payload —
+        // SYS3-WEB-004: the in_app copy carries the SAME tracking link as
+        // the SMS, never a dangling 'Track: ' placeholder).
         await this.notifications.send({
           tenantId: shop.tenantId,
           channel: 'in_app',
           template: 'order_placed',
           recipient: normalizedPhone,
-          payload: { order: created.number, total: created.totalPaisa }
+          payload: {
+            order: created.number,
+            total: created.totalPaisa,
+            track: (process.env.PUBLIC_SITE_URL ?? '') + '/track?t=' + trackingToken
+          }
         });
 
         const response = {

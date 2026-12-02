@@ -246,5 +246,5 @@ export abstract class OrdersRepository {
    * paisa amount actually reversed (0 when the order carries no commission or
    * the refund is 0). Optional so callers can guard with `?.`.
    */
-  async reverseCommission?(tenantId: string, orderId: string, refundPaisa: number): Promise<number>;
+  async reverseCommission?(tenantId: string, orderId: string, refundPaisa: number, collectedPaisa?: number): Promise<number>;
 }

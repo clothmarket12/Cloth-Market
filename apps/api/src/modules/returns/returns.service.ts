@@ -221,6 +221,7 @@ export class ReturnsService {
             amountPaisa: refundAmountPaisa,
             refundMethod: 'original',
             clawbackReason: 'return_refund',
+            collectedPaisa: paid,
             isFullReturn: Number(remRows[0]?.remaining ?? 1) <= 0,
             customerPhone: req.customer_phone,
             loyaltyRedeemedPaisa: order?.loyaltyRedeemedPaisa ?? 0,

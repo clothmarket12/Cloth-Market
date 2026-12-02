@@ -86,6 +86,23 @@ export async function runOrdersSpecs(check: UnitCheck): Promise<void> {
     // Non-positive refunds are a no-op.
     assert.equal(await orders.reverseCommission(TENANT, order.id, 0), 0);
     assert.equal(await orders.reverseCommission(TENANT, order.id, -5), 0);
+
+    // SYS3-FIN-001: the caller's pre-refund snapshot WINS over the mutable
+    // row — after a setPaidPaisa-style reduction the reversal must still be
+    // proportional to what was actually collected, never the reduced value.
+    const codOrder = await orders.addOrder(
+      baseOrder({ totalPaisa: 100000, paidPaisa: 40000, commissionPaisa: 8000 })
+    );
+    // A half refund (40000) of an originally 80000-collected order:
+    const half = await orders.reverseCommission(TENANT, codOrder.id, 40000, 80000);
+    assert.equal(half, 4000, '50% of the collected amount reverses 50% of commission (snapshot basis)');
+    // Without the snapshot the same call would use paid=40000 and reverse
+    // the FULL 8000 — assert the divergence to pin the contract.
+    const codOrder2 = await orders.addOrder(
+      baseOrder({ totalPaisa: 100000, paidPaisa: 40000, commissionPaisa: 8000 })
+    );
+    const withoutSnapshot = await orders.reverseCommission(TENANT, codOrder2.id, 40000);
+    assert.equal(withoutSnapshot, 8000, 'legacy no-snapshot path uses the mutable row (full reversal — the bug the snapshot fixes)');
   });
 
   await check('computeCommissionBasisPaisa: COD uses the COLLECTED amount, prepaid uses the total (SYS3-FIN-002)', () => {

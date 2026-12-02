@@ -1369,7 +1369,7 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
   // refunded share of the collected amount, and record the negative adjustment
   // in commission_reversals (migration 083) so the immutable monthly statement
   // locks the post-refund figure and the reduction stays auditable.
-  async reverseCommission(tenantId: string, orderId: string, refundPaisa: number): Promise<number> {
+  async reverseCommission(tenantId: string, orderId: string, refundPaisa: number, collectedPaisa?: number): Promise<number> {
     if (!Number.isFinite(refundPaisa) || refundPaisa <= 0) return 0;
     return withTx(this.dataSource, async (em) => {
       await this.scope(em, tenantId);
@@ -1387,7 +1387,14 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
       if (!Number.isFinite(commission) || commission <= 0) return 0;
       const paid = Number(o.paid_paisa ?? 0);
       const total = Number(o.total_paisa ?? 0);
-      const basis = paid > 0 ? paid : Math.max(total, 1);
+      // SYS3-FIN-001: prefer the caller's pre-refund snapshot; fall back to
+      // the current row only for legacy callers that predate the parameter.
+      const basis =
+        typeof collectedPaisa === 'number' && Number.isFinite(collectedPaisa) && collectedPaisa > 0
+          ? collectedPaisa
+          : paid > 0
+            ? paid
+            : Math.max(total, 1);
       const reversal = Math.min(
         commission,
         Math.max(0, Math.round((commission * refundPaisa) / basis))

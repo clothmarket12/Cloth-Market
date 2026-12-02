@@ -44,6 +44,10 @@ export interface RefundAccountingInput {
   orderNumber: string;
   invoiceNumber: string;
   amountPaisa: number; // already clamped to paid by the caller
+  /** SYS3-FIN-001: the paid amount BEFORE this refund (the commission basis
+   *  snapshot). Callers must capture it before any setPaidPaisa write so a
+   *  reordered caller can never over/under-reverse commission. */
+  collectedPaisa?: number; // optional: legacy test callers may omit it
   refundMethod: 'cash' | 'original';
   clawbackReason: string; // 'return_refund' | 'pos_return' (history/reporting label)
   isFullReturn: boolean;
@@ -98,7 +102,7 @@ export class RefundAccountingService {
     // commission proportionally to the refunded share of the collected amount
     // (recorded in commission_reversals), so the monthly statement locks the
     // post-refund figure instead of a 100% commission on a returned order.
-    await this.orders.reverseCommission?.(input.tenantId, input.orderId, input.amountPaisa);
+    await this.orders.reverseCommission?.(input.tenantId, input.orderId, input.amountPaisa, input.collectedPaisa);
 
     if (input.customerPhone && input.amountPaisa > 0) {
       // P4-H03: reverse spend; decrement order count only on a full return.

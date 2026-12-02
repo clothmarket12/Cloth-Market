@@ -331,8 +331,12 @@ export class OtpService {
         // ledger lock key (tenantId + ':' + phone) to avoid cross-feature aliasing.
         await em.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['otp_rate:' + phone]);
 
+        // SYS3-SEC-004: prune at the DAILY horizon (with 1h margin) so the
+        // 24-hour budget below actually observes a full day of history. The
+        // 60s cooldown and the 5-per-10-minute window filter independently
+        // from the same table.
         await em.query(
-          `DELETE FROM otp_rate_windows WHERE phone = $1 AND requested_at < now() - interval '10 minutes'`,
+          `DELETE FROM otp_rate_windows WHERE phone = $1 AND requested_at < now() - interval '25 hours'`,
           [phone]
         );
 
@@ -366,8 +370,8 @@ export class OtpService {
           throw new HttpException('Too many OTP requests; try again later', 429);
         }
 
-        // SYS3-SEC-004: hard daily per-phone budget (otp_rate_windows keeps 1
-        // day of history before the retention prune).
+        // SYS3-SEC-004: hard daily per-phone budget — the prune above keeps
+        // 25h of history so this count observes a full 24-hour day.
         const dailyRows: { cnt: string | number }[] = await em.query(
           `SELECT count(*)::bigint AS cnt FROM otp_rate_windows
             WHERE phone = $1 AND requested_at >= now() - interval '24 hours'`,
