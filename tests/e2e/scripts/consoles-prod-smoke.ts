@@ -10,7 +10,7 @@
 //   (b) the production CSP is actually shipped (header: script-src 'self' with
 //       no 'unsafe-inline');
 //   (c) the React login screen renders in a real browser from the minified
-//       bundle (dashboard: 'Sign in to your shop'; admin: 'ClothMarket · Admin'
+//       bundle (dashboard: 'Sign in to your shop'; admin: 'Admin OTP + 2FA Sign In'
 //       + the JWT/2FA button);
 //   (d) at least one roundtrip against an ephemeral production-mode API.
 //
@@ -177,7 +177,7 @@ async function main(): Promise<void> {
         label: 'web-admin',
         server: admin,
         assertLoginRendered: async (page) => {
-          await page.getByText('ClothMarket · Admin').waitFor({
+          await page.getByText('Admin OTP + 2FA Sign In').waitFor({
             state: 'visible',
             timeout: 60_000
           });
