@@ -113,15 +113,24 @@ export type ShopDirectoryShop = {
 // the client refetch. The timeout hardens the new public surface against an
 // API that accepts the connection but never responds (review fix).
 export async function serverFetchShops(): Promise<ShopDirectoryShop[] | null> {
-  try {
-    const res = await fetch(API_BASE + '/marketplace/shops', {
-      next: { revalidate: 300 },
-      signal: AbortSignal.timeout(5000)
-    });
-    if (!res.ok) return null;
-    const data: unknown = await res.json();
-    return Array.isArray(data) ? (data as ShopDirectoryShop[]) : null;
-  } catch {
-    return null;
+  // cms-008: retry ONCE on a failed attempt — under CI/peak load the first
+  // 5s TTFB window can elapse even though the API is healthy, and giving up
+  // after one window serves the permanent "Loading shops…" fallback to
+  // no-JS visitors (the directory never re-renders without JavaScript).
+  // The retry reuses the fetch-level revalidate window (the second request
+  // carries the same cache tags and only runs when the first failed).
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(API_BASE + '/marketplace/shops', {
+        next: { revalidate: 300 },
+        signal: AbortSignal.timeout(5000)
+      });
+      if (!res.ok) return null;
+      const data: unknown = await res.json();
+      return Array.isArray(data) ? (data as ShopDirectoryShop[]) : null;
+    } catch {
+      if (attempt === 1) return null;
+    }
   }
+  return null;
 }

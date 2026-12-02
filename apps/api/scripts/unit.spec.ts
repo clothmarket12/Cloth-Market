@@ -113,7 +113,8 @@ import {
   isValidSettingKey,
   PLATFORM_SETTINGS_SCHEMA,
   resolvePlatformSettingValue,
-  validatePlatformSetting
+  validatePlatformSetting,
+  validatePlatformSettingValue
 } from '../src/modules/admin/settings.util';
 import { buildOnboardingSummary } from '../src/modules/admin/onboarding.util';
 import { join } from 'node:path';
@@ -2183,6 +2184,27 @@ async function runUnitTests(): Promise<void> {
     assert.equal(validatePlatformSetting('audit.retention_days', '3651').ok, false);
     assert.equal(validatePlatformSetting('audit.retention_days', '1.5').ok, false);
     assert.deepEqual(validatePlatformSetting('audit.retention_days', ' 365 '), { ok: true, value: '365' });
+    // The value-level helper covers the branches the live schema cannot reach
+    // today (no writable enum/string keys) so future writable keys keep the
+    // rules tested: enum membership, string pattern, oversize and clearing.
+    assert.deepEqual(
+      validatePlatformSettingValue('mode', { type: 'enum', enum: ['sandbox', 'live'], default: 'sandbox', secret: false, doc: 'test' }, 'live'),
+      { ok: true, value: 'live' }
+    );
+    assert.equal(
+      validatePlatformSettingValue('mode', { type: 'enum', enum: ['sandbox', 'live'], default: 'sandbox', secret: false, doc: 'test' }, 'test').code,
+      'SETTING_INVALID_VALUE'
+    );
+    assert.equal(
+      validatePlatformSettingValue('url', { type: 'string', pattern: /^https?:\/\/\S+$/, default: '', secret: false, doc: 'test' }, 'ftp://x').code,
+      'SETTING_INVALID_VALUE'
+    );
+    assert.deepEqual(
+      validatePlatformSettingValue('url', { type: 'string', pattern: /^https?:\/\/\S+$/, default: '', secret: false, doc: 'test' }, 'https://x').ok,
+      true
+    );
+    assert.equal(validatePlatformSettingValue('long', { type: 'string', default: '', secret: false, doc: 'test' }, 'x'.repeat(513)).code, 'SETTING_INVALID_VALUE');
+    assert.deepEqual(validatePlatformSettingValue('any', { type: 'string', default: '', secret: false, doc: 'test' }, ''), { ok: true, value: '' });
     // Empty clears back to the schema default (the console's Reset action).
     assert.deepEqual(validatePlatformSetting('audit.retention_days', ''), { ok: true, value: '' });
   });
