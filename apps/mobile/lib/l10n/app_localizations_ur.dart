@@ -1152,4 +1152,62 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get openSettings => 'سیٹنگز کھولیں';
+
+  @override
+  String get loginFailed =>
+      'لاگ ان ناکام — تفصیلات چیک کریں اور دوبارہ کوشش کریں۔';
+
+  @override
+  String get signInSubtitle => 'اپنی دکان کے ورک اسپیس میں سائن ان کریں';
+
+  @override
+  String get identifierLabel => 'فون یا ای میل';
+
+  @override
+  String get identifierHint => '03001234567 یا you@shop.pk';
+
+  @override
+  String get passwordLabel => 'پاس ورڈ';
+
+  @override
+  String get passwordHint => 'اپنے اکاؤنٹ کا پاس ورڈ';
+
+  @override
+  String get rememberMe => 'مجھے یاد رکھیں';
+
+  @override
+  String get forgotPassword => 'پاس ورڈ بھول گئے؟';
+
+  @override
+  String get forgotPasswordNotice =>
+      'پاس ورڈ ری سیٹ آپ کی دکان کا منتظم کرتا ہے۔';
+
+  @override
+  String get loginButton => 'لاگ ان';
+
+  @override
+  String get createAccount => 'اکاؤنٹ بنائیں';
+
+  @override
+  String get createAccountNotice =>
+      'دکان کی رجسٹریشن کلوتھ مارکیٹ کی ویب سائٹ پر ہوتی ہے۔';
+
+  @override
+  String get emailCodeTitle => 'اپنی ای میل سے کوڈ درج کریں';
+
+  @override
+  String emailCodeBody(Object email) {
+    return 'ہم نے $email پر 6 ہندسوں کا سائن ان کوڈ بھیجا ہے۔';
+  }
+
+  @override
+  String devCodeLabel(Object code) {
+    return 'ڈیو کوڈ: $code';
+  }
+
+  @override
+  String get verifyButton => 'تصدیق کریں اور سائن ان کریں';
+
+  @override
+  String get backToLogin => 'لاگ ان پر واپس جائیں';
 }

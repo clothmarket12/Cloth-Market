@@ -8,6 +8,8 @@ import {
   LogoutDto,
   OtpRequestDto,
   OtpVerifyDto,
+  PasswordLoginDto,
+  PasswordLoginVerifyDto,
   PinSetDto,
   PinVerifyDto,
   RefreshTokenDto,
@@ -50,6 +52,27 @@ export class AuthController {
     if (!isPlatformAdmin) return this.jwt.sign(payload);
     // StringValue brand: same cast pattern as app.module.ts JwtModule.register.
     return this.jwt.sign(payload, { expiresIn: adminAccessTtl() as unknown as number });
+  }
+
+  @Post('login')
+  async passwordLoginRequest(@Body() dto: PasswordLoginDto) {
+    // FR-AUTH-LOGIN: identifier (phone/email) + password, then EMAIL-based
+    // 2FA (no SMS). Returns the masked email + a devCode in development.
+    return this.auth.requestLogin2fa(dto.identifier, dto.password);
+  }
+
+  @Post('login/verify')
+  async passwordLoginVerify(@Body() dto: PasswordLoginVerifyDto) {
+    const { refreshToken, user } = await this.auth.verifyLogin2fa(
+      dto.challenge_id,
+      dto.code,
+      dto.remember_me === true
+    );
+    const accessToken = this.signAccessToken(
+      { sub: user.id, phone: user.phone, role: user.role, tenant_id: user.tenantId, typ: 'access' },
+      false
+    );
+    return { access_token: accessToken, refresh_token: refreshToken, user };
   }
 
   @Post('otp/request')

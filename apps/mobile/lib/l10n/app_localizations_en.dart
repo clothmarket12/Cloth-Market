@@ -1153,4 +1153,61 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get openSettings => 'Open Settings';
+
+  @override
+  String get loginFailed => 'Login failed — check your details and try again.';
+
+  @override
+  String get signInSubtitle => 'Sign in to your shop workspace';
+
+  @override
+  String get identifierLabel => 'Phone or email';
+
+  @override
+  String get identifierHint => '03001234567 or you@shop.pk';
+
+  @override
+  String get passwordLabel => 'Password';
+
+  @override
+  String get passwordHint => 'Your account password';
+
+  @override
+  String get rememberMe => 'Remember me';
+
+  @override
+  String get forgotPassword => 'Forgot password?';
+
+  @override
+  String get forgotPasswordNotice =>
+      'Password reset is managed by your shop administrator.';
+
+  @override
+  String get loginButton => 'Login';
+
+  @override
+  String get createAccount => 'Create account';
+
+  @override
+  String get createAccountNotice =>
+      'Shop onboarding happens on the ClothMarket website.';
+
+  @override
+  String get emailCodeTitle => 'Enter the code from your email';
+
+  @override
+  String emailCodeBody(Object email) {
+    return 'We emailed a 6-digit sign-in code to $email.';
+  }
+
+  @override
+  String devCodeLabel(Object code) {
+    return 'Dev code: $code';
+  }
+
+  @override
+  String get verifyButton => 'Verify & Sign In';
+
+  @override
+  String get backToLogin => 'Back to login';
 }

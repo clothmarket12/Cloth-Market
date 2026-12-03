@@ -782,5 +782,22 @@
   },
   "cameraPermissionDenied": "Camera permission is required to scan barcodes. Grant camera access in Settings.",
   "cameraUnavailable": "Camera is unavailable on this device.",
-  "openSettings": "Open Settings"
+  "openSettings": "Open Settings",
+  "loginFailed": "Login failed — check your details and try again.",
+  "signInSubtitle": "Sign in to your shop workspace",
+  "identifierLabel": "Phone or email",
+  "identifierHint": "03001234567 or you@shop.pk",
+  "passwordLabel": "Password",
+  "passwordHint": "Your account password",
+  "rememberMe": "Remember me",
+  "forgotPassword": "Forgot password?",
+  "forgotPasswordNotice": "Password reset is managed by your shop administrator.",
+  "loginButton": "Login",
+  "createAccount": "Create account",
+  "createAccountNotice": "Shop onboarding happens on the ClothMarket website.",
+  "emailCodeTitle": "Enter the code from your email",
+  "emailCodeBody": "We emailed a 6-digit sign-in code to {email}.",
+  "devCodeLabel": "Dev code: {code}",
+  "verifyButton": "Verify & Sign In",
+  "backToLogin": "Back to login"
 }

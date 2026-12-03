@@ -438,5 +438,22 @@
   "productNotForSale": "{name} فروخت کے لیے دستیاب نہیں ہے (ڈرافٹ یا آرکائیو شدہ)۔",
   "cameraPermissionDenied": "بارکوڈ اسکین کرنے کے لیے کیمرے کی اجازت درکار ہے۔ سیٹنگز میں کیمرے تک رسائی دیں۔",
   "cameraUnavailable": "اس ڈیوائس پر کیمرہ دستیاب نہیں ہے۔",
-  "openSettings": "سیٹنگز کھولیں"
+  "openSettings": "سیٹنگز کھولیں",
+  "loginFailed": "لاگ ان ناکام — تفصیلات چیک کریں اور دوبارہ کوشش کریں۔",
+  "signInSubtitle": "اپنی دکان کے ورک اسپیس میں سائن ان کریں",
+  "identifierLabel": "فون یا ای میل",
+  "identifierHint": "03001234567 یا you@shop.pk",
+  "passwordLabel": "پاس ورڈ",
+  "passwordHint": "اپنے اکاؤنٹ کا پاس ورڈ",
+  "rememberMe": "مجھے یاد رکھیں",
+  "forgotPassword": "پاس ورڈ بھول گئے؟",
+  "forgotPasswordNotice": "پاس ورڈ ری سیٹ آپ کی دکان کا منتظم کرتا ہے۔",
+  "loginButton": "لاگ ان",
+  "createAccount": "اکاؤنٹ بنائیں",
+  "createAccountNotice": "دکان کی رجسٹریشن کلوتھ مارکیٹ کی ویب سائٹ پر ہوتی ہے۔",
+  "emailCodeTitle": "اپنی ای میل سے کوڈ درج کریں",
+  "emailCodeBody": "ہم نے {email} پر 6 ہندسوں کا سائن ان کوڈ بھیجا ہے۔",
+  "devCodeLabel": "ڈیو کوڈ: {code}",
+  "verifyButton": "تصدیق کریں اور سائن ان کریں",
+  "backToLogin": "لاگ ان پر واپس جائیں"
 }

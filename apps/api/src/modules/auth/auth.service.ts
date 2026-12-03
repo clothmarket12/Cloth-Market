@@ -1,8 +1,9 @@
 import { HttpException, Inject, Injectable, Optional } from '@nestjs/common';
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { logJson } from '../../common/observability/json-log';
+import { NotificationService } from '../notifications/notifications.service';
 
 export interface ResolvedTenantMembership {
   tenantId: string;
@@ -32,6 +33,9 @@ const PIN_LOCKOUT_MS = 15 * 60 * 1000;
 // (privileged) role so a stolen token has a far smaller window.
 const CUSTOMER_REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PRIVILEGED_REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// FR-AUTH-LOGIN: 'remember me' OFF keeps the refresh window to a single day
+// (session-scoped); ON uses the privileged 7-day window.
+const SESSION_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
 // F-001: the seeded default '1234' hash — always rejected as "not configured"
 // so a user whose PIN was never set must enroll through the OTP-gated flow.
 const LEGACY_DEFAULT_1234_HASH = createHash('sha256').update('cm_pin_v1:1234').digest('hex');
@@ -86,8 +90,17 @@ export class AuthService {
   private readonly inMemoryUserStatus = new Map<string, 'active' | 'blocked'>();
   private readonly inMemoryTotp = new Map<string, { active: string | null; pending: string | null; lastStep?: number }>();
   private readonly inMemoryRefresh = new Map<string, { userId: string; phone: string; tenantId?: string; expiresAt: number; revoked: boolean }>();
+  // FR-AUTH-LOGIN: email-based 2FA challenges for the password login.
+  // In-memory for now (dev scale); production moves to a shared store.
+  private readonly inMemoryLogin2fa = new Map<
+    string,
+    { codeHash: string; salt: string; userId: string; phone: string; tenantId: string; role: string; attempts: number; expiresAt: number }
+  >();
 
-  constructor(@Optional() @Inject(DataSource) private readonly dataSource?: DataSource) {}
+  constructor(
+    @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
+    @Optional() @Inject(NotificationService) private readonly notifications?: NotificationService
+  ) {}
 
   async resolveIdentity(
     rawPhone: string,
@@ -417,11 +430,148 @@ export class AuthService {
   }
 
   // F-02: Issue & rotate refresh tokens persisted in PostgreSQL refresh_sessions.
+  /** FR-AUTH-LOGIN: scryptv1 password verification (same format the seeding
+   *  uses — 'scryptv1:<salt>:<derived>' over 'cm_pin_v2:<salt>'). */
+  verifyPasswordHash(password: string, storedHash: string | null | undefined): boolean {
+    if (!storedHash || !storedHash.startsWith('scryptv1:')) return false;
+    const parts = storedHash.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    const actualHex = scryptSync(password, 'cm_pin_v2:' + salt, 32).toString('hex');
+    const a = Buffer.from(actualHex, 'hex');
+    const b = Buffer.from(expectedHex, 'hex');
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** FR-AUTH-LOGIN: password check + EMAIL 2FA challenge (no SMS). The code
+   *  is delivered through the email channel only; dev builds also surface a
+   *  devCode so the flow is testable until the SMTP gateway lands. */
+  async requestLogin2fa(
+    identifier: string,
+    password: string
+  ): Promise<{ challengeId: string; expiresInSeconds: number; emailMasked: string; devCode?: string }> {
+    const id = (identifier ?? '').trim();
+    if (!id || !password) {
+      throw new HttpException({ code: 'INVALID_CREDENTIALS', message: 'Identifier and password are required' }, 401);
+    }
+    const phone = normalizePhone(id);
+    await this.resolveIdentity(phone, { purpose: 'login' });
+    if (this.inMemoryUserStatus.get(phone) === 'blocked') {
+      throw new HttpException({ code: 'USER_BLOCKED', message: 'User account is blocked' }, 403);
+    }
+    const userRows: { id: string; phone: string; email: string | null; password_hash: string | null }[] =
+      this.dataSource?.isInitialized
+        ? await this.dataSource.query(
+            `SELECT id::text AS id, phone, email, password_hash
+               FROM users WHERE phone = $1 OR email = $2 OR normalize_pk_phone(phone) = $1
+               ORDER BY created_at ASC LIMIT 1`,
+            [phone, id]
+          )
+        : [];
+    const user = userRows[0];
+    if (!user || !this.verifyPasswordHash(password, user.password_hash)) {
+      throw new HttpException({ code: 'INVALID_CREDENTIALS', message: 'Invalid identifier or password' }, 401);
+    }
+    const email = user.email;
+    if (!email || !email.includes('@')) {
+      throw new HttpException({ code: 'EMAIL_NOT_CONFIGURED', message: 'No email on file for two-factor delivery' }, 403);
+    }
+    // SECURITY DEFINER reader (migration 088): the role_assignments
+    // FORCE-RLS policy has no public path, so the membership lookup runs
+    // through the definer like the other platform_* readers.
+    const mrows: { tenant_id: string; role: string }[] = this.dataSource?.isInitialized
+      ? await this.dataSource.query(
+          'SELECT tenant_id::text AS tenant_id, role FROM platform_user_primary_membership($1::uuid)',
+          [user.id]
+        )
+      : [];
+    const member = mrows[0];
+    if (!member || !['owner', 'manager', 'staff'].includes(member.role)) {
+      throw new HttpException({ code: 'STAFF_ROLE_REQUIRED', message: 'This app signs in shop staff; customer accounts use the storefront' }, 403);
+    }
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const salt = randomBytes(16).toString('hex');
+    const codeHash = createHash('sha256').update('cm_login2fa_v1:' + salt + ':' + code).digest('hex');
+    const challengeId = randomUUID();
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    this.inMemoryLogin2fa.set(challengeId, {
+      codeHash, salt, userId: user.id, phone, tenantId: member.tenant_id, role: member.role, attempts: 0, expiresAt
+    });
+    // Email channel only — no SMS. The notification email gateway logs the
+    // would-be email in dev until the SMTP adapter lands.
+    try {
+      await this.notifications?.send({
+        tenantId: member.tenant_id,
+        channel: 'email',
+        template: 'login_2fa',
+        recipient: email,
+        payload: { code, minutes: '10' }
+      });
+    } catch {
+      /* best-effort in dev */
+    }
+    const mask = email.replace(/^(.).*(@.*)$/, '$1***$2');
+    const isDev = process.env.NODE_ENV === 'development';
+    return {
+      challengeId,
+      expiresInSeconds: 600,
+      emailMasked: mask,
+      ...(isDev ? { devCode: code } : {})
+    };
+  }
+
+  /** FR-AUTH-LOGIN: verify the email 2FA code + issue the session (remember
+   *  me ON -> the 7-day privileged refresh; OFF -> a 24h session refresh). */
+  async verifyLogin2fa(
+    challengeId: string,
+    code: string,
+    rememberMe: boolean
+  ): Promise<{ refreshToken: string; user: { id: string; phone: string; role: string; tenantId: string } }> {
+    const ch = this.inMemoryLogin2fa.get(challengeId);
+    if (!ch || Date.now() > ch.expiresAt) {
+      throw new HttpException({ code: 'LOGIN_CHALLENGE_EXPIRED', message: 'Two-factor challenge expired; sign in again' }, 401);
+    }
+    if (ch.attempts >= 5) {
+      this.inMemoryLogin2fa.delete(challengeId);
+      throw new HttpException({ code: 'LOGIN_TOO_MANY_ATTEMPTS', message: 'Too many attempts; sign in again' }, 429);
+    }
+    const actual = createHash('sha256').update('cm_login2fa_v1:' + ch.salt + ':' + (code ?? '')).digest('hex');
+    const a = Buffer.from(actual, 'hex');
+    const b = Buffer.from(ch.codeHash, 'hex');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      ch.attempts += 1;
+      throw new HttpException({ code: 'LOGIN_CODE_INVALID', message: 'Invalid two-factor code' }, 401);
+    }
+    this.inMemoryLogin2fa.delete(challengeId);
+    const refresh = await this.issueRefreshTokenWithTtl(
+      ch.userId, ch.phone, ch.tenantId, ch.role,
+      rememberMe ? PRIVILEGED_REFRESH_TTL_MS : SESSION_REFRESH_TTL_MS
+    );
+    return {
+      refreshToken: refresh,
+      user: { id: ch.userId, phone: ch.phone, role: ch.role, tenantId: ch.tenantId }
+    };
+  }
+
   async issueRefreshToken(
     userId: string,
     phone: string,
     tenantId?: string,
     role = 'customer'
+  ): Promise<string> {
+    const isPrivileged = role !== 'customer';
+    return this.issueRefreshTokenWithTtl(
+      userId, phone, tenantId, role,
+      isPrivileged ? PRIVILEGED_REFRESH_TTL_MS : CUSTOMER_REFRESH_TTL_MS
+    );
+  }
+
+  async issueRefreshTokenWithTtl(
+    userId: string,
+    phone: string,
+    tenantId: string | undefined,
+    role: string,
+    ttlMs: number
   ): Promise<string> {
     const rawToken = randomBytes(32).toString('hex');
     const tokenHash = createHash('sha256').update('cm_rt_v1:' + rawToken).digest('hex');
@@ -429,7 +579,7 @@ export class AuthService {
     // their refresh token in localStorage, so their refresh window is shorter
     // than the customer storefront's httpOnly-cookie token.
     const isPrivileged = role !== 'customer';
-    const expiresAtMs = Date.now() + (isPrivileged ? PRIVILEGED_REFRESH_TTL_MS : CUSTOMER_REFRESH_TTL_MS);
+    const expiresAtMs = Date.now() + ttlMs;
     this.inMemoryRefresh.set(tokenHash, {
       userId,
       phone,

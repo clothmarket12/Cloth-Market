@@ -40,6 +40,10 @@ const TEMPLATES: Record<string, { en: string; ur: string }> = {
     en: 'Sale {order} completed — {total}. Thank you for shopping with us!',
     ur: 'فروخت {order} مکمل ہوئی — {total}۔ ہمارے ساتھ خریداری کا شکریہ!'
   },
+  login_2fa: {
+    en: 'Your ClothMarket sign-in code is {code} (valid {minutes} minutes).',
+    ur: 'آپ کا کلوتھ مارکیٹ سائن ان کوڈ {code} ہے ({minutes} منٹ کے لیے درست)۔'
+  },
   order_placed: {
     // SYS3-WEB-004: the confirmation carries the public tracking link so the
     // customer can follow the order without hunting for the track page.

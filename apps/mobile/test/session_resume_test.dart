@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:clothmarket_mobile/api.dart';
 import 'package:clothmarket_mobile/main.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
-import 'package:clothmarket_mobile/screens/dev_login.dart';
+import 'package:clothmarket_mobile/screens/login_page.dart';
 import 'package:clothmarket_mobile/screens/home_shell.dart';
 
 void main() {
@@ -68,16 +68,15 @@ void main() {
     await tester.pumpWidget(const ClothMarketApp(signedIn: true));
     await tester.pumpAndSettle();
     expect(find.byType(HomeShell), findsOneWidget);
-    expect(find.byType(DevLoginScreen), findsNothing);
+    expect(find.byType(LoginPage), findsNothing);
   });
 
   testWidgets('boots to the login screen when no session is saved', (tester) async {
     await tester.pumpWidget(const ClothMarketApp());
     await tester.pumpAndSettle();
-    expect(find.byType(DevLoginScreen), findsOneWidget);
+    expect(find.byType(LoginPage), findsOneWidget);
     expect(find.byType(HomeShell), findsNothing);
-    // Tests run in debug mode, so the dev Continue action stays visible.
-    expect(find.text('Continue'), findsOneWidget);
+    expect(find.text('Login'), findsOneWidget);
   });
 
   testWidgets('a hard 401 after a failed refresh redirects to the login screen (mob-15)',
@@ -96,7 +95,7 @@ void main() {
     for (var i = 0; i < 20; i += 1) {
       await tester.pump(const Duration(milliseconds: 250));
     }
-    expect(find.byType(DevLoginScreen), findsOneWidget);
+    expect(find.byType(LoginPage), findsOneWidget);
     expect(find.byType(HomeShell), findsNothing);
     expect(find.text('Your session has expired. Please sign in again.'),
         findsOneWidget);
@@ -164,7 +163,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
     }
     expect(find.byType(HomeShell), findsOneWidget);
-    expect(find.byType(DevLoginScreen), findsNothing);
+    expect(find.byType(LoginPage), findsNothing);
     expect(api.accessToken, 'rotated-access');
   });
 
@@ -189,7 +188,7 @@ void main() {
     for (var i = 0; i < 20; i += 1) {
       await tester.pump(const Duration(milliseconds: 250));
     }
-    expect(find.byType(DevLoginScreen), findsOneWidget);
+    expect(find.byType(LoginPage), findsOneWidget);
     expect(find.byType(HomeShell), findsNothing);
     // The session-expired redirect surfaces the unsynced-sale count so the
     // operator re-enters the SAME shop instead of stranding the sale.
