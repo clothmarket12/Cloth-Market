@@ -1,7 +1,7 @@
 {
   "@@locale": "ur",
 
-  "appTitle": "کلاتھ مارکیٹ پوس",
+  "appTitle": "ClothHub POS",
   "devLoginSubtitle": "اسٹاف او ٹی پی سائن اِن اور ڈیو کنکشن",
   "apiBaseUrl": "اے پی آئی بیس یو آر ایل",
   "devBaseUrlHelp": "ایمولیٹر: 10.0.2.2 · آئی او ایس سم: localhost · ڈیوائس: پی سی لین آئی پی",

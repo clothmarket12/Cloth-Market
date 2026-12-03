@@ -104,6 +104,8 @@ export const ur: Messages = {
   'status.queued': 'قطار میں',
   'status.sent': 'بھیجا گیا',
   'status.dispute_refund': 'تنازع ریفنڈ',
+  // SYS5-WEB-007: fallback badge label for a status value with no translation.
+  'status.unknown': 'نامعلوم',
   'account.shopPrefix': 'دکان: {slug}',
   'account.orders': 'آرڈرز ({count})',
   'account.noOrders': 'ابھی کوئی آرڈر نہیں۔',
@@ -137,6 +139,8 @@ export const ur: Messages = {
   'account.phoneInvalid': 'براہ کرم درست 11 ہندسوں والا پاکستانی فون نمبر درج کریں۔',
   'account.sendFailed': 'کوڈ نہیں بھیجا جا سکا',
   'account.invalidCode': 'کوڈ غلط ہے یا اس کی میعاد ختم ہو چکی ہے',
+  // SYS5-WEB-005: verify-step timeout must not reuse the send-step message.
+  'account.verifyTimeout': 'تصدیق کا وقت ختم ہو گیا — براہ کرم نیا کوڈ حاصل کر کے دوبارہ کوشش کریں۔',
   'account.shop': 'دکان',
   'account.shopLoading': 'دکانیں لوڈ ہو رہی ہیں…',
   'account.shopPlaceholder': 'دکان منتخب کریں',
@@ -264,7 +268,8 @@ export const ur: Messages = {
   'track.notFound': 'آرڈر نہیں ملا — آرڈر نمبر اور فون نمبر چیک کریں۔',
   'track.failed': 'ابھی آرڈر ٹریک نہیں ہو سکا۔ براہ کرم دوبارہ کوشش کریں۔',
   'track.unreachable': 'ابھی آرڈر ٹریکنگ تک رسائی نہیں ہو سکی۔ براہ کرم اپنا کنکشن چیک کر کے دوبارہ کوشش کریں۔',
-  'track.trackingNo': 'ٹریکنگ: {no}',
+  // SYS5-WEB-003: label only — the number is rendered bidi-isolated in <Ltr>.
+  'track.trackingNo': 'ٹریکنگ:',
   'track.returnSubmitted': 'ریٹرن کی درخواست جمع ہو گئی — دکان اس کا جائزہ لے گی۔',
   'track.returnExpired': 'اس ڈیلیور شدہ آرڈر کے لیے 7 دن کی ریٹرن مدت ختم ہو چکی ہے۔',
   'track.items': 'آئٹمز',

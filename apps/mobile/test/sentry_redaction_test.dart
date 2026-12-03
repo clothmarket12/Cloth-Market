@@ -1,21 +1,31 @@
 // SYS2-SEC-001: the mobile Sentry client must scrub PII exactly like the API's
 // observability redaction (apps/api/src/common/observability/json-log.ts):
-// emails and 10+ digit runs are masked in free-form text, sensitive keys are
-// replaced wholesale. This pins the beforeSend hook so a future refactor cannot
-// silently ship a phone number or email to the Sentry project.
+// emails and 10-12 digit phone-shaped runs are masked in free-form text,
+// sensitive keys are replaced wholesale. This pins the beforeSend hook so a
+// future refactor cannot silently ship a phone number or email to the Sentry
+// project.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'package:clothmarket_mobile/observability/redaction.dart';
 
 void main() {
-  test('redactSensitiveString masks emails and 10+ digit runs', () {
+  test('redactSensitiveString masks emails and 10-12 digit phone runs', () {
     expect(
       redactSensitiveString('customer 03001234567 emailed ali.khan@shop.pk'),
       'customer [REDACTED] emailed [REDACTED]',
     );
     // Short numeric ids (order numbers, line counts) are not PII and survive.
     expect(redactSensitiveString('order 1234 line 2'), 'order 1234 line 2');
+    // A 12-digit PK mobile with a + prefix masks the digits, keeps the +.
+    expect(redactSensitiveString('call +923001234567 now'), 'call +[REDACTED] now');
+    // SYS5-MOB-008: long non-PII digit runs (epochs, order ids) must not be
+    // masked — a 13-digit ms epoch and a 14-digit order id stay intact
+    // (previously the 10+ rule masked these and mangled longer runs).
+    expect(
+      redactSensitiveString('epoch 1764825600000 order 20261204123456'),
+      'epoch 1764825600000 order 20261204123456',
+    );
   });
 
   test('redactSensitiveValue masks sensitive keys at any depth', () {
@@ -84,6 +94,29 @@ void main() {
     // A sensitive breadcrumb KEY is masked wholesale; other values are scrubbed.
     expect(event.breadcrumbs!.single.data!['body'], '[REDACTED]');
     expect(event.breadcrumbs!.single.data!['url'], '/orders/[REDACTED]');
+  });
+
+  test('SYS5-MOB-008: redactSentryEvent scrubs event.user identity fields', () {
+    final event = SentryEvent(
+      message: SentryMessage('login failed'),
+      user: SentryUser(
+        id: 'user-123',
+        email: 'ali.khan@shop.pk',
+        username: 'ali.khan',
+        ipAddress: '203.0.113.7',
+      ),
+    );
+
+    redactSentryEvent(event);
+
+    expect(event.user!.id, '[REDACTED]');
+    expect(event.user!.email, '[REDACTED]');
+    expect(event.user!.username, '[REDACTED]');
+    expect(event.user!.ipAddress, '[REDACTED]');
+    // A null user stays null (no crash on events without a user).
+    final noUser = SentryEvent(message: SentryMessage('x'));
+    redactSentryEvent(noUser);
+    expect(noUser.user, isNull);
   });
 
   test('SYS4-MOB-005: redactSentryEvent scrubs the request subtree and contexts', () {

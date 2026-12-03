@@ -1,8 +1,8 @@
-# Software Requirements Specification (SRS) — ClothMarket
+# Software Requirements Specification (SRS) — ClothMarket (commerce core of ClothHub)
 
 **Version:** 1.4 (As-Built)
-**Product:** ClothMarket — Multi-tenant SaaS marketplace for clothing shops in Pakistan
-**Date:** 2026-12-03
+**Product:** ClothHub — Multi-tenant SaaS marketplace for clothing shops in Pakistan (codebase/repo: ClothMarket). Unified per owner decision 2026-12-04; this document is the as-built specification of the commerce core (`apps/api`, NestJS + PostgreSQL). The owner-approved product baseline is Master SRS v3.5 (161 requirements, SRS-APP-000 dated 2026-12-04) in `02_SPECIFICATIONS/`; the Laravel services API (`03_CODE/laravel-api`) is governed by the v3.19 control pack.
+**Date:** 2026-12-04
 **Status:** Reflects the IMPLEMENTED platform — four full-platform technical audits (93 + 48 + 39 + 37 findings, all fixed and adversarially re-verified) and the master CI all-green baselines. Where the 1.0 draft was aspirational, this revision records the as-built behavior.
 
 ---

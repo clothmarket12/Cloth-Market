@@ -350,7 +350,9 @@ class _PosScreenState extends State<PosScreen> with PosChargeFlowMixin {
     // row behind (nothing on the mobile client ever resumes it).
     String? serverCartId;
     try {
-      final cartRes = await api.post('/pos/carts', {'device_id': 'flutter-pos'});
+      // SYS5-MOB-005: per-install device id, not the shared 'flutter-pos'.
+      final cartRes =
+          await api.post('/pos/carts', {'device_id': await resolveDeviceId()});
       final cartId = cartRes['id'] as String;
       serverCartId = cartId;
       for (final line in _cart) {

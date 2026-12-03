@@ -17,6 +17,8 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    // SYS5-MOB-006: the PIN dialog pre-fills the signed-in user's phone.
+    api.userPhone = '03001234567';
   });
 
   Map<String, dynamic> order({

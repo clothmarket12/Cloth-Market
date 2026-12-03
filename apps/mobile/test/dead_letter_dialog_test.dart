@@ -20,6 +20,8 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await pendingSales.clear();
+    // SYS5-MOB-006: the PIN dialog pre-fills the signed-in user's phone.
+    api.userPhone = '03001234567';
   });
 
   testWidgets('DeadLetterResolutionDialog displays conflict diagnostics and cash collected', (WidgetTester tester) async {

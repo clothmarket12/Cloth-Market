@@ -1,0 +1,25 @@
+sequenceDiagram
+  participant C as Client (Flutter/Tauri/Web)
+  participant E as Edge/WAF
+  participant L as Laravel API
+  participant S as Sanctum
+  participant T as Tenant Context
+  participant Z as RBAC/Entitlement
+  participant A as Application Action
+  participant DB as PostgreSQL
+  participant O as Outbox/Queue
+  C->>E: HTTPS request + correlation/idempotency key
+  E->>L: Forward sanitized request
+  L->>S: Authenticate session/device token
+  S-->>L: Actor/device identity
+  L->>T: Resolve country + tenant from trusted claims/host
+  T-->>L: Validated tenant context
+  L->>Z: Check permission, scope, module and approval
+  Z-->>L: Allow/deny + constraints
+  L->>A: Execute typed use case
+  A->>DB: Begin transaction / lock / write business state
+  A->>DB: Write audit and outbox records
+  DB-->>A: Commit
+  A->>O: Dispatch after commit
+  A-->>L: Domain result
+  L-->>C: Versioned response + correlation ID

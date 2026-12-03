@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { normalizePhone } from '@clothmarket/shared';
 import { logJson } from '../../common/observability/json-log';
 import { NotificationService } from '../notifications/notifications.service';
+import { Login2faChallengeRepository } from './login-2fa-challenge.repository';
 
 export interface ResolvedTenantMembership {
   tenantId: string;
@@ -22,6 +23,20 @@ export interface ResolvedIdentity {
   role: string;
   isPlatformAdmin: boolean;
   memberships: ResolvedTenantMembership[];
+}
+
+/** SYS5-API-002: login-2FA challenge state — the salted code hash ONLY (the
+ *  raw 6-digit code is never stored), plus the issuing user/tenant, the
+ *  attempt counter and the expiry. */
+export interface Login2faChallengeState {
+  codeHash: string;
+  salt: string;
+  userId: string;
+  phone: string;
+  tenantId: string;
+  role: string;
+  attempts: number;
+  expiresAt: number;
 }
 
 const PIN_MAX_ATTEMPTS = 5;
@@ -91,16 +106,20 @@ export class AuthService {
   private readonly inMemoryTotp = new Map<string, { active: string | null; pending: string | null; lastStep?: number }>();
   private readonly inMemoryRefresh = new Map<string, { userId: string; phone: string; tenantId?: string; expiresAt: number; revoked: boolean }>();
   // FR-AUTH-LOGIN: email-based 2FA challenges for the password login.
-  // In-memory for now (dev scale); production moves to a shared store.
-  private readonly inMemoryLogin2fa = new Map<
-    string,
-    { codeHash: string; salt: string; userId: string; phone: string; tenantId: string; role: string; attempts: number; expiresAt: number }
-  >();
+  // SYS5-API-002: persisted to Postgres (migration 089,
+  // Login2faChallengeRepository) whenever a DataSource is attached; this
+  // in-memory map is the fast path for no-DB runs (unit tests, in-memory dev)
+  // and is kept in sync with the persisted row.
+  private readonly inMemoryLogin2fa = new Map<string, Login2faChallengeState>();
+
+  private readonly login2faRepo: Login2faChallengeRepository;
 
   constructor(
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource,
     @Optional() @Inject(NotificationService) private readonly notifications?: NotificationService
-  ) {}
+  ) {
+    this.login2faRepo = new Login2faChallengeRepository(this.dataSource);
+  }
 
   async resolveIdentity(
     rawPhone: string,
@@ -445,7 +464,25 @@ export class AuthService {
 
   /** FR-AUTH-LOGIN: password check + EMAIL 2FA challenge (no SMS). The code
    *  is delivered through the email channel only; dev builds also surface a
-   *  devCode so the flow is testable until the SMTP gateway lands. */
+   *  devCode so the flow is testable until the SMTP gateway lands.
+   *
+   *  SYS5-API-001: the user is looked up DIRECTLY by phone/email — never via
+   *  resolveIdentity, which auto-provisions user rows (an email identifier
+   *  would be INSERTed into the varchar(20) phone column -> 503, and an
+   *  unknown phone would mint a junk user row before the password was even
+   *  checked). Unknown identifiers now return 401 and nothing is inserted.
+   *
+   *  SYS5-API-002: the challenge (salted code hash only) is persisted to
+   *  Postgres via Login2faChallengeRepository (migration 089). Email delivery
+   *  requires NOTIFY_GATEWAY_URL (or GATEWAY_URL) in production — without one
+   *  the notification gateway fails closed and a warning is logged here.
+   *
+   *  SYS5-API-003: the notification is sent TRANSIENTLY — the raw 6-digit
+   *  code exists only for the inline dispatch and is never persisted in
+   *  notifications.payload.
+   *
+   *  SYS5-API-006: devCode is double-gated (development AND DEV_AUTH_ENABLED)
+   *  exactly like OtpService. */
   async requestLogin2fa(
     identifier: string,
     password: string
@@ -455,22 +492,50 @@ export class AuthService {
       throw new HttpException({ code: 'INVALID_CREDENTIALS', message: 'Identifier and password are required' }, 401);
     }
     const phone = normalizePhone(id);
-    await this.resolveIdentity(phone, { purpose: 'login' });
     if (this.inMemoryUserStatus.get(phone) === 'blocked') {
       throw new HttpException({ code: 'USER_BLOCKED', message: 'User account is blocked' }, 403);
     }
-    const userRows: { id: string; phone: string; email: string | null; password_hash: string | null }[] =
-      this.dataSource?.isInitialized
-        ? await this.dataSource.query(
-            `SELECT id::text AS id, phone, email, password_hash
-               FROM users WHERE phone = $1 OR email = $2 OR normalize_pk_phone(phone) = $1
-               ORDER BY created_at ASC LIMIT 1`,
-            [phone, id]
-          )
-        : [];
+    // SYS5-API-001: direct READ-ONLY lookup by phone OR email — no
+    // resolveIdentity (which auto-provisions), no INSERT, ever. An unknown
+    // identifier 401s below without touching the users table.
+    let userRows: {
+      id: string;
+      phone: string;
+      email: string | null;
+      status: string;
+      password_hash: string | null;
+    }[] = [];
+    if (this.dataSource?.isInitialized) {
+      try {
+        userRows = await this.dataSource.query(
+          `SELECT id::text AS id, phone, email,
+                  COALESCE(status::text, 'active') AS status,
+                  password_hash
+             FROM users
+            WHERE phone = $1 OR email = $2 OR normalize_pk_phone(phone) = $1
+            ORDER BY created_at ASC
+            LIMIT 1`,
+          [phone, id]
+        );
+      } catch (err) {
+        // Fail closed outside development exactly like resolveIdentity: a
+        // real lookup failure 503s instead of skipping authentication. (The
+        // old 503 — an email identifier INSERTed into varchar(20) — is gone.)
+        if (process.env.NODE_ENV !== 'development') {
+          throw new HttpException(
+            { code: 'IDENTITY_LOOKUP_UNAVAILABLE', message: 'Login is temporarily unavailable' },
+            503
+          );
+        }
+        userRows = [];
+      }
+    }
     const user = userRows[0];
     if (!user || !this.verifyPasswordHash(password, user.password_hash)) {
       throw new HttpException({ code: 'INVALID_CREDENTIALS', message: 'Invalid identifier or password' }, 401);
+    }
+    if (user.status === 'blocked') {
+      throw new HttpException({ code: 'USER_BLOCKED', message: 'User account is blocked' }, 403);
     }
     const email = user.email;
     if (!email || !email.includes('@')) {
@@ -494,45 +559,117 @@ export class AuthService {
     const codeHash = createHash('sha256').update('cm_login2fa_v1:' + salt + ':' + code).digest('hex');
     const challengeId = randomUUID();
     const expiresAt = Date.now() + 10 * 60 * 1000;
-    this.inMemoryLogin2fa.set(challengeId, {
+    const challenge: Login2faChallengeState = {
       codeHash, salt, userId: user.id, phone, tenantId: member.tenant_id, role: member.role, attempts: 0, expiresAt
-    });
-    // Email channel only — no SMS. The notification email gateway logs the
-    // would-be email in dev until the SMTP adapter lands.
+    };
+    this.inMemoryLogin2fa.set(challengeId, challenge);
+    // SYS5-API-002: persist the challenge (salted hash only — never the code).
+    if (this.dataSource?.isInitialized) {
+      try {
+        await this.login2faRepo.save({ challengeId, ...challenge });
+      } catch (err) {
+        // The in-memory entry keeps single-instance dev/tests working if the
+        // table is missing; log loudly so the gap is visible.
+        logJson('warn', 'LOGIN_2FA_PERSIST_FAILED', {
+          type: 'LOGIN_2FA_PERSIST_FAILED',
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    }
+    // SYS5-API-002: the gateway fails closed in production when unconfigured
+    // (notifications rows marked failed); surface that state here as well.
+    if (process.env.NODE_ENV === 'production' && !process.env.NOTIFY_GATEWAY_URL && !process.env.GATEWAY_URL) {
+      logJson('warn', 'LOGIN_2FA_GATEWAY_MISSING', {
+        type: 'LOGIN_2FA_GATEWAY_MISSING',
+        message: 'NOTIFY_GATEWAY_URL is not configured — login-2FA emails cannot be delivered'
+      });
+    }
+    // Email channel only — no SMS.
     try {
-      await this.notifications?.send({
+      const delivery = await this.notifications?.send({
         tenantId: member.tenant_id,
         channel: 'email',
         template: 'login_2fa',
         recipient: email,
+        // SYS5-API-003: TRANSIENT dispatch — the raw code rides only this
+        // inline send and is never written to notifications.payload.
+        transient: true,
         payload: { code, minutes: '10' }
       });
+      if (delivery && delivery.status === 'failed') {
+        logJson('warn', 'LOGIN_2FA_EMAIL_DISPATCH_FAILED', {
+          type: 'LOGIN_2FA_EMAIL_DISPATCH_FAILED',
+          reason: delivery.error ?? 'notification gateway unavailable'
+        });
+      }
     } catch {
-      /* best-effort in dev */
+      /* best-effort in dev — the challenge still issues */
     }
     const mask = email.replace(/^(.).*(@.*)$/, '$1***$2');
-    const isDev = process.env.NODE_ENV === 'development';
+    // SYS5-API-006: devCode double-gated (development AND DEV_AUTH_ENABLED)
+    // exactly like OtpService — never in test, staging or production.
+    const includeDevCode = process.env.NODE_ENV === 'development' && process.env.DEV_AUTH_ENABLED === 'true';
     return {
       challengeId,
       expiresInSeconds: 600,
       emailMasked: mask,
-      ...(isDev ? { devCode: code } : {})
+      ...(includeDevCode ? { devCode: code } : {})
     };
   }
 
   /** FR-AUTH-LOGIN: verify the email 2FA code + issue the session (remember
-   *  me ON -> the 7-day privileged refresh; OFF -> a 24h session refresh). */
+   *  me ON -> the 7-day privileged refresh; OFF -> a 24h session refresh).
+   *
+   *  SYS5-API-002: with a live DB the persisted row (migration 089) is
+   *  authoritative — attempts are counted in Postgres and the challenge
+   *  survives restarts. The in-memory map stays the fast path when no
+   *  DataSource is attached or the row is absent (challenge issued before
+   *  the table existed). A DB lookup FAILURE fails closed (503) outside
+   *  development instead of silently falling back to memory. */
   async verifyLogin2fa(
     challengeId: string,
     code: string,
     rememberMe: boolean
-  ): Promise<{ refreshToken: string; user: { id: string; phone: string; role: string; tenantId: string } }> {
-    const ch = this.inMemoryLogin2fa.get(challengeId);
+  ): Promise<{ refreshToken: string; user: { id: string; phone: string; role: string; tenant_id: string } }> {
+    let ch: Login2faChallengeState | undefined = this.inMemoryLogin2fa.get(challengeId);
+    if (this.dataSource?.isInitialized) {
+      try {
+        const row = await this.login2faRepo.find(challengeId);
+        if (row) {
+          ch = {
+            codeHash: row.codeHash,
+            salt: row.salt,
+            userId: row.userId,
+            phone: row.phone,
+            tenantId: row.tenantId,
+            role: row.role,
+            attempts: row.attempts,
+            expiresAt: row.expiresAt
+          };
+        }
+      } catch (err) {
+        if (process.env.NODE_ENV !== 'development') {
+          console.error('[auth] 2FA challenge lookup failed:', err instanceof Error ? err.message : String(err));
+          throw new HttpException(
+            { code: 'LOGIN_2FA_UNAVAILABLE', message: 'Two-factor verification is temporarily unavailable' },
+            503
+          );
+        }
+        // development only: fall back to the in-memory entry
+      }
+    }
     if (!ch || Date.now() > ch.expiresAt) {
+      this.inMemoryLogin2fa.delete(challengeId);
+      if (this.dataSource?.isInitialized) {
+        await this.login2faRepo.delete(challengeId).catch(() => undefined);
+      }
       throw new HttpException({ code: 'LOGIN_CHALLENGE_EXPIRED', message: 'Two-factor challenge expired; sign in again' }, 401);
     }
     if (ch.attempts >= 5) {
       this.inMemoryLogin2fa.delete(challengeId);
+      if (this.dataSource?.isInitialized) {
+        await this.login2faRepo.delete(challengeId).catch(() => undefined);
+      }
       throw new HttpException({ code: 'LOGIN_TOO_MANY_ATTEMPTS', message: 'Too many attempts; sign in again' }, 429);
     }
     const actual = createHash('sha256').update('cm_login2fa_v1:' + ch.salt + ':' + (code ?? '')).digest('hex');
@@ -540,16 +677,24 @@ export class AuthService {
     const b = Buffer.from(ch.codeHash, 'hex');
     if (a.length !== b.length || !timingSafeEqual(a, b)) {
       ch.attempts += 1;
+      this.inMemoryLogin2fa.set(challengeId, ch);
+      if (this.dataSource?.isInitialized) {
+        await this.login2faRepo.incrementAttempts(challengeId).catch(() => undefined);
+      }
       throw new HttpException({ code: 'LOGIN_CODE_INVALID', message: 'Invalid two-factor code' }, 401);
     }
     this.inMemoryLogin2fa.delete(challengeId);
+    if (this.dataSource?.isInitialized) {
+      await this.login2faRepo.delete(challengeId).catch(() => undefined);
+    }
     const refresh = await this.issueRefreshTokenWithTtl(
       ch.userId, ch.phone, ch.tenantId, ch.role,
       rememberMe ? PRIVILEGED_REFRESH_TTL_MS : SESSION_REFRESH_TTL_MS
     );
     return {
       refreshToken: refresh,
-      user: { id: ch.userId, phone: ch.phone, role: ch.role, tenantId: ch.tenantId }
+      // SYS5-XSYS-007: snake_case, matching /auth/otp/verify and /auth/refresh.
+      user: { id: ch.userId, phone: ch.phone, role: ch.role, tenant_id: ch.tenantId }
     };
   }
 

@@ -1,0 +1,48 @@
+flowchart TB
+  subgraph Clients[Application Clients]
+    FLUTTERC[Flutter Customer App]
+    FLUTTERM[Flutter Merchant App]
+    TAURI[Tauri v2 Desktop POS + Rust]
+    WEBPOS[Browser Web POS]
+    STOREFRONT[Web Storefronts + Marketplace]
+    ADMIN[Tenant Admin + Platform Admin]
+  end
+  subgraph Edge[Laravel API Edge]
+    WAF[WAF / TLS / Rate Limit]
+    AUTH[Sanctum Authentication]
+    CTX[Country + Tenant Context Resolver]
+    AUTHZ[RBAC / ABAC / Entitlements / Approval]
+    ROUTES[Versioned REST API / Form Requests / Resources]
+  end
+  subgraph Laravel[Laravel Modular Monolith]
+    ID[Identity & Tenant]
+    SAAS[Subscription & Entitlements]
+    CAT[Catalogue & Pricing]
+    INV[Inventory & Procurement]
+    POS[POS & Sales]
+    COM[Commerce & Marketplace]
+    PAY[Payments & Seller Settlement]
+    SHIP[Shipping & Fulfillment]
+    FIN[Finance & Accounting]
+    CRM[CRM & Workforce]
+    AI[AI Tool Orchestration]
+    AUD[Audit / Migration / Analytics]
+  end
+  subgraph Async[Async Runtime]
+    OUTBOX[Transactional Outbox]
+    QUEUE[Durable Queue]
+    WORKERS[Laravel Queue Workers]
+    SCHED[Laravel Scheduler]
+  end
+  subgraph Data[Country Data Plane Persistence]
+    DB[(PostgreSQL)]
+    CACHE[(Cache / Distributed Locks)]
+    SEARCH[(Search Index)]
+    OBJECT[(Object Storage)]
+  end
+  FLUTTERC --> WAF; FLUTTERM --> WAF; TAURI --> WAF; WEBPOS --> WAF; STOREFRONT --> WAF; ADMIN --> WAF
+  WAF --> AUTH --> CTX --> AUTHZ --> ROUTES --> Laravel
+  Laravel --> DB; Laravel --> CACHE; Laravel --> SEARCH; Laravel --> OBJECT
+  Laravel --> OUTBOX --> QUEUE --> WORKERS
+  SCHED --> QUEUE
+  WORKERS --> Laravel

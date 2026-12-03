@@ -1,0 +1,64 @@
+flowchart TB
+  subgraph Cloud[One primary cloud provider - multi-region]
+    subgraph Control[Shared Global Control Plane]
+      DIR[Tenant Directory and Region Router]
+      PLAN[Plans Modules and Price Books]
+      SUB[Subscription Contracts and Usage]
+      GID[Global Identity References]
+      OPS[Platform Operations and Deployment Health]
+    end
+    subgraph PK[Pakistan Country Data Plane]
+      PKAPI[API and Modular Application]
+      PKDB[(PostgreSQL PK)]
+      PKOBJ[(Object Storage PK)]
+      PKQ[(Queue and Outbox PK)]
+      PKSRCH[(Search PK)]
+      PKAI[Regional Web AI Inference PK]
+    end
+    subgraph IN[India Country Data Plane]
+      INAPI[API and Modular Application]
+      INDB[(PostgreSQL IN)]
+      INOBJ[(Object Storage IN)]
+      INQ[(Queue and Outbox IN)]
+      INSRCH[(Search IN)]
+      INAI[Regional Web AI Inference IN]
+    end
+    subgraph BD[Bangladesh Country Data Plane]
+      BDAPI[API and Modular Application]
+      BDDB[(PostgreSQL BD)]
+      BDOBJ[(Object Storage BD)]
+      BDQ[(Queue and Outbox BD)]
+      BDSRCH[(Search BD)]
+      BDAI[Regional Web AI Inference BD]
+    end
+  end
+  DIR --> PKAPI
+  DIR --> INAPI
+  DIR --> BDAPI
+  PLAN --> SUB
+  SUB --> PKAPI
+  SUB --> INAPI
+  SUB --> BDAPI
+  PKAPI --> PKDB
+  PKAPI --> PKOBJ
+  PKAPI --> PKQ
+  PKAPI --> PKSRCH
+  INAPI --> INDB
+  INAPI --> INOBJ
+  INAPI --> INQ
+  INAPI --> INSRCH
+  BDAPI --> BDDB
+  BDAPI --> BDOBJ
+  BDAPI --> BDQ
+  BDAPI --> BDSRCH
+  subgraph Device[Local clients and device runtime]
+    Tauri[Tauri POS - Local Database and AI]
+    Flutter[Flutter Apps - Local Database and AI on Tier 1 or 2]
+    Tier3[Tier 3 - Standard App without Voice]
+  end
+  Tauri --> PKAPI
+  Flutter --> PKAPI
+  Tier3 --> PKAPI
+  PKDB -. same-country or approved-jurisdiction backup .-> PKBackup[(PK Backup Vault)]
+  INDB -. same-country or approved-jurisdiction backup .-> INBackup[(IN Backup Vault)]
+  BDDB -. same-country or approved-jurisdiction backup .-> BDBackup[(BD Backup Vault)]

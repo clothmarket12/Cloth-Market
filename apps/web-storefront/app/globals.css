@@ -1,5 +1,5 @@
 /* ============================================================
-   ClothMarket Storefront — design system (applied from mockups)
+   ClothHub Storefront — design system (applied from mockups)
    Profile: Marketplace (P2P) · vibrant block + flat design
    Fonts: Outfit (display) + Manrope (UI) via next/font variables
    ============================================================ */
@@ -54,6 +54,12 @@
   --shadow-sm: 0 1px 2px rgba(22, 31, 43, 0.06);
   --shadow-md: 0 10px 24px -12px rgba(22, 31, 43, 0.22);
   --shadow-lg: 0 24px 48px -20px rgba(22, 31, 43, 0.28);
+
+  /* Layout */
+  /* SYS5-WEB-002 / SYS5-WEB-009: the sticky header is ~67px tall
+     (14px padding + content + 14px padding + 1px border); 72px keeps the
+     sticky checkout summary and in-page anchor targets clear of it. */
+  --header-h: 72px;
 }
 
 * { box-sizing: border-box; }
@@ -115,6 +121,10 @@ a { color: var(--primary); text-decoration: none; }
 }
 .lang-toggle:hover { border-color: var(--primary); color: var(--primary-strong); }
 .lang-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* SYS5-WEB-009: in-page anchors (#shops/#about) must land below the sticky
+   header instead of underneath it. */
+#shops, #about { scroll-margin-top: var(--header-h); }
 
 /* ---------- Hero ---------- */
 .hero { padding: 52px 0 36px; max-width: 860px; }
@@ -391,7 +401,9 @@ a { color: var(--primary); text-decoration: none; }
 .steps .s.done .n { background: var(--success); color: #fff; border-color: var(--success); }
 .steps .sep { flex: 1; height: 2px; background: var(--line); border-radius: 2px; }
 .checkout-layout { display: grid; grid-template-columns: 1fr 360px; gap: 24px; align-items: start; }
-.summary { position: sticky; top: 16px; }
+/* SYS5-WEB-002: stop below the sticky header (top: var(--header-h)) instead of
+   sliding underneath it at top: 16px. */
+.summary { position: sticky; top: var(--header-h); }
 .sum-row { display: flex; justify-content: space-between; padding: 7px 0; font-size: 14px; }
 .sum-row.grand { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 12px; font-size: 17px; font-weight: 800; }
 .pay-opt {

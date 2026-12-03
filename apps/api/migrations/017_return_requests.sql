@@ -50,6 +50,7 @@ CREATE OR REPLACE FUNCTION public_create_return_request(
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
   v_tenant uuid;
@@ -114,6 +115,7 @@ RETURNS TABLE (
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
+SET search_path = public
 AS $$
 DECLARE
   v_order_id uuid;

@@ -1,17 +1,21 @@
 // SYS2-SEC-001: carry the API's observability redaction standard across to
 // the Flutter Sentry client. Mirrors apps/api/src/common/observability/
 // json-log.ts (redactString / redactValue) and sentry.ts
-// (redactErrorForTelemetry): email-shaped substrings and runs of 10+ digits
-// (PK phone numbers are 10-12 digits) are masked in free-form text, and
-// sensitive key names are replaced wholesale. Applied from main.dart via
-// SentryFlutter.options.beforeSend so nothing leaves the device raw.
+// (redactErrorForTelemetry): email-shaped substrings and phone-shaped digit
+// runs are masked in free-form text, and sensitive key names are replaced
+// wholesale. Applied from main.dart via SentryFlutter.options.beforeSend so
+// nothing leaves the device raw.
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 /// Mask email/phone-shaped substrings inside a free-form string.
 /// Exact counterpart of the API's redactString.
 final RegExp _emailValueRe =
     RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}');
-final RegExp _phoneValueRe = RegExp(r'\d{10,}');
+/// SYS5-MOB-008: mask only 10-12 digit runs (PK phone numbers) that are
+/// bounded by non-digits. The old `\d{10,}` masked long non-PII digit runs
+/// (epochs, order ids) and would partially mask the prefix of a longer run.
+/// The lookarounds keep a 13+ digit run intact instead of mangling it.
+final RegExp _phoneValueRe = RegExp(r'(?<!\d)\d{10,12}(?!\d)');
 
 /// Field names whose values are masked wholesale (never sent). Mirrors the
 /// API's SENSITIVE_KEY_RE (phone/recipient/token/secret/password/pin/otp/
@@ -46,9 +50,20 @@ dynamic redactSensitiveValue(dynamic value) {
 }
 
 /// Sentry `beforeSend` hook: scrub message, exception type/value/stack,
-/// extra, tags and breadcrumbs in place, then let the event through.
-/// Returning the event is essential — a null return would drop the report.
+/// extra, tags, breadcrumbs and the user subtree in place, then let the
+/// event through. Returning the event is essential — a null return would
+/// drop the report.
 SentryEvent redactSentryEvent(SentryEvent event) {
+  // SYS5-MOB-008: event.user is PII by definition — replace every populated
+  // identity field wholesale so nothing identifying leaves the device.
+  final user = event.user;
+  if (user != null) {
+    if (user.id != null) user.id = '[REDACTED]';
+    if (user.email != null) user.email = '[REDACTED]';
+    if (user.username != null) user.username = '[REDACTED]';
+    if (user.ipAddress != null) user.ipAddress = '[REDACTED]';
+  }
+
   final message = event.message;
   if (message != null) {
     message.formatted = redactSensitiveString(message.formatted);

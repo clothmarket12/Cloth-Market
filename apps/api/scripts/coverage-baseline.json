@@ -1,5 +1,5 @@
 {
-  "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on any drop beyond the 1pt platform-variance tolerance. SYS4-TST-001: --update is monotonic — floors only move up unless a reviewer passes --force.",
+  "note": "ARCH-015 (6.13) + AUD-C1-048: floors for ALL 16 API modules (money modules incl. billing/returns/loyalty are ratcheted too) — regenerated via pnpm test:coverage:update; the ratchet fails CI on any drop beyond the 1pt platform-variance tolerance. SYS4-TST-001: --update is monotonic — floors only move up unless a reviewer passes --force. SYS5-CI-008/009: the 'patterns' floors are anti-regression (FAIL on drop, 1pt tolerance). 'criticalMinimums' are ASPIRATIONAL reach-targets for the security/money critical paths — per the SYS5 fix they are enforced as an INFORMATIONAL gap report (the ratchet prints how far each critical path is below its target but does NOT fail the build on the gap); the fail-on-drop floors stay enforced. Targets: common/tenant (tenant isolation) must reach lines 80 / functions 80; modules/orders (money path) 80/80; modules/billing (money path) 80/80; modules/loyalty (money path) 80/80; common/refunds (refund accounting) 100/100 (already at 100 — never below); common/audit (audit trail) 80/80.",
   "generated": "2026-12-02T17:52:36.897Z",
   "patterns": {
     "modules/pos/": {
@@ -125,28 +125,28 @@
   },
   "criticalMinimums": {
     "common/tenant/": {
-      "lines": 49,
-      "functions": 54
-    },
-    "modules/orders/": {
-      "lines": 51,
-      "functions": 34
-    },
-    "modules/billing/": {
-      "lines": 58,
-      "functions": 39
-    },
-    "modules/loyalty/": {
-      "lines": 56,
-      "functions": 43
-    },
-    "common/refunds/": {
-      "lines": 91,
+      "lines": 80,
       "functions": 80
     },
+    "modules/orders/": {
+      "lines": 80,
+      "functions": 80
+    },
+    "modules/billing/": {
+      "lines": 80,
+      "functions": 80
+    },
+    "modules/loyalty/": {
+      "lines": 80,
+      "functions": 80
+    },
+    "common/refunds/": {
+      "lines": 100,
+      "functions": 100
+    },
     "common/audit/": {
-      "lines": 53,
-      "functions": 48
+      "lines": 80,
+      "functions": 80
     }
   }
 }

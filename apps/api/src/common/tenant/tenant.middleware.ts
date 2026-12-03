@@ -13,7 +13,24 @@ export class TenantMiddleware implements NestMiddleware {
   constructor(
     private readonly jwt: JwtService,
     @Optional() @Inject(DataSource) private readonly dataSource?: DataSource
-  ) {}
+  ) {
+    // SYS5-SEC-001: loud startup warning while the dev-auth impersonation
+    // path is armed. The message never contains the DEV_ADMIN_TOKEN value
+    // (or any other credential).
+    if (
+      process.env.NODE_ENV === 'development' &&
+      process.env.DEV_AUTH_ENABLED === 'true' &&
+      process.env.DEV_AUTH_HARD_OFF !== 'true'
+    ) {
+      console.warn(
+        '[dev-auth] *** DEV_AUTH_ENABLED=true is ACTIVE in this process *** — ' +
+          'unauthenticated X-Dev-Tenant-Id / X-Dev-User-Id / X-Dev-Role headers are accepted, ' +
+          'and X-Dev-Admin-Token (matched against DEV_ADMIN_TOKEN) can impersonate a platform admin. ' +
+          'This MUST never run in production (set DEV_AUTH_ENABLED=false). ' +
+          'Emergency kill-switch: DEV_AUTH_HARD_OFF=true makes this path completely inert.'
+      );
+    }
+  }
 
   use(req: any, res: any, next: () => void): void {
     // Nest's Express adapter leaves req.path as '/'; the real path is in
@@ -116,7 +133,11 @@ export class TenantMiddleware implements NestMiddleware {
       }
     } else if (
       process.env.NODE_ENV === 'development' &&
-      process.env.DEV_AUTH_ENABLED === 'true'
+      process.env.DEV_AUTH_ENABLED === 'true' &&
+      // SYS5-SEC-002: hard kill-switch — when DEV_AUTH_HARD_OFF=true the
+      // dev-auth path is COMPLETELY inert, even in development (the request
+      // falls through to the unauthenticated customer fallback below).
+      process.env.DEV_AUTH_HARD_OFF !== 'true'
     ) {
       const devTenant = req.headers?.['x-dev-tenant-id'] as string | undefined;
       const devUser = req.headers?.['x-dev-user-id'] as string | undefined;
@@ -126,17 +147,24 @@ export class TenantMiddleware implements NestMiddleware {
           ? rawDevRole
           : 'owner';
       if (devUser && devUser.startsWith('admin')) {
-        // SEC-001 (cycle-2 hardening): admin impersonation requires
-        // DEV_ADMIN_TOKEN to be configured AND the matching
-        // X-Dev-Admin-Token header. When the token is unset or mismatched
-        // the request falls back to the unprivileged customer context and
-        // admin routes 403 via requireAdmin.
+        // SEC-001 (cycle-2 hardening) + SYS5-SEC-002: admin impersonation
+        // requires DEV_ADMIN_TOKEN to be present, NON-EMPTY (an empty string
+        // counts as unset) AND exactly matching the X-Dev-Admin-Token header.
+        // When any check fails the request falls back to the unprivileged
+        // customer context and admin routes 403 via requireAdmin. The token
+        // value is NEVER logged — only the dev identity and the
+        // accept/reject reason appear in the warning below.
         const requiredToken = process.env.DEV_ADMIN_TOKEN;
         const suppliedToken = req.headers?.['x-dev-admin-token'];
-        if (!requiredToken || suppliedToken !== requiredToken) {
+        if (
+          typeof requiredToken !== 'string' ||
+          requiredToken.length === 0 ||
+          typeof suppliedToken !== 'string' ||
+          suppliedToken !== requiredToken
+        ) {
           console.warn(
             '[dev-auth] admin identity rejected (' +
-              (requiredToken ? 'token mismatch' : 'DEV_ADMIN_TOKEN unset') +
+              (requiredToken ? 'token mismatch' : 'DEV_ADMIN_TOKEN unset or empty') +
               '): ' +
               devUser
           );

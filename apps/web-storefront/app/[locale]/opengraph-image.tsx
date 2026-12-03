@@ -1,6 +1,6 @@
 import { ImageResponse } from 'next/og';
 
-export const alt = 'ClothMarket — Pakistan neighbourhood fashion & boutiques online';
+export const alt = 'ClothHub — Pakistan neighbourhood fashion & boutiques online';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
@@ -26,7 +26,7 @@ export default function Image() {
           padding: 60
         }}
       >
-        <div style={{ fontSize: 96, fontWeight: 800, letterSpacing: -2 }}>ClothMarket</div>
+        <div style={{ fontSize: 96, fontWeight: 800, letterSpacing: -2 }}>ClothHub</div>
         <div style={{ fontSize: 34, marginTop: 20, opacity: 0.92 }}>
           Pakistan&apos;s neighbourhood fashion, online
         </div>

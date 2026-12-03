@@ -24,9 +24,9 @@ export const en = {
   'common.readOnlyNote': 'Read-only support session — changes are disabled.',
 
   /* ---------- App shell ---------- */
-  'app.brand': 'ClothMarket · Shop',
+  'app.brand': 'ClothHub · Shop',
   // SYS2-UX-004: page-level heading for the shell (visually hidden).
-  'app.pageTitle': 'ClothMarket — Shop Dashboard',
+  'app.pageTitle': 'ClothHub — Shop Dashboard',
   'app.ownerName': 'Ayesha Owner',
   'app.demoShopName': 'Demo Clothing Store',
   'app.switchShop': 'Switch shop',

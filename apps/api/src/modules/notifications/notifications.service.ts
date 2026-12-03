@@ -13,6 +13,14 @@ export interface NotificationInput {
   payload: Record<string, unknown>;
   /** E12: preferred rendering language; defaults to 'en' when absent. */
   lang?: 'en' | 'ur';
+  /**
+   * SYS5-API-003: dispatch inline WITHOUT persisting the notification row and
+   * WITHOUT an outbox event — for payloads that must never reach
+   * notifications.payload (e.g. the raw login-2FA code). The rendered body
+   * and payload still travel through the gateway transport itself; only the
+   * DB write is skipped. The dispatch outcome is returned to the caller.
+   */
+  transient?: boolean;
 }
 
 export interface NotificationRecord {
@@ -283,7 +291,24 @@ export class NotificationService {
     });
   }
 
-  async send(input: NotificationInput): Promise<void> {
+  async send(input: NotificationInput): Promise<{ status: 'sent' | 'failed'; error?: string } | void> {
+    // SYS5-API-003: transient dispatch — render + send inline and NEVER write
+    // the notification row (nor enqueue an outbox event), so a sensitive
+    // payload value (the raw login-2FA code) cannot end up persisted in
+    // notifications.payload. The dispatch outcome is returned so callers can
+    // log delivery failures.
+    if (input.transient === true) {
+      const body = renderTemplate(input.template, input.lang ?? 'en', input.payload);
+      const result = await this.dispatch(input, body);
+      this.pushLocal({
+        ...input,
+        status: result.status,
+        error: result.error,
+        at: new Date().toISOString()
+      });
+      return result;
+    }
+
     // In-memory fallback (no DB configured): dispatch inline, keep only the
     // local ring buffer.
     if (!this.dataSource) {

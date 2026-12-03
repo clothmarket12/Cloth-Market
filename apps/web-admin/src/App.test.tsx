@@ -73,9 +73,9 @@ describe('web-admin App', () => {
 
     render(<App />);
 
-    expect(await screen.findByText('ClothMarket · Admin')).toBeTruthy();
+    expect(await screen.findByText('ClothHub · Admin')).toBeTruthy();
     // SYS2-UX-004: the shell now exposes a page-level h1 (visually hidden).
-    expect(await screen.findByRole('heading', { level: 1, name: 'ClothMarket — Platform admin' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'ClothHub — Platform admin' })).toBeTruthy();
     expect(await screen.findByRole('heading', { level: 2, name: 'Shops' })).toBeTruthy();
   });
 
@@ -84,7 +84,7 @@ describe('web-admin App', () => {
     render(<App />);
 
     expect(await screen.findByText('Admin OTP + 2FA Sign In')).toBeTruthy();
-    expect(screen.queryByText('ClothMarket · Admin')).toBeNull();
+    expect(screen.queryByText('ClothHub · Admin')).toBeNull();
     // The boot gate skips the unauthenticated data burst entirely.
     const adminCalls = fetchMock.mock.calls.filter((c) => String(c[0]).includes('/admin/'));
     expect(adminCalls).toHaveLength(0);
@@ -115,7 +115,7 @@ describe('web-admin App', () => {
     try {
       render(<App />);
       expect(await screen.findByText('Admin OTP + 2FA Sign In')).toBeTruthy();
-      expect(screen.queryByText('ClothMarket · Admin')).toBeNull();
+      expect(screen.queryByText('ClothHub · Admin')).toBeNull();
     } finally {
       spy.mockRestore();
     }

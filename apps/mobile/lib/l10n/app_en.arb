@@ -1,7 +1,7 @@
 {
   "@@locale": "en",
 
-  "appTitle": "ClothMarket POS",
+  "appTitle": "ClothHub POS",
   "devLoginSubtitle": "Staff OTP Sign-In & Dev Connection",
   "apiBaseUrl": "API base URL",
   "devBaseUrlHelp": "Emulator: 10.0.2.2 · iOS sim: localhost · Device: PC LAN IP",
@@ -794,7 +794,7 @@
   "forgotPasswordNotice": "Password reset is managed by your shop administrator.",
   "loginButton": "Login",
   "createAccount": "Create account",
-  "createAccountNotice": "Shop onboarding happens on the ClothMarket website.",
+  "createAccountNotice": "Shop onboarding happens on the ClothHub website.",
   "emailCodeTitle": "Enter the code from your email",
   "emailCodeBody": "We emailed a 6-digit sign-in code to {email}.",
   "devCodeLabel": "Dev code: {code}",

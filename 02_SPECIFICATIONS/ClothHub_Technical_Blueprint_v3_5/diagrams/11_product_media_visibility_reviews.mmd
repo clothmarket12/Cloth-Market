@@ -1,0 +1,19 @@
+flowchart TB
+  Seller[Merchant / Tenant Admin] -->|Create product + media intent| Laravel[Laravel Catalog and Media API]
+  Laravel --> DB[(Supabase PostgreSQL metadata)]
+  Laravel -->|Signed upload authorization| Storage[(Object Storage / Supabase Storage candidate)]
+  Seller -->|Image/video upload| Storage
+  Storage --> Jobs[Media validation and processing]
+  Jobs -->|duration 15-60s, output <=720p| Storage
+  Jobs --> DB
+  Seller -->|Set Public / Private| Laravel
+  Laravel --> Publish{Visibility = Public?}
+  Publish -->|Yes, if channel entitled| Search[Storefront / Marketplace index]
+  Publish -->|No| Private[Private; public APIs and indexes exclude]
+  Private --> Staff[Authorized internal POS/Admin access]
+  Search --> Customer[Customer product page: gallery + video]
+  Customer --> Review[1-5 stars + comment]
+  Review --> Verify[Purchase eligibility + moderation]
+  Verify --> Sentiment[Sentiment classifier: label, confidence, aspects]
+  Sentiment --> Insights[Review insights dashboard]
+  Verify --> PublicReviews[Published customer reviews]

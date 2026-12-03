@@ -1,0 +1,297 @@
+# ClothHub services-api M0-M3 gates (03_CODE/laravel-api).
+#
+# Owner decision: ClothHub and ClothMarket are ONE product. This Laravel
+# subtree is the tracked, CI-gated v3.19 services API; apps/api (NestJS)
+# remains the serving commerce core. This workflow is the Laravel runtime
+# gate for M0-M3 per 10_PROJECT_CONTROL_v3_19/CI_RUNTIME_ROLE_CHANGE_v3_19.md
+# and 10_PROJECT_CONTROL_v3_19/M0_M3_RUNTIME_EXECUTION_AND_EVIDENCE_v3_19.md.
+#
+# Jobs:
+#   static-and-offline  — repository static validators and standalone PHP
+#                         tools (no database).
+#   postgres-integration — PostgreSQL 16 runtime gates under the mandated
+#                         CI-only runtime-role sequence:
+#   1. The migration-only admin connection (disposable CI service
+#      `postgres` superuser) applies the Laravel migrations and verifies
+#      rollback + reapply.
+#   2. The same admin connection applies the reference RLS policies and
+#      runtime grants (database/reference/*.sql, order per
+#      database/reference/README_RLS_PROVISIONING.md), creates the
+#      clothhub_test_app NOLOGIN role with narrow explicit grants, and —
+#      only in this disposable CI service — enables LOGIN for clothhub_app
+#      and grants it NOINHERIT membership in clothhub_test_app.
+#   3. The API boot / route:list check and the whole PHPUnit suite connect
+#      as the restricted clothhub_app runtime role, NEVER postgres.
+#   4. Negative SQL and the full-reference overlays 004-007 plus the
+#      desktop offline schema run on separate disposable databases
+#      (README_RLS_PROVISIONING: never mix those schemas in one deployment).
+#
+# Every credential below is a disposable CI-service-only value for the
+# ephemeral PostgreSQL container that is destroyed with the job. They are
+# NOT production credentials and must never be reused outside CI.
+# Production grant_runtime_role.sql keeps clothhub_app NOLOGIN and the
+# production password is secret-managed.
+
+name: ClothHub services-api M0-M3 gates
+
+on:
+  push:
+    paths:
+      - '03_CODE/**'
+      - '.github/workflows/m0-foundation.yml'
+  pull_request:
+    paths:
+      - '03_CODE/**'
+      - '.github/workflows/m0-foundation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-and-offline:
+    name: Static and offline gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes; keep the token out of the checkout credentials.
+          persist-credentials: false
+
+      - name: Verify SHA256SUMS_CURRENT_ONLY_v3_19 manifest
+        run: sha256sum -c SHA256SUMS_CURRENT_ONLY_v3_19.txt
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Run static and offline gate battery
+        run: |
+          set -euo pipefail
+          python tools/validate_env_bootstrap.py
+          python tools/validate_m0_artifacts.py
+          python tools/validate_m1_foundation.py
+          python tools/validate_m2_foundation.py
+          python tools/validate_m3_catalogue.py
+          python tools/validate_api_route_parity.py
+          python tools/validate_sql_lexical.py
+          python tools/validate_v311_closure.py
+          python tools/validate_quantity_contract.py
+          python tools/validate_adversarial_remediation.py
+          python tools/validate_ci_runtime_role.py
+          python tools/validate_v3_18_project_control.py
+          python tools/test_offline_sqlite.py
+          php tools/test_quantity_exact.php
+          php tools/test_device_signature.php
+          php tools/test_variant_matrix.php
+
+  postgres-integration:
+    name: PostgreSQL 16 integration gates (restricted runtime role)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Disposable CI-only service credentials for the ephemeral
+          # container; destroyed with the job. Not production values.
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # No step pushes; keep the token out of the checkout credentials.
+          persist-credentials: false
+
+      - name: Verify SHA256SUMS_CURRENT_ONLY_v3_19 manifest
+        run: sha256sum -c SHA256SUMS_CURRENT_ONLY_v3_19.txt
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.4'
+          extensions: pgsql, pdo_pgsql, mbstring, xml, openssl, curl, sodium
+          coverage: none
+
+      - name: Install PostgreSQL client (psql) for SQL provisioning
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+
+      - name: Install locked dependencies (composer)
+        # --locked fails when composer.lock is missing or out of date, so
+        # CI can never run against an unreviewed dependency set.
+        run: composer install --locked --no-interaction --no-progress --working-dir=03_CODE/laravel-api
+
+      - name: Lint PHP sources (php -l)
+        working-directory: 03_CODE/laravel-api
+        run: |
+          find app config database routes tests -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: Verify migration rollback and reapply using migration-only connection
+        # The default application connection stays on the restricted
+        # clothhub_app runtime role; only the explicit pgsql_migrations
+        # connection uses the ephemeral CI postgres admin login. This runs
+        # BEFORE the reference RLS/grants SQL because those scripts require
+        # the migrated tables, and the rollback/reapply round-trip drops and
+        # recreates them (any policies/grants applied earlier would be lost
+        # before the PHPUnit suite runs).
+        working-directory: 03_CODE/laravel-api
+        env:
+          APP_ENV: testing
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          # Default application connection: restricted runtime role.
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: postgres
+          DB_USERNAME: clothhub_app
+          DB_PASSWORD: clothhub_ci_test_only
+          DB_SSLMODE: disable
+          # pgsql_migrations: separate ephemeral admin connection (disposable
+          # CI service container superuser; never a production credential).
+          DB_MIGRATION_HOST: 127.0.0.1
+          DB_MIGRATION_PORT: 5432
+          DB_MIGRATION_DATABASE: postgres
+          DB_MIGRATION_USERNAME: postgres
+          DB_MIGRATION_PASSWORD: postgres
+          DB_MIGRATION_SSLMODE: disable
+        run: |
+          php artisan migrate:fresh --database=pgsql_migrations --no-interaction
+          php artisan migrate:rollback --database=pgsql_migrations --no-interaction
+          php artisan migrate --database=pgsql_migrations --no-interaction
+
+      - name: Provision schema, RLS, grants and CI test roles (admin connection)
+        # CI_RUNTIME_ROLE_CHANGE_v3_19 steps 1-4, via the disposable admin
+        # connection. database/reference order follows
+        # database/reference/README_RLS_PROVISIONING.md; the
+        # bootstrap_platform_membership.sql out-of-band staff provisioning
+        # script is intentionally not part of this runtime gate.
+        working-directory: 03_CODE/laravel-api
+        env:
+          # Disposable CI service password for the ephemeral admin login.
+          PGPASSWORD: postgres
+        run: |
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/reference/rls_app_role_policies.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/reference/grant_runtime_role.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/reference/rls_m2_identity_tenant_policies.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/tests/verify_runtime_role_grants.sql
+          # NOLOGIN isolation role with narrow explicit grants (sequence step 2).
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/tests/ci_create_rls_test_role.sql
+          # Disposable CI service ONLY: enable LOGIN for clothhub_app with the
+          # ephemeral CI-only password and grant it NOINHERIT membership in
+          # clothhub_test_app (sequence steps 3-4). Production
+          # grant_runtime_role.sql keeps the runtime role NOLOGIN.
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/tests/ci_enable_runtime_login.sql
+
+      - name: Verify API boot and route registration as runtime role
+        # Connects as the restricted clothhub_app runtime role (sequence
+        # steps 5-6): the SQL verifier asserts session_user = current_user =
+        # clothhub_app with no elevated attributes, then Laravel boots and
+        # lists the API v1 routes with the same restricted credentials.
+        working-directory: 03_CODE/laravel-api
+        env:
+          APP_ENV: testing
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          CACHE_STORE: array
+          SESSION_DRIVER: array
+          QUEUE_CONNECTION: sync
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: postgres
+          DB_USERNAME: clothhub_app
+          DB_PASSWORD: clothhub_ci_test_only
+          DB_SSLMODE: disable
+          # Disposable CI-only runtime password for the psql verifier login.
+          PGPASSWORD: clothhub_ci_test_only
+        run: |
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U clothhub_app -d postgres -f database/tests/verify_ci_runtime_login.sql
+          php artisan route:list --path=api/v1
+
+      - name: Run PHPUnit (PostgreSQL)
+        # The whole suite runs as clothhub_app, never postgres.
+        # RuntimeDatabaseRoleTest asserts session_user AND current_user are
+        # clothhub_app, with rolsuper/rolbypassrls/rolcreatedb/rolcreaterole
+        # false, no CREATE on schema public and no INSERT on migrations.
+        # RlsTenantIsolationTest elevates only via explicit
+        # SET LOCAL ROLE clothhub_test_app inside the test transaction.
+        working-directory: 03_CODE/laravel-api
+        env:
+          APP_ENV: testing
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: postgres
+          DB_USERNAME: clothhub_app
+          DB_PASSWORD: clothhub_ci_test_only
+          DB_SSLMODE: disable
+          CLOTHHUB_EXPECTED_DB_ROLE: clothhub_app
+        run: vendor/bin/phpunit
+
+      - name: Verify tenant RLS enabled+forced and NOBYPASSRLS runtime role (app:verify-rls)
+        # SYS5-LAR-008: informational-but-visible evidence step. The command
+        # SELECTs pg_class/pg_roles as the restricted clothhub_app runtime role
+        # and fails loudly when any tenant table lacks RLS (enabled+forced) or
+        # the runtime role can bypass RLS. Healthy runs print PASS lines for
+        # the M0-M3 gate evidence register.
+        working-directory: 03_CODE/laravel-api
+        env:
+          APP_ENV: testing
+          APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: postgres
+          DB_USERNAME: clothhub_app
+          DB_PASSWORD: clothhub_ci_test_only
+          DB_SSLMODE: disable
+        run: php artisan app:verify-rls
+
+      - name: Run negative SQL, full-reference overlays and offline desktop schema
+        # Runs AFTER PHPUnit so no fixture interacts with the restricted
+        # runtime suite. All of this stays on disposable databases.
+        working-directory: 03_CODE/laravel-api
+        env:
+          # Disposable CI service password for the ephemeral admin login.
+          PGPASSWORD: postgres
+        run: |
+          # Laravel application database: M2 onboarding + M3 catalogue negative tests.
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/tests/tenant_onboarding_negative.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -f database/tests/catalogue_constraints_negative.sql
+          # Separate disposable reference databases (README_RLS_PROVISIONING:
+          # never mix the full-reference/desktop schemas with the Laravel schema).
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE clothhub_ref'
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d postgres -c 'CREATE DATABASE clothhub_desktop'
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f ../../02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/sql/clothhub_supabase_reference_schema_v3_5.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f ../../02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/sql/004_semantic_composite_constraints_v1.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f ../../02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/sql/005_full_schema_transaction_local_rls_v1.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f ../../02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/sql/006_accounting_posting_guards_v1.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f ../../02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/sql/007_accounting_separate_reversal_v1.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f database/tests/ci_grant_reference_finance_test_role.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f database/tests/semantic_constraints_negative.sql
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_ref -f database/tests/accounting_posting_guards_negative.sql
+          # Desktop POS offline schema in its own disposable database.
+          psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d clothhub_desktop -f ../../04_OFFLINE_SCHEMAS/desktop_postgres/001_desktop_pos_offline.sql
+
+      - name: Print gate evidence summary
+        run: |
+          echo "=== ClothHub services-api M0-M3 gate evidence (GitHub run ${GITHUB_RUN_ID:-local}) ==="
+          php -v | head -n 1
+          composer --version
+          echo "PostgreSQL: postgres:16 disposable CI service (pg_isready health check passed)"
+          echo "Migrations: fresh + rollback + reapply passed on the pgsql_migrations admin-only connection"
+          echo "Runtime role: PHPUnit and route:list ran as clothhub_app; verify_ci_runtime_login.sql passed"
+          echo "RLS: rls_app_role_policies.sql + rls_m2_identity_tenant_policies.sql applied; RlsTenantIsolationTest passed"
+          echo "PHPUnit: full suite passed as clothhub_app (RuntimeDatabaseRoleTest + RlsTenantIsolationTest)"
+          echo "Negative SQL: onboarding + catalogue + semantic + accounting passed with ON_ERROR_STOP=1"
+          echo "Overlays: full-reference schema + 004-007 + desktop offline schema applied on disposable databases"
+          echo "Attach this run's log URL and outputs to 10_PROJECT_CONTROL_v3_19/M0_M3_GATE_EVIDENCE_REGISTER_v3_19.csv before gate acceptance."

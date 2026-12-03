@@ -1,0 +1,61 @@
+path,document,version,status
+(section header),SECTION — Owner-approved baseline (Master SRS v3.5 + scope),,Owner-approved baseline; independent approvals pending
+(section header),SECTION — Owner-approved baseline (ClothHub target system),,Owner-approved baseline; independent approvals pending
+(section header),SECTION — Owner approval record,,APPROVED - SRS-APP-000
+(section header),SECTION — Formal approval register,,Owner approval recorded; independent role approvals pending
+(section header),SECTION — Approved decisions (DEC-001..024),,Canonical approved decision IDs DEC-001..024
+(section header),SECTION — Open gates (OPEN-GATE-001..017),,OPEN-GATE-001..017
+(section header),SECTION — Open gate action tracker summary,,All 17 owner-authorized in principle
+(section header),SECTION — Requirement traceability (RTM),,Current requirement-to-artifact mapping
+(section header),SECTION — Requirement artifact register,,Stable artifact IDs and allocated/planned state
+(section header),SECTION — Milestone roadmap,,Current milestone and dependency authority
+(section header),SECTION — Milestone requirements briefs,,Current
+(section header),SECTION — Implementation plans,,Current
+(section header),SECTION — Specifications,,Current
+(section header),SECTION — Offline schemas and reference,,Current
+(section header),SECTION — Local check results,,PLANNED / NOT_RUN
+(section header),SECTION — Project control: change control,,Current
+(section header),SECTION — Project control: CI runtime role,,Current
+(section header),SECTION — Project control: gate evidence,,Current
+(section header),SECTION — Project control: runtime execution,,Current
+(section header),SECTION — Project control: status dashboard,,Current
+(section header),SECTION — M0-M3 gate evidence register,,OPEN
+(section header),SECTION — M4 entry decision,,BLOCKED by default
+(section header),SECTION — Evidence (BUILD_EVIDENCE),,Current
+(section header),SECTION — Changelog,,Current
+(section header),SECTION — Package manifests,,Current
+(section header),SECTION — Integrity manifests,,Current
+10_PROJECT_CONTROL_v3_19/ACCEPTANCE_TEST_EXECUTION_REGISTER_v3_19.csv,ACCEPTANCE_TEST_EXECUTION_REGISTER_v3_19.csv,3.19,current project control
+10_PROJECT_CONTROL_v3_19/ACCEPTANCE_TEST_REGISTER_SUMMARY_v3_19.md,ACCEPTANCE_TEST_REGISTER_SUMMARY_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/BASELINE_FREEZE_AND_CHANGE_CONTROL_v3_19.md,BASELINE_FREEZE_AND_CHANGE_CONTROL_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/CI_RUNTIME_ROLE_CHANGE_v3_19.md,CI_RUNTIME_ROLE_CHANGE_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/GATE_EVIDENCE_RECORD_TEMPLATE_v3_19.md,GATE_EVIDENCE_RECORD_TEMPLATE_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/LOCAL_CHECK_RESULTS_v3_19.txt,LOCAL_CHECK_RESULTS_v3_19.txt,3.19,current project control
+10_PROJECT_CONTROL_v3_19/M0_M3_GATE_EVIDENCE_REGISTER_v3_19.csv,M0_M3_GATE_EVIDENCE_REGISTER_v3_19.csv,3.19,current project control
+10_PROJECT_CONTROL_v3_19/M0_M3_GATE_STATUS_v3_19.md,M0_M3_GATE_STATUS_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/M0_M3_RUNTIME_EXECUTION_AND_EVIDENCE_v3_19.md,M0_M3_RUNTIME_EXECUTION_AND_EVIDENCE_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/M4_ENTRY_DECISION_TEMPLATE_v3_19.md,M4_ENTRY_DECISION_TEMPLATE_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/OPEN_GATE_ACTION_TRACKER_v3_19.csv,OPEN_GATE_ACTION_TRACKER_v3_19.csv,3.19,current project control
+10_PROJECT_CONTROL_v3_19/OPEN_GATE_REGISTER_SUMMARY_v3_19.md,OPEN_GATE_REGISTER_SUMMARY_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/PROJECT_STATUS_DASHBOARD_v3_19.md,PROJECT_STATUS_DASHBOARD_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/SRS_CHANGE_REQUEST_TEMPLATE_v3_19.md,SRS_CHANGE_REQUEST_TEMPLATE_v3_19.md,3.19,current project control
+10_PROJECT_CONTROL_v3_19/SRS_FORMAL_APPROVAL_REGISTER_v3_19.csv,SRS_FORMAL_APPROVAL_REGISTER_v3_19.csv,3.19,current project control
+10_PROJECT_CONTROL_v3_19/SRS_OWNER_APPROVAL_RECORD_v3_19.md,SRS_OWNER_APPROVAL_RECORD_v3_19.md,3.19,current project control
+CLAUDE.md,CLAUDE.md,3.19,current source/control
+00_START_HERE.md,00_START_HERE.md,3.19,current source/control
+DOCUMENT_INDEX_v3_19.md,DOCUMENT_INDEX_v3_19.md,3.19,current source/control
+VERSION_PRECEDENCE_v3_19.txt,VERSION_PRECEDENCE_v3_19.txt,3.19,current source/control
+CHANGELOG_v3_19_Runtime_Gate_Progress.md,CHANGELOG_v3_19_Runtime_Gate_Progress.md,3.19,current source/control
+tools/validate_ci_runtime_role.py,validate_ci_runtime_role.py,3.19,current source/control
+03_CODE/laravel-api/database/tests/ci_enable_runtime_login.sql,ci_enable_runtime_login.sql,3.19,current source/control
+03_CODE/laravel-api/database/tests/verify_ci_runtime_login.sql,verify_ci_runtime_login.sql,3.19,current source/control
+03_CODE/laravel-api/tests/Feature/RuntimeDatabaseRoleTest.php,RuntimeDatabaseRoleTest.php,3.19,current source/control
+.github/workflows/m0-foundation.yml,m0-foundation.yml,3.19,current source/control
+BUILD_EVIDENCE_v3_19.md,BUILD_EVIDENCE_v3_19.md,3.19,current source/control
+DOCUMENT_REGISTER_v3_19.csv,DOCUMENT_REGISTER_v3_19.csv,3.19,current source/control
+PACKAGE_MANIFEST_CURRENT_ONLY_v3_19.csv,PACKAGE_MANIFEST_CURRENT_ONLY_v3_19.csv,3.19,current source/control
+SHA256SUMS_CURRENT_ONLY_v3_19.txt,SHA256SUMS_CURRENT_ONLY_v3_19.txt,3.19,current source/control
+tools/validate_v3_18_project_control.py,validate_v3_18_project_control.py,3.19,current project control
+tools/rotate-local-superuser.js,rotate-local-superuser.js,3.19,current project control
+02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/IMPLEMENTATION_PRECEDENCE_v3_11.txt,IMPLEMENTATION_PRECEDENCE_v3_11.txt,3.19,current project control
+02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/IMPLEMENTATION_PRECEDENCE_v3_10.txt,IMPLEMENTATION_PRECEDENCE_v3_10.txt,3.19,current project control

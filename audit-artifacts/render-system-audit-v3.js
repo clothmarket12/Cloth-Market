@@ -25,10 +25,22 @@ const clsBadge = (s) => {
   const c = { 'Confirmed Issue': '#b00020', 'Potential Risk / Requires Validation': '#6b7280' }[s] || '#555';
   return `<span style="background:${c};color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">${esc(s)}</span>`;
 };
+// Remediation status badge (SYS5 report stamping, 2026-12-04).
+const fixBadge = (s) => {
+  if (!s) return '';
+  const c = {
+    FIXED: '#0e6f66',
+    'FIXED (runtime proof pending hosted CI)': '#0e6f66',
+    PARTIAL: '#b87414',
+    'DOCUMENTED DECISION': '#6b7280'
+  }[s] || '#555';
+  return `<span style="background:${c};color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">${esc(s)}</span>`;
+};
 
 const F = d.findings ?? [];
 const bySev = (s) => F.filter((f) => f.severity === s).length;
 const byCat = (re) => F.filter((f) => re.test(f.category)).length;
+const byFix = (s) => F.filter((f) => f.fixStatus === s).length;
 
 const sections = [
   ['1. Executive Summary', d.executiveSummary],
@@ -77,7 +89,7 @@ function matrixTable(rows) {
 
 function findingCard(f) {
   return `<div class="finding" id="${esc(f.id)}">
-    <div class="fhead">${sevBadge(f.severity)} ${clsBadge(f.classification)}
+    <div class="fhead">${sevBadge(f.severity)} ${clsBadge(f.classification)} ${fixBadge(f.fixStatus)}
       <b>${esc(f.id)}</b> — ${esc(f.category)} <span class="plat">${esc(f.platform)}</span></div>
     <div class="fbody">
       <p><b>Location:</b> ${esc(f.location)}</p>
@@ -139,6 +151,12 @@ const html = `<!DOCTYPE html>
     <div class="kpi"><b>${t.medium}</b>Medium</div>
     <div class="kpi"><b>${t.low}</b>Low</div>
     <div class="kpi"><b>${F.length}</b>Total</div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><b>${byFix('FIXED') + byFix('FIXED (runtime proof pending hosted CI)')}</b>FIXED</div>
+    <div class="kpi"><b>${byFix('PARTIAL')}</b>Partial</div>
+    <div class="kpi"><b>${byFix('DOCUMENTED DECISION')}</b>Documented decision</div>
   </div>
 
   <div class="verdict"><b>Audit coverage:</b> ${esc(d.verdict)}</div>

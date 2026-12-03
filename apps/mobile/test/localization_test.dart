@@ -49,8 +49,9 @@ void main() {
     expect(l10n.localeName, 'ur');
     expect(find.text(l10n.appTitle), findsOneWidget);
     expect(find.text(l10n.loginButton), findsOneWidget);
-    // The app title itself is Urdu script, proving the ur ARB is active.
-    expect(l10n.appTitle, 'کلاتھ مارکیٹ پوس');
+    // The login button is Urdu script, proving the ur ARB is active; the
+    // product brand stays Latin in both languages.
+    expect(l10n.appTitle, 'ClothHub POS');
     expect(Directionality.of(ctx), TextDirection.rtl);
   });
 

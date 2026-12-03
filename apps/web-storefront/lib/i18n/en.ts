@@ -74,7 +74,7 @@ export const en: Messages = {
 
   // Shop directory
   'dir.shopsIn': 'Shops in {city}',
-  'dir.allShops': 'Shops on ClothMarket',
+  'dir.allShops': 'Shops on ClothHub',
   'dir.showAllCities': 'Show all cities',
   'dir.loadShops': 'Could not load shops',
   'dir.loadFailed': 'Could not load the shop directory right now.',
@@ -103,6 +103,8 @@ export const en: Messages = {
   'status.queued': 'Queued',
   'status.sent': 'Sent',
   'status.dispute_refund': 'Dispute refund',
+  // SYS5-WEB-007: fallback badge label for a status value with no translation.
+  'status.unknown': 'Unknown',
   'account.shopPrefix': 'Shop: {slug}',
   'account.orders': 'Orders ({count})',
   'account.noOrders': 'No orders yet.',
@@ -136,6 +138,8 @@ export const en: Messages = {
   'account.phoneInvalid': 'Please enter a valid 11-digit Pakistani phone number.',
   'account.sendFailed': 'Could not send code',
   'account.invalidCode': 'Invalid or expired code',
+  // SYS5-WEB-005: verify-step timeout must not reuse the send-step message.
+  'account.verifyTimeout': 'Verification timed out — please request a new code and try again.',
   'account.shop': 'Shop',
   'account.shopLoading': 'Loading shops…',
   'account.shopPlaceholder': 'Select a shop',
@@ -264,7 +268,8 @@ export const en: Messages = {
   'track.notFound': 'Order not found — check the order number and phone number.',
   'track.failed': 'Unable to track order right now. Please try again.',
   'track.unreachable': 'Unable to reach order tracking right now. Please check your connection and retry.',
-  'track.trackingNo': 'Tracking: {no}',
+  // SYS5-WEB-003: label only — the number is rendered bidi-isolated in <Ltr>.
+  'track.trackingNo': 'Tracking:',
   'track.returnSubmitted': 'Return request submitted — the shop will review it.',
   'track.returnExpired': 'The 7-day return window for this delivered order has expired.',
   'track.items': 'Items',
@@ -292,16 +297,16 @@ export const en: Messages = {
   'lang.label': 'Switch language',
 
   // Metadata (cms-006): server-rendered <title>/description per locale.
-  'meta.homeTitle': 'ClothMarket — Pakistan neighbourhood fashion & boutiques online',
+  'meta.homeTitle': 'ClothHub — Pakistan neighbourhood fashion & boutiques online',
   'meta.homeDesc':
     'Shop lawn, kameez, shalwar, and everyday wear from verified Pakistani boutiques with cash on delivery, live tracking, and 7-day shop-verified returns.',
   'meta.shopFallbackTitle': 'Shop',
   'meta.shopFallbackDesc':
     'Browse and order with cash on delivery, live tracking, and 7-day shop-verified returns.',
   'meta.trackTitle': 'Track your order',
-  'meta.trackDesc': 'Track your ClothMarket order with your order number and phone number.',
+  'meta.trackDesc': 'Track your ClothHub order with your order number and phone number.',
   'meta.accountTitle': 'My account',
-  'meta.accountDesc': 'View your ClothMarket orders and delivery details.',
+  'meta.accountDesc': 'View your ClothHub orders and delivery details.',
   'meta.checkoutTitle': 'Checkout',
   'meta.checkoutDesc': 'Complete your order with cash on delivery.',
   'meta.productFallbackTitle': 'Product'

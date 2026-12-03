@@ -415,7 +415,7 @@ export default function CheckoutClient() {
     return (
       <main className="container">
         <header className="header">
-          <span className="brand"><span className="mark">C</span> ClothMarket</span>
+          <span className="brand"><span className="mark">C</span> ClothHub</span>
           <nav className="links">
             <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.backToShop')}</LocaleLink>
             <LangToggle />
@@ -425,7 +425,8 @@ export default function CheckoutClient() {
           <div className="tick">✓</div>
           <h1>{t('checkout.orderPlaced')}</h1>
           <p style={{ margin: '10px 0 4px' }}>
-            {t('checkout.order')} <strong>{order.number}</strong> · {t('checkout.total')}{' '}
+            {/* SYS5-WEB-003: the order number is bidi-isolated LTR. */}
+            {t('checkout.order')} <strong><Ltr>{order.number}</Ltr></strong> · {t('checkout.total')}{' '}
             <strong>
               <Ltr>{formatPaisa(order.totalPaisa)}</Ltr>
             </strong>{' '}
@@ -479,7 +480,7 @@ export default function CheckoutClient() {
   return (
     <main className="container">
       <header className="header">
-        <span className="brand"><span className="mark">C</span> ClothMarket</span>
+        <span className="brand"><span className="mark">C</span> ClothHub</span>
         <nav className="links">
           <LocaleLink href={'/s/' + encodeURIComponent(slug)}>{t('checkout.shopLink')}</LocaleLink>
           <LangToggle />

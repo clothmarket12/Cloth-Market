@@ -11,11 +11,13 @@ import { marketplaceQueryString, parseMarketplaceParams } from '@/lib/marketplac
 import { MarketplaceResult, normalizeMarketplaceResults } from '@/lib/marketplace-search';
 import CardImage from './CardImage';
 
-export default function MarketplaceSearch({ initialQuery = '' }: { initialQuery?: string }) {
+export default function MarketplaceSearch() {
   const { t, lang } = useI18n();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [q, setQ] = useState(initialQuery);
+  // SYS5-WEB-008: q is initialized only from the URL searchParams effect below
+  // (the URL is authoritative); the old initialQuery prop was never passed.
+  const [q, setQ] = useState('');
   const [city, setCity] = useState('');
   const [maxPricePaisa, setMaxPricePaisa] = useState<number | null>(null);
   const [results, setResults] = useState<MarketplaceResult[]>([]);

@@ -1,4 +1,4 @@
-# ClothMarket · Platform Admin Console (web-admin)
+# ClothHub · Platform Admin Console (web-admin)
 
 Platform-admin console (JWT + OTP + TOTP sign-in) for shop lifecycle, billing,
 outbox, users, reports, ops and settings — and the in-console shop workspace
@@ -27,7 +27,7 @@ POST /admin/shops/{id}/support-session; the dashboard exchanges it for a
 15-minute read-only scoped token at POST /admin/support-session/exchange.
 The scoped token never appears in the console DOM.
 
-## Language policy (accepted limitation — AUD-C1-035)
+## Language policy (recorded decision — SYS5-ADM-004; accepted limitation AUD-C1-035)
 
 The platform-admin console is **English-only by accepted decision**. Unlike
 the shop dashboard, storefront and mobile app (which ship en/ur dictionaries

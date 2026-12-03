@@ -359,7 +359,10 @@ export class TypeOrmOrdersRepository extends OrdersRepository {
         .leftJoinAndSelect('o.items', 'i')
         .leftJoinAndSelect('o.payments', 'p')
         .where('o.tenantId = :tenantId', { tenantId })
+        // SYS5-API-005: keyset-stable total order (createdAt, id) so pagination
+        // is total and stable even when several orders share a timestamp.
         .orderBy('o.createdAt', 'DESC')
+        .addOrderBy('o.id', 'DESC')
         .skip((page - 1) * size)
         .take(size);
       if (filters.status) qb.andWhere('o.status = :status', { status: filters.status });

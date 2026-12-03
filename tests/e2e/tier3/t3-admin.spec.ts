@@ -77,7 +77,7 @@ test.describe('t3-admin', () => {
 
     await page.goto(state.adminUrl!, { waitUntil: 'domcontentloaded', timeout: 90_000 });
     // SYS3-ADM-001 boot gate: without a token the shell renders the OTP+2FA
-    // login card directly (no toggle) — the 'ClothMarket · Admin' shell
+    // login card directly (no toggle) — the 'ClothHub · Admin' shell
     // heading appears after sign-in. Assert the login surface here.
     await expect(page.getByPlaceholder('Admin phone')).toBeVisible({ timeout: 60_000 });
 
@@ -114,7 +114,7 @@ test.describe('t3-admin', () => {
       console.log('admin verify:', verifyInfo);
       try {
         await page.getByText('Sign out (JWT)').waitFor({ timeout: 8_000 });
-        await expect(page.getByText('ClothMarket · Admin')).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText('ClothHub · Admin')).toBeVisible({ timeout: 15_000 });
         signedIn = true;
       } catch {
         // Decide from the SERVER response (verifyInfo carries status + body):

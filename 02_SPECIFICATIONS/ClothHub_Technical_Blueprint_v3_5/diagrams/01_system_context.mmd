@@ -1,0 +1,82 @@
+flowchart TB
+  subgraph Clients[ClothHub client applications]
+    CUST[Customer Flutter App]
+    MERCH[Merchant Staff Flutter App]
+    DESK[Tauri v2 Desktop POS]
+    WEBPOS[Browser Web POS]
+    STORE[Tenant Web Storefront]
+    MARKET[Central Marketplace]
+    TENANT[Tenant Admin Web]
+    PLATFORM[Full Platform Admin Web]
+    SUPPLIER[Supplier Portal]
+  end
+  subgraph Edge[Edge and identity]
+    CDN[CDN and WAF]
+    API[API Gateway and Backend for Frontend]
+    ID[OIDC Identity, MFA and Session]
+    AUTH[Central RBAC ABAC and Entitlement Checks]
+  end
+  subgraph Core[Shared ClothHub business services]
+    TEN[Tenancy and Organization]
+    CAT[Apparel Catalogue and Pricing]
+    INV[Inventory and Warehouse]
+    POS[POS and Sales]
+    ORD[Commerce and Orders]
+    MKT[Marketplace and Seller Ledger]
+    PAY[Payment and Settlement Adapters]
+    SHIP[Shipping and Courier Adapters]
+    CRM[CRM and Loyalty]
+    FIN[Finance and Accounting]
+    SAAS[Subscription and Module Entitlements]
+    AI[AI Agent Orchestrator and Tool Gateway]
+  end
+  subgraph Data[Country data planes]
+    PK[Pakistan Data Plane]
+    IN[India Data Plane]
+    BD[Bangladesh Data Plane]
+  end
+  CUST --> CDN
+  MERCH --> API
+  DESK --> API
+  WEBPOS --> API
+  STORE --> CDN
+  MARKET --> CDN
+  TENANT --> API
+  PLATFORM --> API
+  SUPPLIER --> API
+  CDN --> API
+  API --> ID
+  API --> AUTH
+  AUTH --> TEN
+  AUTH --> SAAS
+  API --> CAT
+  API --> INV
+  API --> POS
+  API --> ORD
+  API --> MKT
+  API --> PAY
+  API --> SHIP
+  API --> CRM
+  API --> FIN
+  API --> AI
+  CAT --> PK
+  INV --> PK
+  POS --> PK
+  ORD --> PK
+  MKT --> PK
+  PAY --> PK
+  SHIP --> PK
+  CRM --> PK
+  FIN --> PK
+  SAAS --> IN
+  SAAS --> BD
+  subgraph Integrations[External provider adapters]
+    PG[Payment Providers]
+    CG[Courier Providers]
+    TAX[Tax and E-Invoice Providers]
+    MSG[SMS Email Push and WhatsApp]
+  end
+  PAY --> PG
+  SHIP --> CG
+  FIN --> TAX
+  Core --> MSG

@@ -1,0 +1,56 @@
+erDiagram
+  TENANT ||--o{ PRODUCT : owns
+  PRODUCT ||--|{ PRODUCT_MEDIA : has
+  PRODUCT ||--o| PRODUCT_VISIBILITY : has
+  PRODUCT ||--o{ PRODUCT_REVIEW : receives
+  CUSTOMER ||--o{ PRODUCT_REVIEW : writes
+  ORDER_LINE o|--o| PRODUCT_REVIEW : verifies
+  PRODUCT_REVIEW ||--o{ REVIEW_SENTIMENT : analyzed_as
+  PRODUCT_REVIEW ||--o{ REVIEW_MODERATION_ACTION : moderated_by
+  DEVICE ||--o{ OFFLINE_QUOTA_LEASE : receives
+  DEVICE ||--o{ OFFLINE_COMMAND_OUTBOX : queues
+  PRODUCT_VARIANT ||--o{ OFFLINE_QUOTA_LEASE : allocates
+  PRODUCT {
+    uuid id PK
+    uuid tenant_id FK
+    string name
+    string status
+  }
+  PRODUCT_MEDIA {
+    uuid id PK
+    uuid product_id FK
+    string media_type
+    string object_key
+    string external_video_id
+    int duration_seconds
+    int width_px
+    int height_px
+    int sort_order
+    boolean is_primary
+    string processing_status
+  }
+  PRODUCT_VISIBILITY {
+    uuid product_id PK,FK
+    string visibility
+    uuid changed_by
+    datetime changed_at
+  }
+  PRODUCT_REVIEW {
+    uuid id PK
+    uuid product_id FK
+    uuid customer_id FK
+    uuid order_line_id FK
+    int star_rating
+    text comment
+    boolean verified_purchase
+    string publication_status
+  }
+  REVIEW_SENTIMENT {
+    uuid id PK
+    uuid review_id FK
+    string model_version
+    string language
+    string sentiment_label
+    float confidence
+    json aspect_scores
+  }

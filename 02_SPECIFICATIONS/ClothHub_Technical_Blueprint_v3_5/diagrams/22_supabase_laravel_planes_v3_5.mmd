@@ -1,0 +1,34 @@
+flowchart LR
+  subgraph CP[Global Control Plane - minimal metadata]
+    Registry[Tenant and country registry]
+    Plans[Plans, modules, prices]
+    Subs[Subscriptions and entitlements]
+    Identity[Global identity directory]
+  end
+  subgraph Country[Country Data Plane - Supabase PostgreSQL]
+    Laravel[Laravel API / Domain Actions]
+    DB[(Supabase PostgreSQL)]
+    Media[Object storage adapter - provider TBD]
+    Search[Search projection - provider TBD]
+    Queue[Queue / Outbox / Workers]
+  end
+  subgraph Mobile[Flutter Mobile POS]
+    SQLite[(SQLite offline DB)]
+    MSync[Sync engine / outbox]
+  end
+  subgraph Desktop[Tauri v2 Desktop POS]
+    PG[(Local PostgreSQL service)]
+    DSync[Rust sync bridge]
+  end
+  Flutter[Flutter Customer / Merchant apps] --> Laravel
+  Web[Web Storefront / Web POS / Admin] --> Laravel
+  Tauri[Tauri WebView UI] --> DSync --> PG
+  MSync <--> SQLite
+  MSync <-->|TLS API sync| Laravel
+  DSync <-->|TLS API sync| Laravel
+  Laravel <--> DB
+  Laravel <--> Registry
+  Laravel <--> Subs
+  Laravel --> Queue
+  Queue --> Search
+  Laravel --> Media

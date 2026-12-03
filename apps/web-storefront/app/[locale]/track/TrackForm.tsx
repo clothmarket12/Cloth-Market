@@ -3,7 +3,7 @@
 import Notice from '@/app/components/Notice';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Ltr, useI18n } from '@/lib/i18n';
+import { Ltr, statusLabel, useI18n } from '@/lib/i18n';
 import {
   API_BASE,
   createDispute,
@@ -274,14 +274,19 @@ export default function TrackForm() {
                 (result.status === 'delivered' ? 'ok' : result.status === 'cancelled' ? 'warn' : 'info')
               }
             >
-              {t('status.' + result.status)}
+              {statusLabel(t, result.status)}
             </span>
-            {result.trackingNo ? ' · ' + t('track.trackingNo', { no: result.trackingNo }) : ''}
+            {result.trackingNo ? (
+              <>
+                {/* SYS5-WEB-003: the tracking number is bidi-isolated LTR. */}
+                {' · ' + t('track.trackingNo')} <Ltr>{result.trackingNo}</Ltr>
+              </>
+            ) : ''}
           </p>
           <ol className="timeline">
             {result.timeline.map((ev, i) => (
               <li key={ev.status + '-' + ev.at + '-' + i}>
-                <span>{t('status.' + ev.status)}</span>
+                <span>{statusLabel(t, ev.status)}</span>
                 <span className="muted"><Ltr>{formatPktDateTime(ev.at)}</Ltr></span>
               </li>
             ))}

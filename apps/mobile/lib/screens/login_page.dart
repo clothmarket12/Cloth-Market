@@ -103,7 +103,9 @@ class _LoginPageState extends State<LoginPage> {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                   ),
-                  if (widget.sessionExpired) ...[
+                  // SYS5-MOB-003: sign-out also passes pendingSalesCount, so
+                  // the same SAME-shop warning shows after a manual sign-out.
+                  if (widget.sessionExpired || widget.pendingSalesCount > 0) ...[
                     const SizedBox(height: 12),
                     Card(
                       color: Theme.of(context).colorScheme.errorContainer,

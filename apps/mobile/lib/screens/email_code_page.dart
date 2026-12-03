@@ -47,6 +47,7 @@ class _EmailCodePageState extends State<EmailCodePage> {
 
   Future<void> _verify() async {
     if (_busy) return;
+    final l10n = AppLocalizations.of(context)!;
     setState(() {
       _busy = true;
       _error = null;
@@ -57,14 +58,33 @@ class _EmailCodePageState extends State<EmailCodePage> {
         'code': _code.text.trim(),
         'remember_me': widget.rememberMe,
       });
+      final user = res['user'] as Map<String, dynamic>?;
+      final userId = user?['id'] as String?;
+      final userRole = user?['role'] as String?;
+      // SYS5-XSYS-007: snake_case tenant_id, matching /auth/otp/verify and
+      // /auth/refresh — one canonical shape across all auth endpoints.
+      final tenantId = user?['tenant_id']?.toString();
+      // SYS5-MOB-002: a login that does not establish a COMPLETE identity
+      // (token, user id, role, tenant) is an error state — never proceed as a
+      // hardcoded owner.
+      if (res['access_token'] == null ||
+          user == null ||
+          userId == null ||
+          userId.isEmpty ||
+          userRole == null ||
+          userRole.isEmpty ||
+          tenantId == null ||
+          tenantId.isEmpty) {
+        if (!mounted) return;
+        setState(() => _error = l10n.loginFailed);
+        return;
+      }
       api.accessToken = res['access_token'] as String?;
       api.refreshToken = res['refresh_token'] as String?;
-      final user = res['user'] as Map<String, dynamic>?;
-      api.userPhone = (user?['phone'] as String?) ?? widget.identifier;
-      api.userId = (user?['id'] as String?) ?? api.userId;
-      api.role = (user?['role'] as String?) ?? 'owner';
-      final tenantId = user?['tenantId']?.toString();
-      if (tenantId != null) api.tenantId = tenantId;
+      api.userPhone = (user['phone'] as String?) ?? widget.identifier;
+      api.userId = userId;
+      api.role = userRole;
+      api.tenantId = tenantId;
       await saveConnection();
       if (!mounted) return;
       Navigator.of(context).pop(true);

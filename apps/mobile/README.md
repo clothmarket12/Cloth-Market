@@ -1,4 +1,4 @@
-# ClothMarket · Mobile POS (mobile)
+# ClothHub · Mobile POS (mobile)
 
 Offline-first Flutter mobile POS and shop-management app (EN/UR with RTL):
 barcode scanning (mobile_scanner), cart + PIN elevation, sales with a local

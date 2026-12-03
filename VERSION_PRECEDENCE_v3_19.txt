@@ -1,0 +1,10 @@
+CLOTHHUB VERSION PRECEDENCE — v3.19 CURRENT-FILES-ONLY EDITION
+
+1. Master SRS v3.5 is the owner-approved scope baseline (SRS-APP-000, 2026-12-04), subject to independent role/country approval where required.
+2. DEC-001..DEC-024 are the canonical accepted product decisions. OPEN-GATE-001..017 remain evidence/approval gates, not decisions.
+3. v3.19 is the current CI/runtime-gate handoff and current project-control authority under 10_PROJECT_CONTROL_v3_19/.
+4. The latest available requirement traceability, artifact allocation and milestone mapping records are v3.16: 00_AI_AGENT_GUIDE/REQUIREMENT_TRACEABILITY_v3_16.csv, REQUIREMENT_ARTIFACT_REGISTER_v3_16.csv, and 08_MILESTONE_ROADMAP/REQUIREMENT_MILESTONE_MAP_v3_16.csv. They remain the current mapping records because no later replacement is present in v3.19.
+5. The M-Series milestone brief v3.16 is the latest available detailed milestone brief. Its delivery scope is governed by Master SRS v3.5 and current execution/gate status is governed by v3.19 controls.
+6. Detailed v3.4 companion specifications remain applicable only where not refined by the v3.5 deliverables. The v3.4 Master SRS, start guide and decision register are superseded by their v3.5 versions and are not included in this current-only package.
+7. No runtime gate is closed by source presence or static checks. Use actual hosted CI evidence and accountable sign-off.
+8. M4 remains blocked until M0–M3 are runtime/release accepted and the M4 entry approval is signed.

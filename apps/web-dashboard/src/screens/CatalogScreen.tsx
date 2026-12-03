@@ -77,6 +77,23 @@ const FALLBACK_TAX_CLASSES: TaxClassOption[] = [
   { code: 'std', rate_bps: 1700 }
 ];
 
+/** SYS5-ADM-005: mint an idempotency key that works in non-secure contexts too
+ * (crypto.randomUUID is undefined over plain HTTP). getRandomValues covers
+ * every HTTPS context; Math.random is the last resort for exotic embeds. */
+function safeUUID(): string {
+  const c = typeof crypto !== 'undefined' ? crypto : null;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  if (c && typeof c.getRandomValues === 'function') {
+    const b = c.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40; // RFC 4122 version 4
+    b[8] = (b[8] & 0x3f) | 0x80; // RFC 4122 variant
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+  }
+  const rnd = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, '0');
+  return rnd() + rnd() + '-' + rnd() + '-4' + rnd().slice(1) + '-' + (Math.floor(Math.random() * 4) + 8).toString(16) + rnd() + '-' + rnd() + rnd() + rnd();
+}
+
 export default function CatalogScreen() {
   const { t } = useI18n();
   // cs-06: owner-only catalog mutations (POST/PATCH/DELETE products,
@@ -245,7 +262,7 @@ export default function CatalogScreen() {
     // PIN-reprompt retries below, and only dropped once the adjustment commits —
     // so a later, intentional +/− click starts a fresh logical adjustment.
     const slot = productId + '|' + variantId + '|' + delta;
-    const idempotencyKey = adjustIdemKeys.current[slot] ?? (adjustIdemKeys.current[slot] = crypto.randomUUID());
+    const idempotencyKey = adjustIdemKeys.current[slot] ?? (adjustIdemKeys.current[slot] = safeUUID());
     try {
       let elevationToken = '';
       for (let attempt = 0; ; attempt += 1) {

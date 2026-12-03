@@ -1,0 +1,108 @@
+erDiagram
+  COUNTRY_PLANE ||--o{ TENANT : hosts
+  TENANT ||--o{ LEGAL_ENTITY : owns
+  TENANT ||--o{ BRANCH : operates
+  TENANT ||--o{ TENANT_MEMBERSHIP : grants
+  TENANT ||--o{ PRODUCT_STYLE : catalogs
+  PRODUCT_STYLE ||--|{ PRODUCT_VARIANT : has
+  PRODUCT_VARIANT ||--o{ BARCODE : identified_by
+  BRANCH ||--o{ STOCK_LOCATION : contains
+  STOCK_LOCATION ||--o{ STOCK_MOVEMENT : records
+  PRODUCT_VARIANT ||--o{ STOCK_MOVEMENT : moves
+  PRODUCT_VARIANT ||--o{ STOCK_BALANCE : projected_as
+  BRANCH ||--o{ REGISTER : contains
+  REGISTER ||--o{ REGISTER_SHIFT : opens
+  REGISTER_SHIFT ||--o{ SALE : records
+  SALE ||--|{ SALE_LINE : contains
+  SALE_LINE }o--|| PRODUCT_VARIANT : sells
+  SALE ||--o{ TENDER : paid_by
+  CUSTOMER_IDENTITY ||--o{ TENANT_CUSTOMER_PROFILE : links
+  CUSTOMER_IDENTITY ||--o{ CUSTOMER_ORDER : places
+  CUSTOMER_ORDER ||--|{ ORDER_LINE : contains
+  CUSTOMER_ORDER ||--o{ SELLER_SUB_ORDER : split_into
+  SELLER_SUB_ORDER ||--o{ SHIPMENT : fulfilled_by
+  SELLER_SUB_ORDER ||--o{ SELLER_LEDGER_ENTRY : posts
+  PAYMENT_INTENT ||--o{ PAYMENT_EVENT : receives
+  PAYMENT_INTENT ||--o{ REFUND : may_have
+  LEGAL_ENTITY ||--o{ JOURNAL : posts
+  JOURNAL ||--|{ JOURNAL_LINE : contains
+  SUBSCRIPTION ||--|{ SUBSCRIPTION_ITEM : contains
+  SUBSCRIPTION_ITEM }o--|| MODULE : enables
+  DEVICE ||--o{ OFFLINE_QUOTA_LEASE : receives
+  DEVICE ||--o{ OFFLINE_COMMAND : records
+  OFFLINE_COMMAND ||--o{ SYNC_CONFLICT : may_create
+
+  COUNTRY_PLANE {
+    uuid id PK
+    string country_code
+  }
+  TENANT {
+    uuid id PK
+    uuid country_plane_id FK
+    string status
+  }
+  LEGAL_ENTITY {
+    uuid id PK
+    uuid tenant_id FK
+    string functional_currency
+  }
+  BRANCH {
+    uuid id PK
+    uuid tenant_id FK
+    uuid legal_entity_id FK
+  }
+  PRODUCT_STYLE {
+    uuid id PK
+    uuid tenant_id FK
+    string style_code
+  }
+  PRODUCT_VARIANT {
+    uuid id PK
+    uuid style_id FK
+    string sku
+    string size
+    string color
+  }
+  STOCK_MOVEMENT {
+    uuid id PK
+    uuid tenant_id FK
+    uuid variant_id FK
+    decimal quantity_delta
+  }
+  CUSTOMER_ORDER {
+    uuid id PK
+    uuid customer_identity_id FK
+    string status
+  }
+  SELLER_SUB_ORDER {
+    uuid id PK
+    uuid order_id FK
+    uuid seller_tenant_id FK
+  }
+  PAYMENT_INTENT {
+    uuid id PK
+    string provider_reference
+    string status
+  }
+  JOURNAL {
+    uuid id PK
+    uuid legal_entity_id FK
+    string posting_status
+  }
+  JOURNAL_LINE {
+    uuid id PK
+    uuid journal_id FK
+    decimal debit_transaction
+    decimal credit_transaction
+    string transaction_currency
+    decimal debit_functional
+    decimal credit_functional
+    string functional_currency
+    decimal exchange_rate_to_functional
+    datetime exchange_rate_at
+  }
+  SUBSCRIPTION {
+    uuid id PK
+    uuid tenant_id FK
+    string state
+  }

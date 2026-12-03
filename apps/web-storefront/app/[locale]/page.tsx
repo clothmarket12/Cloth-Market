@@ -23,7 +23,7 @@ type HomePageProps = {
 
 // cms-006 + cms-020: canonical consolidates the /?q= /?city= /?max_price=
 // variants onto /<locale>. No title here — the layout's default (homeTitle)
-// renders without the '%s — ClothMarket' template (review fix: a page title
+// renders without the '%s — ClothHub' template (review fix: a page title
 // would double the brand suffix).
 export async function generateMetadata({
   params

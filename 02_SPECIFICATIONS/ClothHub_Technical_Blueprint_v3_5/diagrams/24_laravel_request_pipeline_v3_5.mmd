@@ -1,0 +1,14 @@
+flowchart TB
+  Client[Flutter / Tauri / Web Client]
+  Auth[Sanctum authentication]
+  Tenant[Trusted Country + Tenant Context]
+  Ent[Module Entitlement + Usage Check]
+  Policy[RBAC Policy + Scope + Approval]
+  Valid[Form Request + Idempotency]
+  Action[Domain Application Action]
+  Tx[PostgreSQL Transaction + Locks]
+  Outbox[Transactional Outbox + Audit]
+  Queue[Laravel Queue / Worker]
+  Adapter[Payment / Courier / Media / AI Adapter]
+  Client --> Auth --> Tenant --> Ent --> Policy --> Valid --> Action --> Tx
+  Tx --> Outbox --> Queue --> Adapter

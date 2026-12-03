@@ -1,0 +1,23 @@
+sequenceDiagram
+  participant D as POS Device (SQLite or local PostgreSQL)
+  participant L as Laravel Sync API
+  participant DB as Supabase PostgreSQL
+  participant Q as Stock Quota Lease
+  D->>L: Enroll device + register
+  L->>DB: Validate tenant, membership, device, permissions
+  L->>DB: Reserve device/variant stock quota
+  L->>Q: Sign lease + lines + expiry
+  L-->>D: Bootstrap snapshots + signed quota
+  Note over D: Offline: local transaction consumes quota and writes sale + outbox atomically
+  D->>L: Upload ordered signed command batch (idempotency keys)
+  L->>DB: Store command inbox (unique device/command/sequence)
+  L->>DB: Verify lease, signature, expiry, permissions and snapshots
+  alt Valid command
+    L->>DB: Commit canonical sale, stock ledger, invoice and accounting workflow
+    L-->>D: accepted + server IDs + cursor
+  else Conflict/review
+    L->>DB: Persist conflict evidence and pending resolution
+    L-->>D: conflict/review_required + reason
+  end
+  D->>L: Pull changes after cursor
+  L-->>D: Delta + next cursor

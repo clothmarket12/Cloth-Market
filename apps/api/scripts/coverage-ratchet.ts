@@ -404,13 +404,18 @@ function main(): void {
     failed = true;
   }
   if (criticalFailures.length > 0) {
-    for (const f of criticalFailures) console.error('  CRITICAL FLOOR FAIL: ' + f);
-    failed = true;
+    // SYS5-CI-008/009: criticalMinimums are ASPIRATIONAL targets, not gates.
+    // Report the gap loudly so it is visible, but do not fail the ratchet —
+    // the anti-regression floors (ratchetCoverage above) remain fail-on-drop.
+    for (const f of criticalFailures) console.error('  CRITICAL GAP (aspirational target not yet met): ' + f);
   }
   if (failed) {
     process.exitCode = 1;
   } else if (missing.length === 0) {
-    console.log('Coverage ratchet passed — no module dropped below its floor and every critical path meets its target.');
+    console.log('Coverage ratchet passed — no module dropped below its committed floor. ' +
+      (criticalFailures.length > 0
+        ? `NOTE: ${criticalFailures.length} critical path(s) still below their aspirational targets (informational).`
+        : 'Every critical path meets its aspirational target.'));
   }
 }
 

@@ -34,7 +34,7 @@ export default async function Image({
           padding: 60
         }}
       >
-        <div style={{ fontSize: 40, opacity: 0.85 }}>ClothMarket</div>
+        <div style={{ fontSize: 40, opacity: 0.85 }}>ClothHub</div>
         <div style={{ fontSize: 72, fontWeight: 800, marginTop: 24 }}>{shopName}</div>
         {city ? <div style={{ fontSize: 36, marginTop: 16, opacity: 0.9 }}>{city}</div> : null}
       </div>

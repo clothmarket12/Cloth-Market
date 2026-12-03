@@ -1,0 +1,20 @@
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Trial: trial activated
+  Draft --> PendingPayment: quote accepted
+  Trial --> Active: conversion payment/approval
+  Trial --> Expired: trial ends
+  PendingPayment --> Active: payment verified
+  PendingPayment --> PastDue: payment fails
+  Active --> PastDue: renewal fails
+  Active --> Restricted: policy threshold
+  Active --> Cancelled: cancellation scheduled
+  PastDue --> Grace: grace policy starts
+  Grace --> Active: payment recovered
+  Grace --> Restricted: grace expires
+  Restricted --> Active: balance/quota corrected
+  Restricted --> Suspended: suspension policy
+  Suspended --> Active: approved reactivation
+  Suspended --> Expired: contract ends
+  Cancelled --> Expired: paid term ends
+  Expired --> [*]
