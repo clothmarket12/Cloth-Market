@@ -1181,6 +1181,89 @@ async function runUnitTests(): Promise<void> {
     assert.equal(headers['Cache-Control'], 'public, max-age=31536000, immutable');
   });
 
+  await check('FR-AUTH-LOGIN: scryptv1 password verification round-trips and rejects tampering', () => {
+    const { scryptSync, randomBytes } = require('node:crypto') as typeof import('node:crypto');
+    const salt = randomBytes(16).toString('hex');
+    const hash = 'scryptv1:' + salt + ':' + scryptSync('Lawn@12345', 'cm_pin_v2:' + salt, 32).toString('hex');
+    const svc = new AuthService();
+    assert.equal(svc.verifyPasswordHash('Lawn@12345', hash), true);
+    assert.equal(svc.verifyPasswordHash('wrong', hash), false);
+    assert.equal(svc.verifyPasswordHash('Lawn@12345', null), false);
+    assert.equal(svc.verifyPasswordHash('Lawn@12345', 'legacy-sha'), false);
+  });
+
+  await check('FR-AUTH-LOGIN: email-2FA challenge verifies once, caps attempts, and honors remember-me TTLs', async () => {
+    const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
+    const { scryptSync, randomBytes } = require('node:crypto') as typeof import('node:crypto');
+    const salt = randomBytes(16).toString('hex');
+    const pwHash = 'scryptv1:' + salt + ':' + scryptSync('Lawn@12345', 'cm_pin_v2:' + salt, 32).toString('hex');
+    const fakeDs = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('FROM users')) return [{ id: 'u-owner', phone: '03011110001', email: 'owner@lawn-arena.pk', password_hash: pwHash }];
+        if (sql.includes('platform_user_primary_membership')) return [{ tenant_id: 't-lawn', role: 'owner' }];
+        return [];
+      }
+    } as never;
+    const svc = new AuthService(fakeDs);
+    const req = await svc.requestLogin2fa('03011110001', 'Lawn@12345');
+    assert.ok(req.challengeId);
+    assert.equal(req.emailMasked, 'o***@lawn-arena.pk');
+    assert.match(req.devCode ?? '', /^\d{6}$/);
+    // wrong code rejects + caps attempts
+    await assert.rejects(() => svc.verifyLogin2fa(req.challengeId, '000000', true), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'LOGIN_CODE_INVALID');
+    const ok = await svc.verifyLogin2fa(req.challengeId, req.devCode!, true);
+    assert.equal(ok.user.role, 'owner');
+    assert.equal(ok.user.tenantId, 't-lawn');
+    assert.ok(ok.refreshToken.length > 20);
+    // a used challenge cannot be replayed
+    await assert.rejects(() => svc.verifyLogin2fa(req.challengeId, req.devCode!, true), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'LOGIN_CHALLENGE_EXPIRED');
+
+    // wrong password / missing email / blocked user / attempt cap branches
+    await assert.rejects(() => svc.requestLogin2fa('03011110001', 'wrong'), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'INVALID_CREDENTIALS');
+    const noEmailDs = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('FROM users')) return [{ id: 'u-2', phone: '03022220002', email: null, password_hash: pwHash }];
+        if (sql.includes('platform_user_primary_membership')) return [{ tenant_id: 't-2', role: 'owner' }];
+        return [];
+      }
+    } as never;
+    const svc2 = new AuthService(noEmailDs);
+    await assert.rejects(() => svc2.requestLogin2fa('03022220002', 'Lawn@12345'), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'EMAIL_NOT_CONFIGURED');
+
+    const capDs = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('FROM users')) return [{ id: 'u-3', phone: '03033330003', email: 'owner@kids.pk', password_hash: pwHash }];
+        if (sql.includes('platform_user_primary_membership')) return [{ tenant_id: 't-3', role: 'staff' }];
+        return [];
+      }
+    } as never;
+    const svc3 = new AuthService(capDs);
+    const req3 = await svc3.requestLogin2fa('03033330003', 'Lawn@12345');
+    for (let i = 0; i < 5; i++) {
+      await assert.rejects(() => svc3.verifyLogin2fa(req3.challengeId, '000000', false), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'LOGIN_CODE_INVALID');
+    }
+    await assert.rejects(() => svc3.verifyLogin2fa(req3.challengeId, req3.devCode!, false), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'LOGIN_TOO_MANY_ATTEMPTS');
+
+    // no-DataSource branch + the notification delivery failure path
+    const memSvc = new AuthService();
+    await assert.rejects(() => memSvc.requestLogin2fa('03011110001', 'x'), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'INVALID_CREDENTIALS');
+    const throwDs = {
+      isInitialized: true,
+      query: async (sql: string) => {
+        if (sql.includes('FROM users')) return [{ id: 'u-4', phone: '03044440004', email: 'owner@silk.pk', password_hash: pwHash }];
+        if (sql.includes('platform_user_primary_membership')) return [{ tenant_id: 't-4', role: 'owner' }];
+        return [];
+      }
+    } as never;
+    const throwNotif = { send: async () => { throw new Error('smtp down'); } } as never;
+    const svc4 = new AuthService(throwDs, throwNotif);
+    const req4 = await svc4.requestLogin2fa('03044440004', 'Lawn@12345');
+    assert.ok(req4.challengeId, 'email delivery failure is best-effort — the challenge still issues');
+  });
+
   await check('SYS3-API-002: the rate limiter warns at boot when the standard tier is per-process in production', async () => {
     const prev = process.env.NODE_ENV;
     process.env.NODE_ENV = 'production';

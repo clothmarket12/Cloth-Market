@@ -1974,6 +1974,108 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open Settings'**
   String get openSettings;
+
+  /// No description provided for @loginFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Login failed — check your details and try again.'**
+  String get loginFailed;
+
+  /// No description provided for @signInSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to your shop workspace'**
+  String get signInSubtitle;
+
+  /// No description provided for @identifierLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Phone or email'**
+  String get identifierLabel;
+
+  /// No description provided for @identifierHint.
+  ///
+  /// In en, this message translates to:
+  /// **'03001234567 or you@shop.pk'**
+  String get identifierHint;
+
+  /// No description provided for @passwordLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Password'**
+  String get passwordLabel;
+
+  /// No description provided for @passwordHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Your account password'**
+  String get passwordHint;
+
+  /// No description provided for @rememberMe.
+  ///
+  /// In en, this message translates to:
+  /// **'Remember me'**
+  String get rememberMe;
+
+  /// No description provided for @forgotPassword.
+  ///
+  /// In en, this message translates to:
+  /// **'Forgot password?'**
+  String get forgotPassword;
+
+  /// No description provided for @forgotPasswordNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Password reset is managed by your shop administrator.'**
+  String get forgotPasswordNotice;
+
+  /// No description provided for @loginButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Login'**
+  String get loginButton;
+
+  /// No description provided for @createAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Create account'**
+  String get createAccount;
+
+  /// No description provided for @createAccountNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Shop onboarding happens on the ClothMarket website.'**
+  String get createAccountNotice;
+
+  /// No description provided for @emailCodeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the code from your email'**
+  String get emailCodeTitle;
+
+  /// No description provided for @emailCodeBody.
+  ///
+  /// In en, this message translates to:
+  /// **'We emailed a 6-digit sign-in code to {email}.'**
+  String emailCodeBody(Object email);
+
+  /// No description provided for @devCodeLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Dev code: {code}'**
+  String devCodeLabel(Object code);
+
+  /// No description provided for @verifyButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify & Sign In'**
+  String get verifyButton;
+
+  /// No description provided for @backToLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to login'**
+  String get backToLogin;
 }
 
 class _AppLocalizationsDelegate

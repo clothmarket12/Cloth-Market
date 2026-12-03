@@ -9,7 +9,7 @@ import 'l10n/app_localizations.dart';
 import 'locale.dart';
 import 'observability/redaction.dart';
 import 'offline_queue.dart';
-import 'screens/dev_login.dart';
+import 'screens/login_page.dart';
 import 'screens/home_shell.dart';
 
 // DEV-014 (6.25): crash reporting. Inert by default — the DSN is compiled in
@@ -106,7 +106,7 @@ class _ClothMarketAppState extends State<ClothMarketApp> {
         .length;
     _navigatorKey.currentState?.pushAndRemoveUntil(
       MaterialPageRoute<void>(
-        builder: (_) => DevLoginScreen(
+        builder: (_) => LoginPage(
           sessionExpired: true,
           pendingSalesCount: unsynced,
         ),
@@ -181,7 +181,7 @@ class _ClothMarketAppState extends State<ClothMarketApp> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))
         )
       ),
-      home: widget.signedIn ? const HomeShell() : const DevLoginScreen(),
+      home: widget.signedIn ? const HomeShell() : const LoginPage(),
     );
   }
 }

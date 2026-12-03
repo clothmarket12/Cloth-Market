@@ -33,7 +33,7 @@ class ApiClient {
   http.Client get client => _client ??= http.Client();
   set client(http.Client? c) => _client = c;
 
-  String baseUrl = 'http://10.0.2.2:3000/api/v1'; // Android emulator → host
+  String baseUrl = 'https://analytical-beside-helen-stakeholders.trycloudflare.com/api/v1'; // cloudflared quick tunnel (dev)
   String tenantId = '11111111-1111-4111-8111-111111111111';
   String userId = '00000000-0000-4000-8000-000000000002';
   String role = 'owner';

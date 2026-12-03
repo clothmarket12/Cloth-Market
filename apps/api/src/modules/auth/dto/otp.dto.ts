@@ -1,5 +1,5 @@
 import { PHONE_PATTERN } from '@clothmarket/shared';
-import { IsIn, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
+import { IsBoolean, IsIn, IsNotEmpty, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 
 export class OtpRequestDto {
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
@@ -114,4 +114,29 @@ export class PinSetDto {
   @IsOptional()
   @Matches(PHONE_PATTERN, { message: 'phone must be 10-15 digits' })
   phone?: string;
+}
+
+// FR-AUTH-LOGIN: password login with EMAIL-based 2FA (no SMS).
+export class PasswordLoginDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(320)
+  identifier!: string; // phone or email
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  password!: string;
+}
+
+export class PasswordLoginVerifyDto {
+  @IsUUID()
+  challenge_id!: string;
+
+  @Matches(/^\d{6}$/, { message: 'code must be 6 digits' })
+  code!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  remember_me?: boolean;
 }

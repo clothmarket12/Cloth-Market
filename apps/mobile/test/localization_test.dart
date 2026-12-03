@@ -30,7 +30,10 @@ void main() {
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold).first))!;
     expect(l10n.localeName, 'en');
     expect(find.text(l10n.appTitle), findsOneWidget);
-    expect(find.text(l10n.continueAction), findsOneWidget);
+    // FR-AUTH-LOGIN: the simplified login page (identifier + password).
+    expect(find.text(l10n.identifierLabel), findsOneWidget);
+    expect(find.text(l10n.passwordLabel), findsOneWidget);
+    expect(find.text(l10n.loginButton), findsOneWidget);
     expect(
       Directionality.of(tester.element(find.byType(Scaffold).first)),
       TextDirection.ltr
@@ -45,7 +48,7 @@ void main() {
     final l10n = AppLocalizations.of(ctx)!;
     expect(l10n.localeName, 'ur');
     expect(find.text(l10n.appTitle), findsOneWidget);
-    expect(find.text(l10n.continueAction), findsOneWidget);
+    expect(find.text(l10n.loginButton), findsOneWidget);
     // The app title itself is Urdu script, proving the ur ARB is active.
     expect(l10n.appTitle, 'کلاتھ مارکیٹ پوس');
     expect(Directionality.of(ctx), TextDirection.rtl);

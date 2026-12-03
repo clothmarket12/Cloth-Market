@@ -5,10 +5,13 @@ import 'package:clothmarket_mobile/models.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
 
 void main() {
-  testWidgets('app boots to the dev login screen', (WidgetTester tester) async {
+  testWidgets('app boots to the simplified login screen (FR-AUTH-LOGIN)', (WidgetTester tester) async {
     await tester.pumpWidget(const ClothMarketApp());
     expect(find.text('ClothMarket POS'), findsOneWidget);
-    expect(find.text('Continue'), findsOneWidget);
+    expect(find.text('Login'), findsOneWidget);
+    expect(find.text('Remember me'), findsOneWidget);
+    expect(find.text('Forgot password?'), findsOneWidget);
+    expect(find.text('Create account'), findsOneWidget);
   });
 
   test('PendingSale preserves tenantId, unitPricePaisa, status, and lastError (F-04)', () {
