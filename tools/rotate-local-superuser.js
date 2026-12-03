@@ -68,10 +68,12 @@ async function main() {
   await admin.query(`ALTER ROLE ${role} PASSWORD '${newPassword}'`);
   await admin.end();
 
-  // Rewrite .env with the new password, URL-encoded.
-  const encoded = encodeURIComponent(newPassword);
-  const newUrl = out.PG_SUPER_URL
-    .split('@').map((part, idx) => (idx === 0 ? part.replace(/:[^:]*$/, ':' + encoded) : part)).join('@');
+  // Rewrite .env with the new password, URL-encoded. The URL API handles
+  // passwords that contain reserved characters (an earlier split-on-'@'
+  // rewrite corrupted the URL when the old password contained '@').
+  const next = new URL(out.PG_SUPER_URL);
+  next.password = encodeURIComponent(newPassword);
+  const newUrl = next.toString();
   if (newUrl === out.PG_SUPER_URL) throw new Error('URL rewrite did not change the password segment');
   fs.writeFileSync(ENV_PATH, text.replace(out.PG_SUPER_URL, newUrl));
 
