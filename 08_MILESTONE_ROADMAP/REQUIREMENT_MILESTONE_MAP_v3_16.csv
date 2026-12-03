@@ -1,0 +1,162 @@
+﻿requirement_id,priority,primary_milestone,integration_milestones,owner_role
+IDN-001,MUST,M1/M2,,Identity & Access Lead
+IDN-002,MUST,M1/M2,,Identity & Access Lead
+TEN-001,MUST,M1/M2,,Tenant Platform Lead
+TEN-002,MUST,M1/M2,,Tenant Platform Lead
+TEN-003,MUST,M0,,Tenant Platform Lead
+TEN-004,MUST,M1/M2,,Tenant Platform Lead
+SUB-001,MUST,M12,,SaaS Billing Lead
+SUB-002,MUST,M12,,SaaS Billing Lead
+SUB-003,MUST,M12,,SaaS Billing Lead
+AUTHZ-001,MUST,M1/M2,,Security/RBAC Lead
+AUTHZ-002,MUST,M1/M2,,Security/RBAC Lead
+AUTHZ-003,MUST,M1/M2,,Security/RBAC Lead
+CAT-001,MUST,M3,,Catalogue Product Lead
+CAT-002,MUST,M3,,Catalogue Product Lead
+CAT-003,MUST,M3,,Catalogue Product Lead
+CAT-004,MUST,M3,,Catalogue Product Lead
+CAT-005,MUST,M3,,Catalogue Product Lead
+CAT-006,SHOULD,M3,,Catalogue Product Lead
+INV-001,MUST,M4,,Inventory Domain Lead
+INV-002,MUST,M4,,Inventory Domain Lead
+INV-003,MUST,M4,,Inventory Domain Lead
+INV-004,MUST,M4,,Inventory Domain Lead
+INV-005,MUST,M4,,Inventory Domain Lead
+INV-006,MUST,M4,,Inventory Domain Lead
+INV-007,MUST,M4,,Inventory Domain Lead
+INV-008,SHOULD,M4,,Inventory Domain Lead
+POS-001,MUST,M6,,POS Product/Engineering Lead
+POS-002,MUST,M6,,POS Product/Engineering Lead
+POS-003,MUST,M6,,POS Product/Engineering Lead
+POS-004,MUST,M6,,POS Product/Engineering Lead
+POS-005,MUST,M6,,POS Product/Engineering Lead
+POS-006,MUST,M6,,POS Product/Engineering Lead
+POS-007,MUST,M6,,POS Product/Engineering Lead
+POS-008,MUST,M6,,POS Product/Engineering Lead
+DEV-001,MUST,M5,,Device Platform Lead
+DEV-002,MUST,M5,,Device Platform Lead
+OFF-001,MUST,M6,,Offline Sync Lead
+OFF-002,MUST,M6,,Offline Sync Lead
+OFF-003,MUST,M6,,Offline Sync Lead
+OFF-004,MUST,M6,,Offline Sync Lead
+PRC-001,MUST,M7,,Procurement Lead
+PRC-002,MUST,M7,,Procurement Lead
+PRC-003,MUST,M7,M11,Procurement Lead
+PRC-004,MUST,M7,,Procurement Lead
+CRM-001,MUST,M8,M9,CRM Lead
+CRM-002,MUST,M8,M9;M12;M14,CRM Lead
+ORD-001,MUST,M9,,Commerce/Orders Lead
+ORD-002,MUST,M9,,Commerce/Orders Lead
+ORD-003,MUST,M9,,Commerce/Orders Lead
+ORD-004,MUST,M9,,Commerce/Orders Lead
+WEB-001,MUST,M9,,Storefront Lead
+WEB-002,MUST,M9,,Storefront Lead
+WEB-003,MUST,M9,,Storefront Lead
+MKT-001,MUST,M9,,Marketplace Lead
+MKT-002,MUST,M9,,Marketplace Lead
+MKT-003,MUST,M9,M10,Marketplace Lead
+MKT-004,MUST,M9,,Marketplace Lead
+SHP-001,MUST,M10,,Fulfillment Lead
+SHP-002,MUST,M10,,Fulfillment Lead
+SHP-003,MUST,M10,,Fulfillment Lead
+PAY-001,MUST,M10,,Payments Integration Lead
+PAY-002,MUST,M10,,Payments Integration Lead
+PAY-003,MUST,M10,,Payments Integration Lead
+TAX-001,MUST,M11,M1;M6;M9,Tax/Finance Lead
+TAX-002,MUST,M11,M1;M6;M9,Tax/Finance Lead
+ACC-001,MUST,M11,,Finance Controller
+ACC-002,MUST,M11,,Finance Controller
+ACC-003,MUST,M11,,Finance Controller
+ACC-004,MUST,M11,,Finance Controller
+ACC-005,MUST,M11,,Finance Controller
+ACC-006,MUST,M11,,Finance Controller
+HR-001,MUST,M11,,Workforce Lead
+HR-002,MUST,M11,,Workforce Lead
+HR-003,SHOULD,M11,,Workforce Lead
+MKTG-001,MUST,M9,,Loyalty/Marketing Lead
+MKTG-002,MUST,M8,M9;M11,Loyalty/Marketing Lead
+MKTG-003,MUST,M9,,Loyalty/Marketing Lead
+ADM-001,MUST,M12,,Platform Administration Lead
+ADM-002,MUST,M12,,Platform Administration Lead
+RPT-001,MUST,M12,,Analytics Lead
+RPT-002,MUST,M12,,Analytics Lead
+NTF-001,MUST,M12,,Notifications Lead
+OPS-001,MUST,M12,,Operations/Data Governance Lead
+OPS-002,MUST,M12,,Operations/Data Governance Lead
+INT-001,MUST,M10,,Integration Lead
+INT-002,MUST,M10,,Integration Lead
+REG-001,MUST,M14,,Country Readiness Lead
+REG-002,MUST,M14,,Country Readiness Lead
+REG-003,MUST,M14,,Country Readiness Lead
+SEC-001,MUST,M0,,Security Lead
+SEC-002,MUST,M0,,Security Lead
+SEC-003,MUST,M0,,Security Lead
+SEC-004,MUST,M0,,Security Lead
+PRIV-001,MUST,M0,M2;M12;M14,Privacy Officer
+UX-001,MUST,M0/M1,M2-M14;M14 certification,Design System/UX Lead
+NFR-001,MUST,M0,M14,SRE/Quality Lead
+NFR-002,MUST,M0,M14,SRE/Quality Lead
+NFR-003,MUST,M0/M1,M2-M14,SRE/Quality Lead
+NFR-004,MUST,M0/M1,M2-M14,SRE/Quality Lead
+SAAS-001,MUST,M12,,SaaS Platform Lead
+SAAS-002,MUST,M12,,SaaS Platform Lead
+SAAS-003,MUST,M0/M1,M12,SaaS Platform Lead
+APP-001,MUST,M9,M2;M8;M14,Client Application Leads
+APP-002,MUST,M6,M2;M3;M4;M7;M14,Client Application Leads
+APP-003,MUST,M6,M2;M5;M14,Client Application Leads
+APP-004,MUST,M9,M2;M12;M14,Client Application Leads
+SUB-004,MUST,M12,,SaaS Billing Lead
+SUB-005,MUST,M12,,SaaS Billing Lead
+SUB-006,MUST,M12,,SaaS Billing Lead
+SUB-007,MUST,M12,,SaaS Billing Lead
+SUB-008,MUST,M12,,SaaS Billing Lead
+SUB-009,MUST,M12,,SaaS Billing Lead
+SUB-010,MUST,M12,,SaaS Billing Lead
+SUB-011,MUST,M12,,SaaS Billing Lead
+SUB-012,MUST,M12,,SaaS Billing Lead
+SUB-013,MUST,M12,,SaaS Billing Lead
+SUB-014,MUST,M12,,SaaS Billing Lead
+SUB-015,MUST,M12,,SaaS Billing Lead
+SUB-016,MUST,M12,,SaaS Billing Lead
+SUB-017,MUST,M12,,SaaS Billing Lead
+AIV-001,MUST,M13,,Domain Lead
+AIV-002,MUST,M13,,Domain Lead
+AIV-003,MUST,M13,,Domain Lead
+AIV-004,MUST,M13,,Domain Lead
+AIV-005,MUST,M13,,Domain Lead
+AIV-006,MUST,M13,,Domain Lead
+AIV-007,MUST,M13,,Domain Lead
+AIV-008,MUST,M13,,Domain Lead
+AIV-009,MUST,M13,,Domain Lead
+AIV-010,MUST,M13,,Domain Lead
+AIV-011,MUST,M13,,Domain Lead
+AIV-012,MUST,M13,,Domain Lead
+AIV-013,MUST,M13,,Domain Lead
+AIV-014,MUST,M13,,Domain Lead
+AIV-015,MUST,M13,,Domain Lead
+AIV-016,MUST,M13,,Domain Lead
+AIV-017,MUST,M13,,Domain Lead
+AIV-018,MUST,M13,,Domain Lead
+AIV-019,MUST,M13,,Domain Lead
+AIV-020,MUST,M13,,Domain Lead
+DBX-001,MUST,M0,,Database Platform Lead
+DBX-002,MUST,M0,,Database Platform Lead
+OFF-DB-001,MUST,M0,,Offline Platform Lead
+OFF-DB-002,MUST,M0,,Offline Platform Lead
+OFF-SYNC-001,MUST,M6,,Offline Sync Lead
+OFF-QUOTA-001,MUST,M5,M6,Device Platform Lead
+CAT-MEDIA-001,MUST,M3,,Media Platform Lead
+CAT-VIDEO-001,MUST,M3,,Media Platform Lead
+CAT-VIDEO-002,MUST,M3,,Media Platform Lead
+CAT-VIS-001,MUST,M3,,Catalogue/Commerce Lead
+REV-001,MUST,M9,M14,Customer Experience Lead
+REV-002,MUST,M9,M14,Customer Experience Lead
+REV-SENT-001,MUST,M13,M14,Customer Experience Lead
+REV-MOD-001,MUST,M9,M14,Customer Experience Lead
+MEDIA-SEC-001,MUST,M0,,Security/Media Lead
+MIG-001,MUST,M2,,Data Migration Lead
+MIG-002,MUST,M4,,Data Migration Lead
+MIG-003,MUST,M2,,Data Migration Lead
+MIG-004,MUST,M2,,Data Migration Lead
+MIG-005,MUST,M12,,Data Migration Lead
+MIG-006,MUST,M12,,Data Migration Lead

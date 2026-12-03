@@ -1,0 +1,22 @@
+sequenceDiagram
+  autonumber
+  participant Customer
+  participant Market as ClothHub Marketplace
+  participant Order as Order and Seller Allocation
+  participant PG as Marketplace Payment Provider
+  participant SellerA as Seller A Account
+  participant SellerB as Seller B Account
+  participant Ledger as Seller Ledger and Reconciliation
+  Customer->>Market: Checkout cart with items from A and B
+  Market->>Order: Validate price, tax, stock and seller eligibility
+  Order-->>Market: Parent order + seller sub-orders + line allocations
+  Market->>PG: Create payment intent with approved routing plan
+  PG-->>Customer: Payment authorization / checkout action
+  Customer->>PG: Complete payment
+  PG-->>Market: Signed verified payment event
+  Market->>Order: Confirm paid order and reserve/allocate lines
+  PG->>SellerA: Allocate seller A share per provider contract
+  PG->>SellerB: Allocate seller B share per provider contract
+  PG-->>Ledger: Settlement and fee evidence
+  Ledger->>Ledger: Reconcile commission, shipping, tax, refunds, reserve and seller balance
+  Note over Market,PG: If provider cannot route split funds, approved separate-checkout fallback is used; no assumption of pooled platform custody.

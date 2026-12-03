@@ -14,7 +14,7 @@ export default function HomeClient(props: { shops: ShopDirectoryShop[] | null; c
     <main className="container">
       <header className="header">
         <span className="brand">
-          <span className="mark">C</span> ClothMarket
+          <span className="mark">C</span> ClothHub
         </span>
         <nav className="links">
           <LocaleLink href="#shops">{t('nav.shops')}</LocaleLink>
@@ -94,7 +94,7 @@ export default function HomeClient(props: { shops: ShopDirectoryShop[] | null; c
       <footer className="footer-site">
         <div className="col">
           <span className="brand" style={{ fontSize: 17 }}>
-            <span className="mark">C</span> ClothMarket
+            <span className="mark">C</span> ClothHub
           </span>
           <p>{t('home.footerTagline')}</p>
         </div>

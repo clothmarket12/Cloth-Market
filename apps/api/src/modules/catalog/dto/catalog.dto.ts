@@ -16,6 +16,39 @@ import {
   ValidateNested
 } from 'class-validator';
 
+// SYS5-WEB-001: product image URLs are restricted to the SAME origins the
+// storefront CSP img-src permits (apps/web-storefront/lib/security-headers.ts
+// derives img-src from OPTIMIZABLE_IMAGE_ORIGINS in lib/image-host.ts):
+//   - the S3/CDN host (S3_ENDPOINT, default storage.clothmarket.pk),
+//   - localhost (dev media / MinIO / the API's own origin in local runs), and
+//   - the PUBLIC_MEDIA_BASE_URL host (the API's media origin when configured).
+// The storefront's 'self' source maps to the API's own request host, which is
+// PUBLIC_MEDIA_BASE_URL (or localhost in dev) — in production S3 is mandatory,
+// so the env-derived list below covers every deployed origin. The list is
+// intentionally small; any other host is rejected with a clear message below.
+function imageHostAllowlistRegex(): RegExp {
+  const hosts: string[] = [];
+  const rawS3 = (process.env.S3_ENDPOINT || 'storage.clothmarket.pk').replace(/^https?:\/\//, '');
+  const s3Host = rawS3.split(':')[0];
+  if (s3Host) hosts.push(s3Host);
+  hosts.push('localhost');
+  const mediaBase = process.env.PUBLIC_MEDIA_BASE_URL;
+  if (mediaBase) {
+    try {
+      const host = new URL(mediaBase).hostname;
+      if (host) hosts.push(host);
+    } catch {
+      // invalid configuration: skip — the URL is not a parseable origin
+    }
+  }
+  const escaped = [...new Set(hosts)].map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^https?://(?:${escaped.join('|')})(?::\\d{1,5})?(?:/|$)`, 'i');
+}
+
+export const IMAGE_HOST_ALLOWLIST_RE = imageHostAllowlistRegex();
+export const IMAGE_HOST_ALLOWLIST_MESSAGE =
+  'Image URL host is not allowed — product images must come from the configured media host (S3/CDN, PUBLIC_MEDIA_BASE_URL) or localhost';
+
 export class VariantInputDto {
   @IsString()
   @IsNotEmpty()
@@ -95,6 +128,9 @@ export class CreateProductDto {
     each: true,
     message: 'Images must have a .jpg, .jpeg, .png, or .webp file extension'
   })
+  // SYS5-WEB-001: validation parity with the storefront CSP img-src — hosts
+  // outside the media allowlist are rejected with a clear error.
+  @Matches(IMAGE_HOST_ALLOWLIST_RE, { each: true, message: IMAGE_HOST_ALLOWLIST_MESSAGE })
   images?: string[];
 
   @IsOptional()
@@ -144,6 +180,9 @@ export class UpdateProductDto {
     each: true,
     message: 'Images must have a .jpg, .jpeg, .png, or .webp file extension'
   })
+  // SYS5-WEB-001: validation parity with the storefront CSP img-src — hosts
+  // outside the media allowlist are rejected with a clear error.
+  @Matches(IMAGE_HOST_ALLOWLIST_RE, { each: true, message: IMAGE_HOST_ALLOWLIST_MESSAGE })
   images?: string[];
 }
 

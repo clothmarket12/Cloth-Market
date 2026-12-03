@@ -13,7 +13,7 @@ import '../l10n/app_localizations.dart';
 import '../models.dart';
 import '../offline_queue.dart';
 import '../widgets/dead_letter_dialog.dart' show DeadLetterResolutionDialog;
-import 'dev_login.dart';
+import 'login_page.dart';
 import '../widgets/invoice_actions.dart' show shareInvoicePdf, showVoidInvoiceDialog;
 
 class PosPinEntry {
@@ -186,7 +186,9 @@ mixin PosChargeFlowMixin<T extends StatefulWidget> on State<T> {
 
   /// F-17: Prompt for a 4-6 digit Manager PIN (or optional staff phone + OTP).
   Future<PosPinEntry?> promptPin() async {
-    final phone = TextEditingController(text: api.userPhone ?? '+923001234567');
+    // SYS5-MOB-006: default to the signed-in user's own phone (empty when
+    // unknown) — never the fixed dev placeholder.
+    final phone = TextEditingController(text: api.userPhone ?? '');
     final code = TextEditingController();
     final l10n = AppLocalizations.of(context)!;
     final result = await showDialog<PosPinEntry>(
@@ -270,8 +272,16 @@ mixin PosChargeFlowMixin<T extends StatefulWidget> on State<T> {
     }
     await api.logout();
     if (!mounted) return;
+    // SYS5-MOB-003: sign-out lands on the same simplified LoginPage the boot
+    // and hard-401 paths use — never the debug-only DevLoginScreen. Pass the
+    // pending count so the operator re-enters the SAME shop (SYS3-MOB-005).
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute<void>(builder: (_) => const DevLoginScreen()),
+      MaterialPageRoute<void>(
+        builder: (_) => LoginPage(
+          sessionExpired: false,
+          pendingSalesCount: unsynced,
+        ),
+      ),
     );
   }
 

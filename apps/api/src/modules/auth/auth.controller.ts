@@ -69,7 +69,7 @@ export class AuthController {
       dto.remember_me === true
     );
     const accessToken = this.signAccessToken(
-      { sub: user.id, phone: user.phone, role: user.role, tenant_id: user.tenantId, typ: 'access' },
+      { sub: user.id, phone: user.phone, role: user.role, tenant_id: user.tenant_id, typ: 'access' },
       false
     );
     return { access_token: accessToken, refresh_token: refreshToken, user };

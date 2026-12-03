@@ -1,0 +1,191 @@
+ClothHub v3.19 local verification — 4 December 2026 (final unified tree; regenerated from a real run — SYS5-CI-003)
+===============================================
+Environment: PHP 8.5.10 (sodium enabled); Composer 2.10.3 available (composer.lock committed); PostgreSQL 16 running locally (node pg driver); no hosted CI execution.
+Interpreter note: run via "bash tools/run_static_m0_m3.sh" with PYTHON_BIN=python on this Windows host.
+PASS: .env.example bootstrap template has 45 keys, role split and no secrets
+PASS: OpenAPI contract, offline schema parity, 29 full-reference tenant tables covered by RLS, integration suite configured
+PASS: M1 foundation files, routes, middleware, tests and OpenAPI v1 contract are present
+NOTE: Static validation only; execute php artisan route:list and PHPUnit in the Composer/PostgreSQL CI environment
+PASS: M2 auth/tenant/onboarding routes, RLS, grants, schema, OpenAPI and test contracts are present
+NOTE: static validation only; execute Composer/PHPUnit/PostgreSQL CI before closing M0/M1/M2
+PASS: M3 source inventory (13 tables), database guardrails, 33 API method/path combinations, route/controller/request/test assets
+NOTE: static checks only. PostgreSQL 16 migration/RLS execution, route:list, Laravel boot and PHPUnit remain mandatory runtime gates.
+PASS: 47 API method/path combinations represented in OpenAPI and Laravel route source
+NOTE: static parity only; `php artisan route:list --path=api/v1` remains a Laravel runtime gate.
+PASS: SQL lexical balance for 11 .sql files and PostgreSQL heredoc blocks in Laravel migrations
+NOTE: lexical balance only; PostgreSQL 16 execution remains mandatory.
+PASS: country bootstrap fails closed
+PASS: API-level forbidden product tests
+PASS: country mismatch feature test
+PASS: exact fixed-scale PHP quantity type
+PASS: effective-dated rational UOM conversion
+PASS: Ed25519 device verifier
+PASS: signed batch tamper regression
+PASS: finance posting action
+PASS: separate reversal action
+PASS: database separate reversal overlay
+PASS: CI invokes v3.11 source tests and overlay
+PASS: reversal retry returns only an already-posted reversal
+PASS: separate reversal enforces source tenant/entity/posted invariants
+PASS: v3.11 precedence supersedes historical v3.10
+PASS: canonical offline OpenAPI JSON parses
+PASS: adversarial remediation static checks; local schemas match across 15 tables
+NOTE: This is static validation. Execute PostgreSQL 16 overlays, PHPunit, CI, k6 and cryptographic protocol tests in the target environment.
+PASS: exact quantity scaling, NUMERIC(18,4) boundary, and invalid decimal rejection
+PASS: SQLite schema, offline cash sale/tender/quota, receipt retry, batch acknowledgement/replay identity, sync conflict/sequence, branch/location FK, and file-backed restart durability
+PASS: PHP exact quantity parsing, signed values, rational UOM conversion, range/precision/date rejection
+PASS: Ed25519 signed batch, payload hash, tenant/device binding, tamper and sequence rejection
+Variant matrix generator checks passed (4 deterministic SKUs; 3 invalid cases rejected).
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/AddPriceBookEntry.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/CreateProduct.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/CreateProductVariant.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/GenerateVariantMatrix.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/MakeProductPrivate.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/PublishProduct.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/ResolveVariantPrice.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Catalogue/UpdateProduct.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Finance/PostJournal.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Finance/ReverseJournal.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Tenancy/CreateTenantApplication.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Tenancy/ListMyTenants.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Tenancy/ResubmitTenantApplication.php
+No syntax errors detected in 03_CODE/laravel-api/app/Actions/Tenancy/ReviewTenantApplication.php
+No syntax errors detected in 03_CODE/laravel-api/app/Console/Commands/VerifyRls.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Auth/AuthenticationController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Auth/VerifyEmailController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/BarcodePrintTemplateController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/CatalogueReferenceController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/PriceBookController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/ProductBarcodeController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/ProductMediaController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/ProductPublicationController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/ProductSizeChartController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Catalogue/ProductVariantController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/HealthController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Platform/TenantReviewController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/ProductController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Tenants/TenantController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Api/V1/Tenants/TenantOnboardingResubmissionController.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Controllers/Controller.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Middleware/ApiVersionHeaders.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Middleware/RequestCorrelation.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Middleware/RequireVerifiedIdentity.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Middleware/ResolveTenantContext.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Catalogue/StoreBarcodeRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Catalogue/StorePriceBookEntryRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Catalogue/StorePriceBookRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Products/GenerateVariantMatrixRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Products/StoreProductRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Products/StoreProductVariantRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Products/UpdateProductRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Products/UpdateProductVariantRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Tenants/ResubmitTenantApplicationRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Tenants/ReviewTenantApplicationRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Requests/Api/V1/Tenants/StoreTenantRequest.php
+No syntax errors detected in 03_CODE/laravel-api/app/Http/Resources/Api/V1/ProductResource.php
+No syntax errors detected in 03_CODE/laravel-api/app/Jobs/Middleware/WithTenantDatabaseContext.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/BarcodePrintTemplate.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/Branch.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/LegalEntity.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/PlatformMembership.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/PriceBook.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/PriceBookEntry.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/Product.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductAttributeDefinition.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductBarcode.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductBrand.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductCategory.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductChannelListing.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductCollection.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductLocalization.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductMedia.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductSizeChart.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductSizeChartRow.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductVariant.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/ProductVariantAttributeValue.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/StockLocation.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/Tenant.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/TenantMembership.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/TenantOnboardingIdempotency.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/TenantOnboardingReview.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/TenantOnboardingSubmission.php
+No syntax errors detected in 03_CODE/laravel-api/app/Models/User.php
+No syntax errors detected in 03_CODE/laravel-api/app/Policies/ProductPolicy.php
+No syntax errors detected in 03_CODE/laravel-api/app/Providers/AppServiceProvider.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Authorization/MembershipAuthorization.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Catalogue/VariantMatrixGenerator.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Catalogue/YouTubeVideoUrl.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/OfflineSync/CanonicalJson.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/OfflineSync/DeviceSignatureVerifier.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Quantities/ExactQuantity.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Quantities/UnitConversion.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Tenancy/BelongsToTenant.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Tenancy/TenantContext.php
+No syntax errors detected in 03_CODE/laravel-api/app/Support/Tenancy/TenantScope.php
+No syntax errors detected in 03_CODE/laravel-api/bootstrap/app.php
+No syntax errors detected in 03_CODE/laravel-api/bootstrap/providers.php
+No syntax errors detected in 03_CODE/laravel-api/config/app.php
+No syntax errors detected in 03_CODE/laravel-api/config/auth.php
+No syntax errors detected in 03_CODE/laravel-api/config/cache.php
+No syntax errors detected in 03_CODE/laravel-api/config/clothhub.php
+No syntax errors detected in 03_CODE/laravel-api/config/clothhub_permissions.php
+No syntax errors detected in 03_CODE/laravel-api/config/database.php
+No syntax errors detected in 03_CODE/laravel-api/config/filesystems.php
+No syntax errors detected in 03_CODE/laravel-api/config/logging.php
+No syntax errors detected in 03_CODE/laravel-api/config/mail.php
+No syntax errors detected in 03_CODE/laravel-api/config/queue.php
+No syntax errors detected in 03_CODE/laravel-api/config/session.php
+No syntax errors detected in 03_CODE/laravel-api/database/factories/UserFactory.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000001_create_users_table.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000002_create_tenancy_tables.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000003_create_catalogue_tables.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000004_create_inventory_and_sync_foundation.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000005_create_outbox_and_idempotency.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000006_create_framework_tables.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000007_create_personal_access_tokens_table.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000008_create_membership_branch_access.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000009_create_identity_tenant_onboarding.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000010_create_tenant_onboarding_resubmission.php
+No syntax errors detected in 03_CODE/laravel-api/database/migrations/2026_12_03_000011_expand_product_catalogue.php
+No syntax errors detected in 03_CODE/laravel-api/database/seeders/DatabaseSeeder.php
+No syntax errors detected in 03_CODE/laravel-api/public/index.php
+No syntax errors detected in 03_CODE/laravel-api/routes/api.php
+No syntax errors detected in 03_CODE/laravel-api/routes/console.php
+No syntax errors detected in 03_CODE/laravel-api/routes/web.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/ApiMetadataTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/HealthEndpointTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/IdentityAuthenticationApiTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/MembershipAuthorizationTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/ProductAuthorizationApiTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/ProductCatalogueApiTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/ReadinessEndpointTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/RuntimeDatabaseRoleTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/SanctumUuidTokenTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/TenantApiLeastPrivilegeTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/TenantContextLifecycleTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/TenantCountryGuardTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Feature/TenantOnboardingApiTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Integration/RlsTenantIsolationTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Integration/TenantJobContextTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/TestCase.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Unit/DeviceSignatureVerifierTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Unit/ExactQuantityTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Unit/ExampleTest.php
+No syntax errors detected in 03_CODE/laravel-api/tests/Unit/VariantMatrixGeneratorTest.php
+
+PASS: all locally executable static/offline checks completed.
+NOTE: this script does not run Composer, Laravel, PHPUnit, PostgreSQL, RLS, k6 or hosted CI.
+PASS: PHPUnit and route boot use restricted clothhub_app; admin migration commands are isolated to the migration-only connection
+PASS: 161 unique SRS requirements; priority counts 158 MUST / 3 SHOULD
+PASS: SRS-APP-000 owner approval recorded on 2026-12-04
+PASS: 11 independent role/country approvals remain pending
+PASS: all 17 gate closure plans owner-authorized; all gate closure states remain OPEN/PROPOSED
+PASS: 966 unique acceptance-test plans; all remain NOT_RUN
+PASS: owner reservations preserve required legal/provider/domain/runtime approvals
+PASS: 34 current document-register paths resolve
+NOT CLAIMED: independent sign-offs, runtime tests, PostgreSQL/RLS, PHPUnit, provider certification or release acceptance
+Runtime gates NOT RUN (hosted CI pending):
+- Hosted GitHub Actions execution of .github/workflows/m0-foundation.yml (owner-side Actions billing blocked)
+- PHPUnit/PostgreSQL 16 integration under the restricted clothhub_app role in disposable CI (local machine has no Postgres 16 service for the Laravel suite)
+
+Gate state: M0 OPEN; M1 OPEN; M2 OPEN; M3 OPEN; M4 BLOCKED.

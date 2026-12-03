@@ -1,0 +1,92 @@
+// Regenerate SHA256SUMS_CURRENT_ONLY_v3_19.txt and PACKAGE_MANIFEST_CURRENT_ONLY_v3_19.csv
+// against the ACTUAL tree (SYS5-CI-001/CI-003: the shipped manifests were stale).
+//
+// Usage: node tools/regen_manifests.js   (from the repo root)
+//
+// Rules:
+//   - Every path listed in the current SHA256SUMS file is recomputed.
+//   - Missing paths are dropped (they must not stay pinned).
+//   - NEW pack files (see EXTRA below) are appended as 'current'.
+//   - The DOCUMENT_REGISTER rows for the new files are appended if absent.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const ROOT = path.join(__dirname, '..');
+const SUMS = path.join(ROOT, 'SHA256SUMS_CURRENT_ONLY_v3_19.txt');
+const MANIFEST = path.join(ROOT, 'PACKAGE_MANIFEST_CURRENT_ONLY_v3_19.csv');
+const REGISTER = path.join(ROOT, 'DOCUMENT_REGISTER_v3_19.csv');
+
+const EXTRA = [
+  'tools/validate_v3_18_project_control.py',
+  'tools/rotate-local-superuser.js',
+  '02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/IMPLEMENTATION_PRECEDENCE_v3_11.txt',
+  '02_SPECIFICATIONS/ClothHub_Technical_Blueprint_v3_5/IMPLEMENTATION_PRECEDENCE_v3_10.txt',
+];
+
+// A manifest cannot list itself or its sibling manifest: their hashes are
+// mutually circular (each embeds the other's hash). Drop those rows so
+// `sha256sum -c` is deterministic on every regeneration.
+const SELF_REFS = new Set([
+  'SHA256SUMS_CURRENT_ONLY_v3_19.txt',
+  'PACKAGE_MANIFEST_CURRENT_ONLY_v3_19.csv',
+]);
+
+function sha256Of(rel) {
+  return crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, rel))).digest('hex');
+}
+
+// 1. Current sums -> recompute each listed path.
+const listed = fs.readFileSync(SUMS, 'utf8').split(/\r?\n/)
+  .filter(l => l.trim())
+  .map(l => {
+    const m = l.match(/^([0-9a-f]{64})\s+(.+)$/);
+    if (!m) throw new Error('unparseable sums line: ' + l);
+    return { path: m[2] };
+  });
+
+const rows = [];
+for (const { path: rel } of listed) {
+  if (SELF_REFS.has(rel)) {
+    console.log('DROP (self/cross reference):', rel);
+    continue;
+  }
+  const abs = path.join(ROOT, rel);
+  if (!fs.existsSync(abs)) {
+    console.log('DROP (missing):', rel);
+    continue;
+  }
+  const h = sha256Of(rel);
+  const size = fs.statSync(abs).size;
+  rows.push({ path: rel, size, sha256: h });
+}
+
+// 2. Append new pack files.
+for (const rel of EXTRA) {
+  if (SELF_REFS.has(rel)) continue;
+  const abs = path.join(ROOT, rel);
+  if (!fs.existsSync(abs)) throw new Error('EXTRA file missing: ' + rel);
+  if (rows.some(r => r.path === rel)) continue;
+  rows.push({ path: rel, size: fs.statSync(abs).size, sha256: sha256Of(rel) });
+}
+
+// 3. Write sums (sorted, deterministic).
+rows.sort((a, b) => a.path.localeCompare(b.path));
+fs.writeFileSync(SUMS, rows.map(r => `${r.sha256}  ${r.path}`).join('\n') + '\n');
+
+// 4. Write manifest CSV.
+const csv = ['path,size_bytes,sha256,classification'];
+for (const r of rows) csv.push(`${r.path},${r.size},${r.sha256},current`);
+fs.writeFileSync(MANIFEST, csv.join('\r\n') + '\r\n');
+
+// 5. Register rows for new files if absent.
+let reg = fs.readFileSync(REGISTER, 'utf8');
+for (const rel of EXTRA) {
+  if (reg.includes(rel)) continue;
+  const doc = path.basename(rel);
+  reg = reg.replace(/\r?\n$/, '\r\n') + `${rel},${doc},3.19,current project control\r\n`;
+}
+fs.writeFileSync(REGISTER, reg);
+
+console.log(`manifests regenerated: ${rows.length} paths (${listed.length - rows.length + EXTRA.filter(e => !listed.some(l => l.path === e)).length} dropped/added net)`);

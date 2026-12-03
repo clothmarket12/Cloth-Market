@@ -34,7 +34,9 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
   late final TextEditingController _base = TextEditingController(text: api.baseUrl);
   late final TextEditingController _tenant = TextEditingController(text: api.tenantId);
   late final TextEditingController _user = TextEditingController(text: api.userId);
-  final TextEditingController _phone = TextEditingController(text: '+923001234567');
+  // SYS5-MOB-006: default to the signed-in user's own phone (empty when
+  // unknown) — never pre-fill the fixed dev placeholder.
+  final TextEditingController _phone = TextEditingController(text: api.userPhone ?? '');
   final TextEditingController _otp = TextEditingController();
   final TextEditingController _totp = TextEditingController();
 
@@ -152,17 +154,28 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
         'code': _otp.text.trim(),
         if (_totp.text.trim().isNotEmpty) 'totp': _totp.text.trim(),
       });
+      final user = res['user'] as Map<String, dynamic>?;
+      final userId = user?['id'] as String?;
+      final userRole = user?['role'] as String?;
+      // SYS5-MOB-002: no hardcoded-owner fallback — a login without a token,
+      // user id or role is an error state, never an owner session.
+      if (res['access_token'] == null ||
+          user == null ||
+          userId == null ||
+          userId.isEmpty ||
+          userRole == null ||
+          userRole.isEmpty) {
+        if (!mounted) return;
+        setState(() => _statusMessage = l10n.loginFailed);
+        return;
+      }
       api.accessToken = res['access_token'] as String?;
       api.refreshToken = res['refresh_token'] as String?;
-      final user = res['user'] as Map<String, dynamic>?;
-      api.userPhone = _phone.text.trim();
-      if (user != null) {
-        api.userId = (user['id'] as String?) ?? api.userId;
-        api.userPhone = (user['phone'] as String?) ?? api.userPhone;
-        api.role = (user['role'] as String?) ?? 'owner';
-        if (user['tenant_id'] != null) {
-          api.tenantId = user['tenant_id'].toString();
-        }
+      api.userPhone = (user['phone'] as String?) ?? _phone.text.trim();
+      api.userId = userId;
+      api.role = userRole;
+      if (user['tenant_id'] != null) {
+        api.tenantId = user['tenant_id'].toString();
       }
       await saveConnection();
       if (!mounted) return;
@@ -248,6 +261,10 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                // SYS5-MOB-003: the base-URL editor and the OTP sign-in flow
+                // are debug-only — a release build can never point itself at
+                // another origin or bypass the password login.
+                if (kDebugMode) ...[
                 TextField(
                   controller: _base,
                   decoration: InputDecoration(
@@ -334,6 +351,7 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                     ),
                   ],
                 ),
+                ],
                 if (_statusMessage != null || widget.sessionExpired)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -370,11 +388,13 @@ class _DevLoginScreenState extends State<DevLoginScreen> {
                       ),
                     ),
                   ),
+                if (kDebugMode) ...[
                 const SizedBox(height: 8),
                 OutlinedButton(
                   onPressed: _busy ? null : _verifyOtpAndContinue,
                   child: Text(l10n.verifyOtpSignIn),
                 ),
+                ],
                 // mob-15: the dev identity section (and its token-clearing
                 // Continue action) is debug-only; release staff sign in
                 // exclusively through OTP/JWT.

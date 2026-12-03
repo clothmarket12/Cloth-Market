@@ -1,0 +1,9 @@
+SUPERSEDED IN PART
+CLOTHHUB IMPLEMENTATION PRECEDENCE — V3.11 (SUPERSEDES V3.10)
+
+1. The v3.11 implementation precedence supersedes the historical v3.10 implementation notes (see IMPLEMENTATION_PRECEDENCE_v3_10.txt). All v3.10 implementation guidance is retained only where v3.11 does not refine it.
+2. Implementation authority for the Laravel backend is 22_Laravel_Backend_Implementation_Blueprint_v3_5.docx, refining 18_Laravel_Backend_Architecture_v3_4.docx.
+3. Database authority is 21_Complete_PostgreSQL_Database_Design_v3_5.docx, refining 11_Domain_Database_Design_v3_4.docx.
+4. The v3.11 source tests and overlays are invoked by CI (see .github/workflows/m0-foundation.yml); the v3.11 closure checks in tools/validate_v311_closure.py remain part of the static battery.
+5. Current project-control authority remains v3.19 under 10_PROJECT_CONTROL_v3_19/ (see the root VERSION_PRECEDENCE_v3_19.txt). Traceability/milestone mapping records remain v3.16 until a later replacement is issued.
+6. No runtime gate is closed by source presence or static checks. Hosted CI evidence and accountable sign-off are required.

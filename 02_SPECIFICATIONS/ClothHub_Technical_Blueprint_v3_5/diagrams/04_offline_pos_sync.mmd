@@ -1,0 +1,21 @@
+sequenceDiagram
+  autonumber
+  participant POS as Tauri or Flutter POS
+  participant Local as Encrypted Local DB
+  participant API as Sync API
+  participant Policy as Tenant Policy and Quota Service
+  participant Core as Sale and Inventory Services
+  participant GL as Accounting Service
+  POS->>Local: Read signed offline package and quota lease
+  POS->>Local: Capture cash sale with unique command ID and sequence
+  Local-->>POS: Provisional receipt and remaining quota
+  Note over POS,Local: No digital payment, refund or stock receiving in controlled offline mode
+  POS->>API: Upload batch when connection returns
+  API->>Policy: Verify device, tenant, actor, scope, expiry and quota
+  Policy-->>API: Accept / reject / review decision
+  API->>Core: Idempotently apply accepted sale
+  Core->>GL: Create accounting posting reference
+  GL-->>Core: Journal outcome
+  Core-->>API: Authoritative sale, invoice, stock and journal IDs
+  API-->>POS: Accepted / provisional / conflict result
+  POS->>Local: Persist server result and close reconciliation

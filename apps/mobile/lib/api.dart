@@ -33,10 +33,23 @@ class ApiClient {
   http.Client get client => _client ??= http.Client();
   set client(http.Client? c) => _client = c;
 
-  String baseUrl = 'https://analytical-beside-helen-stakeholders.trycloudflare.com/api/v1'; // cloudflared quick tunnel (dev)
-  String tenantId = '11111111-1111-4111-8111-111111111111';
-  String userId = '00000000-0000-4000-8000-000000000002';
-  String role = 'owner';
+  // SYS5-MOB-001: the backend origin is embedded at BUILD time via
+  // --dart-define=CLOTHHUB_API_BASE_URL=<origin>/api/v1 (the dev build command
+  // passes the cloudflared quick tunnel). Without the define the app talks to
+  // PRODUCTION. The persisted base-URL restore was removed — the app always
+  // talks to the build-time origin; a saved session only restores the
+  // tokens/identity.
+  static const String defaultApiBaseUrl = String.fromEnvironment(
+    'CLOTHHUB_API_BASE_URL',
+    defaultValue: 'https://api.clothhub.pk/api/v1',
+  );
+  String baseUrl = defaultApiBaseUrl;
+  // SYS5-MOB-002: no hardcoded dev/owner identity. These start EMPTY and are
+  // only ever filled from a verified login response (or the debug-only dev
+  // screen) — never a built-in owner fallback.
+  String tenantId = '';
+  String userId = '';
+  String role = '';
   String? userPhone;
   String? accessToken;
   String? refreshToken;
@@ -115,10 +128,14 @@ class ApiClient {
     };
     if (accessToken != null && accessToken!.isNotEmpty) {
       headers['Authorization'] = 'Bearer $accessToken';
-    } else {
-      headers['X-Dev-Tenant-Id'] = overrideTenantId ?? tenantId;
-      headers['X-Dev-User-Id'] = overrideUserId ?? userId;
-      headers['X-Dev-Role'] = role;
+    } else if (kDebugMode) {
+      // SYS5-MOB-002: dev identity headers exist ONLY in debug builds, and
+      // only carry values the dev screen supplied — never a hardcoded owner.
+      final tenant = overrideTenantId ?? tenantId;
+      final user = overrideUserId ?? userId;
+      if (tenant.isNotEmpty) headers['X-Dev-Tenant-Id'] = tenant;
+      if (user.isNotEmpty) headers['X-Dev-User-Id'] = user;
+      if (role.isNotEmpty) headers['X-Dev-Role'] = role;
     }
     return headers;
   }
@@ -1055,7 +1072,8 @@ Future<void> _deleteSecret(String key) async {
 
 Future<void> saveConnection() async {
   final prefs = await SharedPreferences.getInstance();
-  await prefs.setString('apiBaseUrl', api.baseUrl);
+  // SYS5-MOB-007: the base URL is build-time only and is NOT persisted
+  // (loadSavedConnection never restores it, so the write was dead weight).
   await prefs.setString('apiTenantId', api.tenantId);
   await prefs.setString('apiUserId', api.userId);
   await prefs.setString('apiRole', api.role);
@@ -1081,7 +1099,11 @@ Future<void> saveConnection() async {
 
 Future<void> loadSavedConnection() async {
   final prefs = await SharedPreferences.getInstance();
-  api.baseUrl = prefs.getString('apiBaseUrl') ?? api.baseUrl;
+  // SYS5-MOB-007: purge the stale 'apiBaseUrl' pref older builds persisted so
+  // the read/write paths align, then restore the build-time default — the
+  // build-time origin is authoritative (no per-device override).
+  await prefs.remove('apiBaseUrl');
+  api.baseUrl = ApiClient.defaultApiBaseUrl;
   api.tenantId = prefs.getString('apiTenantId') ?? api.tenantId;
   api.userId = prefs.getString('apiUserId') ?? api.userId;
   api.role = prefs.getString('apiRole') ?? api.role;

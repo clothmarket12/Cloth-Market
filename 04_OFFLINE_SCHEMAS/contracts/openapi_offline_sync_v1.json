@@ -1,0 +1,613 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ClothHub Offline Sync API",
+    "version": "1.0.0",
+    "description": "Canonical protocol for device-originated offline POS command batches, pull changes, and acknowledgements. Laravel remains authoritative."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "sanctumBearer": []
+    }
+  ],
+  "paths": {
+    "/sync/batches": {
+      "post": {
+        "operationId": "submitSyncBatch",
+        "summary": "Submit an ordered device command batch",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch processed or replayed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchAcknowledgement"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid envelope or signature"
+          },
+          "401": {
+            "description": "Authentication/device credential invalid"
+          },
+          "403": {
+            "description": "Device, tenant or branch not authorized"
+          },
+          "409": {
+            "description": "Sequence gap or incompatible protocol state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchAcknowledgement"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sync/batches/{batch_id}": {
+      "get": {
+        "operationId": "getSyncBatchAcknowledgement",
+        "summary": "Retrieve the durable acknowledgement for a previously submitted batch",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stored acknowledgement",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchAcknowledgement"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown batch"
+          }
+        }
+      }
+    },
+    "/sync/changes": {
+      "get": {
+        "operationId": "pullSyncChanges",
+        "summary": "Pull authoritative changes after an opaque cursor",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Change page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sync/acknowledgements": {
+      "post": {
+        "operationId": "acknowledgeSyncChanges",
+        "summary": "Acknowledge a fully applied pull cursor",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeAcknowledgementRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Cursor acknowledged"
+          },
+          "409": {
+            "description": "Cursor is not valid for this device"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sanctumBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Sanctum personal access token"
+      }
+    },
+    "parameters": {
+      "TenantId": {
+        "name": "X-Tenant-ID",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "Requested tenant context; server verifies active membership and device association."
+      }
+    },
+    "schemas": {
+      "SyncBatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "protocol_version",
+          "batch_id",
+          "tenant_id",
+          "device_id",
+          "first_sequence",
+          "last_sequence",
+          "created_at",
+          "commands",
+          "signature"
+        ],
+        "properties": {
+          "protocol_version": {
+            "type": "string",
+            "const": "1.0"
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "first_sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "last_sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "commands": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/SyncCommand"
+            }
+          },
+          "signature": {
+            "$ref": "#/components/schemas/DeviceSignature"
+          }
+        },
+        "allOf": [
+          {
+            "description": "Commands are contiguous and ordered by sequence_no; first_sequence/last_sequence equal first/last command sequence."
+          }
+        ]
+      },
+      "SyncCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "command_id",
+          "sequence_no",
+          "command_type",
+          "payload_version",
+          "idempotency_key",
+          "payload",
+          "payload_hash"
+        ],
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence_no": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "command_type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "payload_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 120
+          },
+          "payload": {
+            "type": "object"
+          },
+          "payload_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "quota_lease_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "uniqueItems": true
+          }
+        }
+      },
+      "DeviceSignature": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key_id",
+          "algorithm",
+          "value"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "algorithm": {
+            "type": "string",
+            "const": "Ed25519"
+          },
+          "value": {
+            "type": "string",
+            "contentEncoding": "base64"
+          }
+        }
+      },
+      "CommandResult": {
+        "type": "object",
+        "required": [
+          "command_id",
+          "sequence_no",
+          "status"
+        ],
+        "properties": {
+          "command_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence_no": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "duplicate",
+              "rejected",
+              "conflict",
+              "review_required"
+            ]
+          },
+          "server_record_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "result": {
+            "type": "object"
+          }
+        }
+      },
+      "BatchAcknowledgement": {
+        "type": "object",
+        "required": [
+          "batch_id",
+          "batch_status",
+          "expected_next_sequence",
+          "results",
+          "server_cursor",
+          "acknowledged_at"
+        ],
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batch_status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "partially_accepted",
+              "rejected",
+              "review_required"
+            ]
+          },
+          "expected_next_sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommandResult"
+            }
+          },
+          "server_cursor": {
+            "type": "string"
+          },
+          "acknowledged_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ChangePage": {
+        "type": "object",
+        "required": [
+          "changes",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "event_id",
+                "event_type",
+                "entity_id",
+                "entity_version",
+                "occurred_at",
+                "payload"
+              ],
+              "properties": {
+                "event_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "event_type": {
+                  "type": "string"
+                },
+                "entity_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "entity_version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "occurred_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "payload": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ChangeAcknowledgementRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "device_id",
+          "cursor",
+          "acknowledged_at"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "acknowledged_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "QuantityDecimalString": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]{1,4})?$",
+        "description": "Canonical API quantity as a decimal string, max four fractional digits. Local stores encode this as quantity_scaled = quantity * 10000 using signed int64; never use floating point."
+      },
+      "OfflineSaleLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "variant_id",
+          "quantity",
+          "uom_code",
+          "quota_lease_line_id",
+          "price_snapshot",
+          "tax_snapshot"
+        ],
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/QuantityDecimalString"
+          },
+          "uom_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "quota_lease_line_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price_snapshot": {
+            "type": "object"
+          },
+          "tax_snapshot": {
+            "type": "object"
+          }
+        }
+      },
+      "CashSalePayload": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offline_sale_id",
+          "currency_code",
+          "lines",
+          "tenders",
+          "pricing_snapshot",
+          "tax_snapshot"
+        ],
+        "properties": {
+          "offline_sale_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "currency_code": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/OfflineSaleLine"
+            }
+          },
+          "tenders": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "tender_type",
+                "amount_minor",
+                "currency_code",
+                "tender_status"
+              ],
+              "properties": {
+                "tender_type": {
+                  "const": "cash"
+                },
+                "amount_minor": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "currency_code": {
+                  "type": "string",
+                  "pattern": "^[A-Z]{3}$"
+                },
+                "tender_status": {
+                  "enum": [
+                    "captured",
+                    "voided"
+                  ]
+                }
+              }
+            }
+          },
+          "pricing_snapshot": {
+            "type": "object"
+          },
+          "tax_snapshot": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  }
+}

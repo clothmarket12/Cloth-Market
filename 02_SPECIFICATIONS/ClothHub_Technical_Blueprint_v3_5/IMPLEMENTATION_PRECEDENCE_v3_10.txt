@@ -1,0 +1,4 @@
+SUPERSEDED
+CLOTHHUB IMPLEMENTATION PRECEDENCE — V3.10 (HISTORICAL)
+
+This v3.10 implementation note is superseded by IMPLEMENTATION_PRECEDENCE_v3_11.txt. It is retained only for history; where v3.10 guidance conflicts with v3.11 (or with the v3.5 implementation blueprints 21_/22_ and the v3.19 project controls), the newer document wins.

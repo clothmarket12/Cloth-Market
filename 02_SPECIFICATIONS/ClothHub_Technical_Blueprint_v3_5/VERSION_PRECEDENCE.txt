@@ -1,0 +1,10 @@
+CLOTHHUB DOCUMENT PRECEDENCE — V3.5
+
+1. DEC-001 through DEC-024 are the approved product/platform decisions. See 08_Approved_Decision_Register_v3_5.docx.
+2. DEC-019 selects Laravel as the backend framework. DEC-020 through DEC-024 add Supabase, offline local databases, media/visibility/review requirements.
+3. 21_Complete_PostgreSQL_Database_Design_v3_5.docx refines the logical model in 11_Domain_Database_Design_v3_4.docx.
+4. 22_Laravel_Backend_Implementation_Blueprint_v3_5.docx refines 18_Laravel_Backend_Architecture_v3_4.docx.
+5. 23_Offline_POS_Local_Schemas_and_Sync_Protocol_v3_5.docx details DEC-008 and DEC-021.
+6. The v3.4 product, UX, security, AI, subscription, integration and QA documents remain the baseline unless explicitly refined by a v3.5 deliverable.
+7. clothhub_supabase_reference_schema_v3_5.sql is reference DDL for representative core tables, not a complete production schema or migration set.
+8. Supabase region selection, Storage provider, connection/pooler mode, RLS policy coverage, identity topology, desktop local PostgreSQL installer and cross-country marketplace transaction design remain approval gates.

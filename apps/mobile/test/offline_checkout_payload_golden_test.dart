@@ -36,6 +36,14 @@ import 'package:clothmarket_mobile/offline_queue.dart';
 // packages/shared/src/contracts.ts PHONE_PATTERN — the DTO's phone gate.
 final RegExp _phonePattern = RegExp(r'^\+?[0-9\s-]{10,18}$');
 
+// SYS5-MOB-005: device_id must be the app's per-install UUID shape, never the
+// shared 'flutter-pos' sentinel. The fixture pins the field name and shape;
+// the value here is a representative UUID (the live value differs per
+// install).
+final RegExp _uuidShape =
+    RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
+const _goldenDeviceId = '4b6f0c1e-9a3d-4f2b-8c5e-7a1d2e3f4a5b';
+
 Map<String, dynamic> _fixture() => jsonDecode(
       File('test/golden/offline_checkout_replay_payload.json').readAsStringSync(),
     ) as Map<String, dynamic>;
@@ -46,7 +54,7 @@ PendingSale _sale({
 }) =>
     PendingSale(
       id: 'idem-golden',
-      deviceId: 'flutter-pos',
+      deviceId: _goldenDeviceId,
       createdAt: '2026-11-30T10:00:00.000Z',
       items: [
         {
@@ -107,8 +115,11 @@ void main() {
   test('SYS2-TST-006: the committed fixture is a valid SingleCheckoutDto', () {
     final fixture = _fixture();
 
-    // device_id: optional string, but when present must be a string.
+    // device_id: optional string, but when present must be a string —
+    // and SYS5-MOB-005 pins it to the per-install UUID shape the app now
+    // generates (never the shared 'flutter-pos' sentinel).
     expect(fixture['device_id'], isA<String>());
+    expect(fixture['device_id'], matches(_uuidShape));
 
     // items: @IsArray @ArrayMinSize(1) of AddItemDto (variantId string,
     // @IsInt @Min(1) qty). The golden does not send barcode/sku.

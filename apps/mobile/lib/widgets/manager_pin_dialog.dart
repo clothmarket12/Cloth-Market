@@ -30,8 +30,10 @@ class _ManagerPinDialogState extends State<ManagerPinDialog> {
   @override
   void initState() {
     super.initState();
+    // SYS5-MOB-006: default to the signed-in user's own phone (empty when
+    // unknown) — never the fixed dev placeholder.
     _phoneController = TextEditingController(
-      text: api.userPhone ?? '+923001234567',
+      text: api.userPhone ?? '',
     );
   }
 

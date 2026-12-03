@@ -1,0 +1,30 @@
+flowchart TB
+  subgraph Local[Local voice clients - Desktop and certified Flutter devices]
+    MIC[Microphone Permission and Visible Indicator]
+    VAD[Bounded Audio Buffer and VAD]
+    ASR[Local Whisper ASR]
+    LLM[Local llama.cpp Model]
+    TTS[Local TTS Voice Pack]
+  end
+  subgraph Orchestrator[ClothHub AI Safety Boundary]
+    CTX[Authorized Context Builder]
+    SCHEMA[Structured Tool Proposal Validator]
+    POLICY[RBAC ABAC Entitlement Quota and Risk Check]
+    CONFIRM[Explicit Confirmation and Step-Up]
+    TOOLS[Allowlisted Typed Business Tools]
+    AUDIT[Minimal AI Audit and Usage Meter]
+  end
+  subgraph Business[Authoritative Business APIs]
+    INV[Inventory POS Orders CRM Accounting]
+  end
+  MIC --> VAD --> ASR --> CTX --> LLM --> SCHEMA --> POLICY --> CONFIRM --> TOOLS --> INV
+  INV --> AUDIT
+  TOOLS --> AUDIT
+  POLICY --> AUDIT
+  INV --> TTS
+  TTS --> MIC
+  subgraph Web[Web storefront regional voice path]
+    WMIC[Browser Microphone Consent]
+    WREG[Approved Regional ASR LLM and TTS]
+  end
+  WMIC --> WREG --> CTX

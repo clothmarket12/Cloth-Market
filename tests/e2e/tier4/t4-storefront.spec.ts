@@ -110,7 +110,7 @@ test.describe('t4-storefront', () => {
         timeout: 60_000
       });
       await expect(page.getByRole('heading', { level: 3, name: product.name })).toBeVisible();
-      await expect(page).toHaveTitle(`${shop.name} — ClothMarket`);
+      await expect(page).toHaveTitle(`${shop.name} — ClothHub`);
       // cms-006/cms-020: canonical + hreflang + og:image are in the no-JS HTML.
       await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
         'href',

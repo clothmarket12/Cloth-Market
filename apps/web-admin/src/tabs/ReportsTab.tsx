@@ -53,10 +53,20 @@ export default function ReportsTab(props: {
   const onKindFilter = (value: string) => {
     setReportKind(value as AdminReport['kind'] | '');
     setReportPage(1);
+    // SYS5-ADM-001: selection must not outlive the visible list — bulk actions
+    // act on the rows shown, so stale ids are dropped on filter change.
+    setReportSelection(new Set());
   };
   const onStatusFilter = (value: string) => {
     setReportStatus(value as AdminReport['status'] | '');
     setReportPage(1);
+    setReportSelection(new Set());
+  };
+  const goToPage = (page: number) => {
+    // SYS5-ADM-001: clear selection when leaving the page — selected ids must
+    // not follow the operator across pages.
+    setReportSelection(new Set());
+    setReportPage(page);
   };
   const actOnReport = async (report: AdminReport, action: 'resolve' | 'dismiss') => {
     const verb = action === 'resolve' ? 'Resolve' : 'Dismiss';
@@ -64,6 +74,9 @@ export default function ReportsTab(props: {
     const note = await askPrompt(verb + ' this report — resolution note (optional):');
     // Cancelling the prompt returns null — abort instead of acting without a note.
     if (note === null) return;
+    // SYS5-ADM-002: same in-flight guard as rule/remedy/moderate — buttons are
+    // disabled while reportBusy === report.id, one action per report at a time.
+    setReportBusy(report.id);
     try {
       await api('/admin/reports/' + report.id + '/resolve', 'POST', {
         action,
@@ -73,6 +86,8 @@ export default function ReportsTab(props: {
       await loadReports();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportBusy(null);
     }
   };
   // ---- adm-16: case detail + remedies + moderation + bulk ----
@@ -166,7 +181,9 @@ export default function ReportsTab(props: {
     }
   };
   const bulkActOnReports = async (action: 'resolve' | 'dismiss') => {
-    const ids = [...reportSelection];
+    // SYS5-ADM-001: prune the payload to the visible OPEN rows — ids selected
+    // on another page, or resolved since selection, are never sent.
+    const ids = [...reportSelection].filter((id) => visibleOpenIds.includes(id));
     if (ids.length === 0) return;
     const verb = action === 'resolve' ? 'Resolve' : 'Dismiss';
     if (!(await askConfirm(verb + ' ' + ids.length + ' selected report(s)?'))) return;
@@ -188,6 +205,10 @@ export default function ReportsTab(props: {
       setReportBusy(null);
     }
   };
+  // SYS5-ADM-001: the visible OPEN rows are the only valid bulk targets.
+  const visibleOpenIds = (reports ?? []).filter((r) => r.status === 'open').map((r) => r.id);
+  const visibleSelectedCount = [...reportSelection].filter((id) => visibleOpenIds.includes(id)).length;
+  const offScreenCount = reportSelection.size - visibleSelectedCount;
   const reportTotalPages = Math.max(1, Math.ceil(reportsMeta.total / reportsMeta.page_size));
   return (
     <>
@@ -214,10 +235,15 @@ export default function ReportsTab(props: {
         empty (review fix — they must not sit inside the length>0 branch). */}
     {reportSelection.size > 0 && (
       <div className="card" style={{ marginBottom: 12, padding: 12 }}>
-        <strong className="small">{reportSelection.size} selected</strong>{' '}
-        <button className="btn small" disabled={reportBusy !== null} onClick={() => void bulkActOnReports('resolve')}>Bulk resolve</button>{' '}
-        <button className="btn small warn" disabled={reportBusy !== null} onClick={() => void bulkActOnReports('dismiss')}>Bulk dismiss</button>{' '}
+        <strong className="small">{visibleSelectedCount} selected</strong>{' '}
+        <button className="btn small" disabled={reportBusy !== null || visibleSelectedCount === 0} onClick={() => void bulkActOnReports('resolve')}>Bulk resolve</button>{' '}
+        <button className="btn small warn" disabled={reportBusy !== null || visibleSelectedCount === 0} onClick={() => void bulkActOnReports('dismiss')}>Bulk dismiss</button>{' '}
         <button className="btn small ghost" onClick={() => setReportSelection(new Set())}>Clear</button>
+        {/* SYS5-ADM-001: surface ids that are not on the visible open list so
+            the operator knows the bulk action covers fewer rows than selected. */}
+        {offScreenCount > 0 && (
+          <span className="small muted"> ({offScreenCount} selected row{offScreenCount === 1 ? '' : 's'} not in view — bulk actions apply to the visible open rows only)</span>
+        )}
         {reportBusy === 'bulk' && <span className="small muted">Working…</span>}
       </div>
     )}
@@ -367,8 +393,9 @@ export default function ReportsTab(props: {
             <td>
               {r.status === 'open' && (
                 <>
-                  <button className="btn small" onClick={() => void actOnReport(r, 'resolve')}>Resolve</button>{' '}
-                  <button className="btn small warn" onClick={() => void actOnReport(r, 'dismiss')}>Dismiss</button>
+                  {/* SYS5-ADM-002: disable while this row's resolve/dismiss is in flight. */}
+                  <button className="btn small" disabled={reportBusy === r.id} onClick={() => void actOnReport(r, 'resolve')}>Resolve</button>{' '}
+                  <button className="btn small warn" disabled={reportBusy === r.id} onClick={() => void actOnReport(r, 'dismiss')}>Dismiss</button>
                 </>
               )}
             </td>
@@ -379,13 +406,13 @@ export default function ReportsTab(props: {
     </div>
     )}
     <div className="row2" style={{ marginBottom: 28 }}>
-      <button className="btn small ghost" disabled={reportsMeta.page <= 1} onClick={() => setReportPage(reportsMeta.page - 1)}>
+      <button className="btn small ghost" disabled={reportsMeta.page <= 1} onClick={() => goToPage(reportsMeta.page - 1)}>
         ← Prev
       </button>
       <span className="small">
         Page {reportsMeta.page} of {reportTotalPages} · {reportsMeta.total} report{reportsMeta.total === 1 ? '' : 's'}
       </span>
-      <button className="btn small ghost" disabled={reportsMeta.page >= reportTotalPages} onClick={() => setReportPage(reportsMeta.page + 1)}>
+      <button className="btn small ghost" disabled={reportsMeta.page >= reportTotalPages} onClick={() => goToPage(reportsMeta.page + 1)}>
         Next →
       </button>
     </div>

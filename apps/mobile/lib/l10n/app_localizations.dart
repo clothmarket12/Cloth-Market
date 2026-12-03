@@ -101,7 +101,7 @@ abstract class AppLocalizations {
   /// No description provided for @appTitle.
   ///
   /// In en, this message translates to:
-  /// **'ClothMarket POS'**
+  /// **'ClothHub POS'**
   String get appTitle;
 
   /// No description provided for @devLoginSubtitle.
@@ -2044,7 +2044,7 @@ abstract class AppLocalizations {
   /// No description provided for @createAccountNotice.
   ///
   /// In en, this message translates to:
-  /// **'Shop onboarding happens on the ClothMarket website.'**
+  /// **'Shop onboarding happens on the ClothHub website.'**
   String get createAccountNotice;
 
   /// No description provided for @emailCodeTitle.

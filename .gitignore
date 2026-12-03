@@ -27,3 +27,11 @@ apps/mobile/android/app/*.keystore
 # Claude Code local session files
 .claude/
 SHOP_CREDENTIALS.txt
+
+# ClothHub v3.19 pack: copied Claude local settings leaked in commit 3296671 (SYS5-SEC-003) — never commit any settings.local.json variant
+.claude - Copy - Copy/
+
+# Scratch DB seed/wipe scripts from the 2026-12 dev-data session — one-off tools that embed local
+# connection strings; never commit them (see docs/Credential-Rotation.md). Delete once rotated.
+scripts/tmp-*.cjs
+scripts/tmp-*.mjs

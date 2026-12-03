@@ -12,7 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:clothmarket_mobile/api.dart';
 import 'package:clothmarket_mobile/models.dart';
 import 'package:clothmarket_mobile/offline_queue.dart';
-import 'package:clothmarket_mobile/screens/dev_login.dart';
+import 'package:clothmarket_mobile/screens/login_page.dart';
 import 'package:clothmarket_mobile/screens/pos_screen.dart';
 import 'package:clothmarket_mobile/tax.dart';
 
@@ -109,6 +109,7 @@ void main() {
     await pendingSales.clear();
     api.tenantId = '11111111-1111-4111-8111-111111111111';
     api.userId = '00000000-0000-4000-8000-000000000002';
+    api.userPhone = '03001234567';
     api.accessToken = null;
     api.refreshToken = null;
     api.taxClasses = defaultTaxClasses;
@@ -314,12 +315,13 @@ void main() {
     expect(find.text('Unsynced sales for this shop'), findsNothing);
     expect(find.byType(PosScreen), findsOneWidget);
 
-    // Confirming proceeds to the login screen.
+    // Confirming proceeds to the login screen (SYS5-MOB-003: sign-out now
+    // routes to the email-2FA LoginPage, not the debug DevLoginScreen).
     await tester.tap(find.byIcon(Icons.logout));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sign out anyway'));
     await tester.pumpAndSettle();
-    expect(find.byType(DevLoginScreen), findsOneWidget);
+    expect(find.byType(LoginPage), findsOneWidget);
   });
 
   testWidgets('SYS-UX-014: the tax line names the applied class rate, not a hardcoded 17%',

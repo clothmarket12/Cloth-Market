@@ -30,6 +30,14 @@ const REPO_ROOT = resolve(__dirname, '..', '..', '..');
 const DEV_TEMPLATE = resolve(REPO_ROOT, '.env.example');
 const PROD_TEMPLATE = resolve(REPO_ROOT, '.env.production.example');
 
+// ClothHub unification (2026-12-04): the Laravel services API is part of the
+// same repository but documents its own environment in its own template. Its
+// CI workflow (m0-foundation.yml) is verified against THAT template, not the
+// root NestJS-stack templates.
+const LARAVEL_DIR = '03_CODE/laravel-api';
+const LARAVEL_TEMPLATE = resolve(REPO_ROOT, LARAVEL_DIR, '.env.example');
+const LARAVEL_WORKFLOW = 'm0-foundation.yml';
+
 /** [directory (repo-relative), extensions] pairs to scan for env reads. */
 const SCAN_ROOTS: Array<[string, string[]]> = [
   ['apps/api/src', ['.ts']],
@@ -49,6 +57,7 @@ const SCAN_FILES: string[] = ['docker-compose.yml'];
 /** Directories never descended into. */
 const SKIP_DIRS = new Set([
   'node_modules',
+  'vendor',
   'dist',
   'build',
   '.next',
@@ -70,6 +79,12 @@ const TEMPLATE_KEY_RE = /^([A-Z][A-Z0-9_]*)=/;
  * keeps each match counted once.
  */
 const CODE_ENV_RE = /(?:process\.env|import\.meta\.env|metaEnv|\benv)\.([A-Z][A-Z0-9_]*)/g;
+
+/** Laravel PHP env reads: env('KEY') / env("KEY") in config/ and code. */
+const PHP_ENV_RE = /env\(\s*['"]([A-Z][A-Z0-9_]*)['"]/g;
+
+/** phpunit.xml <env name="KEY" .../> entries. */
+const XML_ENV_RE = /<env\s+name=["']([A-Z][A-Z0-9_]+)["']/g;
 
 /** docker-compose-style `${VAR}` / `${VAR:?msg}` interpolation. */
 const YML_INTERP_RE = /\$\{([A-Z][A-Z0-9_]+)/g;
@@ -160,6 +175,10 @@ export function collectEnvReads(filePath: string, content: string): Set<string> 
       for (const m of content.matchAll(YML_INTERP_RE)) names.add(m[1]);
     }
     for (const m of content.matchAll(YML_ENV_BLOCK_RE)) names.add(m[1]);
+  } else if (ext === '.php') {
+    for (const m of content.matchAll(PHP_ENV_RE)) names.add(m[1]);
+  } else if (ext === '.xml') {
+    for (const m of content.matchAll(XML_ENV_RE)) names.add(m[1]);
   } else {
     for (const m of content.matchAll(CODE_ENV_RE)) names.add(m[1]);
   }
@@ -207,6 +226,9 @@ export function scanRepo(): Set<string> {
       // Never scan this file itself — its doc comment mentions the regex
       // syntax literally (process.env.X ...) and would self-report.
       if (file === __filename) continue;
+      // The Laravel services-API workflow's env blocks are verified against
+      // the Laravel subtree template by scanLaravel(), not the root templates.
+      if (dir === '.github/workflows' && file.endsWith(LARAVEL_WORKFLOW)) continue;
       for (const name of collectEnvReads(file, readFileSync(file, 'utf8'))) reads.add(name);
     }
   }
@@ -217,6 +239,52 @@ export function scanRepo(): Set<string> {
     }
   }
   return reads;
+}
+
+/** Laravel services-API reads: the PACK'S OWN surfaces (app/routes/database/
+ *  tests code, phpunit.xml) + its CI workflow. Laravel framework config files
+ *  (config/, bootstrap/, vendor/) carry inline env() defaults and are handled
+ *  separately by scanLaravelConfig(): their keys are exempt from the
+ *  dead-key rule but never force documentation. */
+export function scanLaravel(): Set<string> {
+  const reads = new Set<string>();
+  for (const dir of ['app', 'routes', 'database', 'tests']) {
+    for (const file of collectFiles(resolve(REPO_ROOT, LARAVEL_DIR, dir), ['.php'])) {
+      for (const name of collectEnvReads(file, readFileSync(file, 'utf8'))) reads.add(name);
+    }
+  }
+  const phpunitXml = resolve(REPO_ROOT, LARAVEL_DIR, 'phpunit.xml');
+  if (existsSync(phpunitXml)) {
+    for (const name of collectEnvReads(phpunitXml, readFileSync(phpunitXml, 'utf8'))) reads.add(name);
+  }
+  const wf = resolve(REPO_ROOT, '.github', 'workflows', LARAVEL_WORKFLOW);
+  if (existsSync(wf)) {
+    for (const name of collectEnvReads(wf, readFileSync(wf, 'utf8'))) reads.add(name);
+  }
+  return reads;
+}
+
+/** env() reads in the Laravel subtree's config/ files (pack-authored config
+ *  plus the framework's shipped config). Used ONLY to keep template keys
+ *  documented-for-config from looking dead — see the runMain comparison. */
+export function scanLaravelConfig(): Set<string> {
+  const reads = new Set<string>();
+  for (const file of collectFiles(resolve(REPO_ROOT, LARAVEL_DIR, 'config'), ['.php'])) {
+    for (const name of collectEnvReads(file, readFileSync(file, 'utf8'))) reads.add(name);
+  }
+  return reads;
+}
+
+/** Workflow/CLI-local variables in the Laravel workflow (psql password
+ *  passthrough), set and consumed inside the job — not app configuration. */
+const LARAVEL_ALLOW_UNKNOWN_READS: Record<string, string> = {
+  PGPASSWORD: 'psql CLI admin-connection password passthrough (m0-foundation.yml job-local)',
+  POSTGRES_PASSWORD: 'disposable CI postgres service password (job-local)'
+};
+
+export function isAllowedLaravelRead(name: string): boolean {
+  if (Object.prototype.hasOwnProperty.call(LARAVEL_ALLOW_UNKNOWN_READS, name)) return true;
+  return isAllowedUnknownRead(name);
 }
 
 export interface DriftReport {
@@ -284,9 +352,53 @@ function runMain(): void {
     ...onlyProd.map((k) => `only in .env.production.example: ${k}`)
   ];
 
+  // ClothHub unification (2026-12-04): the Laravel services API keeps its own
+  // template — verify it separately against the subtree + its CI workflow.
+  const laravelReport = ((): DriftReport => {
+    if (!existsSync(LARAVEL_TEMPLATE)) {
+      return {
+        templateMismatch: [],
+        readButUndocumented: [],
+        documentedButUnread: [`${LARAVEL_TEMPLATE} is missing (required by the Laravel services-API gate)`]
+      };
+    }
+    const laravelTemplateKeys = extractTemplateKeys(readFileSync(LARAVEL_TEMPLATE, 'utf8'));
+    const laravelReads = scanLaravel();
+    const laravelConfigReads = scanLaravelConfig();
+    const report = compareKeys(new Set([...laravelReads].filter((k) => !isAllowedLaravelRead(k))), laravelTemplateKeys, {
+      ignoreAllowed: false
+    });
+    // Keys read only by config/ (framework inline defaults) are documented,
+    // not dead — e.g. MAIL_*, SESSION_*, CLOTHHUB_* in config/clothhub.php.
+    report.documentedButUnread = report.documentedButUnread.filter((k) => !laravelConfigReads.has(k));
+    return report;
+  })();
+
   const staleDocClaims = checkDocClaims();
 
   console.log(formatReport(report, dev, prod));
+  if (
+    laravelReport.templateMismatch.length ||
+    laravelReport.readButUndocumented.length ||
+    laravelReport.documentedButUnread.length
+  ) {
+    console.log('\nLaravel services API (03_CODE/laravel-api) env drift — vs its own .env.example:');
+    if (laravelReport.templateMismatch.length) {
+      console.log('  ' + laravelReport.templateMismatch.join('\n  '));
+    }
+    if (laravelReport.readButUndocumented.length) {
+      console.log(
+        '  READ by Laravel code/CI but missing from 03_CODE/laravel-api/.env.example — document them:',
+        ...laravelReport.readButUndocumented.map((k) => '  ' + k)
+      );
+    }
+    if (laravelReport.documentedButUnread.length) {
+      console.log(
+        '  Template keys with NO reader in Laravel code/CI (dead keys) — remove from 03_CODE/laravel-api/.env.example:',
+        ...laravelReport.documentedButUnread.map((k) => '  ' + k)
+      );
+    }
+  }
   if (staleDocClaims.length) {
     console.log('\nStale doc claims (ARCH-015, 6.5) — update these files:');
     for (const c of staleDocClaims) console.log('  ' + c);
@@ -295,6 +407,9 @@ function runMain(): void {
     report.templateMismatch.length ||
     report.readButUndocumented.length ||
     report.documentedButUnread.length ||
+    laravelReport.templateMismatch.length ||
+    laravelReport.readButUndocumented.length ||
+    laravelReport.documentedButUnread.length ||
     staleDocClaims.length
   ) {
     process.exitCode = 1;
@@ -407,6 +522,12 @@ function runSelfTest(): void {
     'jobs:\n  build:\n    env:\n      JWT_SECRET: ci-secret\n    steps:\n      - run: tar "${TAR_FLAGS[@]}" "release/app-${VERSION}.tar.gz"\n'
   );
   assert.deepEqual([...workflow].sort(), ['JWT_SECRET']);
+
+  // PHP/XML env reads (Laravel services API).
+  const php = collectEnvReads('/repo/03_CODE/laravel-api/config/database.php', "env('DB_USERNAME', 'clothhub_app'); env(\"DB_PASSWORD\", '')");
+  assert.deepEqual([...php].sort(), ['DB_PASSWORD', 'DB_USERNAME']);
+  const xml = collectEnvReads('/repo/03_CODE/laravel-api/phpunit.xml', '<php><env name="DB_USERNAME" value="clothhub_app"/><env name="APP_ENV" value="testing"/></php>');
+  assert.deepEqual([...xml].sort(), ['APP_ENV', 'DB_USERNAME']);
 
   // compareKeys: symmetric drift + allowlist + dynamic-read exemptions.
   const documented = new Set(['DATABASE_URL', 'PORT', 'DB_POOL_MAX', 'JWT_SECRET']);

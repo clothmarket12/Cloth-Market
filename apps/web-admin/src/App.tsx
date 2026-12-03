@@ -416,7 +416,7 @@ export default function App() {
     return (
       <div className="shell">
         <main className="content">
-          <h1 className="sr-only">ClothMarket — Platform admin</h1>
+          <h1 className="sr-only">ClothHub — Platform admin</h1>
           <LoginCard setError={setError} setHasToken={setHasToken} setShowLogin={setShowLogin} refresh={refresh} />
         </main>
       </div>
@@ -427,7 +427,7 @@ export default function App() {
     <>
       <div className="shell">
       <aside className="sidebar">
-        <div className="sbrand"><span className="mark">C</span> ClothMarket · Admin</div>
+        <div className="sbrand"><span className="mark">C</span> ClothHub · Admin</div>
         {/* adm-21: a nav landmark names the section list; aria-current marks
             the active tab for assistive tech (the CSS class stays visual). */}
         <nav aria-label="Admin sections" className="side-links">
@@ -452,14 +452,14 @@ export default function App() {
           </div>
           <div className="row2 side-user">
             <span className="avatar">O</span>
-            <span><b className="side-name">Osman (owner)</b><span className="small">ClothMarket HQ</span></span>
+            <span><b className="side-name">Osman (owner)</b><span className="small">ClothHub HQ</span></span>
           </div>
         </div>
       </aside>
       <main className="content">
         {/* SYS2-UX-004: the document outline needs a page-level heading; the
             tab title below stays an h2 so section headings keep their level. */}
-        <h1 className="sr-only">ClothMarket — Platform admin</h1>
+        <h1 className="sr-only">ClothHub — Platform admin</h1>
         <div className="page-head">
           <h2>{tab === 'shops' ? (workspace ? 'Shop workspace — ' + workspace.shop.name : 'Shops') : tab === 'billing' ? 'Billing' : tab === 'outbox' ? 'Outbox' : tab === 'users' ? 'Users' : tab === 'reports' ? 'Reports' : tab === 'ops' ? 'Ops' : 'Settings'}</h2>
           <button className="btn ghost" onClick={() => { void refresh(); if (workspace) void loadShopDetail(workspace.shop.id); reloadRef.current?.(); }}>Refresh</button>

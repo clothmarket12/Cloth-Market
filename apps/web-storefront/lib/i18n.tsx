@@ -111,3 +111,8 @@ export function useI18n(): I18nContextValue {
 export function Ltr({ children }: { children: ReactNode }) {
   return <bdi dir="ltr">{children}</bdi>;
 }
+
+// SYS5-WEB-007: localized label for a dynamic 'status.' key with an
+// unknown-status fallback (never the literal key).
+export { statusLabel } from './status-label';
+export type { StatusT } from './status-label';

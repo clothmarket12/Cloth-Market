@@ -2,6 +2,7 @@
 // storefront BFF, so the customer JWT never lives in localStorage. Pure,
 // node-testable helpers used by the /account BFF route handlers.
 import { API_BASE, isTimeoutError, timeoutSignal } from './api';
+import { SITE_URL } from './seo';
 
 export const SESSION_COOKIE = 'cm_session';
 
@@ -41,12 +42,35 @@ export function clearSessionCookieValue(isProd: boolean): string {
 // a browser with a mismatched Origin (cross-site form POST) is rejected. A
 // missing Origin (non-browser client) is allowed — SameSite=Lax already
 // blocks cross-site cookies there.
+//
+// SYS5-WEB-006: the Origin must match the CONFIGURED public origin
+// (NEXT_PUBLIC_SITE_URL, resolved by lib/seo as SITE_URL) — never the raw
+// Host header, which a reverse proxy can rewrite and a spoofed request can
+// forge. X-Forwarded-Host is honored only when TRUST_PROXY=true (default
+// off): without an explicit trusted edge the header is attacker-controlled.
+// In non-production builds loopback origins are also accepted so plain local
+// `next dev` (no NEXT_PUBLIC_SITE_URL set) keeps working.
 export function sameOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
   if (!origin) return true;
   try {
-    const host = request.headers.get('host') ?? '';
-    return new URL(origin).host === host;
+    const originUrl = new URL(origin);
+    if (originUrl.origin === new URL(SITE_URL).origin) return true;
+    if (process.env.TRUST_PROXY === 'true') {
+      const forwarded = request.headers.get('x-forwarded-host')?.split(',')[0].trim();
+      if (forwarded) {
+        // Parse through the URL parser so host[:port] forms normalize the
+        // same way as the Origin's host.
+        if (originUrl.host === new URL('http://' + forwarded).host) return true;
+      }
+    }
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      (originUrl.hostname === 'localhost' || originUrl.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }

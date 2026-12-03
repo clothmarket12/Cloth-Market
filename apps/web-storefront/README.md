@@ -1,4 +1,4 @@
-# ClothMarket · Storefront (web-storefront)
+# ClothHub · Storefront (web-storefront)
 
 Customer storefront (Next.js 16, App Router): server-rendered shop pages with
 per-shop metadata (ISR revalidate 60s), a server-rendered home page

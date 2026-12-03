@@ -155,6 +155,7 @@ import {
 import { ratchetTypeorm, summarizeTypeorm, zeroFloorTypeormRefusals } from './typeorm-coverage-ratchet';
 import { runPdfGoldenSpecs } from './unit-pdf-golden.spec';
 import { runOrdersSpecs } from './unit-orders.spec';
+import { runAuth2faSpecs } from '../src/modules/auth/login-2fa.spec';
 import { runTenantMiddlewareSpecs } from './unit-tenant-middleware.spec';
 import { runReturnsSpecs } from './unit-returns.spec';
 import { runNotificationsSpecs } from './unit-notifications.spec';
@@ -1214,7 +1215,8 @@ async function runUnitTests(): Promise<void> {
     await assert.rejects(() => svc.verifyLogin2fa(req.challengeId, '000000', true), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'LOGIN_CODE_INVALID');
     const ok = await svc.verifyLogin2fa(req.challengeId, req.devCode!, true);
     assert.equal(ok.user.role, 'owner');
-    assert.equal(ok.user.tenantId, 't-lawn');
+    // SYS5-XSYS-007: snake_case tenant_id on the login/verify response.
+    assert.equal(ok.user.tenant_id, 't-lawn');
     assert.ok(ok.refreshToken.length > 20);
     // a used challenge cannot be replayed
     await assert.rejects(() => svc.verifyLogin2fa(req.challengeId, req.devCode!, true), (e: unknown) => (e as { response?: { code?: string } })?.response?.code === 'LOGIN_CHALLENGE_EXPIRED');
@@ -7109,6 +7111,9 @@ async function runUnitTests(): Promise<void> {
   });
 
   // ---- qa-08 (6.10): per-module unit specs (services against repository seams) ----
+  // SYS5-API-001..003/006: email-login 2FA regression specs (must stay wired so
+  // the module's coverage counts against its floor).
+  await runAuth2faSpecs(check);
   await runOrdersSpecs(check);
   await runTenantMiddlewareSpecs(check);
   await runReturnsSpecs(check);

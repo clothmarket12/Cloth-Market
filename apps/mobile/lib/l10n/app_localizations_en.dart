@@ -10,7 +10,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appTitle => 'ClothMarket POS';
+  String get appTitle => 'ClothHub POS';
 
   @override
   String get devLoginSubtitle => 'Staff OTP Sign-In & Dev Connection';
@@ -1190,7 +1190,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get createAccountNotice =>
-      'Shop onboarding happens on the ClothMarket website.';
+      'Shop onboarding happens on the ClothHub website.';
 
   @override
   String get emailCodeTitle => 'Enter the code from your email';

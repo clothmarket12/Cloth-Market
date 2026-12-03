@@ -170,7 +170,9 @@ export default function ShopsTab(props: {
         ['Orders & invoices', 'orders'],
         ['Customers', 'customers'],
         ['Today / KPIs', 'today'],
-        ['Settings', 'security']
+        // SYS5-ADM-003: label the actual destination — ?tab=security opens the
+        // dashboard security tab, so the label says so instead of 'Settings'.
+        ['Security & shop settings', 'security']
       ]) as const).map(([label, dashTab]) => (
         <button
           key={label}

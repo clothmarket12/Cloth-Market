@@ -3,6 +3,7 @@
 // into a 409 IDEMPOTENCY_KEY_REUSED loop.
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -29,11 +30,45 @@ Future<void> _enqueueSale(String id) async {
   );
 }
 
+/// SYS5-MOB-004: an in-memory stand-in for the Keystore/Keychain so the
+/// secure-storage side of the queue can be asserted. Overrides the default
+/// (reads-return-null) mock from flutter_test_config.dart for this file.
+final Map<String, String> _keystore = {};
+
+void _installKeystoreMock() {
+  const channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(channel, (call) async {
+    switch (call.method) {
+      case 'read':
+        return _keystore[call.arguments['key'] as String?];
+      case 'readAll':
+        return Map<String, String>.from(_keystore);
+      case 'containsKey':
+        return _keystore.containsKey(call.arguments['key'] as String?);
+      case 'write':
+        _keystore[call.arguments['key'] as String] =
+            call.arguments['value'] as String;
+        return null;
+      case 'delete':
+        _keystore.remove(call.arguments['key'] as String?);
+        return null;
+      case 'deleteAll':
+        _keystore.clear();
+        return null;
+      default:
+        return null;
+    }
+  });
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  _installKeystoreMock();
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    _keystore.clear();
     await pendingSales.clear();
     await pendingSales.load(); // resets the AUD-C1-031 corruption counters
     api.tenantId = '11111111-1111-4111-8111-111111111111';
@@ -550,5 +585,173 @@ void main() {
       await pendingSales.discardSaleWithAudit('sale-bool', reason: 'test'),
       isFalse,
     );
+  });
+
+  test('SYS5-MOB-004: prefs blob keeps only non-secret rows; phone/userId go to secure storage',
+      () async {
+    await pendingSales.enqueue(
+      id: 'sale-secret',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      customerPhone: '03001234567',
+      elevationToken: 'single-use-token',
+    );
+
+    final prefs = await SharedPreferences.getInstance();
+    final rows = jsonDecode(prefs.getString('pendingSales')!) as List;
+    expect(rows, hasLength(1));
+    final row = rows.single as Map<String, dynamic>;
+    expect(row.containsKey('customerPhone'), isFalse);
+    expect(row.containsKey('userId'), isFalse);
+    expect(row.containsKey('elevationToken'), isFalse);
+
+    // The secrets live in secure storage, keyed by sale id.
+    final secrets =
+        jsonDecode(_keystore['pendingSalesSecrets']!) as Map<String, dynamic>;
+    expect(
+      secrets['sale-secret'],
+      {'customerPhone': '03001234567', 'userId': api.userId},
+    );
+  });
+
+  test('SYS5-MOB-004: a restart restores phone/userId but never the elevation token',
+      () async {
+    await pendingSales.enqueue(
+      id: 'sale-restart',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      customerPhone: '03451234567',
+      elevationToken: 'tok-before-restart',
+    );
+
+    // Simulate an app restart: a fresh store re-loads from prefs + secure
+    // storage. The single-use token is gone, so replay re-prompts the PIN.
+    final fresh = PendingSalesStore();
+    await fresh.load();
+    final sale = fresh.items.single;
+    expect(sale.customerPhone, '03451234567');
+    expect(sale.userId, api.userId);
+    expect(sale.elevationToken, isNull);
+  });
+
+  test('SYS5-MOB-004: legacy plaintext rows migrate to secure storage on the next persist',
+      () async {
+    final legacyRow = {
+      'id': 'sale-legacy',
+      'items': [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      'payments': [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      'deviceId': 'flutter-pos',
+      'createdAt': '2026-11-30T10:00:00.000Z',
+      'userId': 'u-legacy',
+      'customerPhone': '03009876543',
+      'elevationToken': 'legacy-token',
+      'status': 'pending',
+      'attempts': 0,
+    };
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pendingSales', jsonEncode([legacyRow]));
+
+    final store = PendingSalesStore();
+    await store.load();
+    final sale = store.items.single;
+    // Legacy secrets survive the load in memory; the token never does.
+    expect(sale.customerPhone, '03009876543');
+    expect(sale.userId, 'u-legacy');
+    expect(sale.elevationToken, isNull);
+
+    // Any mutation persists: the prefs blob is rewritten clean and the
+    // secrets move into secure storage.
+    await store.enqueue(
+      id: 'sale-after',
+      items: [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      payments: [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+    );
+    final cleaned = jsonDecode(prefs.getString('pendingSales')!) as List;
+    for (final row in cleaned.cast<Map<String, dynamic>>()) {
+      expect(row.containsKey('customerPhone'), isFalse);
+      expect(row.containsKey('userId'), isFalse);
+      expect(row.containsKey('elevationToken'), isFalse);
+    }
+    final secrets =
+        jsonDecode(_keystore['pendingSalesSecrets']!) as Map<String, dynamic>;
+    expect(
+      secrets['sale-legacy'],
+      {'customerPhone': '03009876543', 'userId': 'u-legacy'},
+    );
+  });
+
+  test('SYS5-MOB-004: the corrupt-blob salvage copy is stripped of sensitive fields',
+      () async {
+    final legacyRow = {
+      'id': 'sale-salvage',
+      'items': [
+        {'variantId': 'var-1', 'qty': 1, 'unitPricePaisa': 150000},
+      ],
+      'payments': [
+        {'method': 'cash', 'amountPaisa': 150000},
+      ],
+      'deviceId': 'flutter-pos',
+      'createdAt': '2026-11-30T10:00:00.000Z',
+      'userId': 'u-salvage',
+      'customerPhone': '03001112233',
+      'elevationToken': 'salvage-token',
+      'status': 'pending',
+      'attempts': 0,
+    };
+    final raw = jsonEncode([legacyRow, {'id': 'broken-row'}]);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pendingSales', raw);
+    await prefs.remove(PendingSalesStore.corruptSalvageKey);
+
+    await pendingSales.load();
+
+    // The plaintext salvage copy keeps the money trail but never the PII.
+    final salvage = prefs.getString(PendingSalesStore.corruptSalvageKey);
+    expect(salvage, isNotNull);
+    expect(salvage, contains('sale-salvage'));
+    expect(salvage, contains('broken-row'));
+    expect(salvage, isNot(contains('03001112233')));
+    expect(salvage, isNot(contains('u-salvage')));
+    expect(salvage, isNot(contains('salvage-token')));
+    // The surviving row keeps its secrets in memory for the next persist.
+    expect(pendingSales.items.single.customerPhone, '03001112233');
+    expect(pendingSales.items.single.elevationToken, isNull);
+  });
+
+  test('SYS5-MOB-005: device id is a generated per-install UUID, persisted and reused',
+      () async {
+    final uuidShape = RegExp(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
+
+    resetDeviceIdCache();
+    final first = await resolveDeviceId();
+    expect(uuidShape.hasMatch(first), isTrue, reason: first);
+    expect(first, isNot('flutter-pos'));
+
+    // Persisted, and a re-resolve (fresh cache) returns the same id.
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('posDeviceInstallId'), first);
+    resetDeviceIdCache();
+    expect(await resolveDeviceId(), first);
+
+    // enqueue() stamps the sale with the resolved device id.
+    await _enqueueSale('sale-device');
+    expect(pendingSales.items.single.deviceId, first);
   });
 }

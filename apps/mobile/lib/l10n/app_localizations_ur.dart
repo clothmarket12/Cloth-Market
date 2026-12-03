@@ -10,7 +10,7 @@ class AppLocalizationsUr extends AppLocalizations {
   AppLocalizationsUr([String locale = 'ur']) : super(locale);
 
   @override
-  String get appTitle => 'کلاتھ مارکیٹ پوس';
+  String get appTitle => 'ClothHub POS';
 
   @override
   String get devLoginSubtitle => 'اسٹاف او ٹی پی سائن اِن اور ڈیو کنکشن';

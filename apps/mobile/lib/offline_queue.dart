@@ -1,9 +1,50 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+
+/// SYS5-MOB-005: per-install device id for pos_carts and offline replay
+/// payloads. Generated once on first run (a random UUID) and persisted in
+/// SharedPreferences, so every install reports its own id instead of the old
+/// shared 'flutter-pos' sentinel. A device id is not itself a secret; prefs
+/// (not secure storage) is sufficient and survives uninstall-restore flows.
+const _deviceIdPrefsKey = 'posDeviceInstallId';
+String? _cachedDeviceId;
+
+String _newDeviceId() {
+  final r = Random();
+  final bytes = List<int>.generate(16, (_) => r.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0F) | 0x40;
+  bytes[8] = (bytes[8] & 0x3F) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+      '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
+/// The install's stable device id: the persisted value, or a fresh UUID
+/// generated and persisted on first run.
+Future<String> resolveDeviceId() async {
+  final cached = _cachedDeviceId;
+  if (cached != null) return cached;
+  final prefs = await SharedPreferences.getInstance();
+  var id = prefs.getString(_deviceIdPrefsKey);
+  if (id == null || id.isEmpty) {
+    id = _newDeviceId();
+    await prefs.setString(_deviceIdPrefsKey, id);
+  }
+  _cachedDeviceId = id;
+  return id;
+}
+
+/// Test hook: drop the cached id so [resolveDeviceId] re-reads storage.
+@visibleForTesting
+void resetDeviceIdCache() {
+  _cachedDeviceId = null;
+}
 
 enum ConflictType {
   stockInsufficient,
@@ -117,7 +158,9 @@ class PendingSale {
   final String deviceId;
   final String createdAt;
   final String? tenantId;
-  final String? userId;
+  /// SYS5-MOB-004: mutable so [_applySecrets] can restore the value from
+  /// secure storage after a load.
+  String? userId;
   final Map<String, dynamic>? discount; // {type, value}
   String? customerPhone;
   String? elevationToken;
@@ -129,6 +172,12 @@ class PendingSale {
   String? lastError;
   int attempts;
 
+  /// SYS5-MOB-004: the persisted row carries only non-secret sale data.
+  /// `userId`/`customerPhone` live in platform secure storage (Keystore/
+  /// Keychain, see PendingSalesStore._persistSecrets) and `elevationToken` is
+  /// a single-use credential that is NEVER persisted — a replay after restart
+  /// re-prompts the Manager PIN. fromJson still reads a legacy row's plaintext
+  /// userId/customerPhone so an upgrade migrates them on the next persist.
   Map<String, dynamic> toJson() => {
         'id': id,
         'items': items,
@@ -136,10 +185,7 @@ class PendingSale {
         'deviceId': deviceId,
         'createdAt': createdAt,
         'tenantId': tenantId,
-        'userId': userId,
         'discount': discount,
-        'customerPhone': customerPhone,
-        'elevationToken': elevationToken,
         'netPaidPaisa': netPaidPaisa,
         'status': status,
         'lastError': lastError,
@@ -161,8 +207,10 @@ class PendingSale {
         discount: j['discount'] == null
             ? null
             : Map<String, dynamic>.from(j['discount'] as Map),
+        // SYS5-MOB-004: read a legacy row's plaintext secrets so they migrate
+        // to secure storage on the next persist; a persisted elevation token
+        // is deliberately ignored (single-use — replay re-prompts the PIN).
         customerPhone: j['customerPhone'] as String?,
-        elevationToken: j['elevationToken'] as String?,
         netPaidPaisa: (j['netPaidPaisa'] as num?)?.toInt(),
         status: (j['status'] as String?) ?? 'pending',
         lastError: j['lastError'] as String?,
@@ -208,6 +256,14 @@ extension PendingSaleConflict on PendingSale {
 
 class PendingSalesStore extends ChangeNotifier {
   static const _prefsKey = 'pendingSales';
+
+  /// SYS5-MOB-004: sale secrets (customer phone, user id) live in platform
+  /// secure storage under this key as a JSON map {saleId: {phone/userId}}.
+  /// The plaintext SharedPreferences blob under [_prefsKey] carries only the
+  /// non-secret rows; the single-use manager elevation token is never
+  /// persisted at all (kept in memory, re-prompted on replay after restart).
+  static const _secretsKey = 'pendingSalesSecrets';
+  static const _secureStorage = FlutterSecureStorage();
 
   /// AUD-C1-031: where a copy of the raw queue blob is kept when corrupted
   /// rows are dropped during [load]. The next [_persist] rewrites
@@ -298,6 +354,7 @@ class PendingSalesStore extends ChangeNotifier {
       if (dropped > 0) {
         await _salvage(prefs, raw);
       }
+      await _applySecrets(valid);
       notifyListeners();
     } catch (_) {
       // Never let a boot-time storage failure crash the app; keep whatever
@@ -307,12 +364,15 @@ class PendingSalesStore extends ChangeNotifier {
 
   /// Copies the unreadable queue blob to [corruptSalvageKey] once. An existing
   /// salvage copy is preserved (never overwritten by a later boot) so the
-  /// earliest unreviewed corruption is not lost.
+  /// earliest unreviewed corruption is not lost. SYS5-MOB-004: sensitive
+  /// fields (customer phone, user id, elevation token) are stripped from the
+  /// copy first — the plaintext prefs audit trail keeps the money trail but
+  /// never the PII. A blob that cannot even be parsed stays verbatim.
   Future<void> _salvage(SharedPreferences prefs, String raw) async {
     try {
       final existing = prefs.getString(corruptSalvageKey);
       if (existing == null || existing.isEmpty) {
-        await prefs.setString(corruptSalvageKey, raw);
+        await prefs.setString(corruptSalvageKey, _stripSensitiveFields(raw));
       }
       await prefs.setInt(
         'pendingSalesCorruptAt',
@@ -323,10 +383,90 @@ class PendingSalesStore extends ChangeNotifier {
     }
   }
 
+  /// Removes customerPhone/userId/elevationToken from every row of a
+  /// parseable queue blob. Returns the input unchanged when it is not a JSON
+  /// list (nothing identifiable to strip).
+  static String _stripSensitiveFields(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return raw;
+      return jsonEncode(decoded.map((row) {
+        if (row is! Map) return row;
+        final copy = Map<String, dynamic>.from(row);
+        copy.remove('customerPhone');
+        copy.remove('userId');
+        copy.remove('elevationToken');
+        return copy;
+      }).toList());
+    } catch (_) {
+      return raw;
+    }
+  }
+
+  /// SYS5-MOB-004: merge secure-storage secrets back into loaded rows. Only
+  /// fills fields the row does not already carry (a legacy plaintext value
+  /// survives until the next persist migrates it into secure storage).
+  Future<void> _applySecrets(List<PendingSale> rows) async {
+    String? raw;
+    try {
+      raw = await _secureStorage.read(key: _secretsKey);
+    } catch (_) {
+      return; // secure storage unavailable — rows load without their secrets
+    }
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      for (final row in rows) {
+        final entry = decoded[row.id];
+        if (entry is! Map) continue;
+        final phone = entry['customerPhone'];
+        if (row.customerPhone == null && phone is String) {
+          row.customerPhone = phone;
+        }
+        final userId = entry['userId'];
+        if (row.userId == null && userId is String) {
+          row.userId = userId;
+        }
+      }
+    } catch (_) {
+      // Unreadable secrets map: rows still load (phone/userId absent).
+    }
+  }
+
+  /// SYS5-MOB-004: write the current rows' secrets (customer phone, user id)
+  /// to platform secure storage. An empty map removes the key so discarded or
+  /// synced sales leave no orphaned PII behind. Failures keep the secret in
+  /// memory only — the prefs blob already omits it, so nothing leaks.
+  Future<void> _persistSecrets() async {
+    final secrets = <String, Map<String, String>>{};
+    for (final s in _items) {
+      final entry = <String, String>{};
+      if (s.userId != null) entry['userId'] = s.userId!;
+      if (s.customerPhone != null) entry['customerPhone'] = s.customerPhone!;
+      if (entry.isNotEmpty) secrets[s.id] = entry;
+    }
+    try {
+      if (secrets.isEmpty) {
+        await _secureStorage.delete(key: _secretsKey);
+      } else {
+        await _secureStorage.write(
+            key: _secretsKey, value: jsonEncode(secrets));
+      }
+    } catch (_) {
+      // Best effort; see above.
+    }
+  }
+
   Future<void> clear() async {
     _items = [];
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefsKey);
+    try {
+      await _secureStorage.delete(key: _secretsKey);
+    } catch (_) {
+      // Best effort; never block clearing the in-memory queue.
+    }
     notifyListeners();
   }
 
@@ -344,7 +484,8 @@ class PendingSalesStore extends ChangeNotifier {
       id: id,
       items: items,
       payments: payments,
-      deviceId: 'flutter-pos',
+      // SYS5-MOB-005: the per-install device id, not the shared sentinel.
+      deviceId: await resolveDeviceId(),
       createdAt: DateTime.now().toIso8601String(),
       tenantId: api.tenantId,
       userId: api.userId,
@@ -629,10 +770,13 @@ class PendingSalesStore extends ChangeNotifier {
   Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      // SYS5-MOB-004: toJson() emits only non-secret fields; the secrets
+      // (customer phone, user id) go to secure storage separately.
       await prefs.setString(
         _prefsKey,
         jsonEncode(_items.map((s) => s.toJson()).toList()),
       );
+      await _persistSecrets();
     } catch (_) {
       // Best effort
     }

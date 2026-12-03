@@ -11,7 +11,7 @@ export default function AccountClient() {
   return (
     <main className="container">
       <header className="header">
-        <span className="brand"><span className="mark">C</span> ClothMarket</span>
+        <span className="brand"><span className="mark">C</span> ClothHub</span>
         <nav className="links">
           <LocaleLink href="/">{t('nav.shops')}</LocaleLink>
           <LocaleLink href="/track">{t('nav.trackOrder')}</LocaleLink>

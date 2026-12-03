@@ -48,12 +48,12 @@ export async function generateMetadata({
     const shop = res.shop;
     const description = (shop.description || t(lang, 'meta.shopFallbackDesc')).slice(0, 200);
     return {
-      // Short form — the layout template appends ' — ClothMarket'.
+      // Short form — the layout template appends ' — ClothHub'.
       title: shop.name,
       description,
       alternates: alternatesFor(lang, `/s/${slug}`),
       openGraph: {
-        title: `${shop.name} — ClothMarket`,
+        title: `${shop.name} — ClothHub`,
         description,
         type: 'website'
       },

@@ -1,4 +1,4 @@
-# ClothMarket · Shop Dashboard (web-dashboard)
+# ClothHub · Shop Dashboard (web-dashboard)
 
 Shop-owner/staff dashboard (JWT + OTP sign-in, EN/UR with RTL) for POS,
 catalog, orders, returns, customers, shipping, security and settings — with

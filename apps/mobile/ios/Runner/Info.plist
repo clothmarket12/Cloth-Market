@@ -36,7 +36,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>ClothMarket POS uses the camera to scan product barcodes at checkout.</string>
+	<string>ClothHub POS uses the camera to scan product barcodes at checkout.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

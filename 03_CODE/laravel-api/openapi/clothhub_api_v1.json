@@ -1,0 +1,4803 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ClothHub Platform API",
+    "version": "v1",
+    "description": "M1 foundation API contract. Business endpoints are progressively added without changing the /api/v1 prefix.\n\nApplication endpoints are rate limited; operational health, readiness and metadata probes are intentionally excluded from the cache-backed API throttle. Liveness is database/cache independent; readiness checks the database.\n\nM3 adds tenant-scoped product catalogue, apparel attribute matrices, taxonomy, size charts, barcodes, price books and controlled publication APIs. Uploaded binary media processing, YouTube API verification and physical barcode printing remain provider integration gates."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getLiveness",
+        "summary": "Process liveness probe",
+        "responses": {
+          "200": {
+            "description": "API process is alive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Liveness"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Request correlation id."
+              },
+              "X-ClothHub-API-Version": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "API version."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "getReadiness",
+        "summary": "Dependency readiness probe",
+        "responses": {
+          "200": {
+            "description": "Required database dependency available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Request correlation id."
+              },
+              "X-ClothHub-API-Version": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "API version."
+              }
+            }
+          },
+          "503": {
+            "description": "Required database dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Request correlation id."
+              },
+              "X-ClothHub-API-Version": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "API version."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/meta": {
+      "get": {
+        "operationId": "getApiMetadata",
+        "summary": "Current API and build metadata",
+        "responses": {
+          "200": {
+            "description": "API metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiMetadata"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Request correlation id."
+              },
+              "X-ClothHub-API-Version": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "API version."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/products": {
+      "get": {
+        "operationId": "listProducts",
+        "summary": "List products for the active tenant",
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated product collection",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Request correlation id."
+              },
+              "X-ClothHub-API-Version": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "API version."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createProduct",
+        "summary": "Create a private draft product",
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProduct"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Product created",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Request correlation id."
+              },
+              "X-ClothHub-API-Version": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "API version."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/products/{product}": {
+      "get": {
+        "operationId": "getProduct",
+        "summary": "Get a product in the active tenant",
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tenant product resource",
+            "headers": {
+              "X-Request-ID": {
+                "schema": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "description": "Request correlation id."
+              },
+              "X-ClothHub-API-Version": {
+                "schema": {
+                  "type": "string",
+                  "const": "v1"
+                },
+                "description": "API version."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateProduct",
+        "summary": "Update a draft or active product",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated product resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductUpdate"
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceProduct",
+        "summary": "Update product fields using the same partial update contract",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated product resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Register a global user identity",
+        "description": "Creates an unverified identity and sends a time-limited verification email. Does not issue a token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "email",
+                  "password",
+                  "password_confirmation"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 12
+                  },
+                  "password_confirmation": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Registration accepted; verification email sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation failed"
+          }
+        }
+      }
+    },
+    "/auth/token": {
+      "post": {
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Issue native-app bearer token",
+        "description": "Requires a verified email. Token expires after the configured number of days.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password",
+                  "device_name"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string"
+                  },
+                  "device_name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Access and refresh token pair issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Email verification required"
+          },
+          "422": {
+            "description": "Invalid credentials or request"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Identity"
+        ],
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "summary": "Revoke current bearer token",
+        "responses": {
+          "200": {
+            "description": "Current token revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/email/verify/{id}/{hash}": {
+      "get": {
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Verify email identity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "hash",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Email verified",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Invalid signature or email hash"
+          },
+          "404": {
+            "description": "Identity not found"
+          }
+        }
+      }
+    },
+    "/auth/email/verification-notification": {
+      "post": {
+        "tags": [
+          "Identity"
+        ],
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "summary": "Resend email verification",
+        "responses": {
+          "202": {
+            "description": "Verification notification sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          }
+        }
+      }
+    },
+    "/auth/password/forgot": {
+      "post": {
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Request password reset",
+        "responses": {
+          "202": {
+            "description": "Reset link sent if the account exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/password/reset": {
+      "post": {
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Reset password and revoke existing tokens",
+        "responses": {
+          "200": {
+            "description": "Password reset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid or expired reset token"
+          }
+        }
+      }
+    },
+    "/me/tenants": {
+      "get": {
+        "tags": [
+          "Tenancy"
+        ],
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "summary": "List tenant memberships for the current identity",
+        "responses": {
+          "200": {
+            "description": "The caller's memberships and tenants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantList"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tenants": {
+      "post": {
+        "tags": [
+          "Tenancy"
+        ],
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "summary": "Create and submit a Pakistan tenant application",
+        "description": "Requires verified email and accepted terms. Creates owner membership, primary legal entity, default branch and default stock location. Tenant remains pending_review until platform approval.",
+        "responses": {
+          "201": {
+            "description": "Tenant application created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantApplicationCreatedEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Verified email required"
+          },
+          "409": {
+            "description": "Tenant slug already in use"
+          },
+          "422": {
+            "description": "Validation failed"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 120
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantApplicationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/platform/tenants/{tenant}/onboarding-review": {
+      "post": {
+        "tags": [
+          "Platform Governance"
+        ],
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "summary": "Approve, request changes or reject a tenant application",
+        "description": "Requires active platform_super_admin or platform_tenant_verifier membership; platform roles are provisioned out-of-band.",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reviewed tenant record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Platform reviewer role required"
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "422": {
+            "description": "Tenant is not awaiting review"
+          }
+        }
+      }
+    },
+    "/tenants/{tenant}/onboarding/resubmit": {
+      "post": {
+        "tags": [
+          "Tenancy"
+        ],
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "summary": "Resubmit a tenant application after requested changes",
+        "description": "Only the verified tenant owner may resubmit after the latest platform review decision is request_changes. Rejection is not resubmittable. Tenant country and slug are immutable. Idempotency-Key is scoped to tenant and owner.",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 120
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantApplicationResubmissionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Resubmitted onboarding accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Resubmitted onboarding (idempotent replay)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not the active tenant owner"
+          },
+          "404": {
+            "description": "Tenant not found"
+          },
+          "422": {
+            "description": "Application was not returned for changes or payload is invalid"
+          }
+        }
+      }
+    },
+    "/categories": {
+      "get": {
+        "operationId": "listCategories",
+        "summary": "List active tenant categories",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createCategories",
+        "summary": "Create a tenant categorie",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/brands": {
+      "get": {
+        "operationId": "listBrands",
+        "summary": "List active tenant brands",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createBrands",
+        "summary": "Create a tenant brand",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/collections": {
+      "get": {
+        "operationId": "listCollections",
+        "summary": "List active tenant collections",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createCollections",
+        "summary": "Create a tenant collection",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/attribute-definitions": {
+      "get": {
+        "operationId": "listAttributedefinitions",
+        "summary": "List active tenant attribute definitions",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createAttributedefinitions",
+        "summary": "Create a tenant attribute definition",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttributeDefinitionWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/catalogue/bootstrap-apparel-attributes": {
+      "post": {
+        "operationId": "bootstrapApparelAttributes",
+        "summary": "Idempotently create the standard apparel dimension dictionary",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ]
+      }
+    },
+    "/size-charts": {
+      "get": {
+        "operationId": "listSizeCharts",
+        "summary": "List tenant size charts and measurement rows",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createSizeChart",
+        "summary": "Create a tenant size chart",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SizeChartWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/size-charts/{sizeChart}/rows": {
+      "post": {
+        "operationId": "createSizeChartRow",
+        "summary": "Add a size and measurements to a chart",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "sizeChart",
+            "in": "path",
+            "required": true,
+            "description": "Tenant size-chart UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SizeChartRowWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/products/{product}/variants": {
+      "get": {
+        "operationId": "listProductVariants",
+        "summary": "List sellable SKU variants for a product",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated variants for the product",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariantList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createProductVariant",
+        "summary": "Create one sellable SKU variant",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Variant created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariantEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductVariantWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/products/{product}/variants/matrix": {
+      "post": {
+        "operationId": "generateVariantMatrix",
+        "summary": "Generate an idempotent apparel SKU matrix",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Generated variants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariantList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariantMatrixWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/variants/{variant}": {
+      "patch": {
+        "operationId": "updateProductVariant",
+        "summary": "Update mutable variant attributes/status without changing SKU identity",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated variant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariantEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "description": "Tenant SKU variant UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductVariantUpdate"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/variants/{variant}/barcodes": {
+      "get": {
+        "operationId": "listVariantBarcodes",
+        "summary": "List active barcodes for a SKU",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "description": "Tenant SKU variant UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "assignVariantBarcode",
+        "summary": "Assign and optionally designate a primary barcode",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "description": "Tenant SKU variant UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarcodeWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/variants/{variant}/barcodes/{barcode}": {
+      "delete": {
+        "operationId": "retireVariantBarcode",
+        "summary": "Retire a barcode without deleting historical identity",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "description": "Tenant SKU variant UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "barcode",
+            "in": "path",
+            "required": true,
+            "description": "Barcode UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/barcode-print-templates": {
+      "get": {
+        "operationId": "listBarcodePrintTemplates",
+        "summary": "List tenant barcode print-template definitions",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createBarcodePrintTemplate",
+        "summary": "Create a structured barcode label template definition",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BarcodePrintTemplateWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/price-books": {
+      "get": {
+        "operationId": "listPriceBooks",
+        "summary": "List active tenant price books",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated price books for the active tenant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceBookList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "x-note": "v1-decimal money: amounts are decimal(18,4) strings, not integer paisa (see the top-level x-money-model note)."
+      },
+      "post": {
+        "operationId": "createPriceBook",
+        "summary": "Create a tenant, branch or channel price book",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Price book created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceBookEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceBookWrite"
+              }
+            }
+          }
+        },
+        "x-note": "v1-decimal money: amounts are decimal(18,4) strings, not integer paisa (see the top-level x-money-model note)."
+      }
+    },
+    "/price-books/{priceBook}/entries": {
+      "post": {
+        "operationId": "createPriceBookEntry",
+        "summary": "Add an effective-dated price for a variant",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "201": {
+            "description": "Price book entry created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceBookEntryEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "priceBook",
+            "in": "path",
+            "required": true,
+            "description": "Tenant price-book UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceBookEntryWrite"
+              }
+            }
+          }
+        },
+        "x-note": "v1-decimal money: amounts are decimal(18,4) strings, not integer paisa (see the top-level x-money-model note)."
+      }
+    },
+    "/variants/{variant}/price": {
+      "get": {
+        "operationId": "resolveVariantPrice",
+        "summary": "Resolve the effective variant price for a branch/channel/time",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolved price for the selling context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariantPriceEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "description": "Tenant SKU variant UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "price_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "retail",
+                "wholesale",
+                "mrp",
+                "list",
+                "sale",
+                "promotion"
+              ]
+            }
+          },
+          {
+            "name": "branch_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "channel_code",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pos",
+                "tenant_storefront",
+                "marketplace",
+                "wholesale"
+              ]
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "x-note": "v1-decimal money: amounts are decimal(18,4) strings, not integer paisa (see the top-level x-money-model note)."
+      }
+    },
+    "/products/{product}/media/youtube": {
+      "post": {
+        "operationId": "registerYouTubeMedia",
+        "summary": "Register a YouTube video for asynchronous trusted validation; registration does not approve it",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "202": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YouTubeMediaWrite"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/products/{product}/publish": {
+      "post": {
+        "operationId": "publishProduct",
+        "summary": "Request public publication (NOT YET AVAILABLE \u2014 always fails closed with 501)",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "501": {
+            "description": "Publication not yet available (fail-closed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-availability": "not-yet-available",
+        "description": "SYS5-LAR-004: publication requires media whose processing_status is 'ready', but no media ingestion/verification worker exists yet, so the endpoint always fails closed and returns 501 until such a worker is implemented and approved. The fail-closed ready-media checks in the publish action remain in place for when the worker lands. Do not present this operation as working."
+      }
+    },
+    "/products/{product}/make-private": {
+      "post": {
+        "operationId": "makeProductPrivate",
+        "summary": "Remove public exposure while retaining internal POS/history access",
+        "tags": [
+          "Product Catalogue"
+        ],
+        "responses": {
+          "200": {
+            "description": "Product set private",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Product"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          }
+        },
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/TenantId"
+          },
+          {
+            "name": "product",
+            "in": "path",
+            "required": true,
+            "description": "Tenant product UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/auth/refresh": {
+      "post": {
+        "tags": [
+          "Identity"
+        ],
+        "operationId": "refreshTokenPair",
+        "summary": "Rotate a refresh token and re-issue the token pair",
+        "description": "Mobile contract parity (SYS5-XSYS-001). Presents a single-use refresh token from the login response in the body; on success the presented token is revoked and a new access/refresh pair is issued for the same identity and device. See the x-mobile-pos-gap and AuthUser notes for the identity delta (phone is always null; role/tenant_id only when exactly one active membership).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "refresh_token"
+                ],
+                "properties": {
+                  "refresh_token": {
+                    "type": "string"
+                  },
+                  "tenant_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "New access and refresh token pair issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": [
+          "Identity"
+        ],
+        "operationId": "logout",
+        "summary": "Revoke the current device session tokens",
+        "description": "Mobile contract parity (SYS5-XSYS-001). Revokes the presented access token and its paired refresh token (they share a device name). An optional refresh_token body field is accepted for mobile client compatibility.",
+        "security": [
+          {
+            "sanctumBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refresh_token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tokens revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sanctumBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Sanctum personal access token"
+      }
+    },
+    "parameters": {
+      "TenantId": {
+        "name": "X-Tenant-ID",
+        "in": "header",
+        "required": true,
+        "description": "Tenant selector only; server verifies active membership and country-plane eligibility.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "responses": {
+      "ApiError": {
+        "description": "Standard API error envelope",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        },
+        "headers": {
+          "X-Request-ID": {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Request correlation id."
+          },
+          "X-ClothHub-API-Version": {
+            "schema": {
+              "type": "string",
+              "const": "v1"
+            },
+            "description": "API version."
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "Authentication required",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Permission or tenant context denied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Request validation failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Liveness": {
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "api_version"
+        ],
+        "properties": {
+          "status": {
+            "const": "ok"
+          },
+          "service": {
+            "const": "clothhub-api"
+          },
+          "api_version": {
+            "const": "v1"
+          }
+        }
+      },
+      "Readiness": {
+        "type": "object",
+        "required": [
+          "status",
+          "service",
+          "dependencies"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "ready",
+              "not_ready"
+            ]
+          },
+          "service": {
+            "const": "clothhub-api"
+          },
+          "dependencies": {
+            "type": "object",
+            "properties": {
+              "database": {
+                "enum": [
+                  "available",
+                  "unavailable"
+                ]
+              }
+            },
+            "required": [
+              "database"
+            ]
+          }
+        }
+      },
+      "ApiMetadata": {
+        "type": "object",
+        "required": [
+          "service",
+          "version",
+          "build",
+          "api"
+        ],
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "build": {
+            "type": "string"
+          },
+          "api": {
+            "type": "object",
+            "properties": {
+              "current": {
+                "const": "v1"
+              },
+              "supported": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "current",
+              "supported"
+            ]
+          }
+        }
+      },
+      "CreateProduct": {
+        "type": "object",
+        "required": [
+          "style_code",
+          "name"
+        ],
+        "properties": {
+          "style_code": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9._-]+$"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 10000
+          },
+          "category_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "brand_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "collection_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "size_chart_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "material_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 80
+          },
+          "care_instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 5000
+          },
+          "default_locale": {
+            "type": "string",
+            "maxLength": 12,
+            "default": "en"
+          },
+          "default_slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 180
+          },
+          "seo_title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 180
+          },
+          "seo_description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 320
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "error",
+          "meta"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "required": [
+              "request_id"
+            ],
+            "properties": {
+              "request_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            }
+          }
+        }
+      },
+      "TenantApplicationRequest": {
+        "type": "object",
+        "required": [
+          "country_code",
+          "tenant_slug",
+          "display_name",
+          "legal_name",
+          "business_type",
+          "primary_currency",
+          "timezone",
+          "phone_e164",
+          "registered_address",
+          "initial_branch",
+          "terms_accepted"
+        ],
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "const": "PK"
+          },
+          "tenant_slug": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 100,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])$"
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "legal_name": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "business_type": {
+            "type": "string",
+            "enum": [
+              "sole_proprietorship",
+              "partnership",
+              "private_company",
+              "public_company",
+              "other"
+            ]
+          },
+          "registration_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "tax_identifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "primary_currency": {
+            "type": "string",
+            "const": "PKR"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "phone_e164": {
+            "type": "string",
+            "pattern": "^\\+[1-9][0-9]{7,14}$"
+          },
+          "registered_address": {
+            "type": "object",
+            "required": [
+              "line1",
+              "city",
+              "country_code"
+            ],
+            "properties": {
+              "line1": {
+                "type": "string",
+                "maxLength": 180
+              },
+              "line2": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 180
+              },
+              "city": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "province": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 100
+              },
+              "postal_code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 24
+              },
+              "country_code": {
+                "type": "string",
+                "const": "PK"
+              }
+            },
+            "additionalProperties": false
+          },
+          "initial_branch": {
+            "type": "object",
+            "required": [
+              "code",
+              "name"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "maxLength": 50
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 180
+              }
+            },
+            "additionalProperties": false
+          },
+          "terms_accepted": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "TenantApplicationResubmissionRequest": {
+        "type": "object",
+        "required": [
+          "country_code",
+          "tenant_slug",
+          "display_name",
+          "legal_name",
+          "business_type",
+          "primary_currency",
+          "timezone",
+          "phone_e164",
+          "registered_address",
+          "initial_branch",
+          "terms_accepted"
+        ],
+        "properties": {
+          "country_code": {
+            "type": "string",
+            "const": "PK"
+          },
+          "tenant_slug": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 100,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])$"
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "legal_name": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "business_type": {
+            "type": "string",
+            "enum": [
+              "sole_proprietorship",
+              "partnership",
+              "private_company",
+              "public_company",
+              "other"
+            ]
+          },
+          "registration_number": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "tax_identifier": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "primary_currency": {
+            "type": "string",
+            "const": "PKR"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "phone_e164": {
+            "type": "string",
+            "pattern": "^\\+[1-9][0-9]{7,14}$"
+          },
+          "registered_address": {
+            "type": "object",
+            "required": [
+              "line1",
+              "city",
+              "country_code"
+            ],
+            "properties": {
+              "line1": {
+                "type": "string",
+                "maxLength": 180
+              },
+              "line2": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 180
+              },
+              "city": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "province": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 100
+              },
+              "postal_code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 24
+              },
+              "country_code": {
+                "type": "string",
+                "const": "PK"
+              }
+            },
+            "additionalProperties": false
+          },
+          "initial_branch": {
+            "type": "object",
+            "required": [
+              "code",
+              "name"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "maxLength": 50
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 180
+              }
+            },
+            "additionalProperties": false
+          },
+          "terms_accepted": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "DataEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            ]
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ProductUpdate": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "style_code": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "brand_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "collection_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "size_chart_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "material_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "care_instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_locale": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "default_slug": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 180
+          },
+          "seo_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seo_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "locale": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "localized_name": {
+            "type": "string",
+            "maxLength": 180
+          },
+          "localized_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "localized_slug": {
+            "type": "string",
+            "maxLength": 180
+          }
+        }
+      },
+      "CategoryWrite": {
+        "type": "object",
+        "required": [
+          "category_code",
+          "name",
+          "slug"
+        ],
+        "properties": {
+          "parent_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "category_code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "BrandWrite": {
+        "type": "object",
+        "required": [
+          "brand_code",
+          "name",
+          "slug"
+        ],
+        "properties": {
+          "brand_code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CollectionWrite": {
+        "type": "object",
+        "required": [
+          "collection_code",
+          "name",
+          "slug"
+        ],
+        "properties": {
+          "collection_code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "AttributeDefinitionWrite": {
+        "type": "object",
+        "required": [
+          "attribute_code",
+          "label",
+          "value_type"
+        ],
+        "properties": {
+          "attribute_code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "value_type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "number",
+              "boolean",
+              "enum"
+            ]
+          },
+          "allowed_values": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "label"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "is_required": {
+            "type": "boolean"
+          },
+          "is_filterable": {
+            "type": "boolean"
+          },
+          "is_variant_dimension": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SizeChartWrite": {
+        "type": "object",
+        "required": [
+          "chart_code",
+          "name",
+          "unit_code"
+        ],
+        "properties": {
+          "chart_code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit_code": {
+            "type": "string",
+            "enum": [
+              "mm",
+              "cm",
+              "in"
+            ]
+          },
+          "fit_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SizeChartRowWrite": {
+        "type": "object",
+        "required": [
+          "size_code",
+          "display_label",
+          "measurements"
+        ],
+        "properties": {
+          "size_code": {
+            "type": "string"
+          },
+          "display_label": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "measurements": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "ProductVariantWrite": {
+        "type": "object",
+        "required": [
+          "sku"
+        ],
+        "properties": {
+          "sku": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "size_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "code",
+                "label"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ProductVariantUpdate": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "size_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variant_status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived",
+              "retired"
+            ]
+          }
+        }
+      },
+      "VariantMatrixWrite": {
+        "type": "object",
+        "required": [
+          "dimensions"
+        ],
+        "properties": {
+          "maximum_variants": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          },
+          "dimensions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "required": [
+                "attribute_code",
+                "values"
+              ],
+              "properties": {
+                "attribute_code": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 100,
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "code",
+                      "label"
+                    ],
+                    "properties": {
+                      "code": {
+                        "type": "string",
+                        "maxLength": 40
+                      },
+                      "label": {
+                        "type": "string",
+                        "maxLength": 180
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "BarcodeWrite": {
+        "type": "object",
+        "required": [
+          "barcode_value",
+          "barcode_kind",
+          "symbology"
+        ],
+        "properties": {
+          "barcode_value": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 128
+          },
+          "barcode_kind": {
+            "type": "string",
+            "enum": [
+              "internal",
+              "external",
+              "alias"
+            ]
+          },
+          "symbology": {
+            "type": "string",
+            "enum": [
+              "ean13",
+              "upc_a",
+              "code128",
+              "qr",
+              "unknown"
+            ]
+          },
+          "is_primary": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BarcodePrintTemplateWrite": {
+        "type": "object",
+        "required": [
+          "template_code",
+          "name",
+          "symbology",
+          "label_width_mm",
+          "label_height_mm",
+          "layout"
+        ],
+        "properties": {
+          "template_code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "symbology": {
+            "type": "string",
+            "enum": [
+              "ean13",
+              "upc_a",
+              "code128",
+              "qr"
+            ]
+          },
+          "label_width_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "label_height_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "layout": {
+            "type": "object",
+            "required": [
+              "fields"
+            ],
+            "properties": {
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "barcode",
+                    "sku",
+                    "product_name",
+                    "variant_name",
+                    "price",
+                    "brand",
+                    "style_code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "PriceBookWrite": {
+        "type": "object",
+        "required": [
+          "book_code",
+          "name",
+          "price_type",
+          "currency_code",
+          "scope_type"
+        ],
+        "properties": {
+          "book_code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_type": {
+            "type": "string",
+            "enum": [
+              "retail",
+              "wholesale",
+              "mrp",
+              "list",
+              "sale",
+              "promotion"
+            ]
+          },
+          "currency_code": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "branch",
+              "channel",
+              "branch_channel"
+            ]
+          },
+          "branch_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "channel_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "PriceBookEntryWrite": {
+        "type": "object",
+        "required": [
+          "variant_id",
+          "amount",
+          "valid_from"
+        ],
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d+(?:\\.\\d{1,4})?$"
+          },
+          "compare_at_amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "YouTubeMediaWrite": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "variant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "required": [
+          "id",
+          "style_code",
+          "name",
+          "status",
+          "visibility"
+        ],
+        "description": "Style-level product resource as returned by the services API v1 (snake_case wire shape; see the top-level x-catalogue-divergences note).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "style_code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "brand": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "collection": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "code": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "size_chart_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "material_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "care_instructions": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_locale": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "default_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seo_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seo_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "archived"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "public"
+            ]
+          },
+          "public_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "variants_count": {
+            "type": "integer"
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VariantSummary"
+            }
+          },
+          "media": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductMedia"
+            }
+          },
+          "localizations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductLocalization"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VariantSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "size_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "attribute_values": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attribute_code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "value_code": {
+                  "type": "string"
+                },
+                "value_label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "ProductMedia": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "is_primary": {
+            "type": "boolean"
+          },
+          "processing_status": {
+            "type": "string"
+          },
+          "duration_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "youtube_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ProductLocalization": {
+        "type": "object",
+        "properties": {
+          "locale": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "slug": {
+            "type": "string"
+          },
+          "seo_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "seo_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ProductList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "Variant": {
+        "type": "object",
+        "required": [
+          "id",
+          "product_id",
+          "sku",
+          "status"
+        ],
+        "description": "SKU-level variant resource (services API v1 snake_case shape). Status values include active and retired.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "size_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "color_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VariantList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Variant"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "VariantEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Variant"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "Tenant": {
+        "type": "object",
+        "required": [
+          "id",
+          "country_code",
+          "tenant_slug",
+          "display_name",
+          "status"
+        ],
+        "description": "Tenant (shop) record. Status values follow the services API tenancy lifecycle; see the top-level x-catalogue-divergences note.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "tenant_slug": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TenantMembershipView": {
+        "type": "object",
+        "required": [
+          "membership_id",
+          "role",
+          "membership_status",
+          "tenant"
+        ],
+        "description": "Entry of GET /me/tenants: the caller's membership plus the tenant it belongs to.",
+        "properties": {
+          "membership_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string"
+          },
+          "membership_status": {
+            "type": "string"
+          },
+          "tenant": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "country_code": {
+                "type": "string"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "can_enter": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "TenantList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TenantMembershipView"
+            }
+          }
+        }
+      },
+      "TenantEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Tenant"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "PriceBook": {
+        "type": "object",
+        "required": [
+          "id",
+          "book_code",
+          "name",
+          "price_type",
+          "currency_code",
+          "scope_type",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "branch_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "book_code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_type": {
+            "type": "string",
+            "enum": [
+              "retail",
+              "wholesale",
+              "mrp",
+              "list",
+              "sale",
+              "promotion"
+            ]
+          },
+          "currency_code": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "scope_type": {
+            "type": "string",
+            "enum": [
+              "tenant",
+              "branch",
+              "channel",
+              "branch_channel"
+            ]
+          },
+          "channel_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "starts_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "entries_count": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PriceBookList": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PriceBook"
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "PriceBookEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PriceBook"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "PriceBookEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "price_book_id",
+          "variant_id",
+          "amount",
+          "valid_from"
+        ],
+        "description": "Price book entry. v1-decimal money: amount is a decimal(18,4) string (see the top-level x-money-model note).",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price_book_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "variant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "string",
+            "description": "decimal(18,4) string, e.g. \"2499.0000\"."
+          },
+          "compare_at_amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PriceBookEntryEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PriceBookEntry"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "VariantPrice": {
+        "type": "object",
+        "required": [
+          "variant_id",
+          "sku",
+          "price_book_id",
+          "price_type",
+          "currency",
+          "amount",
+          "resolved_at"
+        ],
+        "description": "Resolved price for a variant in a selling context. v1-decimal money: amount is a decimal(18,4) string (see the top-level x-money-model note).",
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku": {
+            "type": "string"
+          },
+          "price_book_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "price_type": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "compare_at_amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "valid_from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "valid_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "resolved_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VariantPriceEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VariantPrice"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "AuthUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "phone",
+          "role",
+          "tenant_id"
+        ],
+        "description": "Identity payload attached to token responses. SYS5-XSYS-001 delta: the services API identity model has no phone column, so phone is always null; role and tenant_id are populated only when the user has exactly one active tenant membership, otherwise null.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always null in services API v1 (no phone column in the Laravel identity model)."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "role_key of the sole active tenant membership, or null."
+          },
+          "tenant_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Id of the sole active tenant membership, or null."
+          }
+        }
+      },
+      "AuthTokenResponse": {
+        "type": "object",
+        "required": [
+          "token_type",
+          "access_token",
+          "refresh_token",
+          "user"
+        ],
+        "description": "Token pair issued on login or refresh (mobile contract parity). The refresh token is a single-use rotating token: presenting it to POST /auth/refresh revokes it and issues a new pair.",
+        "properties": {
+          "token_type": {
+            "type": "string",
+            "const": "Bearer"
+          },
+          "access_token": {
+            "type": "string"
+          },
+          "refresh_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "user": {
+            "$ref": "#/components/schemas/AuthUser"
+          }
+        }
+      },
+      "StatusResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "TenantApplicationCreated": {
+        "type": "object",
+        "required": [
+          "tenant",
+          "membership",
+          "legal_entity",
+          "initial_branch",
+          "default_stock_location",
+          "onboarding"
+        ],
+        "properties": {
+          "tenant": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "slug": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "country_code": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            }
+          },
+          "membership": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "role": {
+                "type": "string"
+              }
+            }
+          },
+          "legal_entity": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "base_currency": {
+                "type": "string"
+              }
+            }
+          },
+          "initial_branch": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "default_stock_location": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "code": {
+                "type": "string"
+              }
+            }
+          },
+          "onboarding": {
+            "type": "object",
+            "properties": {
+              "submission_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "status": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "TenantApplicationCreatedEnvelope": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TenantApplicationCreated"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Foundation"
+    },
+    {
+      "name": "Catalogue"
+    },
+    {
+      "name": "Identity"
+    },
+    {
+      "name": "Tenancy"
+    },
+    {
+      "name": "Platform Governance"
+    },
+    {
+      "name": "Product Catalogue",
+      "description": "Tenant-scoped catalogue, variants, barcodes, pricing and publication APIs."
+    }
+  ],
+  "x-mobile-pos-gap": [
+    {
+      "path": "/pos/quote",
+      "method": "POST",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "Mobile POS quote endpoint; served today by the NestJS commerce core, not the Laravel services API."
+    },
+    {
+      "path": "/auth/pin/verify",
+      "method": "POST",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "Manager-PIN verification; served today by the NestJS commerce core, not the Laravel services API."
+    },
+    {
+      "path": "/invoices/{id}/void",
+      "method": "POST",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "Invoice voiding; served today by the NestJS commerce core, not the Laravel services API."
+    },
+    {
+      "path": "/returns",
+      "method": "POST",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "Return creation; served today by the NestJS commerce core, not the Laravel services API."
+    },
+    {
+      "path": "/returns/{id}/approve",
+      "method": "POST",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "Return approval; served today by the NestJS commerce core, not the Laravel services API."
+    },
+    {
+      "path": "/returns/{id}/reject",
+      "method": "POST",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "Return rejection; served today by the NestJS commerce core, not the Laravel services API."
+    },
+    {
+      "path": "/pos/returns",
+      "method": "POST",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "POS return workflow; served today by the NestJS commerce core, not the Laravel services API."
+    },
+    {
+      "header": "X-Elevation-Token",
+      "status": "not_yet_implemented_in_services_api",
+      "note": "Manager-PIN elevation header accepted by POS sensitive actions in the NestJS commerce core; no services API endpoint accepts it yet."
+    }
+  ],
+  "x-money-model": {
+    "platformInvariant": "Money is always integer paisa (fields suffixed _paisa / Paisa) \u2014 see packages/shared.",
+    "servicesApi": "v1-decimal",
+    "reachableByIntegerPaisaClients": false,
+    "note": "SYS5-XSYS-003: the services API v1 stores and returns amounts as decimal(18,4) strings (e.g. \"2499.0000\", PKR) in price book entries and resolved prices. Integer-paisa clients MUST NOT call the services API price endpoints until the schema converges to bigint *_paisa columns and the wire format becomes integer paisa. Convergence is version-gated and deferred to a pass with a PostgreSQL environment that can prove the migration and PHPUnit suite."
+  },
+  "x-catalogue-divergences": [
+    {
+      "area": "product wire shape",
+      "platformContract": "camelCase {id, sku, pricePaisa, stock, size, color, taxClass, status}",
+      "servicesApiV1": "style-level snake_case ProductResource; sku/size/color live on variants, price on price book entries, stock on inventory balances",
+      "status": "documented-not-converged",
+      "note": "SYS5-XSYS-004: not converged in this pass because variant-level money (pricePaisa/taxClass) and stock are not exposed through the product resource; convergence lands together with the money-model migration (x-money-model)."
+    },
+    {
+      "area": "stock columns",
+      "platformContract": "integer stock quantities",
+      "servicesApiV1": "decimal(18,4) quantities aligned with ExactQuantity fixed scale 10000 (app/Support/Quantities/ExactQuantity.php)",
+      "status": "documented-not-converged",
+      "note": "SYS5-XSYS-005: quantities remain fixed-scale (4 dp) to stay consistent with the services API quantity type; integer stock convergence is deferred."
+    },
+    {
+      "area": "shop status enum",
+      "platformContract": "pending | approved | suspended | deleted (apps/api PLATFORM_SHOP_STATUSES)",
+      "servicesApiV1": "pending | pending_review | active | restricted (tenancy onboarding lifecycle)",
+      "status": "documented-not-converged",
+      "note": "SYS5-XSYS-006: tenancy lifecycle statuses differ from the platform shop_status enum; convergence requires a coordinated migration plus PHPUnit updates that need a PostgreSQL environment."
+    }
+  ]
+}

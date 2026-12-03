@@ -53,6 +53,135 @@ describe('session cookie helpers (cms-0xx)', () => {
   });
 });
 
+// SYS5-WEB-006: the Origin must match the configured public origin
+// (NEXT_PUBLIC_SITE_URL via lib/seo), not the raw Host header; the
+// attacker-controlled X-Forwarded-Host is honored only under TRUST_PROXY=true.
+describe('sameOrigin (SYS5-WEB-006)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  const withSiteUrl = async (siteUrl: string) => {
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', siteUrl);
+    vi.resetModules();
+    return (await import('./session')).sameOrigin;
+  };
+
+  it('allows a missing Origin (non-browser client)', async () => {
+    const sameOrigin = await withSiteUrl('https://shop.example.com');
+    expect(sameOrigin(new Request('https://shop.example.com/account/session'))).toBe(true);
+  });
+
+  it('accepts an Origin matching the configured public origin even when Host differs', async () => {
+    const sameOrigin = await withSiteUrl('https://shop.example.com');
+    expect(
+      sameOrigin(
+        new Request('https://shop.example.com/account/session', {
+          headers: { origin: 'https://shop.example.com', host: 'internal.example:3001' }
+        })
+      )
+    ).toBe(true);
+  });
+
+  it('rejects an Origin that matches Host but not the configured public origin', async () => {
+    const sameOrigin = await withSiteUrl('https://shop.example.com');
+    expect(
+      sameOrigin(
+        new Request('https://evil.example.com/account/session', {
+          headers: { origin: 'https://evil.example.com', host: 'evil.example.com' }
+        })
+      )
+    ).toBe(false);
+  });
+
+  it('rejects a cross-site Origin', async () => {
+    const sameOrigin = await withSiteUrl('https://shop.example.com');
+    expect(
+      sameOrigin(
+        new Request('https://shop.example.com/account/session', {
+          headers: { origin: 'https://evil.example.com', host: 'shop.example.com' }
+        })
+      )
+    ).toBe(false);
+  });
+
+  it('ignores X-Forwarded-Host by default (TRUST_PROXY off)', async () => {
+    const sameOrigin = await withSiteUrl('https://shop.example.com');
+    expect(
+      sameOrigin(
+        new Request('https://internal/account/session', {
+          headers: { origin: 'https://alt.example.com', 'x-forwarded-host': 'alt.example.com' }
+        })
+      )
+    ).toBe(false);
+  });
+
+  it('honors X-Forwarded-Host only when TRUST_PROXY=true', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://shop.example.com');
+    vi.stubEnv('TRUST_PROXY', 'true');
+    vi.resetModules();
+    const { sameOrigin } = await import('./session');
+    expect(
+      sameOrigin(
+        new Request('https://internal/account/session', {
+          headers: { origin: 'https://alt.example.com', 'x-forwarded-host': 'alt.example.com' }
+        })
+      )
+    ).toBe(true);
+    // The first (client-facing) value wins in a proxy chain.
+    expect(
+      sameOrigin(
+        new Request('https://internal/account/session', {
+          headers: {
+            origin: 'https://alt.example.com',
+            'x-forwarded-host': 'alt.example.com, other.proxy.example'
+          }
+        })
+      )
+    ).toBe(true);
+    // A forwarded host for a different origin is still rejected.
+    expect(
+      sameOrigin(
+        new Request('https://internal/account/session', {
+          headers: { origin: 'https://alt.example.com', 'x-forwarded-host': 'evil.example.com' }
+        })
+      )
+    ).toBe(false);
+  });
+
+  it('rejects a malformed Origin header', async () => {
+    const sameOrigin = await withSiteUrl('https://shop.example.com');
+    expect(
+      sameOrigin(
+        new Request('https://shop.example.com/account/session', {
+          headers: { origin: 'not a url' }
+        })
+      )
+    ).toBe(false);
+  });
+
+  it('accepts loopback origins only outside production (unconfigured local dev)', async () => {
+    const sameOrigin = await withSiteUrl('https://shop.example.com');
+    expect(
+      sameOrigin(
+        new Request('http://localhost:3001/account/session', {
+          headers: { origin: 'http://localhost:3001' }
+        })
+      )
+    ).toBe(true);
+
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(
+      sameOrigin(
+        new Request('http://localhost:3001/account/session', {
+          headers: { origin: 'http://localhost:3001' }
+        })
+      )
+    ).toBe(false);
+  });
+});
+
 // AUD-C2-015: the shared BFF fetch helper must carry the 5s deadline and turn
 // a timeout into a forwardable 504 instead of hanging the route handler.
 describe('apiRequest (AUD-C2-015)', () => {

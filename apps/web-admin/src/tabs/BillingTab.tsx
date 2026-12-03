@@ -43,13 +43,17 @@ export default function BillingTab(props: {
     let cancelled = false;
     for (const shop of props.shops) {
       if (shop.subscriptionStatus !== 'pending_payment' || fetchedPaymentRefs.current.has(shop.id)) continue;
-      fetchedPaymentRefs.current.add(shop.id);
       void (api('/admin/shops/' + shop.id) as Promise<AdminShopDetail>)
         .then((detail) => {
+          // SYS5-ADM-006: only mark fetched once the request resolved — a
+          // transient failure leaves the id unmarked so the next list change
+          // retries instead of skipping the row forever.
+          fetchedPaymentRefs.current.add(shop.id);
           if (!cancelled) setPaymentDetails((prev) => ({ ...prev, [shop.id]: detail }));
         })
         .catch(() => {
           // Best effort — the Verify confirm re-fetches and surfaces errors.
+          fetchedPaymentRefs.current.delete(shop.id);
         });
     }
     return () => {

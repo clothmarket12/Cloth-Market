@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SYSTEM AUDIT v5 — ClothHub (unified) · 2026-12-04</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1f2430; --mut:#667; --line:#e3e6ec; --acc:#0e6f66; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171d; --card:#1d2129; --ink:#e8eaf0; --mut:#9aa3b2; --line:#2a303b; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
+  .wrap { max-width:1080px; margin:0 auto; padding:24px 20px 80px; }
+  h1 { font-size:26px; margin:0 0 4px; }
+  h2 { font-size:20px; margin:34px 0 10px; border-bottom:2px solid var(--acc); padding-bottom:6px; }
+  h3 { font-size:16px; margin:18px 0 6px; }
+  .sub { color:var(--mut); margin-bottom:18px; }
+  .kpis { display:flex; flex-wrap:wrap; gap:10px; margin:18px 0; }
+  .kpi { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:110px; }
+  .kpi b { font-size:22px; display:block; }
+  .verdict { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--acc); border-radius:8px; padding:12px 16px; margin:14px 0; }
+  .section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin:10px 0; white-space:pre-wrap; }
+  .finding { background:var(--card); border:1px solid var(--line); border-radius:8px; margin:12px 0; overflow:hidden; }
+  .fhead { background:rgba(14,111,102,.08); padding:10px 14px; font-size:14px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .fbody { padding:10px 14px; font-size:13.5px; }
+  .fbody p { margin:6px 0; }
+  .plat { color:var(--mut); font-size:12px; }
+  .tablewrap { overflow-x:auto; background:var(--card); border:1px solid var(--line); border-radius:8px; margin:10px 0; }
+  table { border-collapse:collapse; width:100%; font-size:12.5px; }
+  th, td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:rgba(14,111,102,.08); }
+  .muted { color:var(--mut); }
+  .totals-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:8px; margin:14px 0; }
+  .totals-grid div { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:8px 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SYSTEM AUDIT v5 — ClothHub (unified) · 2026-12-04</h1>
+  <div class="sub">Offline audit artifact · Partially Audited · generated from audit-artifacts/system-findings-v3.json</div>
+
+  <div class="kpis">
+    <div class="kpi"><b>4</b>Critical</div>
+    <div class="kpi"><b>13</b>High</div>
+    <div class="kpi"><b>20</b>Medium</div>
+    <div class="kpi"><b>26</b>Low</div>
+    <div class="kpi"><b>63</b>Total</div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><b>57</b>FIXED</div>
+    <div class="kpi"><b>1</b>Partial</div>
+    <div class="kpi"><b>5</b>Documented decision</div>
+  </div>
+
+  <div class="verdict"><b>Audit coverage:</b> Partially Audited. All nine surfaces were examined (NestJS API, Laravel/ClothHub API, Flutter mobile, storefront, admin/dashboard, PostgreSQL, CI/CD, project control, cross-system contracts), but the Laravel v3.19 subtree has never been runtime-executed — there is no composer.lock, no PHPUnit/PostgreSQL run, and no CI workflow — so every Laravel-side runtime claim is static-analysis-only and several are flagged 'Requires Validation' (SYS5-LAR-001, SYS5-LAR-008, SYS5-XSYS-003/004/005/006). The NestJS/mobile/storefront surfaces are runtime-verifiable and confirmed; the ClothHub control-pack evidence is unverifiable because its referenced files are missing.</div>
+
+  <h2>FINAL SUMMARY</h2>
+  <div class="totals-grid">
+    <div><b>Critical:</b> 4</div><div><b>High:</b> 13</div>
+    <div><b>Medium:</b> 20</div><div><b>Low:</b> 26</div>
+    <div><b>Broken Workflows:</b> 16</div><div><b>Dead Workflows:</b> 2</div>
+    <div><b>Dead Features/Code:</b> 4</div><div><b>Dead Links/Routes/Screens:</b> 1</div>
+    <div><b>Missing Features:</b> 2</div><div><b>API Issues:</b> 4</div>
+    <div><b>Data Issues:</b> 6</div><div><b>Security Issues:</b> 14</div>
+    <div><b>Performance Issues:</b> 0</div><div><b>Cross-System Conflicts:</b> 3</div>
+    <div><b>Testing Gaps:</b> 11</div>
+  </div>
+
+  <h2>REQUIRED MATRICES</h2>
+  <h3>1. Feature Matrix</h3><div class="tablewrap"><table><thead><tr><th>Feature</th><th>Finding IDs</th><th>Status</th><th>Severity</th><th>Notes</th></tr></thead><tbody><tr><td>Email + 2FA login</td><td>SYS5-API-001, SYS5-API-002, SYS5-API-003, SYS5-API-006</td><td>Broken</td><td>High</td><td>503 for email, junk rows, in-memory challenges, plaintext code</td></tr><tr><td>Mobile POS auth</td><td>SYS5-XSYS-001, SYS5-XSYS-002</td><td>Broken</td><td>High</td><td>No refresh/logout/POS endpoints in Laravel</td></tr><tr><td>Product publish</td><td>SYS5-LAR-004</td><td>Fail-closed</td><td>Medium</td><td>Media never reaches ready</td></tr><tr><td>Rate limiting</td><td>SYS5-LAR-002</td><td>Misconfigured</td><td>Medium</td><td>Authenticated 240/min tier unreachable</td></tr><tr><td>Offline checkout</td><td>SYS5-MOB-004, SYS5-MOB-005</td><td>At risk</td><td>Medium</td><td>Plaintext elevation token, shared device id</td></tr><tr><td>Report moderation</td><td>SYS5-ADM-001, SYS5-ADM-002</td><td>Buggy</td><td>Medium</td><td>Selection persists; no in-flight guard</td></tr><tr><td>Storefront images</td><td>SYS5-WEB-001</td><td>Broken</td><td>Medium</td><td>CSP blocks off-allowlist hosts</td></tr><tr><td>Checkout UI</td><td>SYS5-WEB-002, SYS5-WEB-003</td><td>Buggy</td><td>Medium</td><td>Sticky overlap + RTL reorder</td></tr></tbody></table></div>
+<h3>2. Workflow Matrix</h3><div class="tablewrap"><table><thead><tr><th>Workflow</th><th>Broken Step</th><th>Finding ID</th><th>Severity</th><th>Impact</th></tr></thead><tbody><tr><td>Customer password login</td><td>2FA challenge issue</td><td>SYS5-API-001</td><td>High</td><td>503 for email; junk users rows</td></tr><tr><td>Customer 2FA verify</td><td>Challenge lookup</td><td>SYS5-API-002</td><td>High</td><td>Restart invalidates challenges</td></tr><tr><td>Staff sign-out</td><td>Re-login</td><td>SYS5-MOB-003</td><td>High</td><td>Routes to SMS dev login</td></tr><tr><td>Merchant publish listing</td><td>Media ready check</td><td>SYS5-LAR-004</td><td>Medium</td><td>Never succeeds</td></tr><tr><td>Admin bulk report resolve</td><td>Selection prune</td><td>SYS5-ADM-001</td><td>Medium</td><td>Acts on off-screen rows</td></tr><tr><td>CI runtime gate</td><td>m0-foundation.yml</td><td>SYS5-CI-001</td><td>Critical</td><td>Workflow file missing</td></tr><tr><td>PHPUnit RLS proof</td><td>Role assertion</td><td>SYS5-CI-005</td><td>High</td><td>Asserts postgres, suite red</td></tr></tbody></table></div>
+<h3>3. API Matrix</h3><div class="tablewrap"><table><thead><tr><th>Endpoint</th><th>Issue</th><th>Finding ID</th><th>Severity</th><th>Surface</th></tr></thead><tbody><tr><td>POST /auth/login</td><td>resolveIdentity junk rows / 503</td><td>SYS5-API-001</td><td>High</td><td>NestJS</td></tr><tr><td>auth:sanctum routes</td><td>Guard possibly undefined</td><td>SYS5-LAR-001</td><td>High</td><td>Laravel</td></tr><tr><td>/auth/refresh, /auth/logout</td><td>404 (absent)</td><td>SYS5-XSYS-001</td><td>High</td><td>Cross</td></tr><tr><td>/pos/quote, /returns, /invoices/void</td><td>Absent in Laravel</td><td>SYS5-XSYS-002</td><td>High</td><td>Cross</td></tr><tr><td>GET /orders</td><td>Pagination tie-breaker</td><td>SYS5-API-005</td><td>Low</td><td>NestJS</td></tr><tr><td>throttle:api catalogue</td><td>Auth tier dead code</td><td>SYS5-LAR-002</td><td>Medium</td><td>Laravel</td></tr><tr><td>OpenAPI responses</td><td>No response schemas</td><td>SYS5-LAR-003</td><td>Medium</td><td>Laravel</td></tr></tbody></table></div>
+<h3>4. Permission Matrix</h3><div class="tablewrap"><table><thead><tr><th>Role/Permission</th><th>Issue</th><th>Finding ID</th><th>Severity</th><th>Surface</th></tr></thead><tbody><tr><td>Dev-auth tenant owner</td><td>Header-only identity</td><td>SYS5-SEC-001</td><td>Critical</td><td>NestJS</td></tr><tr><td>Platform admin impersonation</td><td>Static token</td><td>SYS5-SEC-002</td><td>High</td><td>NestJS</td></tr><tr><td>Mobile default owner</td><td>Hardcoded fallback</td><td>SYS5-MOB-002</td><td>High</td><td>Mobile</td></tr><tr><td>Manager elevation token</td><td>Plaintext persistence</td><td>SYS5-MOB-004</td><td>Medium</td><td>Mobile</td></tr><tr><td>finance.journals.post/reverse</td><td>No backing route</td><td>SYS5-LAR-005</td><td>Low</td><td>Laravel</td></tr><tr><td>RLS enforcement</td><td>Manual reference SQL</td><td>SYS5-LAR-008</td><td>Medium</td><td>Laravel</td></tr></tbody></table></div>
+<h3>5. Entity/State Matrix</h3><div class="tablewrap"><table><thead><tr><th>Entity/State</th><th>Issue</th><th>Finding ID</th><th>Severity</th></tr></thead><tbody><tr><td>users (phone varchar20)</td><td>Junk rows from email login</td><td>SYS5-API-001</td><td>High</td></tr><tr><td>2FA challenge (in-memory)</td><td>No persistence</td><td>SYS5-API-002</td><td>High</td></tr><tr><td>product_variants</td><td>Missing price/stock/tax_class</td><td>SYS5-XSYS-004</td><td>Medium</td></tr><tr><td>price_book_entries</td><td>decimal vs paisa</td><td>SYS5-XSYS-003</td><td>Medium</td></tr><tr><td>tenant status enum</td><td>Divergent lifecycle</td><td>SYS5-XSYS-005</td><td>Medium</td></tr><tr><td>inventory qty</td><td>decimal vs integer</td><td>SYS5-XSYS-006</td><td>Low</td></tr><tr><td>notifications.payload</td><td>Raw 2FA code</td><td>SYS5-API-003</td><td>Low</td></tr><tr><td>orders list</td><td>createdAt-only ordering</td><td>SYS5-API-005</td><td>Low</td></tr></tbody></table></div>
+<h3>6. Cross-System Consistency Matrix</h3><div class="tablewrap"><table><thead><tr><th>System A</th><th>System B</th><th>Conflict</th><th>Finding ID</th><th>Severity</th></tr></thead><tbody><tr><td>NestJS API</td><td>Laravel API</td><td>JWT+refresh+OTP vs Sanctum PAT</td><td>SYS5-XSYS-001</td><td>High</td></tr><tr><td>Mobile POS</td><td>Laravel API</td><td>POS/returns/invoices absent</td><td>SYS5-XSYS-002</td><td>High</td></tr><tr><td>NestJS (paisa)</td><td>Laravel (decimal)</td><td>Money representation</td><td>SYS5-XSYS-003</td><td>Medium</td></tr><tr><td>NestJS variant</td><td>Laravel variant</td><td>Field/schema divergence</td><td>SYS5-XSYS-004</td><td>Medium</td></tr><tr><td>Admin console</td><td>Laravel tenants</td><td>Shop lifecycle enums</td><td>SYS5-XSYS-005</td><td>Medium</td></tr><tr><td>ClothHub pack</td><td>ClothMarket repo</td><td>Root CLAUDE.md authority</td><td>SYS5-CTL-001</td><td>High</td></tr><tr><td>Mobile</td><td>Laravel</td><td>Stock decimal vs integer</td><td>SYS5-XSYS-006</td><td>Low</td></tr></tbody></table></div>
+
+  <h2>FINAL REPORT</h2>
+  <h3>1. Executive Summary</h3><div class="section">Fifth full-platform audit of ClothMarket synthesized 73 raw dimension findings into 63 verified findings (4 Critical, 13 High, 20 Medium, 26 Low). The platform is shipping two mutually incompatible backends (tracked NestJS/TypeORM vs the new untracked ClothHub Laravel v3.19 subtree) with no shared contract, while the mobile POS client is pinned to an ephemeral cloudflared dev tunnel that reaches a dev-auth backdoor (SYS5-SEC-001). The most severe issues are: an internet-reachable unauthenticated owner/admin impersonation path (SYS5-SEC-001/SYS5-SEC-002), a committed live API token in git history (SYS5-SEC-003), a broken flagship email-login that 503s and pollutes the users table (SYS5-API-001), non-persistent in-memory 2FA state (SYS5-API-002), and a ClothHub CI deliverable (m0-foundation.yml) that is missing while its integrity manifest and PASS evidence still reference it (SYS5-CI-001/002/003). The Laravel subtree has never been runtime-executed (no composer.lock, no PHPUnit/PostgreSQL run), so many Laravel-side claims remain static-analysis-only. Verdict: Partially Audited.</div>
+<h3>2. Critical &amp; High Issues</h3><div class="section">Four criticals: SYS5-SEC-001 (dev-auth backdoor reachable via public tunnel = unauthenticated tenant takeover), SYS5-SEC-002 (static platform-admin token), SYS5-SEC-003 (live sk- token committed in git history), SYS5-MOB-001 (mobile pinned to ephemeral tunnel with override removed). Highs cluster in three themes: evidence/integrity (SYS5-CI-003/004/005, SYS5-CTL-001), cross-surface contract breaks (SYS5-XSYS-001/002, SYS5-LAR-001), and the NestJS login path (SYS5-API-001/002) plus mobile identity fail-open (SYS5-MOB-002/003).</div>
+<h3>3. Bugs &amp; Crashes</h3><div class="section">Email login throws 503 for normal-length emails and inserts junk users rows (SYS5-API-001); 2FA challenges die on any restart/scale-out (SYS5-API-002); mobile sign-out routes to the removed SMS/URL login (SYS5-MOB-003); admin stock steppers throw crypto.randomUUID is not a function over HTTP LAN (SYS5-ADM-005); RLS test asserts postgres so the suite is red either way (SYS5-CI-005); product publish is permanently fail-closed (SYS5-LAR-004).</div>
+<h3>4. Broken/Dead/Wrong Workflows</h3><div class="section">Refresh/logout 404 and POS/returns/invoices absent in Laravel (SYS5-XSYS-001/002); auth:sanctum guard possibly undefined (SYS5-LAR-001); throttle authenticated tier dead (SYS5-LAR-002); checkout sticky summary hidden under header (SYS5-WEB-002); off-allowlist product images silently blocked by CSP (SYS5-WEB-001); report bulk actions operate on off-screen selections (SYS5-ADM-001); double-click resolve/dismiss fires concurrent POSTs (SYS5-ADM-002).</div>
+<h3>5. Dead Code/Features/Routes/Links</h3><div class="section">Orphaned finance actions reference non-existent tables/functions (SYS5-LAR-005); missing database/factories dir with HasFactory (SYS5-LAR-006); dead MarketplaceSearch initialQuery prop (SYS5-WEB-008); saveConnection persists a key loadSavedConnection never reads (SYS5-MOB-007); authenticated rate-limit tier is unreachable (SYS5-LAR-002).</div>
+<h3>6. Missing Features &amp; Workflow Gaps</h3><div class="section">Mobile POS/returns/invoices/notifications/barcode/dashboard/stock endpoints absent from the Laravel API (SYS5-XSYS-002); no admin-console i18n layer while dashboard/storefront are en/ur (SYS5-ADM-004); no composer.lock or composer Dependabot entry (SYS5-CI-004); no Laravel CI workflow (SYS5-CI-001/002).</div>
+<h3>7. Mobile ↔ Website ↔ Admin ↔ API Conflicts</h3><div class="section">Two backends implement different auth models (JWT+refresh+OTP vs Sanctum PAT) and different catalogue/money/lifecycle models (SYS5-XSYS-001 through 007); root CLAUDE.md binds ClothHub instructions over the ClothMarket product (SYS5-CTL-001).</div>
+<h3>8. Authentication/RBAC/Security Findings</h3><div class="section">Internet-reachable dev-auth owner/admin impersonation (SYS5-SEC-001/002); committed API token (SYS5-SEC-003); plaintext DB superuser and demo credentials (SYS5-SEC-004/005); hardcoded owner identity + X-Dev-* fail-open (SYS5-MOB-002); plaintext elevation token in offline queue (SYS5-MOB-004); plaintext 2FA code in notifications + devCode gates (SYS5-API-003/006); SECURITY DEFINER search_path gap (SYS5-API-004); RLS is manual reference SQL only (SYS5-LAR-008); Laravel APP_DEBUG placeholder (SYS5-LAR-007).</div>
+<h3>9. API &amp; Database Findings</h3><div class="section">Sanctum guard config gap (SYS5-LAR-001); OpenAPI has no response schemas (SYS5-LAR-003); auth response casing split camelCase/snake_case (SYS5-XSYS-007); orders offset pagination lacks tie-breaker (SYS5-API-005); phpunit.xml has no committed DB credentials (SYS5-CI-006).</div>
+<h3>10. Data Integrity &amp; State Management Findings</h3><div class="section">Junk users rows from unverified resolveIdentity INSERT (SYS5-API-001); money decimal vs integer-paisa divergence (SYS5-XSYS-003); stock decimal vs integer divergence (SYS5-XSYS-006); catalogue variant fields missing price/stock/tax (SYS5-XSYS-004); register CSV malformed + phantom paths (SYS5-CTL-003); version/status inconsistencies (SYS5-CTL-004); shared hardcoded device id (SYS5-MOB-005).</div>
+<h3>11. Performance &amp; Scalability Findings</h3><div class="section">No standalone performance findings this pass. The nearest items are rate-limit tier misconfiguration (SYS5-LAR-002) and non-unique pagination ordering (SYS5-API-005), both classified under their functional categories.</div>
+<h3>12. Offline/Sync/Lifecycle Findings</h3><div class="section">Offline queue persists elevation token + customer PII in plaintext SharedPreferences (SYS5-MOB-004); shared device id 'flutter-pos' makes per-terminal reconciliation impossible (SYS5-MOB-005); offline replay golden contract pins the NestJS DTO, not any Laravel DTO (SYS5-XSYS-002).</div>
+<h3>13. UX/UI &amp; Accessibility Findings</h3><div class="section">RTL bidi reorders order/tracking/phone identifiers (SYS5-WEB-003); sticky checkout summary overlap (SYS5-WEB-002); anchor targets hidden under sticky header (SYS5-WEB-009); raw English error.message exposed to users (SYS5-WEB-004); misleading OTP verify timeout message (SYS5-WEB-005); missing status-key fallback (SYS5-WEB-007); admin 'Settings' deep-link opens Security screen (SYS5-ADM-003); admin console English-only (SYS5-ADM-004).</div>
+<h3>14. SEO/Web Findings</h3><div class="section">No SEO-specific findings this pass; the nearest cross-cutting item is CSP blocking externally-hosted product images (SYS5-WEB-001), which affects merchant catalog rendering rather than search indexing.</div>
+<h3>15. Testing Gaps</h3><div class="section">Missing m0-foundation.yml + unverifiable manifest (SYS5-CI-001); untracked Laravel subtree with zero CI (SYS5-CI-002); false PASS evidence (SYS5-CI-003); no composer.lock (SYS5-CI-004); RLS test asserts postgres (SYS5-CI-005); phpunit env drift (SYS5-CI-006); README role contradiction (SYS5-CI-007); coverage ratchet no-op + low critical-path floors (SYS5-CI-008/009); Dependabot manual dependency (SYS5-CI-010); unverifiable SRS approval (SYS5-CTL-002).</div>
+<h3>16. Architecture &amp; Technical Debt</h3><div class="section">Two parallel backends without a shared contract (SYS5-XSYS-*); manual RLS provisioning instead of migrations (SYS5-LAR-008); in-memory 2FA instead of a shared store (SYS5-API-002); ClothHub control pack conflated with ClothMarket product (SYS5-CTL-001); orphaned finance module (SYS5-LAR-005).</div>
+<h3>17. Design/UX Optimizations</h3><div class="section">Derive CSP img-src and image optimizer from one source of truth (SYS5-WEB-001); reconcile sticky offsets and scroll-margin against header height (SYS5-WEB-002/009); apply Ltr/bdi isolation consistently (SYS5-WEB-003); align auth response casing and status vocabulary (SYS5-XSYS-007, SYS5-WEB-007).</div>
+<h3>18. Feature Optimizations</h3><div class="section">Replace tunnel with build-time/per-tenant origin discovery (SYS5-MOB-001); per-install device id (SYS5-MOB-005); re-prompt elevation instead of persisting (SYS5-MOB-004); route sign-out to the single LoginPage (SYS5-MOB-003); raise critical-path coverage targets (SYS5-CI-008/009).</div>
+<h3>19. Recommended Remediation Roadmap</h3><div class="section">Phase 0 first: revoke exposed secrets and disable dev-auth/tunnel before any further work (SYS5-SEC-001/002/003/004, SYS5-MOB-001/002). Then fix the login/2FA path (SYS5-API-001/002), then rebuild the Laravel CI + runtime evidence (SYS5-CI-*), then resolve the two-backend contract (SYS5-XSYS-*), and finally sweep UX/tech-debt items (SYS5-WEB-*, SYS5-ADM-*, SYS5-CTL-*).</div>
+
+  <h2>REMEDIATION PRIORITY</h2>
+  <h3>Phase 0 — Critical / Production Blocking</h3><div class="section">Critical/production blocking security: revoke the committed sk- token (SYS5-SEC-003), disable dev-auth + admin impersonation on any reachable instance (SYS5-SEC-001/SYS5-SEC-002), rotate weak DB superuser credentials and delete SHOP_CREDENTIALS.txt (SYS5-SEC-004/005), and remove the hardcoded tunnel + owner identity defaults from the mobile client (SYS5-MOB-001/SYS5-MOB-002).</div>
+<h3>Phase 1 — Stability</h3><div class="section">Auth correctness blockers: remove the dead resolveIdentity call from requestLogin2fa and fix the 503/junk-row path (SYS5-API-001), persist 2FA challenges to a shared store and wire email delivery (SYS5-API-002), purge plaintext 2FA code and gate devCode consistently (SYS5-API-003/006), and route sign-out to LoginPage (SYS5-MOB-003).</div>
+<h3>Phase 2 — Completeness</h3><div class="section">Laravel CI + runtime evidence: recreate m0-foundation.yml, commit the subtree, generate composer.lock, pin phpunit.xml, and run the clothhub_app/NOBYPASSRLS PHPUnit sequence (SYS5-CI-001/002/004/006); fix the RLS test role assertion (SYS5-CI-005); reconcile the README role model (SYS5-CI-007); regenerate integrity manifests and delete false PASS evidence (SYS5-CI-003, SYS5-CTL-003/004).</div>
+<h3>Phase 3 — Consistency</h3><div class="section">Cross-surface contract resolution: pick one auth contract and port the client or API (SYS5-XSYS-001/007), decide the POS/orders/returns surface owner (SYS5-XSYS-002), and standardize money/catalogue/lifecycle/stock models across backends (SYS5-XSYS-003/004/005/006).</div>
+<h3>Phase 4 — Performance &amp; Scalability</h3><div class="section">Laravel hardening + data integrity: add the sanctum guard and reorder throttle middleware (SYS5-LAR-001/002), add OpenAPI response schemas (SYS5-LAR-003), gate or implement publish (SYS5-LAR-004), add SET search_path to definer functions (SYS5-API-004), add orders pagination tie-breaker (SYS5-API-005), move RLS to migrations (SYS5-LAR-008), and clean orphaned finance + factory gaps (SYS5-LAR-005/006/007).</div>
+<h3>Phase 5 — UX/Design Optimization</h3><div class="section">Client UX + admin fixes: fix CSP image allowlists and CardImage fallback (SYS5-WEB-001), sticky checkout/anchor offsets (SYS5-WEB-002/009), RTL bidi isolation (SYS5-WEB-003), error/timeout messaging (SYS5-WEB-004/005), status fallback (SYS5-WEB-007), and admin report selection/in-flight/deep-link/randomUUID/payment-ref issues (SYS5-ADM-001/002/003/005/006).</div>
+<h3>Phase 6 — Technical Debt &amp; Refactoring</h3><div class="section">Tech debt + governance: scope CLAUDE.md to the ClothHub subtree (SYS5-CTL-001), obtain verifiable owner approval (SYS5-CTL-002), raise critical-path coverage targets (SYS5-CI-008/009), enable Dependabot (SYS5-CI-010), and clean mobile dead persistence/redaction/placeholder/device-id items (SYS5-MOB-004/005/006/007/008) plus admin i18n decision (SYS5-ADM-004).</div>
+
+  <h2>ALL FINDINGS (63)</h2>
+  <div class="finding" id="SYS5-CI-001">
+    <div class="fhead"><span style="background:#8b0000;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Critical</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-001</b> — ci-workflow-integrity <span class="plat">GitHub Actions / ClothHub Laravel CI</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> .github/workflows/ (missing); SHA256SUMS_CURRENT_ONLY_v3_19.txt:1; tools/validate_ci_runtime_role.py:5</p>
+      <p><b>Problem:</b> The v3.19 pack's central deliverable, the corrected M0-M3 CI workflow .github/workflows/m0-foundation.yml, does not exist anywhere in the repo. The integrity manifest, package manifest, document register and CI validator all list it as a current file with a specific SHA256 and 8249-byte size.</p>
+      <p><b>Evidence:</b> SHA256SUMS line 1 lists ed089019... .github/workflows/m0-foundation.yml. Verified ls of .github/workflows shows only ci.yml, codeql.yml, deploy.yml, mutation.yml, release.yml, restore-drill.yml, security.yml, workflow-lint.yml. validate_ci_runtime_role.py line 5 reads the file via read_text(). sha256sum -c fails on the phantom entry.</p>
+      <p><b>Impact:</b> No runnable Laravel/PHPUnit/PostgreSQL CI gate exists, so the pack's core correction cannot execute or be evidenced; the integrity manifest fails out of the box and no automated gate would catch the missing file.</p>
+      <p><b>Root Cause:</b> The current-files-only handoff was assembled while m0-foundation.yml existed (hash+size captured), then the file was omitted/deleted before placement; manifests were not regenerated against the shipped tree.</p>
+      <p><b>Recommendation:</b> Recreate m0-foundation.yml (or confirm rename), regenerate SHA256SUMS/PACKAGE_MANIFEST/DOCUMENT_REGISTER against the actual tree, run sha256sum -c to prove verification, and wire a sha256sum -c step into ClothHub CI.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-002">
+    <div class="fhead"><span style="background:#8b0000;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Critical</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED (runtime proof pending hosted CI)</span>
+      <b>SYS5-CI-002</b> — ci-cd-coverage-gap <span class="plat">Laravel API (ClothHub v3.19) + GitHub Actions</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api (untracked) + .github/workflows/</p>
+      <p><b>Problem:</b> The new Laravel API has zero automated CI/security gates; the entire subtree is untracked so it is invisible to every existing gate. All .github/workflows are Node/pnpm only; no PHP/Laravel tooling exists in CI.</p>
+      <p><b>Evidence:</b> git status shows ?? 03_CODE/. grep -rniE 'phpunit|composer|laravel|artisan' .github/ returns no matches. M0_M3_GATE_STATUS states all M0-M3 gates OPEN and Composer/Laravel/PHPUnit/PostgreSQL execution was not possible. CI_RUNTIME_ROLE_CHANGE describes a CI-only sequence with no workflow file.</p>
+      <p><b>Impact:</b> The active v3.19 deliverable ships with no reproducible build/test pipeline, no RLS/PHPUnit runtime proof, no SCA or secret scan. CLAUDE.md's 'Close M0-M3 runtime gates with the v3.19 CI workflow' is unsatisfiable as written.</p>
+      <p><b>Root Cause:</b> The Laravel rewrite was delivered as an untracked pack while all existing CI targets the tracked Node monorepo; no PHP workflow was authored and the subtree was never committed.</p>
+      <p><b>Recommendation:</b> Commit 03_CODE/laravel-api (minus .env/vendor), add .github/workflows/laravel-ci.yml running composer install --locked, migrations via pgsql_migrations, PHPUnit with DB_USERNAME=clothhub_app against disposable PostgreSQL 16, and wire into release gate polling.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-003">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-003</b> — evidence-integrity-false-completion <span class="plat">ClothHub project control / Laravel</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 10_PROJECT_CONTROL_v3_19/LOCAL_CHECK_RESULTS_v3_19.txt:46-55; tools/run_static_m0_m3.sh:24</p>
+      <p><b>Problem:</b> Recorded evidence claims two validators PASSED that cannot pass in the current tree: validate_ci_runtime_role.py reads the missing m0-foundation.yml and would raise FileNotFoundError; validate_v3_18_project_control.py is absent from tools/ yet its PASS output (161 requirements, 158/3, 966 plans) is recorded.</p>
+      <p><b>Evidence:</b> LOCAL_CHECK_RESULTS line 47 'PASS: PHPUnit and route boot use restricted clothhub_app...'; lines 65-66 YAML parse + PASS of m0-foundation.yml; line 48 invokes tools/validate_v3_18_project_control.py. ls tools/validate_v3_18_project_control.py -&gt; No such file. run_static_m0_m3.sh line 24 still calls it under set -euo pipefail.</p>
+      <p><b>Impact:</b> Violates the pack's own 'No false completion' rule; a reviewer would believe the CI runtime-role correction and project-control assertions were validated when the underlying files are missing and the checks would error.</p>
+      <p><b>Root Cause:</b> The evidence snapshot was generated in an earlier tree state and never regenerated after files disappeared, or PASS lines were transcribed without executing in the current tree.</p>
+      <p><b>Recommendation:</b> Regenerate LOCAL_CHECK_RESULTS from the current tree, delete PASS lines for non-existent tools/files, and gate any recorded PASS on reproducibility by running the referenced script in-repo.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-004">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-004</b> — dependency-reproducibility <span class="plat">ClothHub Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/composer.json:8-15; no composer.lock; .github/dependabot.yml</p>
+      <p><b>Problem:</b> No composer.lock; dependencies pinned only to loose ranges (php ^8.4, laravel/framework ^13.0, phpunit ^12.0); the Laravel app has never been booted or tested. Dependabot has no composer ecosystem entry and pnpm audit covers only Node.</p>
+      <p><b>Evidence:</b> ls composer.lock -&gt; No such file. BUILD_EVIDENCE_v3_19.md line 30 'composer.lock is not present'. M0_M3_RUNTIME_EXECUTION lists 'Generate and review composer.lock ... commit it' as open. dependabot.yml updates only npm and github-actions.</p>
+      <p><b>Impact:</b> Non-reproducible installs, no integrity pinning, no automated vulnerability signal for the PHP tree. SHA256SUMS hashes cover code that has never executed under Composer/Laravel/PHPUnit/PostgreSQL.</p>
+      <p><b>Root Cause:</b> The subtree was authored in an environment with no Composer or package-registry network; lockfile generation and runtime execution remain open items the pack flags but ships without.</p>
+      <p><b>Recommendation:</b> Generate and commit composer.lock in an environment with Composer 2 + network, add a composer entry to dependabot.yml plus a composer audit step to the new Laravel CI, and run the full Laravel/PHPUnit/PostgreSQL sequence before any gate is claimed runtime-tested.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-005">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-005</b> — test-correctness-role-contradiction <span class="plat">Laravel API (ClothHub v3.19)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/tests/Integration/RlsTenantIsolationTest.php:97</p>
+      <p><b>Problem:</b> The RLS isolation test hardcodes 'postgres' as the expected base connection role, exactly the superuser-connection defect the v3.19 CI correction claims to have fixed; it contradicts RuntimeDatabaseRoleTest and config default, so the two tests cannot both pass.</p>
+      <p><b>Evidence:</b> Line 97: assertSame('postgres', $db-&gt;selectOne('select current_user as name')-&gt;name). RuntimeDatabaseRoleTest expects env('CLOTHHUB_EXPECTED_DB_ROLE', 'clothhub_app'); config/database.php defaults DB_USERNAME=clothhub_app; CI_RUNTIME_ROLE_CHANGE acceptance says session_user AND current_user must be clothhub_app.</p>
+      <p><b>Impact:</b> Under the mandated clothhub_app role the final assertion fails (suite red); under postgres the RuntimeDatabaseRoleTest fails. Either way the suite cannot pass, undermining the RLS runtime evidence CLAUDE.md requires.</p>
+      <p><b>Root Cause:</b> The base-role expectation was never updated when the v3.19 role model moved from postgres-as-test-owner to clothhub_app.</p>
+      <p><b>Recommendation:</b> Change line 97 to assert the runtime role (clothhub_app via CLOTHHUB_EXPECTED_DB_ROLE, matching RuntimeDatabaseRoleTest) and run fixture setup under the migration/owner connection rather than the default pgsql connection.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-006">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-006</b> — test-config-env-drift <span class="plat">Laravel API (ClothHub v3.19)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/phpunit.xml</p>
+      <p><b>Problem:</b> phpunit.xml sets only DB_CONNECTION=pgsql with no DB_HOST/DB_USERNAME/DB_DATABASE/DB_PASSWORD and there is no .env.testing/.env.ci, so PHPUnit resolves the developer's gitignored .env (Supabase placeholders). The CLAUDE.md DB_USERNAME=clothhub_app mandate is unenforced by committed config.</p>
+      <p><b>Evidence:</b> phpunit.xml &lt;php&gt; block contains only DB_CONNECTION=pgsql. ls .env.testing .env.ci phpunit.xml.dist -&gt; all No such file. .env has DB_HOST=&lt;db.YOUR_PROJECT_REF.supabase.co&gt;, DB_PORT=6543, DB_USERNAME=clothhub_app, DB_PASSWORD placeholder.</p>
+      <p><b>Impact:</b> The suite cannot run on a fresh clone or CI without manual env edits, so the required runtime evidence (non-owner/NOBYPASSRLS connection) cannot be produced by automation; a developer could run as postgres with nothing failing.</p>
+      <p><b>Root Cause:</b> Test database configuration was left to the developer's local .env instead of being pinned in phpunit.xml or a committed .env.testing.</p>
+      <p><b>Recommendation:</b> Pin DB_USERNAME=clothhub_app and a disposable DB name in phpunit.xml, add a committed .env.testing/.env.ci, and keep the RuntimeDatabaseRoleTest that fails when DB_USERNAME resolves to postgres.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-007">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-007</b> — documentation-role-conflict <span class="plat">ClothHub Laravel API docs</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/README.md:74 vs CI_RUNTIME_ROLE_CHANGE_v3_19.md:3 and CLAUDE.md:12</p>
+      <p><b>Problem:</b> The Laravel README still documents running tests against the PostgreSQL superuser, contradicting the v3.19 correction forbidding postgres for PHPUnit.</p>
+      <p><b>Evidence:</b> README.md:74 'Run tests only against a disposable test database using a dedicated test-owner connection (CI uses the disposable PostgreSQL postgres account)'. Contrast CI_RUNTIME_ROLE_CHANGE 'DB_USERNAME=clothhub_app for the complete PHPUnit suite' and CLAUDE.md:12 'PHPUnit MUST use DB_USERNAME=clothhub_app, never postgres'.</p>
+      <p><b>Impact:</b> An implementer following the README could reintroduce superuser PHPUnit and invalidate the RLS evidence the v3.19 correction was meant to establish.</p>
+      <p><b>Root Cause:</b> The README's test-owner guidance predates the v3.19 runtime-role correction and was not updated.</p>
+      <p><b>Recommendation:</b> Reconcile README with the CI_RUNTIME_ROLE_CHANGE model: PHPUnit default connection = clothhub_app, migrations/DDL = pgsql_migrations, targeted RLS assertions via SET LOCAL ROLE clothhub_test_app.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-008">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-008</b> — coverage-ratchet-noop <span class="plat">API (NestJS)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/scripts/coverage-baseline.json (criticalMinimums)</p>
+      <p><b>Problem:</b> The 'aspirational critical-path minimums' meant to push tenant-isolation and money paths up are all committed at or below the existing anti-regression floors, so they re-assert the current low level and push nothing up.</p>
+      <p><b>Evidence:</b> coverage-baseline.json: common/refunds critical=91 vs floor=100; common/tenant critical=49 vs floor=49.6; modules/orders critical=51 vs floor=51.9; modules/billing 58 vs 58.7; modules/loyalty 56 vs 56.7; common/audit 53 vs 53.1. coverage-ratchet.ts claims these push the paths UP.</p>
+      <p><b>Impact:</b> Money/tenant paths remain frozen at low coverage (billing 58%, loyalty 56%, orders 51%, tenant 49% lines); the mechanism intended to drive them higher is a no-op, so critical-path coverage can stay low indefinitely with a green gate.</p>
+      <p><b>Root Cause:</b> criticalMinimums were committed as a snapshot of (or below) current floors rather than raised to intended aspirational targets.</p>
+      <p><b>Recommendation:</b> Raise each criticalMinimum to the intended target (e.g. 80+) and enforce separately, or remove the 'push up' claim and document which value each critical path should reach.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-009">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-009</b> — coverage-gap-critical-paths <span class="plat">API (NestJS)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/scripts/coverage-baseline.json (patterns)</p>
+      <p><b>Problem:</b> Several critical-path modules have committed coverage floors in the 16-34% function range, and the ratchet only prevents drops; nothing forces these up (the criticalMinimums meant to do so are at/below the floors).</p>
+      <p><b>Evidence:</b> coverage-baseline.json: modules/shipping lines 49.1/functions 18.8; modules/storefront 43.4/16; modules/integrations 47.1/30; modules/admin 53.4/27.2; modules/orders 51.9/34.4; typeorm pos/pos.service.ts lines 27.76/functions 42.85.</p>
+      <p><b>Impact:</b> Shipping, storefront checkout, third-party integrations, admin ops, and order-processing logic can each sit under a third function coverage with green CI, so regressions in those paths are unlikely to be caught.</p>
+      <p><b>Root Cause:</b> The ratchet is monotonic, but no target forces the initial ascent for these low modules; aspirational minimums were not set above the floors.</p>
+      <p><b>Recommendation:</b> Add real criticalMinimums (or targeted unit specs) for shipping/storefront/integrations/admin/orders/pos service logic to lift function coverage toward a meaningful bar, then ratchet from there.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CI-010">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CI-010</b> — sca-visibility-manual-dependency <span class="plat">CI/CD (GitHub Actions)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> .github/dependabot.yml + .github/workflows/security.yml</p>
+      <p><b>Problem:</b> The SCA gate allowlists 12 moderate advisories and relies on Dependabot alerts to keep them visible, but Dependabot security updates are a one-time repo-admin setting no YAML can enable; if not enabled, the ignored advisories are invisible.</p>
+      <p><b>Evidence:</b> security.yml runs pnpm audit --audit-level=moderate with 12 --ignore GHSA flags, commenting the ignored ones stay visible via Dependabot alerts. dependabot.yml notes 'enable Dependabot security updates' is a one-time repo-admin setting no YAML can toggle.</p>
+      <p><b>Impact:</b> If Dependabot security updates are not enabled, 12 triaged moderate advisories (incl. @nestjs/core injection &lt;=11.1.17) are silently ignored with no notification surface until the next manual audit.</p>
+      <p><b>Root Cause:</b> The visibility guarantee depends on an out-of-band manual setting rather than an in-repo check.</p>
+      <p><b>Recommendation:</b> Verify Dependabot security updates are enabled; otherwise add a periodic re-audit reminder or a non-blocking job listing ignored advisories, and re-triage the allowlist each cycle.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CTL-001">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CTL-001</b> — instruction-authority-product-identity <span class="plat">Repo-wide (ClothMarket vs ClothHub)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> CLAUDE.md:1-18 (untracked) vs README.md:1-14, package.json:2, docs/SRS-ClothMarket.md</p>
+      <p><b>Problem:</b> The root CLAUDE.md declares itself 'ClothHub v3.19' and claims binding authority over the whole repo, but the tracked product is ClothMarket (NestJS + TypeORM + PostgreSQL API, Next.js storefront, React admin, Flutter POS). The two products have different SRS documents, stacks, test systems and role models.</p>
+      <p><b>Evidence:</b> CLAUDE.md:4 reads 00_START_HERE.md, VERSION_PRECEDENCE, 10_PROJECT_CONTROL, Master SRS v3.5, DEC-001..024, M0-M14 roadmap; CLAUDE.md:12 'PHPUnit MUST use DB_USERNAME=clothhub_app'. README.md:1-6 'ClothMarket ... NestJS API ... PostgreSQL ... RLS'; package.json:2 name clothmarket; git ls-files CLAUDE.md returns empty (untracked).</p>
+      <p><b>Impact:</b> A Claude Code agent will follow ClothHub-specific Laravel/PHPUnit/gate instructions before touching ClothMarket source; 'M0-M3', 'clothhub_app', 'DEC-001..024' and 'Master SRS v3.5' have no counterpart in the tracked product, creating contradictory guidance.</p>
+      <p><b>Root Cause:</b> The ClothHub v3.19 control pack was dropped into the root of an existing ClothMarket git repo, adding an untracked root CLAUDE.md without reconciling or scoping it to the ClothHub subtree.</p>
+      <p><b>Recommendation:</b> Scope ClothHub instructions to a nested CLAUDE.md under 03_CODE/laravel-api, and add a root CLAUDE.md describing the actual ClothMarket product pointing to docs/SRS-ClothMarket.md.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CTL-002">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CTL-002</b> — approval-authority-provenance <span class="plat">ClothHub project control</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 10_PROJECT_CONTROL_v3_19/SRS_OWNER_APPROVAL_RECORD_v3_19.md:5-7,19,23; CLAUDE.md:5</p>
+      <p><b>Problem:</b> The 'Binding authority' (SRS-APP-000 owner approval) rests on an unsigned, unattributed chat message recorded the same day as the audit, with no identity verification, yet CLAUDE.md presents it as binding authority over the scope freeze and 161 requirements.</p>
+      <p><b>Evidence:</b> Approval record line 7 'Approver name: Not supplied'; line 19 'Approve all. I am owner. I am approving all.'; line 23 'No separate cryptographic signature, external e-signature token, or legal identity document was supplied.' Approval date 2026-12-04. SRS_FORMAL_APPROVAL_REGISTER shows all independent roles PENDING.</p>
+      <p><b>Impact:</b> The approval is not verifiable or attributable to a specific person; 'Binding authority' framing can lead an agent to treat unverified scope as locked-in, not meeting the pack's 'no fabricated signatures/approvals' standard.</p>
+      <p><b>Root Cause:</b> Self-recorded owner approval with no identity proof; the record discloses the weakness but CLAUDE.md elevates it to authoritative fact.</p>
+      <p><b>Recommendation:</b> Obtain a verifiable owner approval (name, contact, timestamped signed statement) and keep it clearly marked owner-only; do not present it as closing any gate requiring independent role sign-off.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CTL-003">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CTL-003</b> — register-csv-data-quality <span class="plat">ClothHub project control</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> DOCUMENT_REGISTER_v3_19.csv:2-27,53,56,57; LOCAL_CHECK_RESULTS_v3_19.txt:55</p>
+      <p><b>Problem:</b> DOCUMENT_REGISTER_v3_19.csv is structurally malformed: the first 27 data rows have empty path/document/version columns (status-only orphan rows), and three referenced paths are phantom or under the wrong filename.</p>
+      <p><b>Evidence:</b> Rows 2-27 are all ',,,&lt;status text&gt;' (e.g. ',,,APPROVED - SRS-APP-000'). Row 53 .github/workflows/m0-foundation.yml (missing); row 56 PACKAGE_MANIFEST_v3_19.csv (actual CURRENT_ONLY name); row 57 SHA256SUMS_v3_19.txt (actual CURRENT_ONLY name). Path-resolution of 30 rows reports 3 missing; LOCAL_CHECK_RESULTS line 55 claims 26 resolve.</p>
+      <p><b>Impact:</b> The register is not machine-parseable as implied and cannot serve as an accurate traceability/audit record; the '26 paths resolve' evidence is stale relative to the shipped register.</p>
+      <p><b>Root Cause:</b> The CSV was generated from a template whose header notes were emitted as data rows, and filenames were not updated when renamed to CURRENT_ONLY naming.</p>
+      <p><b>Recommendation:</b> Regenerate DOCUMENT_REGISTER_v3_19.csv with correct header/row alignment, use actual CURRENT_ONLY filenames, and drop or fix the phantom m0-foundation.yml row.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-CTL-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-CTL-004</b> — internal-version-status-inconsistency <span class="plat">ClothHub project control / Laravel</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> M0_M3_GATE_STATUS_v3_19.md:4; .env.example:27 vs validate_ci_runtime_role.py:29; LOCAL_CHECK_RESULTS:17 vs :20</p>
+      <p><b>Problem:</b> Multiple internal inconsistencies: gate status names a different approved baseline version than the rest of the pack; the migration role is named differently between env template and CI validator; two adjacent evidence lines cite different API route counts.</p>
+      <p><b>Evidence:</b> M0_M3_GATE_STATUS:4 'Owner-approved v3.18 (SRS-APP-000)' vs 00_START_HERE.md:7/VERSION_PRECEDENCE:3 'Master SRS v3.5 ... SRS-APP-000, 2026-12-04'. .env.example:27 DB_MIGRATION_USERNAME=clothhub_migrator vs validate_ci_runtime_role.py:29 'DB_MIGRATION_USERNAME: postgres'. LOCAL_CHECK_RESULTS:17 '33 API method/path combinations' vs :20 '47'.</p>
+      <p><b>Impact:</b> Ambiguity about which SRS version is the true baseline and which migration role is canonical erodes trust and could cause an implementer to provision the wrong role.</p>
+      <p><b>Root Cause:</b> Copy/paste drift across v3.16/v3.18/v3.19 document generations that was not reconciled.</p>
+      <p><b>Recommendation:</b> Reconcile baseline version (v3.5), pick one canonical migration-role naming (prefer clothhub_migrator), and align route-count figures across validators.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-001">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-LAR-001</b> — authentication-guard-config <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/config/auth.php:6-7; routes/api.php:43,56</p>
+      <p><b>Problem:</b> Every authenticated route is guarded by auth:sanctum, but config/auth.php declares only a web guard and no sanctum guard, and there is no config/sanctum.php. If Sanctum 4 does not programmatically register auth.guards.sanctum, Auth::guard('sanctum') throws 'Auth guard [sanctum] is not defined'.</p>
+      <p><b>Evidence:</b> config/auth.php:7 'guards' =&gt; ['web' =&gt; ['driver' =&gt; 'session', 'provider' =&gt; 'users']] (no sanctum entry). routes/api.php:43 Route::middleware(['auth:sanctum','throttle:api']) and :56 ['auth:sanctum','tenant.context']. ls config/sanctum.php -&gt; No such file. README states the authoring environment had no Composer/PostgreSQL.</p>
+      <p><b>Impact:</b> If the guard is not auto-registered, no authenticated endpoint (products, tenants, token revocation) can be reached; the API is effectively unusable beyond public probes. Must be validated against exact Sanctum 4 behavior before any runtime-gate claim.</p>
+      <p><b>Root Cause:</b> The scaffold was written without a sanctum guard entry or config/sanctum.php, and runtime behavior was never executed against a real Composer/PostgreSQL environment.</p>
+      <p><b>Recommendation:</b> Add explicit 'sanctum' =&gt; ['driver' =&gt; 'sanctum', 'provider' =&gt; 'users'] to config/auth.php (and optionally publish config/sanctum.php), then run Sanctum/auth feature tests against disposable PostgreSQL to prove auth:sanctum resolves.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-002">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-LAR-002</b> — rate-limit-middleware-ordering <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/routes/api.php:55-56; app/Providers/AppServiceProvider.php:45-53</p>
+      <p><b>Problem:</b> For the product/catalogue route group, throttle:api executes before auth:sanctum, so $request-&gt;user() is null when the limiter resolves; the authenticated 240/min tier is dead code and all catalogue traffic is throttled at the anonymous IP-level 120/min bucket.</p>
+      <p><b>Evidence:</b> routes/api.php:55 Route::middleware('throttle:api')-&gt;group(...) wraps :56 ['auth:sanctum','tenant.context']-&gt;group(...). AppServiceProvider.php:46 $authenticated = $request-&gt;user() !== null; branch unreachable because auth:sanctum has not run. Contrast :43 where ['auth:sanctum','throttle:api'] ordering resolves the authenticated tier.</p>
+      <p><b>Impact:</b> API_AUTH_RATE_LIMIT_PER_MINUTE (240) is never applied to catalogue endpoints; authenticated users are bucketed by IP only, so a shared NAT/office is limited to 120 req/min aggregate and per-user abuse isolation is lost.</p>
+      <p><b>Root Cause:</b> Middleware ordering: the outer throttle:api group wraps the inner auth:sanctum group, so throttling is evaluated before authentication resolves the user.</p>
+      <p><b>Recommendation:</b> Move throttle:api inside the auth:sanctum/tenant.context group (or apply after authentication) so the limiter's user branch resolves, matching the me/tenants group ordering.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-003">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-LAR-003</b> — openapi-response-models <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/openapi/clothhub_api_v1.json</p>
+      <p><b>Problem:</b> The OpenAPI contract documents request bodies but no response models: no Product/Tenant/Variant/PriceBook/Membership response schema; GET /products 200 declares only headers with no content/schema; DataEnvelope uses additionalProperties:true with untyped object/array.</p>
+      <p><b>Evidence:</b> components.schemas contains 23 schemas, all write/request types (CreateProduct, ProductUpdate, TenantApplicationRequest, CategoryWrite). /products GET responses.200 has headers but no content. DataEnvelope.data is oneOf [object additionalProperties:true, array items object additionalProperties:true]. Actual ProductResource shape is not represented.</p>
+      <p><b>Impact:</b> Client generators and contract tests cannot validate response payloads; the 'schemas aligned' claim is not verifiable from the contract.</p>
+      <p><b>Root Cause:</b> The OpenAPI was authored to document inputs only; response models were never added while the README asserts full route/schema alignment.</p>
+      <p><b>Recommendation:</b> Add response schemas (Product, Variant, Tenant, PriceBook) referenced from each 2xx response, then lint the OpenAPI against actual controller/Resource output.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-004">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-LAR-004</b> — publish-endpoint-fail-closed <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/app/Actions/Catalogue/PublishProduct.php:41-46; ProductMediaController.php:37</p>
+      <p><b>Problem:</b> POST /products/{product}/publish can never succeed: it requires a primary image with processing_status='ready' and a 15-60s video with processing_status='ready', but the only media-writing endpoint always writes 'pending_validation', there is no image-upload endpoint, and no media worker flips media to ready.</p>
+      <p><b>Evidence:</b> PublishProduct.php:41 -&gt;where('processing_status','ready')-&gt;exists() for primary image, :43-44 ready + duration 15-60s for video. ProductMediaController.php:37 'processing_status' =&gt; 'pending_validation' is the only media write. Sole media route is POST /products/{product}/media/youtube. Test expects 422 'media'.</p>
+      <p><b>Impact:</b> The publication flow (and any storefront/marketplace listing) is non-functional; the API exposes and documents publish, but no valid input sequence can reach success.</p>
+      <p><b>Root Cause:</b> Media ingestion, trusted duration/embed verification, and the media worker that marks assets ready are not implemented (README-acknowledged), while publish and the contract reference those missing pieces.</p>
+      <p><b>Recommendation:</b> Mark /publish as not-yet-available (or remove from public contract) until a media ingestion + verification worker exists, or implement the worker. Keep fail-closed but stop presenting publish as working.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-LAR-005</b> — orphaned-finance-code <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/app/Actions/Finance/PostJournal.php:36-44; ReverseJournal.php</p>
+      <p><b>Problem:</b> The finance actions reference tables and a SQL function no Laravel migration creates: journals, journal_lines, fiscal_periods, public.clothhub_post_journal(...). No route invokes these actions, so they are orphaned code that would throw 'relation does not exist' if wired.</p>
+      <p><b>Evidence:</b> PostJournal.php:36 DB::table('journals')-&gt;..., :43 select public.clothhub_post_journal(?,?). ReverseJournal.php uses journals/journal_lines/fiscal_periods. None of migrations 000001-000011 create these; config/clothhub_permissions.php lists finance.journals.post/reverse with no backing route.</p>
+      <p><b>Impact:</b> The subtree ships actions and permission definitions for a Finance module that cannot run; a reviewer may assume Finance is wired when it is not.</p>
+      <p><b>Root Cause:</b> Finance is a 'full reference schema' overlay (README) partially copied into the Laravel app without migrations, routes, or RLS/grants.</p>
+      <p><b>Recommendation:</b> Remove the orphaned finance actions/roles or add finance migrations, routes, grants and tests so the actions are reachable and proven.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-006">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-LAR-006</b> — missing-factory-directory <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/composer.json (autoload Database\Factories); app/Models/User.php:17</p>
+      <p><b>Problem:</b> composer.json autoloads Database\Factories and the User model uses the HasFactory trait, but the database/factories directory does not exist, so User::factory() would throw at runtime.</p>
+      <p><b>Evidence:</b> composer.json autoload block maps Database\Factories to database/factories/. find 03_CODE/laravel-api/database -type d returns only migrations, reference, seeders, tests (no factories). User.php:14 use HasApiTokens, HasFactory, HasUuids.</p>
+      <p><b>Impact:</b> Any future test/seeder relying on model factories fails; the declared autoload path and trait usage are inconsistent with the shipped tree.</p>
+      <p><b>Root Cause:</b> The factory directory was not included in the dropped-in subtree while the standard Laravel autoload mapping and model trait were left in place.</p>
+      <p><b>Recommendation:</b> Add database/factories (with a UserFactory) or remove the HasFactory trait and the Database\Factories autoload entry.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-007">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-LAR-007</b> — debug-config-placeholder <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/.env (APP_DEBUG=true, APP_KEY placeholder)</p>
+      <p><b>Problem:</b> The untracked Laravel .env ships APP_DEBUG=true (APP_ENV=local) and a placeholder APP_KEY. If used beyond a local machine, Laravel renders verbose stack traces and signed URLs (email verification) fail validation.</p>
+      <p><b>Evidence:</b> 03_CODE/laravel-api/.env: APP_ENV=local, APP_DEBUG=true, APP_KEY=&lt;generate with: php artisan key:generate&gt;; also Supabase DB_* and Resend MAIL_* placeholders. .env.example sets APP_DEBUG=false.</p>
+      <p><b>Impact:</b> Stack traces and internal paths leak to clients, and email-verification signed routes break. Low because clearly a local scaffold, but it is the file the v3.19 pack ships as starting configuration.</p>
+      <p><b>Root Cause:</b> A debug-enabled local scaffold .env is shipped alongside the deployment-oriented .env.example without an explicit do-not-deploy guard.</p>
+      <p><b>Recommendation:</b> Add a boot-time guard rejecting APP_DEBUG=true when APP_ENV=production, remove APP_DEBUG=true from the shipped .env, and require php artisan key:generate before first boot.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-LAR-008">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED (runtime proof pending hosted CI)</span>
+      <b>SYS5-LAR-008</b> — rls-manual-provisioning <span class="plat">Laravel API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/database/reference/rls_app_role_policies.sql; README_RLS_PROVISIONING.md; database/migrations/</p>
+      <p><b>Problem:</b> PostgreSQL RLS policies ship as reference SQL applied manually out-of-band by a DB owner, not as Laravel migrations, with no boot-time or CI assertion that RLS is enabled and forced on every tenant table. A misprovisioned database silently loses the DB-level tenant-isolation layer.</p>
+      <p><b>Evidence:</b> README_RLS_PROVISIONING.md step 3: 'As a database owner/admin, apply rls_app_role_policies.sql, then grant_runtime_role.sql' (manual). rls_app_role_policies.sql has ALTER TABLE tenants ENABLE/FORCE ROW LEVEL SECURITY. No Laravel migration contains ENABLE ROW LEVEL SECURITY; AppServiceProvider has no startup check. Raw reads like MembershipAuthorization use DB::table bypassing the global scope.</p>
+      <p><b>Impact:</b> If the reference SQL is skipped or partially applied, tenant isolation degrades to application-level scoping only; future raw-SQL/report/aggregation paths would read cross-tenant rows without the DB backstop.</p>
+      <p><b>Root Cause:</b> RLS enforcement is a manual ops step with no idempotent migration or fail-closed boot/CI check tying it to the runtime.</p>
+      <p><b>Recommendation:</b> Move RLS DDL into idempotent migrations (or a provisioned-migrations connection) and add a boot-time/CI assertion that every tenant-owned table has RLS enabled+forced and the runtime role is NOBYPASSRLS.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-XSYS-001">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">PARTIAL</span>
+      <b>SYS5-XSYS-001</b> — cross-surface-auth-contract <span class="plat">Laravel API + Flutter mobile</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/api.dart:135-210; 03_CODE/laravel-api/routes/api.php:33-45</p>
+      <p><b>Problem:</b> The mobile client authenticates with a rotating refresh-token flow and server logout, but the Laravel API implements a single static bearer token only. The client POSTs to /auth/refresh and /auth/logout, neither of which exists; the API returns no refresh_token and no user.phone/role/tenant_id the client reads back.</p>
+      <p><b>Evidence:</b> api.dart:156 Uri.parse('$baseUrl/auth/refresh'), :167 refresh_token, :171 user['phone'], :198 /auth/logout. routes/api.php:34 POST /auth/token (access_token/expires_at only) and :44 DELETE /auth/token; no /auth/refresh or /auth/logout. Client sends X-Dev-* headers (api.dart:123-127) while API reads X-Tenant-ID (ResolveTenantContext.php:30).</p>
+      <p><b>Impact:</b> The mobile session/refresh/logout machinery cannot work against the Laravel API: refresh 404, logout 404, login response lacks fields the client persists. Combined-surface failure: both surfaces coherent individually but fail together.</p>
+      <p><b>Root Cause:</b> The Laravel API (Sanctum single bearer, no refresh) and the mobile client (single-flight rotating refresh) implement different authentication models that were not reconciled.</p>
+      <p><b>Recommendation:</b> Either extend the API with /auth/refresh and /auth/logout and align the token response shape (refresh_token, user.phone/role/tenant_id), or rework the mobile client to the Sanctum single-token model. Record the chosen contract in OpenAPI before claiming cross-surface coherence.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-XSYS-002">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">DOCUMENTED DECISION</span>
+      <b>SYS5-XSYS-002</b> — mobile-pos-surface-absent <span class="plat">Laravel API + Flutter mobile</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/api.dart:383-543; 03_CODE/laravel-api/routes/api.php:20-75</p>
+      <p><b>Problem:</b> The mobile client depends on a POS/invoice/return/PIN-elevation surface the Laravel API does not implement: /pos/quote, /auth/pin/verify, /invoices/{id}/void, /returns, /returns/{id}/approve|reject, /pos/returns, and the X-Elevation-Token header.</p>
+      <p><b>Evidence:</b> api.dart:383 post('/pos/quote'), :400 post('/auth/pin/verify'), :422 '/invoices/.../void', :446 get('/returns?...'), :543 '/pos/returns'. Laravel route set (routes/api.php) contains only health/meta, auth, tenant onboarding, catalogue (products/variants/taxonomy/price-books/barcodes/size-charts/media); no POS/invoice/return/PIN endpoints and no elevation_token concept.</p>
+      <p><b>Impact:</b> Beyond authentication, the mobile client's operational features (POS sales, quotes, voids, returns, manager PIN elevation) have no server counterpart in the Laravel subtree, so the mobile app cannot function against the Laravel API beyond catalogue browsing.</p>
+      <p><b>Root Cause:</b> The Laravel subtree is a staged scaffold (POS/offline/accounting incomplete per README) while the mobile client was written against a much larger intended backend; never aligned to a shared contract.</p>
+      <p><b>Recommendation:</b> Document the Laravel API as the authoritative subset and list the mobile endpoints not yet implemented; gate any mobile/Laravel integration claim behind those endpoints existing in the contract and runtime evidence.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-XSYS-003">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">DOCUMENTED DECISION</span>
+      <b>SYS5-XSYS-003</b> — money-representation-paisa-vs-decimal <span class="plat">Laravel API (ClothHub v3.19)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/database/migrations/2026_12_03_000011_expand_product_catalogue.php:183-184; 000004:27-29,55-56; app/Actions/Catalogue/ResolveVariantPrice.php:75</p>
+      <p><b>Problem:</b> The Laravel API stores and returns money as fractional decimal(18,4) and has no tax concept and no integer-paisa anywhere, contradicting the platform invariant that money is integer paisa. Existing clients send/receive integer paisa pricePaisa/totalPaisa/taxPaisa.</p>
+      <p><b>Evidence:</b> price_book_entries uses decimal('amount',18,4) and decimal('compare_at_amount',18,4); ResolveVariantPrice.php:75 returns raw decimal amount on the wire. Inventory is also decimal(18,4) (000004:27-29,55-56). grep laravel-api for 'paisa|tax_class|taxClass|rate_bps' returns ZERO. shared/contracts.ts:2 'Money is always integer paisa'; NestJS product/variant use bigint *Paisa + taxClass.</p>
+      <p><b>Impact:</b> If the Laravel API is consumed by existing clients, every price/tax/total diverges; there is no tax_class so checkout tax would silently be zero, and decimal amounts risk floating-point drift on the money path. Two money representations guarantee reconciliation failures.</p>
+      <p><b>Root Cause:</b> The Laravel scaffold re-designed pricing (effective-dated multi-currency price books, decimal currency) independently of the integer-paisa + tax-class model, with no compatibility layer or documented decision to diverge.</p>
+      <p><b>Recommendation:</b> Pick one canonical money model before any client integrates the Laravel API: migrate to bigint *_paisa and add tax_class, or document the decimal contract and version-gate the Laravel API so no integer-paisa client can reach it.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-XSYS-004">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">DOCUMENTED DECISION</span>
+      <b>SYS5-XSYS-004</b> — catalogue-schema-divergence <span class="plat">Laravel API (ClothHub v3.19)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/database/migrations/2026_12_03_000003_create_catalogue_tables.php:9-41; app/Http/Resources/Api/V1/ProductResource.php:9-58</p>
+      <p><b>Problem:</b> The Laravel product/variant model omits price, stock and tax_class from the variant (pricing moved to price books) and exposes a snake_case/renamed wire format incompatible with the NestJS/mobile catalogue contract.</p>
+      <p><b>Evidence:</b> create_catalogue_tables.php:26-41 product_variants has only sku, size_code, color_code, attributes, variant_status (no price_paisa/stock/compare_at). NestJS variant.entity.ts has sku, size, color, pricePaisa, compareAtPaisa, stock, lowStockThreshold. ProductResource emits status/product_status, size_code, color_code, visibility; mobile Variant.fromJson requires pricePaisa and stock as num and would throw.</p>
+      <p><b>Impact:</b> The Laravel catalogue cannot be consumed by existing mobile POS/stock screens, storefront, or dashboard without a translation layer; a client pointed at both APIs sees divergent product/variant identity and no price/stock on variants.</p>
+      <p><b>Root Cause:</b> The scaffold introduces a richer catalogue model (style codes, attributes, size charts, effective-dated price books) but did not preserve the field-level contract existing clients depend on.</p>
+      <p><b>Recommendation:</b> Document both catalogue contracts and build a versioned resource mapping the Laravel model to the existing camelCase {id, sku, pricePaisa, stock, size, color, taxClass, status} shape, or mark the Laravel API as a separate product with its own clients.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-XSYS-005">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">DOCUMENTED DECISION</span>
+      <b>SYS5-XSYS-005</b> — shop-lifecycle-enum-divergence <span class="plat">Laravel API (ClothHub v3.19)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/database/migrations/2026_12_03_000009_create_identity_tenant_onboarding.php:132-156; 000002_create_tenancy_tables.php:15,25</p>
+      <p><b>Problem:</b> The Laravel tenant/shop lifecycle and role vocabulary use a different enum set from the admin console and shared contracts; an operator action in one system cannot map 1:1 to the other.</p>
+      <p><b>Evidence:</b> Laravel tenant lifecycle (000009:134): CHECK status IN ('draft','pending_review','active','restricted','suspended','offboarding','closed'). ClothMarket admin/NestJS use pending|approved|suspended|deleted (web-admin/lib/shop-status.ts:8-13; admin.service.ts:26). Laravel tenant_memberships.role_key defaults to 'member' (000002:25), not in ROLE_NAMES ['owner','manager','staff','admin','customer'].</p>
+      <p><b>Impact:</b> Any shared control-plane/admin surface would disagree across backends: 'approved' in ClothMarket has no Laravel equivalent, and role 'member' has no matching permission semantics, breaking the requirement that admin actions propagate identically.</p>
+      <p><b>Root Cause:</b> The Laravel scaffold introduced a compliance-oriented multi-state lifecycle and a 'member' role key without reconciling with existing shop-status/role enums.</p>
+      <p><b>Recommendation:</b> Define a single canonical shop-lifecycle and role enum in a shared contract and map both backends to it (or version them separately); add a cross-backend enum-parity test.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-XSYS-006">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">DOCUMENTED DECISION</span>
+      <b>SYS5-XSYS-006</b> — stock-quantity-divergence <span class="plat">Laravel API (ClothHub v3.19)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> 03_CODE/laravel-api/database/migrations/2026_12_03_000004_create_inventory_and_sync_foundation.php:27-29,55-56</p>
+      <p><b>Problem:</b> The Laravel inventory foundation stores stock quantities as fractional decimal(18,4), whereas the platform models stock as integer counts; a variant 'in stock' in one system can be fractional/out-of-stock in the other.</p>
+      <p><b>Evidence:</b> create_inventory_and_sync_foundation.php:27-29 decimal('on_hand_qty',18,4), decimal('reserved_qty',18,4), decimal('available_qty',18,4); :55-56 allocated/consumed/released decimal(18,4). NestJS variant.entity.ts:41-42 stock int default 0; orders.service.ts:196-221 restores integer qty. mobile models.dart:47 compares stock &lt;= lowStockThreshold on integers.</p>
+      <p><b>Impact:</b> Stock reconciliation, low-stock thresholds and reservation math diverge between backends, producing different sellable-quantity results for the same SKU.</p>
+      <p><b>Root Cause:</b> The scaffold modeled quantity as measurable/divisible instead of integer unit-count used by existing commerce surfaces.</p>
+      <p><b>Recommendation:</b> Decide whether variants are unit-counted (integer) or measured (decimal) and make both backends agree; if integer, convert Laravel inventory columns and enforce integer deltas at the action boundary.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-XSYS-007">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-XSYS-007</b> — auth-response-casing-inconsistency <span class="plat">Cross-surface (Mobile + NestJS API)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/screens/email_code_page.dart:66 vs api.dart:173 and dev_login.dart:163</p>
+      <p><b>Problem:</b> Two auth endpoints return the user object with different field casing and the mobile hardcodes each: /auth/login/verify returns user.tenantId (camelCase) while /auth/otp/verify and /auth/refresh return user.tenant_id (snake_case).</p>
+      <p><b>Evidence:</b> email_code_page.dart:66 user?['tenantId'] (camelCase, matching auth.service.ts verifyLogin2fa -&gt; user:{id,phone,role,tenantId}); api.dart:173 and dev_login.dart:163 read user['tenant_id'] (snake_case, matching otp/refresh responses at auth.controller.ts:229/284).</p>
+      <p><b>Impact:</b> The client currently handles each endpoint's casing correctly (no active bug), but the shapes are silently coupled to separate call sites; a single misaligned field would set tenant to the hardcoded default '11111111-...' and strand the operator in the wrong shop.</p>
+      <p><b>Root Cause:</b> The email-2FA flow introduced a camelCase user object without normalizing to the existing snake_case contract.</p>
+      <p><b>Recommendation:</b> Standardize the user object casing across auth endpoints (snake_case) and have the mobile read one shape, with a test asserting tenant_id is always set on successful login.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-API-001">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-API-001</b> — email-login-identity-provisioning <span class="plat">Backend API (NestJS) + PostgreSQL</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/auth/auth.service.ts:457-458 and 152-154; apps/api/migrations/001_initial_schema.sql:32</p>
+      <p><b>Problem:</b> EMAIL-based password login is broken for email identifiers in production and pollutes the users table for unknown-phone attempts. requestLogin2fa calls resolveIdentity(phone) before checking the password; for an email, the INSERT raises 'value too long for varchar(20)' -&gt; 503, and for unknown phones it inserts a junk user row.</p>
+      <p><b>Evidence:</b> auth.service.ts:457-458 const phone = normalizePhone(id); await this.resolveIdentity(phone, {purpose:'login'});. resolveIdentity (152-154) INSERT INTO users (id, phone, name) VALUES (gen_random_uuid(), $1, $2) ON CONFLICT (phone) DO UPDATE. 001_initial_schema.sql:32 phone varchar(20) NOT NULL UNIQUE. Verified the call is present and its result discarded.</p>
+      <p><b>Impact:</b> Email login returns 503 in production for a normal-length email (never reaching password check), and unauthenticated requests can create arbitrary junk rows (one per sprayed phone/short-email) that shadow real users via later WHERE phone = $1 lookups.</p>
+      <p><b>Root Cause:</b> A discarded resolveIdentity(phone, ...) call was copy-pasted from the OTP flow into the password flow; resolveIdentity auto-provisions users (by design for OTP first-login) but here runs on an unverified identifier.</p>
+      <p><b>Recommendation:</b> Remove the dead resolveIdentity call from requestLogin2fa (or gate to phone-shaped identifiers); look the user up directly by phone/email without auto-provisioning. Add a regression test asserting an email identifier returns 401/4xx (not 503) and inserts no row.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-API-002">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-API-002</b> — 2fa-challenge-state-persistence <span class="plat">Backend API (NestJS) + PostgreSQL</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/auth/auth.service.ts:93-98,497,530-545; notifications.service.ts:253</p>
+      <p><b>Problem:</b> Login 2FA challenge state is stored only in a process-local in-memory Map with no DB persistence, and the production email delivery path fails closed when no notification gateway is configured.</p>
+      <p><b>Evidence:</b> auth.service.ts:94-98 'In-memory for now (dev scale); production moves to a shared store.' and private readonly inMemoryLogin2fa = new Map(). Written at 497, read at 530/545. notifications.service.ts:253 returns {status:'failed', error:'NOTIFY_GATEWAY_URL not configured'} for non-SMS channels in production with no gateway.</p>
+      <p><b>Impact:</b> Any API restart or second instance invalidates pending challenges (login/verify 409/401); a challenge issued on instance A cannot be verified on instance B. Combined with fail-closed email, password+2FA login is unusable in multi-instance/restarting production.</p>
+      <p><b>Root Cause:</b> Shipped against the in-memory dev fallback without a Postgres-backed challenge table or configured email delivery; the single-instance assumption is not enforced.</p>
+      <p><b>Recommendation:</b> Persist 2FA challenges (challenge_id, hashed code, salt, user_id, tenant_id, attempts, expires_at) to Postgres or a shared store; document NOTIFY_GATEWAY_URL requirement; add an integration test issuing+verifying across two DataSource-backed instances.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-API-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-API-003</b> — 2fa-code-plaintext-persistence <span class="plat">Backend API (NestJS) + PostgreSQL</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/auth/auth.service.ts:508,519; notifications.service.ts:316-317</p>
+      <p><b>Problem:</b> The one-time login 2FA code is persisted in plaintext in the notifications.payload JSON column (and returned as devCode in development) rather than kept only as a salted hash.</p>
+      <p><b>Evidence:</b> auth.service.ts:508 sends payload {code, minutes:'10'} via notifications.send('email','login_2fa'); notifications.service.ts:316-317 INSERT INTO notifications (... payload ...) using JSON.stringify(input.payload). auth.service.ts:519 returns devCode in dev. The in-memory challenge stores only a hash, but the notification row stores the raw code.</p>
+      <p><b>Impact:</b> The valid one-time code is recoverable from the notifications table (or any dump) until retention, weakening the second-factor property if the DB or logs are read.</p>
+      <p><b>Root Cause:</b> The code is both a delivery payload and a credential; the notification row retains the raw value instead of purging or hashing it after the outbox worker renders the email.</p>
+      <p><b>Recommendation:</b> Purge the code from the persisted payload after outbox dispatch (or store only a hash and send raw solely in the transient dispatch path), and ensure retention prunes login_2fa rows quickly; keep devCode strictly gated to development.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-API-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-API-004</b> — sql-function-search-path <span class="plat">Database (PostgreSQL migrations)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/migrations/017_return_requests.sql:44-100,102-133</p>
+      <p><b>Problem:</b> Two public (unauthenticated) SECURITY DEFINER functions (public_create_return_request, public_order_items) reference unqualified table names without SET search_path = public, unlike ~40 other SECURITY DEFINER functions in the codebase.</p>
+      <p><b>Evidence:</b> 017_return_requests.sql:44-52 declares SECURITY DEFINER with no SET search_path between signature and body; body does SELECT FROM orders o, FROM order_items i, FROM return_requests rr, INSERT INTO return_requests. Contrast 088_login_membership_definer.sql:4-9 SET search_path = public.</p>
+      <p><b>Impact:</b> Defense-in-depth gap: SECURITY DEFINER executes with the caller's search_path, so if any role able to invoke these functions can create objects ahead of public in search_path (or pg_temp), unqualified references could resolve to attacker-controlled tables. Exploitability depends on CREATE privilege (largely revoked in 013/070) - hence validation needed.</p>
+      <p><b>Root Cause:</b> Inconsistent hardening: newer definer functions set search_path = public while these two early public-return functions (migration 017) were never backfilled.</p>
+      <p><b>Recommendation:</b> Add SET search_path = public to both functions (sweep for any others missing it), and re-verify the public return-token flow under a shadowing search_path as a regression test.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-API-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-API-005</b> — orders-pagination-tie-breaker <span class="plat">Backend API (NestJS) + PostgreSQL</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/orders/typeorm-orders.repository.ts:356-365</p>
+      <p><b>Problem:</b> GET /orders list pagination uses offset (skip/take) ordered by a single non-unique key (createdAt DESC) with no deterministic tie-breaker, so rows can be skipped or duplicated across pages when orders share a created_at timestamp.</p>
+      <p><b>Evidence:</b> typeorm-orders.repository.ts:362 .orderBy('o.createdAt','DESC') then .skip((page-1)*size).take(size) (363-364). No .addOrderBy('o.id',...) in the list query, unlike keyset streams which use .addOrderBy('o.id','ASC') (e.g. lines 1257, 1337).</p>
+      <p><b>Impact:</b> The dashboard/orders list can show duplicate rows and omit rows across pages when inserts share createdAt (batch POS close, backdated imports, clock skew), making reconciliation unreliable.</p>
+      <p><b>Root Cause:</b> Offset pagination was added with a single timestamp sort column and no unique secondary sort key.</p>
+      <p><b>Recommendation:</b> Add .addOrderBy('o.id','DESC' or 'ASC') to listOrders so ordering is total and stable, matching the keyset (createdAt, id) convention.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-API-006">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-API-006</b> — devcode-disclosure-gate <span class="plat">API (NestJS)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/modules/auth/auth.service.ts:520-522</p>
+      <p><b>Problem:</b> The email-based login 2FA flow returns the 6-digit code in devCode whenever NODE_ENV=development, without also requiring DEV_AUTH_ENABLED=true (the OTP service gates devCode on both flags).</p>
+      <p><b>Evidence:</b> auth.service.ts: const isDev = process.env.NODE_ENV === 'development'; return {challengeId, expiresInSeconds:600, emailMasked:mask, ...(isDev ? {devCode:code} : {})};. Compare otp.service.ts which requires NODE_ENV==='development' &amp;&amp; DEV_AUTH_ENABLED==='true'.</p>
+      <p><b>Impact:</b> On a development-reachable instance, the second factor is returned to the caller, defeating the 2FA step. Low because it already requires a correct password and a development environment; it is an inconsistency and footgun rather than a production bypass.</p>
+      <p><b>Root Cause:</b> The login-2FA path used a looser disclosure gate than the OTP path, and the environment is exposed via the tunnel.</p>
+      <p><b>Recommendation:</b> Gate devCode on the same NODE_ENV==='development' &amp;&amp; DEV_AUTH_ENABLED==='true' condition used elsewhere, and never return it on any internet-reachable instance.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-001">
+    <div class="fhead"><span style="background:#8b0000;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Critical</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-001</b> — mobile-origin-hardcoded-tunnel <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/api.dart:40,1089-1091; login_page.dart:1-3</p>
+      <p><b>Problem:</b> The mobile POS app's only API origin is a hardcoded cloudflared quick tunnel (ephemeral, random-named) and the per-device base-URL override was deliberately removed, so every build talks to one dev tunnel that dies on restart.</p>
+      <p><b>Evidence:</b> api.dart:40 static const defaultApiBaseUrl = 'https://analytical-beside-helen-stakeholders.trycloudflare.com/api/v1'; loadSavedConnection() at 1089-1091 resets api.baseUrl = ApiClient.defaultApiBaseUrl (verified comment 'The base URL is no longer restored from storage'). LoginPage.dart:1-3 states the origin is embedded at BUILD time with no URL field.</p>
+      <p><b>Impact:</b> A release build points every device at a single trycloudflare quick tunnel whose hostname changes on restart; when it does the app is dead for every shop. It contradicts the self-hosted multi-shop model and no merchant backend is reachable from a shipped build.</p>
+      <p><b>Root Cause:</b> FR-AUTH-LOGIN embedded a development quick tunnel as the only origin and removed the persisted base-URL restore, with no production endpoint or per-tenant discovery mechanism to replace it.</p>
+      <p><b>Recommendation:</b> Introduce a real build-time origin (--dart-define) with per-tenant discovery rather than a fixed quick tunnel; never ship the tunnel as the sole origin. Re-add an override or tenant-based base-URL resolution for self-hosted shops.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-002">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-002</b> — hardcoded-owner-identity-fail-open <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/api.dart:42-44,121-128; email_code_page.dart:65; dev_login.dart:162</p>
+      <p><b>Problem:</b> The client hardcodes tenantId '11111111-...', userId '00000000-...' and role 'owner', sends them as X-Dev-* headers whenever there is no access token, and falls back to role 'owner' when a login response omits the role.</p>
+      <p><b>Evidence:</b> api.dart:42-44 String tenantId='11111111-1111-4111-8111-111111111111'; userId='00000000-...'; role='owner'; headersFor() (121-128) emits X-Dev-Tenant-Id/X-Dev-User-Id/X-Dev-Role when accessToken==null. email_code_page.dart:65 api.role = (user?['role'] as String?) ?? 'owner'; dev_login.dart:162 same.</p>
+      <p><b>Impact:</b> Dev-identity headers are accepted by the backend when NODE_ENV=development &amp;&amp; DEV_AUTH_ENABLED=true; any misconfigured staging/prod would let an unauthenticated client act as owner of the hardcoded tenant. The owner-role fallback silently escalates a role-less user.</p>
+      <p><b>Root Cause:</b> Development identity defaults are compiled into the client and used as production fallbacks rather than strictly debug-gated and stripped.</p>
+      <p><b>Recommendation:</b> Never fall back to a hardcoded owner role/tenant; refuse to proceed when identity is missing. Keep X-Dev-* emission behind kDebugMode only and assert release builds have no dev identity defaults.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-003">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-003</b> — sign-out-divergent-auth-flow <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/screens/pos_charge_flow.dart:271-275; dev_login.dart:114-178,251-263,381-402</p>
+      <p><b>Problem:</b> Sign-out routes to DevLoginScreen, which still exposes SMS-OTP login and an editable base-URL field in release builds, while app boot and hard-401 session-expiry route to LoginPage (email-based 2FA, no URL field). This contradicts the HEAD commit's 'no SMS' / 'base URL embedded' decision.</p>
+      <p><b>Evidence:</b> pos_charge_flow.dart:271-275 await api.logout(); Navigator.pushReplacement(... DevLoginScreen). dev_login.dart shows OTP phone/login section (~288-336) and the _base TextField (251-263) unconditionally; only the dev identity section (381-402) is gated by kDebugMode. login_page.dart:1-3 states email-2FA no SMS, no URL field.</p>
+      <p><b>Impact:</b> After sign-out a release user is presented an SMS-OTP login path and editable API base URL the HEAD commit intended to remove; the two paths call different endpoints and can restore different identity/tenant fields.</p>
+      <p><b>Root Cause:</b> The sign-out handler still points at the legacy DevLoginScreen; the new LoginPage was only wired into boot and session-expired redirect, leaving two divergent auth entry points.</p>
+      <p><b>Recommendation:</b> Route sign-out to LoginPage for parity, and gate DevLoginScreen OTP + base-URL editing behind kDebugMode so release builds have a single auth flow.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-004">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-004</b> — offline-queue-plaintext-secrets <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/offline_queue.dart:629-639,132-147</p>
+      <p><b>Problem:</b> The offline sales queue persists the full sale record - including the single-use manager elevation token, customer phone, user id and item/payment details - to plaintext SharedPreferences with no encryption.</p>
+      <p><b>Evidence:</b> PendingSalesStore._persist() at offline_queue.dart:629-639 writes jsonEncode(_items.map((s)=&gt;s.toJson())) to 'pendingSales' SharedPreferences key; PendingSale.toJson (132-147) serialises elevationToken, customerPhone, userId, tenantId, items, payments. JWT tokens use flutter_secure_storage (api.dart:995-1059).</p>
+      <p><b>Impact:</b> A single-use X-Elevation-Token (authorises money-path operations) and customer PII are stored in plaintext, extractable via adb backup/rooted device; the elevation token could be lifted and replayed before expiry.</p>
+      <p><b>Root Cause:</b> The queue predates the secure-storage standard for secrets; the elevation token and customer data ride in the same plaintext blob as sale rows.</p>
+      <p><b>Recommendation:</b> Do not persist the elevation token across restarts (re-prompt on replay), and move customer phone + sensitive fields to flutter_secure_storage (or encrypt the queue blob) while keeping non-secret sale rows in prefs.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-005">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-005</b> — hardcoded-device-id <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/offline_queue.dart:347; pos_screen.dart:353; test/golden/offline_checkout_replay_payload.json:2</p>
+      <p><b>Problem:</b> Every install uses the same hardcoded device id 'flutter-pos', which is also what the server persists on pos_carts; multi-device shops are indistinguishable to the backend.</p>
+      <p><b>Evidence:</b> offline_queue.dart:347 deviceId: 'flutter-pos' (in PendingSale.enqueue); pos_screen.dart:353 api.post('/pos/carts', {'device_id':'flutter-pos'}); golden fixture device_id 'flutter-pos'. Server persists it: pos.service.ts saveCartToDb INSERT device_id column and Cart.deviceId.</p>
+      <p><b>Impact:</b> The backend cannot attribute carts, checkouts, audits or reconciliation to a physical terminal; analytics/device-scoped reports and support investigations conflate every device in a shop, undermining device-scoped idempotency.</p>
+      <p><b>Root Cause:</b> A constant literal was used instead of generating/persisting a per-install device id.</p>
+      <p><b>Recommendation:</b> Generate a per-install device id on first run (UUID persisted in prefs/secure storage) and use it for both POS cart creation and offline replay payloads.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-006">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-006</b> — hardcoded-placeholder-phone <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/screens/pos_charge_flow.dart:189; widgets/manager_pin_dialog.dart:34; screens/dev_login.dart:37</p>
+      <p><b>Problem:</b> A hardcoded placeholder phone '+923001234567' is pre-filled as the manager phone in three PIN/prompt flows.</p>
+      <p><b>Evidence:</b> pos_charge_flow.dart:189 TextEditingController(text: api.userPhone ?? '+923001234567'); manager_pin_dialog.dart:34 same; dev_login.dart:37 TextEditingController(text: '+923001234567').</p>
+      <p><b>Impact:</b> A staff member who does not notice the pre-filled value sends manager-PIN verification for the wrong phone, causing confusing failures or, in a misconfigured shop, elevation against an unintended number.</p>
+      <p><b>Root Cause:</b> Placeholder phone used as a runtime default instead of being empty/derived from the signed-in user.</p>
+      <p><b>Recommendation:</b> Default the manager phone to the authenticated user's own phone or leave it empty; never pre-fill a fixed placeholder in release flows.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-007">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-007</b> — dead-persistence-stale-state <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/api.dart:1063 vs 1089-1091</p>
+      <p><b>Problem:</b> saveConnection() still persists apiBaseUrl to SharedPreferences even though loadSavedConnection() now unconditionally discards it, leaving stale/misleading stored state.</p>
+      <p><b>Evidence:</b> api.dart:1063 await prefs.setString('apiBaseUrl', api.baseUrl) inside saveConnection(); loadSavedConnection() at 1089-1091 resets api.baseUrl = ApiClient.defaultApiBaseUrl and never reads 'apiBaseUrl'.</p>
+      <p><b>Impact:</b> The stored base URL key is never used, so an earlier device that saved an override silently loses it; the code implies the URL is restorable when it is not, misleading future maintainers.</p>
+      <p><b>Root Cause:</b> The FR-AUTH-LOGIN removal of the base-URL restore did not remove the corresponding persistence write.</p>
+      <p><b>Recommendation:</b> Remove the apiBaseUrl persistence (and stale key) or restore the override intentionally; align the write and read paths.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-MOB-008">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-MOB-008</b> — sentry-redaction-user-context <span class="plat">Mobile (Flutter)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/mobile/lib/observability/redaction.dart:51-165</p>
+      <p><b>Problem:</b> The Sentry beforeSend scrubber handles message, exceptions, extra, tags, breadcrumbs, request and contexts, but does not scrub the typed event.user object, and the digit regex \d{10,} also masks non-PII long digit runs (epoch timestamps, order/ID values).</p>
+      <p><b>Evidence:</b> redactSensitiveValue (31-46) returns non-String/Map/Iterable unchanged; redactSentryEvent (51-165) never touches event.user; phone mask RegExp(r'\d{10,}') (line 14) matches 13-digit epoch timestamps. main.dart wires options.beforeSend = redactSentryEvent; no Sentry.setUser currently called.</p>
+      <p><b>Impact:</b> If a future change sets a Sentry user context with email/phone, that PII would leave the device raw; conversely, over-masking timestamps/IDs degrades debuggability. No confirmed leak today.</p>
+      <p><b>Root Cause:</b> Redaction was ported from the API's string/map scrubber and predates any typed Sentry user context.</p>
+      <p><b>Recommendation:</b> Explicitly redact event.user (id/email/username/ipAddress) in beforeSend, and scope the digit mask so only 10-12 digit phone-shaped runs are masked.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-SEC-001">
+    <div class="fhead"><span style="background:#8b0000;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Critical</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-SEC-001</b> — dev-auth-backdoor-exposed <span class="plat">API + Mobile (cross-surface)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/api/src/common/tenant/tenant.middleware.ts:118-148; .env:DEV_AUTH_ENABLED=true; apps/mobile/lib/api.dart:36,42-44,117-128</p>
+      <p><b>Problem:</b> The tenant middleware grants a full unauthenticated tenant identity from client-controlled headers whenever NODE_ENV=development and DEV_AUTH_ENABLED=true, with role defaulting to 'owner'. The repo's active .env has both enabled, and the mobile app's committed backend origin is a public cloudflared quick tunnel forwarding to this API.</p>
+      <p><b>Evidence:</b> tenant.middleware.ts: else if (NODE_ENV==='development' &amp;&amp; DEV_AUTH_ENABLED==='true') { devTenant=X-Dev-Tenant-Id; devRole = rawDevRole valid ? rawDevRole : 'owner'; ctx={tenantId,userId,role,scoped:false}; }. Verified .env NODE_ENV=development, DEV_AUTH_ENABLED=true. api.dart:36 tunnel URL, :42-44 owner defaults. cloudflared on the same host exposes localhost:3000 publicly.</p>
+      <p><b>Impact:</b> Unauthenticated full tenant takeover for every tenant (read/write products, prices, POS, orders, customers, refunds). The mobile app is built against this dev tunnel, so the exposed dev-auth bypass is the production data path for the shipped client.</p>
+      <p><b>Root Cause:</b> A development-only identity/role backdoor is gated only by NODE_ENV/DEV_AUTH_ENABLED flags set in the running .env, and the shipped mobile client points at a public tunnel to that dev instance. Bind-to-127.0.0.1 does not protect against a cloudflared tunnel on the same host.</p>
+      <p><b>Recommendation:</b> Deploy the mobile client against a production backend with NODE_ENV=production and DEV_AUTH_ENABLED=false; remove the X-Dev-* fallback from any internet-reachable deployment or compile the dev-auth middleware out of production; remove the committed tunnel default and restore environment-driven config.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-SEC-002">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-SEC-002</b> — static-admin-impersonation-token <span class="plat">API</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> .env:DEV_ADMIN_TOKEN=REDACTED-DEV-ADMIN-TOKEN; tenant.middleware.ts:130-148</p>
+      <p><b>Problem:</b> A fixed platform-admin impersonation token is stored in the repo-root .env. Any request carrying X-Dev-User-Id starting with 'admin' plus X-Dev-Admin-Token equal to this value is assigned isPlatformAdmin=true and full platform-admin context with no other credential.</p>
+      <p><b>Evidence:</b> tenant.middleware.ts: if (devUser &amp;&amp; devUser.startsWith('admin')) { if (!requiredToken || suppliedToken !== requiredToken) ctx=undefined; else { ctx={tenantId:'',userId,role:'admin',scoped:false}; isPlatformAdmin=true; } }. Verified .env hardcodes DEV_ADMIN_TOKEN=REDACTED-DEV-ADMIN-TOKEN.</p>
+      <p><b>Impact:</b> Combined with the public tunnel (SYS5-SEC-001), a single leaked/shared hardcoded token grants platform-super-admin access across all tenants, including the admin console and schedulers. The token is static and embedded in a config file.</p>
+      <p><b>Root Cause:</b> Dev-only admin bypass relies on a static token committed in a plaintext config file; the admin-impersonation path is reachable on the same dev-auth gate as tenant impersonation.</p>
+      <p><b>Recommendation:</b> Treat DEV_ADMIN_TOKEN as a per-operator secret provisioned out of band; ensure it can never be enabled on an internet-reachable instance; prefer DB-backed is_platform_admin re-validation and remove the dev admin-impersonation path from non-local builds.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-SEC-003">
+    <div class="fhead"><span style="background:#c73e57;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">High</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-SEC-003</b> — credential-leak-in-vcs <span class="plat">Repo-wide (git-tracked secret)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> .claude - Copy - Copy/settings.local.json:3-5 (committed in 3296671)</p>
+      <p><b>Problem:</b> A live API token is committed to git inside a tracked backup copy of the Claude settings directory. The active .claude/ directory is gitignored, but the '- Copy - Copy' directory is tracked and not ignored.</p>
+      <p><b>Evidence:</b> settings.local.json lines 3-5: ANTHROPIC_BASE_URL https://deepseek.com, ANTHROPIC_AUTH_TOKEN sk-872e7d2603ee4c93bbded41eeca1ddfc, ANTHROPIC_MODEL deepseek-v4-pro[1m]. Verified git ls-files lists '.claude - Copy - Copy/settings.local.json'; .gitignore line 28 ignores only .claude/.</p>
+      <p><b>Impact:</b> A provider API token (sk-...) is exposed in git history and must be treated as compromised; rotation/revocation is required regardless of whether the token is still active.</p>
+      <p><b>Root Cause:</b> A backup copy of the local Claude settings directory was committed instead of being excluded by .gitignore.</p>
+      <p><b>Recommendation:</b> Revoke/rotate the exposed token immediately, remove the file from the working tree and git history (git filter-repo), and extend .gitignore to cover any *settings.local.json copy outside .claude/.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-SEC-004">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-SEC-004</b> — plaintext-db-credentials <span class="plat">API / infrastructure</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> .env (DATABASE_URL, PG_SUPER_URL)</p>
+      <p><b>Problem:</b> The repo-root .env contains plaintext database credentials, including a real PostgreSQL superuser password in PG_SUPER_URL. While .env is gitignored, the credentials are weak/default and stored in plaintext on disk.</p>
+      <p><b>Evidence:</b> Verified .env: DATABASE_URL=postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket and PG_SUPER_URL=postgres://postgres:REDACTED-LOCAL-SUPERUSER-PW@localhost:5432/clothmarket; a comment documents the superuser connection for migrate:super and e2e tenant seeding.</p>
+      <p><b>Impact:</b> Anyone with filesystem/backup access obtains superuser access to PostgreSQL (DDL, RLS bypass, all tenant data); a weak/default superuser password invites network brute-force if the DB is exposed.</p>
+      <p><b>Root Cause:</b> Convenience dev credentials (including superuser) are stored in a plaintext env file with a weak password rather than a secrets manager or per-operator provisioning.</p>
+      <p><b>Recommendation:</b> Rotate the superuser password, remove PG_SUPER_URL from the working .env, and provision migration/superuser credentials via a secrets manager; use a non-superuser migration role with least privilege per CLAUDE.md.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-SEC-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-SEC-005</b> — plaintext-demo-credentials <span class="plat">Repository</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> SHOP_CREDENTIALS.txt</p>
+      <p><b>Problem:</b> A plaintext file in the working tree lists five demo shop accounts with phone numbers, passwords and tenant UUIDs. It is gitignored (added in e3a0895) and absent from git history, but remains in the working directory and could be re-committed or leaked.</p>
+      <p><b>Evidence:</b> SHOP_CREDENTIALS.txt: 'Lawn Arena | slug: lawn-arena-orgf | city: Lahore / phone: 03011110001 / password:Lawn@12345 / tenant: b8a03e42-be5b-4ec8-8068-597e9555ec53' (and four more). .gitignore contains SHOP_CREDENTIALS.txt.</p>
+      <p><b>Impact:</b> If ever committed, pushed, or bundled, all demo tenant accounts become publicly known. Low only because currently gitignored and accounts are demo seed data.</p>
+      <p><b>Root Cause:</b> Plaintext credential scratch file left in the working tree; only the ignore rule, not removal/rotation, was applied.</p>
+      <p><b>Recommendation:</b> Delete the file from the working tree (or move to an encrypted/ignored location), and rely on scrypt-encrypted hashes in the database as the source of truth.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-001</b> — csp-image-render-cross-surface <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/lib/security-headers.ts:48,76; app/components/CardImage.tsx:19; apps/api/src/modules/catalog/dto/catalog.dto.ts:98-104</p>
+      <p><b>Problem:</b> The storefront's CardImage fallback for off-allowlist image hosts is defeated by the enforced production CSP. CardImage documents that off-allowlist URLs 'render unoptimized (raw URL)', but the API accepts any http(s) image URL and img-src only allows known origins, so externally-hosted images are silently blocked.</p>
+      <p><b>Evidence:</b> security-headers.ts:48 img-src 'self' data: blob: ${IMG_ORIGINS...}, line 76 enforces CSP in prod. CardImage.tsx:19 unoptimized={!isOptimizableImageUrl(src)} with 'render unoptimized (raw URL)' doc. image-host.ts:59-65 returns false for non-allowlisted hosts. catalog.dto.ts:98-104 accepts images?: string[] validated only by @IsUrl + extension regex.</p>
+      <p><b>Impact:</b> A merchant storing image URLs on a non-allowlisted host (imgur, Google Drive, own CDN) has product images silently fail to load in production; customers see only the placeholder. The 'raw URL' fallback never renders.</p>
+      <p><b>Root Cause:</b> Two independent host allowlists drifted (optimizer and CSP img-src) while the DTO imposes no host restriction; the unoptimized fallback bypasses the optimizer but not the CSP.</p>
+      <p><b>Recommendation:</b> Add any host the API can return to both allowlists (or derive img-src and optimizer from the SAME source of truth), or restrict product image URLs to allowlisted origins in catalog.dto.ts, and fix the CardImage doc comment.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-002">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-002</b> — checkout-sticky-summary-overlap <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/globals.css:82-87 and :393-394</p>
+      <p><b>Problem:</b> On desktop checkout the sticky order-summary slides underneath the sticky header, hiding the 'Order summary' heading and the top of the line list.</p>
+      <p><b>Evidence:</b> globals.css:82-87 .header { position:sticky; top:0; z-index:40; backdrop-filter } (~58-60px tall); :393 .checkout-layout grid 1fr 360px; :394 .summary { position:sticky; top:16px; } with no z-index. Mobile breakpoint collapses the layout; defect only on &gt;820px where header is ~58px tall.</p>
+      <p><b>Impact:</b> While scrolling checkout, the summary card's heading and first lines are obscured by the blurred header, making the running total/line items unreadable at review time.</p>
+      <p><b>Root Cause:</b> The summary's sticky offset (top:16px) was authored independently of the sticky header (top:0; z-index 40) and never reconciled.</p>
+      <p><b>Recommendation:</b> Set .summary { top:72px } (or compute from header height) or position it below the header (top: calc(header-height + 16px)) and re-check the offset.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-003">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-003</b> — rtl-bidi-isolation <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/track/TrackForm.tsx:279; checkout/CheckoutClient.tsx:428; account/AccountForm.tsx:337,311</p>
+      <p><b>Problem:</b> Order numbers and tracking numbers are rendered in Urdu (RTL) contexts without bidi isolation, so their alphanumeric/hyphenated identifiers get visually reordered, even though the codebase isolates prices, SKUs, dates and emails via the Ltr helper.</p>
+      <p><b>Evidence:</b> TrackForm.tsx:279 {result.trackingNo ? ' - ' + t('track.trackingNo', {no: result.trackingNo}) : ''} (no Ltr), vs :285 &lt;Ltr&gt;{formatPktDateTime(ev.at)}&lt;/Ltr&gt;. CheckoutClient.tsx:428 {t('checkout.order')} &lt;strong&gt;{order.number}&lt;/strong&gt;; AccountForm.tsx:337 &lt;strong&gt;{o.number}&lt;/strong&gt;, :311 {me.profile.phone}. Ltr helper at lib/i18n.tsx:111-113.</p>
+      <p><b>Impact:</b> In the Urdu UI, values like 'ORD-2026-000001' or a courier tracking number are reordered by the bidi algorithm, so customers misread or miscopy the identifiers they must type or share.</p>
+      <p><b>Root Cause:</b> Inconsistent application of the bidi-isolation convention: order numbers, tracking numbers and phone numbers were overlooked.</p>
+      <p><b>Recommendation:</b> Wrap order.number, result.trackingNo, result.number and me.profile.phone in the Ltr/bdi helper wherever they appear in RTL copy.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-004</b> — error-boundary-raw-message <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/error.tsx:15</p>
+      <p><b>Problem:</b> The global error boundary renders the raw technical error.message to end users in English regardless of the active locale.</p>
+      <p><b>Evidence:</b> error.tsx:15 &lt;p className=muted&gt;{error.message || t('error.body')}&lt;/p&gt; - error.message takes precedence over localized t('error.body'), so uncaught client errors surface raw internal text.</p>
+      <p><b>Impact:</b> Urdu and English shoppers can be shown untranslated, developer-facing error strings (e.g. 'CATALOG_LOAD_FAILED', 'fetch failed'), and internal error text is written into the DOM.</p>
+      <p><b>Root Cause:</b> The boundary prefers the raw exception message over the localized fallback; the locale-agnostic error.message was never gated or sanitized.</p>
+      <p><b>Recommendation:</b> Always render the localized t('error.body'); if the raw message is kept for diagnosis, log it via console.error rather than exposing it in the DOM.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-005</b> — otp-verify-timeout-message <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/account/AccountForm.tsx:170-177</p>
+      <p><b>Problem:</b> When the OTP verify request times out, the account page shows the 'Could not send code' message, which describes the send step, not the verify step that actually failed.</p>
+      <p><b>Evidence:</b> AccountForm.tsx:170-177 catch (err) { setError(isTimeoutError(err) ? t('account.sendFailed') : err instanceof Error ? err.message : t('account.invalidCode')); } - sendFailed ('Could not send code') used for a verify timeout, while invalidCode ('Invalid or expired code') is the correct semantic.</p>
+      <p><b>Impact:</b> A customer whose OTP verification times out is told the code could not be sent, pointing them at the wrong fix (resend) when a retry of verification is what failed.</p>
+      <p><b>Root Cause:</b> The verify() catch reused the sendCode() failure string for the timeout branch instead of a verify-specific message.</p>
+      <p><b>Recommendation:</b> Use a verify-specific localized message (e.g. 'Could not verify code - please retry') or t('account.invalidCode') for the timeout branch.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-006">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-006</b> — csrf-host-header <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/lib/session.ts:44-53</p>
+      <p><b>Problem:</b> The BFF CSRF origin check compares the request Origin against the raw Host header; behind a reverse proxy that rewrites Host, all same-origin mutating account/session/dispute/report requests would be rejected with 403.</p>
+      <p><b>Evidence:</b> session.ts:44-53 sameOrigin(request) uses const host = request.headers.get('host') ?? ''; return new URL(origin).host === host;. This gates POST/PATCH account/session, addresses, profile, disputes, reports; keys on Host rather than X-Forwarded-Host.</p>
+      <p><b>Impact:</b> If the proxy rewrites Host, customers would be unable to sign in, save addresses/contact details, or submit disputes/reports (spurious 403s).</p>
+      <p><b>Root Cause:</b> CSRF protection relies on a Host-header comparison assuming the browser-visible host equals the Host header the Next server receives.</p>
+      <p><b>Recommendation:</b> Validate against the configured public origin (or honor X-Forwarded-Host under a trusted-proxy setting) and add a deployment test through the actual proxy configuration.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-007">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-007</b> — status-key-fallback <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/[locale]/track/TrackForm.tsx:277; account/AccountForm.tsx:343,531; lib/i18n.tsx:86-97</p>
+      <p><b>Problem:</b> Order/timeline/return statuses are rendered via a dynamic key t('status.' + status) with no per-status fallback, so any status value not in the 15-entry dictionary renders the literal key (e.g. 'status.refund_initiated') to customers.</p>
+      <p><b>Evidence:</b> TrackForm.tsx:277 {t('status.' + result.status)}; AccountForm.tsx:343 {t('status.' + o.status)}, :531 {t('status.' + r.status)}; i18n.tsx:90 const template = dictionaries[lang]?.[key] ?? dictionaries.en[key] ?? key (falls back to raw key). en.ts:91-106 defines exactly 15 statuses.</p>
+      <p><b>Impact:</b> If the backend emits a new status, Urdu and English shoppers would see the raw technical key 'status.xxx' instead of a human-readable label. Currently all emitted statuses are covered, so this is latent.</p>
+      <p><b>Root Cause:</b> The dynamic status key has no unknown-status fallback and the status vocabulary is not enforced by a shared contract.</p>
+      <p><b>Recommendation:</b> Add an unknown-status fallback (generic 'status.unknown' or raw value as last resort) and consider sharing the status enum from @clothmarket/shared contracts.ts.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-008">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-008</b> — dead-prop-marketplace-search <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/components/MarketplaceSearch.tsx:14,18; HomeClient.tsx:34</p>
+      <p><b>Problem:</b> The MarketplaceSearch initialQuery prop is dead: it is defaulted and consumed as the initial q state but never passed by its only caller, so the search input always initializes empty.</p>
+      <p><b>Evidence:</b> MarketplaceSearch.tsx:14 export default function MarketplaceSearch({ initialQuery = '' }) and :18 const [q, setQ] = useState(initialQuery);. Sole instantiation HomeClient.tsx:34 &lt;MarketplaceSearch /&gt; with no prop; grep confirms no other call site.</p>
+      <p><b>Impact:</b> Misleading dead parameter suggesting a query can be seeded from the server when the URL-sync effect is the only real source; invites a future caller to rely on a prop the component's data flow ignores.</p>
+      <p><b>Root Cause:</b> Leftover from an earlier server-seeded design; the URL/searchParams effect superseded it without removing the parameter.</p>
+      <p><b>Recommendation:</b> Remove the initialQuery prop and initialize q from the URL via the existing searchParams effect, or thread an initial value from HomeClient if intended.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-WEB-009">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-WEB-009</b> — anchor-scroll-margin <span class="plat">Website (storefront)</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-storefront/app/globals.css:82-87; app/components/HomeClient.tsx:66,79</p>
+      <p><b>Problem:</b> In-page anchors (#shops, #about) and the ?city=Lahore#shops bento link land their target sections underneath the sticky header because no scroll-margin-top is set on the anchored elements.</p>
+      <p><b>Evidence:</b> globals.css:82-87 .header { position:sticky; top:0; z-index:40; } (~58px) and no scroll-margin-top anywhere (grep confirmed zero). HomeClient.tsx:66 &lt;div id=shops&gt;, :79 &lt;section className=trust id=about&gt;, :59 links /?city=Lahore#shops.</p>
+      <p><b>Impact:</b> Navigation to #shops or #about scrolls the heading just under the sticky header, partially obscuring the section title and forcing an extra scroll.</p>
+      <p><b>Root Cause:</b> The sticky header was introduced without a compensating scroll-margin-top (or scroll-padding-top) on anchored sections.</p>
+      <p><b>Recommendation:</b> Add #shops, #about { scroll-margin-top: 72px } (or html { scroll-padding-top: 72px }).</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-ADM-001">
+    <div class="fhead"><span style="background:#b87414;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Medium</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-ADM-001</b> — report-selection-not-cleared <span class="plat">web-admin</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-admin/src/tabs/ReportsTab.tsx:53-60,168-190,220,382-388</p>
+      <p><b>Problem:</b> The report selection Set used for bulk actions is not cleared when the operator changes the kind/status filter or the page, so 'Bulk resolve'/'Bulk dismiss' can act on reports no longer visible (and even on reports already resolved/dismissed).</p>
+      <p><b>Evidence:</b> onKindFilter/onStatusFilter (53-60) only setReportKind/setReportStatus + setReportPage(1), never reset reportSelection. Pagination (382/388) only setReportPage. bulkActOnReports (169) posts [...reportSelection]; cleared only on completion (182) or explicit Clear (220). Row toggles accumulate across pages/filters.</p>
+      <p><b>Impact:</b> An operator can select open reports, change filters, then bulk-resolve/dismiss a set including rows they can no longer review. The server mitigates wrong-status writes (per-id ok/code, 'N skipped'), but off-screen open reports are acted on without operator visibility.</p>
+      <p><b>Root Cause:</b> reportSelection is component state decoupled from the list query; filter/page changes reset the list but not the selection, and no derived guard prunes selections.</p>
+      <p><b>Recommendation:</b> Clear (or prune) reportSelection on filter/page change and/or filter the bulk payload to visible, open ids; at minimum disable bulk buttons when any selected id is not visible or show an off-screen count.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-ADM-002">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-ADM-002</b> — resolve-dismiss-no-inflight-guard <span class="plat">web-admin</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-admin/src/tabs/ReportsTab.tsx:61-77,270,293,368-372</p>
+      <p><b>Problem:</b> The report Resolve/Dismiss path (actOnReport) has no in-flight guard, unlike every other report action (ruleOnReport/remedyOnReport/moderateOnReport all set reportBusy). The buttons stay enabled while a request is pending, allowing double-clicks to fire concurrent POSTs.</p>
+      <p><b>Evidence:</b> actOnReport (61-77) does not call setReportBusy. List-row buttons (370-371) and detail-panel Resolve/Dismiss (270,293) are only disabled by reportBusy !== null, which actOnReport never sets. The 'Working...' label is driven by reportBusy.</p>
+      <p><b>Impact:</b> A double-click fires two concurrent POST /admin/reports/:id/resolve calls; the second typically returns a 409 surfaced in the error banner, but the duplicate audit write and transient error are avoidable.</p>
+      <p><b>Root Cause:</b> actOnReport was written without the reportBusy single-flight guard the sibling handlers use.</p>
+      <p><b>Recommendation:</b> Add setReportBusy(report.id)/finally setReportBusy(null) to actOnReport (or route through the busy-guarded helper) and disable buttons while reportBusy === report.id.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-ADM-003">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-ADM-003</b> — shop-workspace-deeplink-label <span class="plat">web-admin</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-admin/src/tabs/ShopsTab.tsx:168-182</p>
+      <p><b>Problem:</b> The admin shop-workspace deep-link labelled 'Settings' actually opens the dashboard's 'security' tab, not its 'settings' tab. The dashboard 'settings' tab (staff/API keys/webhooks, owner-only) is unreachable from admin support links.</p>
+      <p><b>Evidence:</b> ShopsTab.tsx:168-182 maps ['Settings','security'] into openDashboardTab(workspace.shop, dashTab) producing ?tab=security. In web-dashboard 'security' renders SecurityScreen (2FA/PIN/tax/shop settings/onboarding) while 'settings' renders SettingsScreen (staff/API keys/webhooks) - App.tsx:413-414.</p>
+      <p><b>Impact:</b> An admin operator clicking 'Settings' is shown the shop's security/2FA screen under a 'Settings' label, misleading and making the owner-only Settings screen undiscoverable from support.</p>
+      <p><b>Root Cause:</b> The deep-link label table uses 'Settings' as the label for the 'security' tab, conflating the dashboard's two distinct tabs.</p>
+      <p><b>Recommendation:</b> Relabel the button to 'Security &amp; shop settings' (or the actual destination), or add a distinct entry mapping to the dashboard 'settings' tab; keep label and ?tab= target in agreement.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-ADM-004">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-ADM-004</b> — admin-console-i18n <span class="plat">web-admin</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-admin/src (entire surface; e.g. tabs/ShopsTab.tsx, tabs/BillingTab.tsx, lib/shop-lifecycle.ts, lib/shop-status.ts)</p>
+      <p><b>Problem:</b> The platform-admin console is entirely English-only (hardcoded UI strings) while the shop dashboard has full en/ur localization with RTL support. Operator-facing text and the default rejection reason render untranslated English.</p>
+      <p><b>Evidence:</b> No admin file imports an i18n module; strings are literals (shop-lifecycle.ts:40-46 'Approve', 'Suspension reason...'; shop-status.ts English label maps). Contrast web-dashboard lib/i18n en.ts (703 lines) and ur.ts (704 lines, 647 keys parity) with dir='rtl' for ur.</p>
+      <p><b>Impact:</b> If platform owner/support operators are Urdu-speaking, the admin console is inconsistent with the bilingual dashboard and storefront; operator prompts, suspension reasons and status labels appear English-only.</p>
+      <p><b>Root Cause:</b> The admin console was never given an i18n layer; the ARCH-008 tab split kept it English-first.</p>
+      <p><b>Recommendation:</b> Confirm whether the admin console is in scope for en/ur; if so introduce the same flat-dictionary i18n provider and externalize operator strings; otherwise record an explicit English-only decision.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-ADM-005">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#6b7280;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Potential Risk / Requires Validation</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-ADM-005</b> — crypto-randomuuid-fallback <span class="plat">web-dashboard</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-dashboard/src/screens/CatalogScreen.tsx:248</p>
+      <p><b>Problem:</b> The stock quick-adjust idempotency key is minted with crypto.randomUUID() with no fallback for non-secure contexts. crypto.randomUUID is only available on secure origins (HTTPS or localhost); over plain-HTTP LAN it is undefined and throws TypeError.</p>
+      <p><b>Evidence:</b> CatalogScreen.tsx:248 const idempotencyKey = adjustIdemKeys.current[slot] ?? (adjustIdemKeys.current[slot] = crypto.randomUUID());. No feature detection or fallback; the throw is caught at line 287 and surfaced as 'crypto.randomUUID is not a function'.</p>
+      <p><b>Impact:</b> If the shop dashboard is served over HTTP on a non-localhost host (common for LAN deployments), the +1/-1 stock steppers fail entirely, breaking a routine staff workflow (no data corruption, request never fires).</p>
+      <p><b>Root Cause:</b> The idempotency-key pattern assumes a secure context for Web Crypto randomUUID without a degradation path.</p>
+      <p><b>Recommendation:</b> Add a safe UUID helper falling back to crypto.getRandomValues-based or Math.random-based UUID when randomUUID is unavailable.</p>
+    </div>
+  </div>
+<div class="finding" id="SYS5-ADM-006">
+    <div class="fhead"><span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Low</span> <span style="background:#b00020;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">Confirmed Issue</span> <span style="background:#0e6f66;color:#fff;padding:2px 8px;border-radius:4px;font-size:12px">FIXED</span>
+      <b>SYS5-ADM-006</b> — payment-ref-fetch-no-retry <span class="plat">web-admin</span></div>
+    <div class="fbody">
+      <p><b>Location:</b> apps/web-admin/src/tabs/BillingTab.tsx:42-58</p>
+      <p><b>Problem:</b> The pending_payment payment-reference enrichment marks a shop as fetched before the /admin/shops/:id request resolves and never retries on failure, so a transient failure leaves 'Payment ref: -' permanently (until remount).</p>
+      <p><b>Evidence:</b> BillingTab.tsx:44-53 if (... || fetchedPaymentRefs.current.has(shop.id)) continue; fetchedPaymentRefs.current.add(shop.id); void (api(...).then(...).catch(() =&gt; { /* Best effort */ }));. The catch swallows the error and the id stays in the Set, so the effect never re-fetches.</p>
+      <p><b>Impact:</b> A single failed detail fetch leaves the payment reference blank for that shop's row; the Verify flow re-fetches on click so activation is not blocked, but inline pre-confirm visibility is lost.</p>
+      <p><b>Root Cause:</b> fetchedPaymentRefs is marked optimistically before the request resolves and never un-marked on failure.</p>
+      <p><b>Recommendation:</b> Only add to fetchedPaymentRefs on success, or delete the id from the Set in the catch so the next shops-list change retries the enrichment.</p>
+    </div>
+  </div>
+</div>
+</body>
+</html>

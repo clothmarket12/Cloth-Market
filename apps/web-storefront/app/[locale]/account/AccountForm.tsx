@@ -4,7 +4,7 @@ import LocaleLink from '@/app/components/LocaleLink';
 import Notice from '@/app/components/Notice';
 import { useCallback, useEffect, useState } from 'react';
 import { PHONE_NORMALIZED_PATTERN } from '@clothmarket/shared';
-import { Ltr, useI18n } from '@/lib/i18n';
+import { Ltr, statusLabel, useI18n } from '@/lib/i18n';
 import { accountTrackHref } from '@/lib/account-track';
 import { isTenantSlug, resolveTenantSlug, ShopOption } from '@/lib/account-tenant';
 import {
@@ -168,9 +168,11 @@ export default function AccountForm() {
       localStorage.setItem(SLUG_KEY, slug);
       await loadMe();
     } catch (err) {
+      // SYS5-WEB-005: a verify-step timeout must show a verify-specific
+      // message, not the send-step failure copy.
       setError(
         isTimeoutError(err)
-          ? t('account.sendFailed')
+          ? t('account.verifyTimeout')
           : err instanceof Error
             ? err.message
             : t('account.invalidCode')
@@ -308,7 +310,8 @@ export default function AccountForm() {
             <div>
               <strong>{me.profile.name || t('account.customer')}</strong>
               <div className="muted">
-                {me.profile.phone} · {t('account.shopPrefix', { slug })}
+                {/* SYS5-WEB-003: the phone number is bidi-isolated LTR. */}
+                <Ltr>{me.profile.phone}</Ltr> · {t('account.shopPrefix', { slug })}
               </div>
               {me.profile.email && (
                 <div className="muted">
@@ -334,13 +337,14 @@ export default function AccountForm() {
           {me.orders.map((o) => (
             <div key={o.number} className="item-row">
               <div>
-                <strong>{o.number}</strong>
+                {/* SYS5-WEB-003: the order number is bidi-isolated LTR. */}
+                <strong><Ltr>{o.number}</Ltr></strong>
                 <div className="muted">
                   {formatPktDateTime(o.createdAt)} · {o.codFlag ? t('checkout.cod') : t('account.prepaid')}
                 </div>
               </div>
               <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-                <span className={'badge ' + badgeClass(o.status)}>{t('status.' + o.status)}</span>
+                <span className={'badge ' + badgeClass(o.status)}>{statusLabel(t, o.status)}</span>
                 <strong>
                   <Ltr>{formatPaisa(o.totalPaisa)}</Ltr>
                 </strong>
@@ -528,7 +532,7 @@ export default function AccountForm() {
                 {r.resolution && <div className="muted">{t('account.resolution', { text: r.resolution })}</div>}
                 {r.rejectionNote && <div className="err">{t('account.note', { text: r.rejectionNote })}</div>}
               </div>
-              <span className={'badge ' + badgeClass(r.status)}>{t('status.' + r.status)}</span>
+              <span className={'badge ' + badgeClass(r.status)}>{statusLabel(t, r.status)}</span>
             </div>
           ))}
         </div>

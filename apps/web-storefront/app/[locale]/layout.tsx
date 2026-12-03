@@ -45,10 +45,10 @@ export async function generateMetadata({
   const lang = locale as Lang;
   return {
     metadataBase: new URL(SITE_URL),
-    title: { default: t(lang, 'meta.homeTitle'), template: '%s — ClothMarket' },
+    title: { default: t(lang, 'meta.homeTitle'), template: '%s — ClothHub' },
     description: t(lang, 'meta.homeDesc'),
     openGraph: {
-      siteName: 'ClothMarket',
+      siteName: 'ClothHub',
       type: 'website',
       title: t(lang, 'meta.homeTitle'),
       description: t(lang, 'meta.homeDesc'),

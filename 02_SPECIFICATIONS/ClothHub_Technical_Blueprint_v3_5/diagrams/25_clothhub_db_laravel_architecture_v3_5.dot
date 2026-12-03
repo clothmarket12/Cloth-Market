@@ -1,0 +1,17 @@
+digraph ClothHub {
+ graph [rankdir=TB, bgcolor="white", pad="0.25", nodesep="0.35", ranksep="0.55", fontname="Arial", label="ClothHub Database + Laravel Architecture | v3.5", labelloc=t, fontsize=20];
+ node [shape=box, style="rounded,filled", fillcolor="#EDF3F8", color="#577590", fontname="Arial", fontsize=10, margin="0.12,0.08"];
+ edge [color="#577590", arrowsize=0.7, fontname="Arial", fontsize=8];
+ subgraph cluster_apps { label="Client applications"; color="#9CBAD0"; customer [label="Flutter Customer App"]; merchant [label="Flutter Merchant App"]; desktop [label="Tauri v2 Desktop POS\\nRust hardware bridge"]; web [label="Web Storefront + Web POS\\nTenant Admin + Platform Admin"]; }
+ subgraph cluster_cp { label="Global control plane"; color="#B6A3C9"; registry [label="Tenant / Country Registry"]; commercial [label="Plans / Modules / Price Books\\nSubscriptions / Entitlements"]; identity [label="Minimal Global Identity Directory"]; }
+ subgraph cluster_country { label="Country data plane - per approved jurisdiction"; color="#8DB59A"; laravel [label="Laravel 13 API + Domain Actions\\nSanctum / Tenant Context / Policies", fillcolor="#DDEBDD"]; supa [label="Supabase Managed PostgreSQL\\nOperational Source of Truth", fillcolor="#DDEBDD"]; queue [label="Outbox + Queues + Workers"]; media [label="Object Storage Adapter\\nProvider TBD"]; }
+ sqlite [label="Mobile Offline DB\\nSQLite", fillcolor="#FFF0D6"];
+ localpg [label="Desktop Offline DB\\nLocal PostgreSQL", fillcolor="#FFF0D6"];
+ customer -> laravel; merchant -> laravel; web -> laravel; desktop -> localpg;
+ merchant -> sqlite [style=dashed,label="offline subset"];
+ sqlite -> laravel [label="ordered sync API"];
+ localpg -> laravel [label="ordered sync API"];
+ laravel -> supa [dir=both,label="TLS / pooled connection"];
+ laravel -> queue; queue -> media;
+ registry -> laravel [style=dashed]; commercial -> laravel [style=dashed]; identity -> laravel [style=dashed];
+}

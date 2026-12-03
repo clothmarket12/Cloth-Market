@@ -29,3 +29,11 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
+  # ClothHub services API (Laravel subtree): 03_CODE/laravel-api/composer.json
+  # plus the tracked composer.lock. Proposals stay compatible with the
+  # `composer install --locked` gate in .github/workflows/m0-foundation.yml.
+  - package-ecosystem: composer
+    directory: /03_CODE/laravel-api
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
