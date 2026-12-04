@@ -2158,10 +2158,13 @@ async function main(): Promise<void> {
 
     // FR-MKT-003: products with images surface the image in marketplace search.
     const imgSku = 'E2E-IMG-' + nowSuffix();
-    // Success-path image fixtures must use an allowlisted host (S3 host or
-    // localhost — catalog.dto.ts IMAGE_HOST_ALLOWLIST_RE); example.com is
-    // rejected with 400, which used to silently fail this product creation.
-    const imgUrl = 'http://localhost:3000/kameez-1.jpg';
+    // Success-path image fixtures must satisfy BOTH validators on
+    // ProductCreateDto.images (catalog.dto.ts): @IsUrl (requires a TLD, so
+    // localhost is rejected) and IMAGE_HOST_ALLOWLIST_RE (S3 host/localhost/
+    // PUBLIC_MEDIA_BASE_URL only, so example.com is rejected). The default
+    // S3 host is the only host that passes both; violations fail creation
+    // with 400 and silently cascade through the rest of the scenario.
+    const imgUrl = 'https://storage.clothmarket.pk/e2e/kameez-1.jpg';
     await api('/products', 'POST', {
       name: 'E2E Imaged Kameez',
       taxClass: 'zero',
@@ -3757,10 +3760,12 @@ async function main(): Promise<void> {
       name: 'Pass-5 Gateway Kurta',
       taxClass: 'std',
       status: 'active',
-      // Success-path image fixtures must use an allowlisted host (S3 host or
-      // localhost — catalog.dto.ts IMAGE_HOST_ALLOWLIST_RE); example.com is
-      // rejected with 400 and previously failed this creation silently.
-      images: ['http://localhost:3000/p5-item.webp'],
+      // Success-path image fixture must satisfy BOTH @IsUrl (TLD required —
+      // localhost fails) and IMAGE_HOST_ALLOWLIST_RE (S3 host/localhost/
+      // PUBLIC_MEDIA_BASE_URL — example.com fails); the default S3 host is
+      // the only host that passes both. A 400 here silently cascades into
+      // variantId === undefined and every later checkout step.
+      images: ['https://storage.clothmarket.pk/e2e/p5-item.webp'],
       variants: [{ sku: 'P5-GATEWAY-' + nowSuffix(), pricePaisa: 250000, stock: 20 }]
     });
     const p5VarId = p5Prod.json?.variants?.[0]?.id;

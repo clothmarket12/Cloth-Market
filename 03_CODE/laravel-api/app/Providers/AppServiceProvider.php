@@ -5,7 +5,10 @@ namespace App\Providers;
 use App\Models\Product;
 use Illuminate\Auth\Notifications\VerifyEmail;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\Schema\Grammars\PostgresGrammar;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Fluent;
 use App\Policies\ProductPolicy;
 use App\Support\Tenancy\TenantContext;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -28,6 +31,37 @@ class AppServiceProvider extends ServiceProvider
         if (config('app.debug') && $this->app->environment('production')) {
             abort(503, 'APP_DEBUG=true is not allowed when APP_ENV=production. Set APP_DEBUG=false, run "php artisan config:clear" and redeploy.');
         }
+
+        // M1-PG: the locked framework (Laravel v13.45) has no native
+        // Blueprint::check() support, but the migrations use the fluent
+        // $table->check('expr') API on 24 sites. Provide it as macros:
+        // Blueprint::toSql() resolves 'compileCheck' via the grammar's
+        // inherited Macroable trait, so each call compiles to
+        // ALTER TABLE ... ADD [CONSTRAINT ...] CHECK (...). PostgreSQL
+        // auto-names unnamed constraints, and down() drops whole tables,
+        // so no explicit names are required. NOTE: the command parameters
+        // must never contain a 'name' key — createCommand() array_merges
+        // them over the command name, so passing name => null would
+        // silently rename the command and it would never compile.
+        Blueprint::macro('check', function (string $expression, ?string $name = null) {
+            $parameters = ['expression' => $expression];
+
+            if ($name !== null) {
+                $parameters['constraint_name'] = $name;
+            }
+
+            return $this->addCommand('check', $parameters);
+        });
+
+        PostgresGrammar::macro('compileCheck', function (Blueprint $blueprint, Fluent $command) {
+            $table = $this->wrapTable($blueprint);
+
+            if ($name = $command['constraint_name'] ?? null) {
+                return sprintf('alter table %s add constraint %s check (%s)', $table, $this->wrap($name), $command['expression']);
+            }
+
+            return sprintf('alter table %s add check (%s)', $table, $command['expression']);
+        });
 
         Gate::policy(Product::class, ProductPolicy::class);
 
