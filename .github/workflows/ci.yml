@@ -1,5 +1,8 @@
 name: CI
 on:
+  # Manual trigger: the gate battery is also runnable on demand (used for
+  # operator re-verification when event delivery is unavailable).
+  workflow_dispatch:
   push:
     # qa-21 (6.19): the default branch is `master`, so trigger CI there too —
     # direct pushes to the default branch previously bypassed every gate.
