@@ -1194,6 +1194,15 @@ async function runUnitTests(): Promise<void> {
   });
 
   await check('FR-AUTH-LOGIN: email-2FA challenge verifies once, caps attempts, and honors remember-me TTLs', async () => {
+    // SYS5-API-006: the dev-code double gate requires development +
+    // DEV_AUTH_ENABLED=true. CI runs this suite under NODE_ENV=test (the
+    // mutation-sample job and the coverage/test steps), where the gate
+    // fails closed and devCode is undefined — set the gate explicitly for
+    // this check and restore the ambient env afterwards.
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDevAuth = process.env.DEV_AUTH_ENABLED;
+    process.env.NODE_ENV = 'development';
+    process.env.DEV_AUTH_ENABLED = 'true';
     const jwt = new JwtService({ secret: 'unit-test-secret-at-least-32-bytes-long!' });
     const { scryptSync, randomBytes } = require('node:crypto') as typeof import('node:crypto');
     const salt = randomBytes(16).toString('hex');
@@ -1264,6 +1273,8 @@ async function runUnitTests(): Promise<void> {
     const svc4 = new AuthService(throwDs, throwNotif);
     const req4 = await svc4.requestLogin2fa('03044440004', 'Lawn@12345');
     assert.ok(req4.challengeId, 'email delivery failure is best-effort — the challenge still issues');
+    process.env.NODE_ENV = prevNodeEnv;
+    process.env.DEV_AUTH_ENABLED = prevDevAuth;
   });
 
   await check('SYS3-API-002: the rate limiter warns at boot when the standard tier is per-process in production', async () => {
