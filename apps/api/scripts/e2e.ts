@@ -2158,18 +2158,22 @@ async function main(): Promise<void> {
 
     // FR-MKT-003: products with images surface the image in marketplace search.
     const imgSku = 'E2E-IMG-' + nowSuffix();
+    // Success-path image fixtures must use an allowlisted host (S3 host or
+    // localhost — catalog.dto.ts IMAGE_HOST_ALLOWLIST_RE); example.com is
+    // rejected with 400, which used to silently fail this product creation.
+    const imgUrl = 'http://localhost:3000/kameez-1.jpg';
     await api('/products', 'POST', {
       name: 'E2E Imaged Kameez',
       taxClass: 'zero',
       status: 'active',
-      images: ['https://example.com/kameez-1.jpg'],
+      images: [imgUrl],
       variants: [{ sku: imgSku, pricePaisa: 200000, stock: 3 }]
     });
     const imgSearch = await fetch(BASE + '/marketplace/search?q=' + imgSku);
     const imgJson = await imgSearch.json();
     check(
       'marketplace result carries product image',
-      Array.isArray(imgJson) && imgJson.some((r: { sku: string; image: string | null }) => r.sku === imgSku && r.image === 'https://example.com/kameez-1.jpg'),
+      Array.isArray(imgJson) && imgJson.some((r: { sku: string; image: string | null }) => r.sku === imgSku && r.image === imgUrl),
       imgJson?.length
     );
   }
@@ -3753,7 +3757,10 @@ async function main(): Promise<void> {
       name: 'Pass-5 Gateway Kurta',
       taxClass: 'std',
       status: 'active',
-      images: ['https://example.com/p5-item.webp'],
+      // Success-path image fixtures must use an allowlisted host (S3 host or
+      // localhost — catalog.dto.ts IMAGE_HOST_ALLOWLIST_RE); example.com is
+      // rejected with 400 and previously failed this creation silently.
+      images: ['http://localhost:3000/p5-item.webp'],
       variants: [{ sku: 'P5-GATEWAY-' + nowSuffix(), pricePaisa: 250000, stock: 20 }]
     });
     const p5VarId = p5Prod.json?.variants?.[0]?.id;
