@@ -30,7 +30,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # No step pushes; keep the token out of the checkout credentials.
           persist-credentials: false
@@ -111,7 +111,7 @@ jobs:
     # which would mask build-order regressions.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # No step pushes; keep the token out of the checkout credentials.
           persist-credentials: false
@@ -185,7 +185,7 @@ jobs:
       E2E_APP_ROLE_PASSWORD: clothmarket_app_dev
       E2E_CLEAN_OTP: '1'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # No step pushes; keep the token out of the checkout credentials.
           persist-credentials: false
@@ -391,7 +391,7 @@ jobs:
       E2E_APP_ROLE: clothmarket_app
       E2E_APP_ROLE_PASSWORD: clothmarket_app_dev
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # No step pushes; keep the token out of the checkout credentials.
           persist-credentials: false
@@ -467,7 +467,7 @@ jobs:
     # gate (apk --release) below, which runs when the signing secrets exist.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # No step pushes; keep the token out of the checkout credentials.
           persist-credentials: false
