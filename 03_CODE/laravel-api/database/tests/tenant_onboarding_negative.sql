@@ -144,15 +144,20 @@ BEGIN
 END $$;
 SELECT set_config('app.platform_review', '', true);
 
--- A rejected application must not be reopened by its owner.
+-- A rejected application must not be reopened by its owner. The rewrite is
+-- blocked either by the RLS row filter (no matching UPDATE policy) or by the
+-- clothhub_guard_tenant_review_fields trigger (the owner is not a
+-- change-request owner); both are passes as long as the row is unchanged.
 SELECT set_config('app.user_id', :'rejected_owner_id', true);
 SELECT set_config('app.tenant_id', :'rejected_tenant_id', true);
 DO $$
-DECLARE affected integer;
 BEGIN
-    UPDATE tenants SET status = 'pending_review' WHERE id = current_setting('app.tenant_id')::uuid;
-    GET DIAGNOSTICS affected = ROW_COUNT;
-    IF affected <> 0 THEN
+    BEGIN
+        UPDATE tenants SET status = 'pending_review' WHERE id = current_setting('app.tenant_id')::uuid;
+    EXCEPTION WHEN insufficient_privilege THEN
+        NULL; -- lifecycle guard rejected the rewrite (expected, errcode 42501)
+    END;
+    IF EXISTS (SELECT 1 FROM tenants WHERE id = current_setting('app.tenant_id')::uuid AND status = 'pending_review') THEN
         RAISE EXCEPTION 'M2 negative test failed: rejected application was reopened';
     END IF;
     RAISE NOTICE 'PASS: rejected application cannot be reopened by tenant owner';

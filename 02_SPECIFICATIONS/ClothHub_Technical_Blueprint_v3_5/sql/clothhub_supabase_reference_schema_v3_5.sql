@@ -315,6 +315,7 @@ CREATE TABLE IF NOT EXISTS offline_quota_leases (
   signature text NOT NULL,
   status text NOT NULL DEFAULT 'active',
   UNIQUE (tenant_id, device_id, lease_version),
+  UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, device_id) REFERENCES devices(tenant_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id) ON DELETE RESTRICT,
   CHECK (expires_at > issued_at)
@@ -357,6 +358,7 @@ CREATE TABLE IF NOT EXISTS sales (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id, legal_entity_id, sale_number),
   UNIQUE (tenant_id, idempotency_key),
+  UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, legal_entity_id) REFERENCES legal_entities(tenant_id, id) ON DELETE RESTRICT,
   FOREIGN KEY (tenant_id, branch_id) REFERENCES branches(tenant_id, id) ON DELETE RESTRICT
 );

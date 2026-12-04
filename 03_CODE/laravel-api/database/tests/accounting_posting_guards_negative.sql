@@ -2,7 +2,8 @@
 -- CI invokes this after the finance test-role grants, in a transaction that is rolled back.
 BEGIN;
 CREATE TEMP TABLE acct_test_ids (
-  tenant_id uuid, journal_bad uuid, journal_ok uuid, journal_closed_period uuid, journal_fx uuid
+  tenant_id uuid, legal_entity_id uuid, period_open uuid,
+  journal_bad uuid, journal_ok uuid, journal_closed_period uuid, journal_fx uuid
 );
 GRANT SELECT ON acct_test_ids TO clothhub_test_app;
 DO $$
@@ -28,6 +29,11 @@ BEGIN
     (journal_ok,t,le,period_open,'OK','test',gen_random_uuid(),'draft','ok-'||t::text),
     (journal_closed,t,le,period_closed,'CLOSED','test',gen_random_uuid(),'draft','closed-'||t::text),
     (journal_fx,t,le,period_open,'FX','test',gen_random_uuid(),'draft','fx-'||t::text);
+  -- The journal-line mutation guard is SECURITY DEFINER and reads the parent
+  -- journal under FORCE RLS as the finance executor role, so the tenant
+  -- context must be set before the fixture journal lines (the later
+  -- clothhub_test_app phase re-sets the same context).
+  PERFORM set_config('app.tenant_id', t::text, true);
   INSERT INTO journal_lines(
     id,tenant_id,journal_id,account_id,legal_entity_id,branch_id,
     debit,credit,currency_code,functional_currency_code,functional_debit,functional_credit,
@@ -43,7 +49,7 @@ BEGIN
     -- A valid multi-currency journal balances in the legal entity's PKR functional currency.
     (gen_random_uuid(),t,journal_fx,account_dr,le,br,100,0,'USD','PKR',27800,0,278,'fixture'),
     (gen_random_uuid(),t,journal_fx,account_cr,le,br,0,27800,'PKR','PKR',0,27800,1,'same_currency');
-  INSERT INTO acct_test_ids VALUES(t,journal_bad,journal_ok,journal_closed,journal_fx);
+  INSERT INTO acct_test_ids VALUES(t,le,period_open,journal_bad,journal_ok,journal_closed,journal_fx);
 END $$;
 
 SET LOCAL ROLE clothhub_test_app;

@@ -72,6 +72,11 @@ BEGIN
           (period_b,t,le_b,'2026',1,'2026-01-01','2026-12-31','open');
   INSERT INTO journals(id,tenant_id,legal_entity_id,fiscal_period_id,journal_no,source_type,source_id,status,idempotency_key)
     VALUES(journal_a,t,le_a,period_a,'J-A','test',gen_random_uuid(),'draft','journal-'||t::text);
+  -- The journal-line mutation guard is SECURITY DEFINER and reads the parent
+  -- journal under FORCE RLS as the finance executor role, so the tenant
+  -- context must be set exactly as the application sets it before any
+  -- journal-line write.
+  PERFORM set_config('app.tenant_id', t::text, true);
   -- A line's functional currency must match the legal entity's book currency.
   BEGIN
     INSERT INTO journal_lines(id,tenant_id,journal_id,account_id,legal_entity_id,debit,credit,currency_code,
@@ -100,8 +105,10 @@ BEGIN
   INSERT INTO offline_quota_leases(id,tenant_id,device_id,branch_id,issued_at,expires_at,lease_version,signature)
     VALUES(lease_a,t,dev_a,br_a,now(),now()+interval '1 day',2,'sig-valid');
   BEGIN
-    INSERT INTO offline_quota_lease_lines(id,tenant_id,lease_id,variant_id,stock_location_id,allocated_qty)
-      VALUES(gen_random_uuid(),t,lease_a,v_a,loc_b,1);
+    -- branch_id is the lease's branch (br_a); loc_b belongs to br_b, so the
+    -- (tenant_id, branch_id, stock_location_id) composite FK must reject it.
+    INSERT INTO offline_quota_lease_lines(id,tenant_id,lease_id,variant_id,stock_location_id,branch_id,allocated_qty)
+      VALUES(gen_random_uuid(),t,lease_a,v_a,loc_b,br_a,1);
     RAISE EXCEPTION 'FAILED: quota line accepted another branch location';
   EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'PASS: quota line location/lease branch tuple'; END;
 
