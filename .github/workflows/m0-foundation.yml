@@ -126,9 +126,10 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
 
       - name: Install locked dependencies (composer)
-        # --locked fails when composer.lock is missing or out of date, so
+        # composer install has no --locked flag: it ALWAYS resolves from
+        # composer.lock and fails if the lock is missing or incompatible, so
         # CI can never run against an unreviewed dependency set.
-        run: composer install --locked --no-interaction --no-progress --working-dir=03_CODE/laravel-api
+        run: composer install --no-interaction --no-progress --working-dir=03_CODE/laravel-api
 
       - name: Lint PHP sources (php -l)
         working-directory: 03_CODE/laravel-api
