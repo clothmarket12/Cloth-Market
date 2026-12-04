@@ -33,5 +33,9 @@ regexes = [
   # tools/test_device_signature.php) use the fixed fixture key
   # '0123456789abcdef' as an idempotency_key — a 16-hex test constant the
   # generic-api-key rule matches. It is not a credential.
-  '''idempotency_key\s*=>\s*['"]?0123456789abcdef['"]?''',
+  '''idempotency_key['"]?\s*=>\s*['"]?0123456789abcdef['"]?''',
+  # TenantApiLeastPrivilegeTest.php prefixes a per-request idempotency key
+  # with the constant 'm2-duplicate-slug-' (concatenated with Str::random);
+  # the generic-api-key rule matches the bare slug prefix. Not a credential.
+  '''Idempotency-Key['"]?\s*=>\s*['"]?m2-duplicate-slug-['"]?''',
 ]
