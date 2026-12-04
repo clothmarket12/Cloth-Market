@@ -48,6 +48,74 @@ class IdentityAuthenticationApiTest extends TestCase
         $this->assertDatabaseCount('personal_access_tokens', 0);
     }
 
+    public function test_token_pair_rotation_is_single_use_and_logout_revokes_the_device_session(): void
+    {
+        // SYS5-XSYS-001: cross-surface auth contract. The mobile session layer
+        // persists and reads these exact keys — refresh_token plus the
+        // user.phone/role/tenant_id identity payload — and rotates the pair
+        // through /auth/refresh before revoking the device session on logout.
+        Notification::fake();
+        $email = 'Rotate+'.Str::lower(Str::random(10)).'@Example.test';
+        $password = 'VeryStrongPassword123';
+
+        $this->postJson('/api/v1/auth/register', [
+            'name' => 'Rotation Test User',
+            'email' => $email,
+            'password' => $password,
+            'password_confirmation' => $password,
+        ])->assertAccepted();
+
+        $user = User::query()->where('email', Str::lower($email))->firstOrFail();
+        $user->markEmailAsVerified();
+
+        $issued = $this->postJson('/api/v1/auth/token', [
+            'email' => $email,
+            'password' => $password,
+            'device_name' => 'pos-terminal',
+        ])->assertCreated()
+            ->assertJsonPath('token_type', 'Bearer')
+            ->assertJsonStructure([
+                'access_token',
+                'refresh_token',
+                'expires_at',
+                'user' => ['id', 'phone', 'role', 'tenant_id'],
+            ]);
+
+        $access = $issued->json('access_token');
+        $refresh = $issued->json('refresh_token');
+        $this->assertNotNull($access);
+        $this->assertNotNull($refresh);
+        $this->assertNotSame($access, $refresh);
+
+        // Rotation is single-use: the presented refresh token is revoked
+        // before the new pair is created, so a leaked token cannot be
+        // replayed after a successful rotation.
+        $rotated = $this->postJson('/api/v1/auth/refresh', ['refresh_token' => $refresh])
+            ->assertCreated()
+            ->assertJsonStructure(['access_token', 'refresh_token', 'expires_at', 'user']);
+
+        $newAccess = $rotated->json('access_token');
+        $newRefresh = $rotated->json('refresh_token');
+        $this->assertNotNull($newAccess);
+        $this->assertNotSame($refresh, $newRefresh);
+
+        $this->postJson('/api/v1/auth/refresh', ['refresh_token' => $refresh])
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'invalid_refresh_token');
+
+        // Logout revokes the whole device session: the access token and its
+        // paired refresh token share the device name.
+        $this->withToken($newAccess)->postJson('/api/v1/auth/logout', ['refresh_token' => $newRefresh])
+            ->assertOk()
+            ->assertJsonPath('status', 'revoked');
+
+        $this->postJson('/api/v1/auth/refresh', ['refresh_token' => $newRefresh])
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'invalid_refresh_token');
+
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+    }
+
     public function test_password_reset_request_does_not_disclose_unknown_accounts(): void
     {
         Notification::fake();
