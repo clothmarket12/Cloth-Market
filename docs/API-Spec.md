@@ -338,7 +338,7 @@ Response 201:
     {
       "name": "Embroidered Kameez", "brand": "Kashmir",
       "taxClass": "textile", "status": "draft",
-      "images": [ "https://cdn.clothmarket.pk/i/upload_id_1.jpg", "https://cdn.clothmarket.pk/i/upload_id_2.webp" ],
+      "images": [ "https://storage.clothmarket.pk/i/upload_id_1.jpg", "https://storage.clothmarket.pk/i/upload_id_2.webp" ],
       "variants": [
         { "size": "M", "color": "Red",  "sku": "KAM-M-RED",  "pricePaisa": 250000, "stock": 12 },
         { "size": "L", "color": "Red",  "sku": "KAM-L-RED",  "pricePaisa": 250000, "stock": 5 },

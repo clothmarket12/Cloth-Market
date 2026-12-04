@@ -10,6 +10,7 @@ use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -64,6 +65,40 @@ class TenantOnboardingApiTest extends TestCase
         $this->assertSame('', $settings->platform_review);
     }
 
+    /**
+     * Run truth assertions under the CI-provisioned test role. PHPUnit
+     * connects as the restricted clothhub_app runtime role (FORCE RLS), so
+     * tenant rows created by the API are invisible to plain assertions;
+     * the documented elevation pattern is a transaction-scoped
+     * SET LOCAL ROLE clothhub_test_app (see TenantApiLeastPrivilegeTest).
+     * The tenants read policies are membership/platform based, so the
+     * assertion also sets the matching tenant/user GUC context (and clears
+     * it afterwards so the runtime-role request paths stay honest).
+     */
+    private function assertTruth(callable $assertions, ?string $tenantId = null, ?string $userId = null): void
+    {
+        DB::statement('SET LOCAL ROLE clothhub_test_app');
+        $set = static fn (string $name, ?string $value): string => "SELECT set_config('{$name}', ".DB::getPdo()->quote((string) $value).', true)';
+        if ($tenantId !== null) {
+            DB::statement($set('app.tenant_id', $tenantId));
+        }
+        if ($userId !== null) {
+            DB::statement($set('app.user_id', $userId));
+        }
+
+        try {
+            $assertions();
+        } finally {
+            if ($userId !== null) {
+                DB::statement($set('app.user_id', ''));
+            }
+            if ($tenantId !== null) {
+                DB::statement($set('app.tenant_id', ''));
+            }
+            DB::statement('RESET ROLE');
+        }
+    }
+
     public function test_verified_user_can_submit_a_tenant_application_with_initial_organization_and_idempotent_retry(): void
     {
         $user = $this->verifiedUser();
@@ -79,16 +114,18 @@ class TenantOnboardingApiTest extends TestCase
         $this->assertRlsContextCleared();
 
         $tenantId = $created->json('data.tenant.id');
-        $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'pending_review', 'owner_user_id' => $user->id]);
-        $this->assertDatabaseHas('tenant_memberships', ['tenant_id' => $tenantId, 'user_id' => $user->id, 'role_key' => 'owner']);
-        $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'is_primary' => true, 'base_currency' => 'PKR']);
-        $this->assertDatabaseHas('branches', ['tenant_id' => $tenantId, 'is_default' => true]);
-        $this->assertDatabaseHas('stock_locations', ['tenant_id' => $tenantId, 'location_code' => 'MAIN']);
+        $this->assertTruth(function () use ($tenantId, $user): void {
+            $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'pending_review', 'owner_user_id' => $user->id]);
+            $this->assertDatabaseHas('tenant_memberships', ['tenant_id' => $tenantId, 'user_id' => $user->id, 'role_key' => 'owner']);
+            $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'is_primary' => true, 'base_currency' => 'PKR']);
+            $this->assertDatabaseHas('branches', ['tenant_id' => $tenantId, 'is_default' => true]);
+            $this->assertDatabaseHas('stock_locations', ['tenant_id' => $tenantId, 'location_code' => 'MAIN']);
+        }, $tenantId, $user->id);
 
         $replayed = $this->withHeaders($headers)->postJson('/api/v1/tenants', $payload)
             ->assertOk()->assertJsonPath('data.tenant.id', $tenantId);
         $this->assertSame($tenantId, $replayed->json('data.tenant.id'));
-        $this->assertDatabaseCount('tenants', 1);
+        $this->assertTruth(fn () => $this->assertDatabaseCount('tenants', 1), $tenantId, $user->id);
 
         $this->withToken($token)->getJson('/api/v1/me/tenants')
             ->assertOk()->assertJsonPath('data.0.tenant.status', 'pending_review')
@@ -115,6 +152,15 @@ class TenantOnboardingApiTest extends TestCase
         $created = $this->withHeaders($headers)->postJson('/api/v1/tenants', $this->tenantPayload())->assertCreated();
         $tenantId = $created->json('data.tenant.id');
 
+        // flushHeaders(): withHeaders() persists across calls in a test, so
+        // without this the "anonymous" request would silently carry the
+        // owner's bearer token. forgetGuards(): the auth manager caches the
+        // resolved Sanctum guard (and its cached user) across calls in one
+        // test method, so without it the "anonymous" request would still
+        // authenticate as the owner and get a 403 instead of the expected
+        // 401 unauthenticated.
+        $this->flushHeaders();
+        Auth::forgetGuards();
         $this->postJson('/api/v1/platform/tenants/'.$tenantId.'/onboarding-review', [
             'decision' => 'approve',
         ])->assertUnauthorized();
@@ -133,8 +179,10 @@ class TenantOnboardingApiTest extends TestCase
         ])->assertOk()->assertJsonPath('data.status', 'active');
         $this->assertRlsContextCleared();
 
-        $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'active']);
-        $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'status' => 'active']);
+        $this->assertTruth(function () use ($tenantId): void {
+            $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'active']);
+            $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'status' => 'active']);
+        });
     }
 
     public function test_tenant_creation_rejects_countries_not_enabled_on_this_data_plane(): void
@@ -193,9 +241,11 @@ class TenantOnboardingApiTest extends TestCase
             ->assertJsonPath('data.idempotent_replay', true);
         $this->assertRlsContextCleared();
 
-        $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'pending_review']);
-        $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'legal_name' => 'Corrected Sample Clothing Store', 'status' => 'pending_review']);
-        $this->assertDatabaseCount('tenant_onboarding_submissions', 2);
+        $this->assertTruth(function () use ($tenantId): void {
+            $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'pending_review']);
+            $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'legal_name' => 'Corrected Sample Clothing Store', 'status' => 'pending_review']);
+            $this->assertDatabaseCount('tenant_onboarding_submissions', 2);
+        });
     }
 
     public function test_rejected_application_cannot_be_resubmitted(): void

@@ -15,20 +15,29 @@ class HealthEndpointTest extends TestCase
     {
         $requestId = '45f66cce-8359-40ac-9454-38f0f8f0a7b5';
 
-        $this->withHeader('X-Request-ID', $requestId)
-            ->getJson('/api/v1/health')
-            ->assertOk()
+        $response = $this->withHeader('X-Request-ID', $requestId)
+            ->getJson('/api/v1/health');
+
+        $response->assertOk()
             ->assertJsonPath('status', 'ok')
             ->assertJsonPath('service', 'clothhub-api')
             ->assertJsonPath('api_version', 'v1')
             ->assertHeader('X-Request-ID', $requestId)
-            ->assertHeader('X-ClothHub-API-Version', 'v1')
-            ->assertHeader('Cache-Control', 'no-store');
+            ->assertHeader('X-ClothHub-API-Version', 'v1');
+        // Symfony appends ', private' to any cache-control that carries no
+        // public/private/s-maxage directive (RFC 7234 private-by-default), so
+        // the literal header is 'no-store, private'. Assert the no-store
+        // DIRECTIVE — the actual liveness guarantee — not the exact string.
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
     }
 
     public function test_liveness_does_not_open_a_database_connection(): void
     {
-        DB::shouldNotReceive('connection');
+        // Any query fired during the request fails the test immediately —
+        // liveness must perform zero DB I/O.
+        DB::listen(function ($query): void {
+            $this->fail('liveness endpoint opened a database connection: '.$query->sql);
+        });
 
         // A matching SPA Origin would activate Sanctum's stateful session middleware
         // unless the health route explicitly excludes it. Liveness must still do no DB I/O.
