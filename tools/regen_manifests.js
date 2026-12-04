@@ -37,6 +37,25 @@ function sha256Of(rel) {
   return crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, rel))).digest('hex');
 }
 
+// CI verifies the manifest against the git CHECKOUT (LF blobs, no ignored or
+// untracked files). Hash the git blob when the path is tracked so a Windows
+// working copy (CRLF, or local-only files) can never make the manifest
+// disagree with CI. Returns null when the path is not tracked by git.
+function gitBlobOf(rel) {
+  const { execFileSync } = require('child_process');
+  try {
+    const out = execFileSync('git', ['show', ':' + rel.replace(/\\/g, '/')], {
+      cwd: ROOT,
+      encoding: 'buffer',
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    return { hash: crypto.createHash('sha256').update(out).digest('hex'), size: out.length };
+  } catch {
+    return null; // not tracked / no such blob
+  }
+}
+
 // 1. Current sums -> recompute each listed path.
 const listed = fs.readFileSync(SUMS, 'utf8').split(/\r?\n/)
   .filter(l => l.trim())
@@ -52,23 +71,26 @@ for (const { path: rel } of listed) {
     console.log('DROP (self/cross reference):', rel);
     continue;
   }
-  const abs = path.join(ROOT, rel);
-  if (!fs.existsSync(abs)) {
-    console.log('DROP (missing):', rel);
+  const blob = gitBlobOf(rel);
+  if (blob === null) {
+    // Not tracked by git: CI's checkout cannot contain it, so it can never
+    // verify. Drop it rather than pinning a local-only file.
+    console.log('DROP (not tracked in git):', rel);
     continue;
   }
-  const h = sha256Of(rel);
-  const size = fs.statSync(abs).size;
-  rows.push({ path: rel, size, sha256: h });
+  rows.push({ path: rel, size: blob.size, sha256: blob.hash });
 }
 
 // 2. Append new pack files.
 for (const rel of EXTRA) {
   if (SELF_REFS.has(rel)) continue;
-  const abs = path.join(ROOT, rel);
-  if (!fs.existsSync(abs)) throw new Error('EXTRA file missing: ' + rel);
   if (rows.some(r => r.path === rel)) continue;
-  rows.push({ path: rel, size: fs.statSync(abs).size, sha256: sha256Of(rel) });
+  const blob = gitBlobOf(rel);
+  if (blob === null) {
+    console.log('DROP (not tracked in git):', rel);
+    continue;
+  }
+  rows.push({ path: rel, size: blob.size, sha256: blob.hash });
 }
 
 // 3. Write sums (sorted, deterministic).
