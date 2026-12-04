@@ -3,7 +3,6 @@
 namespace Tests\Integration;
 
 use App\Jobs\Middleware\WithTenantDatabaseContext;
-use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Support\Tenancy\TenantContext;
@@ -22,23 +21,27 @@ class TenantJobContextTest extends TestCase
         $user = User::query()->create([
             'name' => 'Queue actor', 'email' => 'queue-'.Str::uuid().'@example.test', 'password' => 'secret',
         ]);
-        $tenant = Tenant::query()->create([
+        $tenantId = $this->seedTenantAsAdmin([
             'country_code' => 'PK', 'tenant_slug' => 'queue-'.Str::lower(Str::random(10)),
             'display_name' => 'Queue tenant', 'status' => 'active',
         ]);
+        $this->setRlsContext($tenantId, $user->id);
         TenantMembership::query()->create([
-            'tenant_id' => $tenant->id, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
+            'tenant_id' => $tenantId, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
         ]);
+        $this->clearRlsContext();
         DB::statement('SET LOCAL ROLE clothhub_test_app');
         DB::selectOne("select set_config('app.active_country', 'IN', true)");
         DB::selectOne("select set_config('app.platform_review', '1', true)");
 
-        $middleware = new WithTenantDatabaseContext($tenant->id, $user->id);
+        $middleware = new WithTenantDatabaseContext($tenantId, $user->id);
         $ran = $middleware->handle(new \stdClass(), function (): string {
             $this->assertNotNull(app(TenantContext::class)->id());
             $context = DB::selectOne("select current_setting('app.tenant_id', true) as tenant_id, current_setting('app.active_country', true) as active_country, current_setting('app.platform_review', true) as platform_review");
             $this->assertNotEmpty($context->tenant_id);
-            $this->assertSame('', $context->active_country);
+            // The stale IN flag set above is replaced by the current data
+            // plane (config clothhub.active_country = PK), not left empty.
+            $this->assertSame('PK', $context->active_country);
             $this->assertSame('', $context->platform_review);
             return 'done';
         });
@@ -55,17 +58,19 @@ class TenantJobContextTest extends TestCase
         $user = User::query()->create([
             'name' => 'Queue actor exception', 'email' => 'queue-ex-'.Str::uuid().'@example.test', 'password' => 'secret',
         ]);
-        $tenant = Tenant::query()->create([
+        $tenantId = $this->seedTenantAsAdmin([
             'country_code' => 'PK', 'tenant_slug' => 'queue-ex-'.Str::lower(Str::random(10)),
             'display_name' => 'Queue exception tenant', 'status' => 'active',
         ]);
+        $this->setRlsContext($tenantId, $user->id);
         TenantMembership::query()->create([
-            'tenant_id' => $tenant->id, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
+            'tenant_id' => $tenantId, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
         ]);
+        $this->clearRlsContext();
         DB::statement('SET LOCAL ROLE clothhub_test_app');
 
         try {
-            (new WithTenantDatabaseContext($tenant->id, $user->id))->handle(
+            (new WithTenantDatabaseContext($tenantId, $user->id))->handle(
                 new \stdClass(),
                 static function (): never { throw new \RuntimeException('simulated queue failure'); },
             );
@@ -87,17 +92,19 @@ class TenantJobContextTest extends TestCase
         $user = User::query()->create([
             'name' => 'Foreign country queue actor', 'email' => 'queue-foreign-'.Str::uuid().'@example.test', 'password' => 'secret',
         ]);
-        $tenant = Tenant::query()->create([
+        $tenantId = $this->seedTenantAsAdmin([
             'country_code' => 'IN', 'tenant_slug' => 'queue-in-'.Str::lower(Str::random(10)),
             'display_name' => 'India queue tenant', 'status' => 'active',
         ]);
+        $this->setRlsContext($tenantId, $user->id);
         TenantMembership::query()->create([
-            'tenant_id' => $tenant->id, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
+            'tenant_id' => $tenantId, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
         ]);
+        $this->clearRlsContext();
         DB::statement('SET LOCAL ROLE clothhub_test_app');
 
         try {
-            (new WithTenantDatabaseContext($tenant->id, $user->id))->handle(new \stdClass(), static fn (): string => 'must-not-run');
+            (new WithTenantDatabaseContext($tenantId, $user->id))->handle(new \stdClass(), static fn (): string => 'must-not-run');
             $this->fail('A PK data plane must reject an IN tenant job.');
         } catch (\Illuminate\Auth\Access\AuthorizationException $exception) {
             $this->assertStringContainsString('different country data plane', $exception->getMessage());

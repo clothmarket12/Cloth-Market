@@ -20,18 +20,20 @@ class TenantCountryGuardTest extends TestCase
             'name' => 'India member', 'email' => 'india-'.Str::uuid().'@example.test', 'password' => 'secret',
         ]);
         $user->markEmailAsVerified();
-        $tenant = Tenant::query()->create([
+        $tenantId = $this->seedTenantAsAdmin([
             'country_code' => 'IN', 'tenant_slug' => 'india-'.Str::lower(Str::random(12)),
             'display_name' => 'India tenant', 'status' => 'active',
         ]);
+        $this->setRlsContext($tenantId, $user->id);
         TenantMembership::query()->create([
-            'tenant_id' => $tenant->id, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
+            'tenant_id' => $tenantId, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
         ]);
+        $this->clearRlsContext();
         $token = $user->createToken('india-test')->plainTextToken;
 
         $this->withHeaders([
             'Authorization' => 'Bearer '.$token,
-            'X-Tenant-ID' => $tenant->id,
+            'X-Tenant-ID' => $tenantId,
         ])->getJson('/api/v1/products')
           ->assertStatus(409)
           ->assertJsonPath('error.code', 'conflict');

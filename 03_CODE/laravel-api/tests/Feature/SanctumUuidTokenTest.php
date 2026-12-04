@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
@@ -19,12 +18,14 @@ class SanctumUuidTokenTest extends TestCase
             'name' => 'Test Owner', 'email' => 'uuid-owner@example.test', 'password' => 'test-password',
         ]);
         $user->markEmailAsVerified();
-        $tenant = Tenant::query()->create([
+        $tenantId = $this->seedTenantAsAdmin([
             'country_code' => 'PK', 'tenant_slug' => 'uuid-token-test', 'display_name' => 'UUID Token Test', 'status' => 'active',
         ]);
+        $this->setRlsContext($tenantId, $user->id);
         TenantMembership::query()->create([
-            'tenant_id' => $tenant->id, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
+            'tenant_id' => $tenantId, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
         ]);
+        $this->clearRlsContext();
 
         $issued = $user->createToken('test-device', ['catalogue:read']);
         $this->assertSame($user->id, $issued->accessToken->tokenable_id);
@@ -33,13 +34,13 @@ class SanctumUuidTokenTest extends TestCase
 
         $response = $this->withHeaders([
             'Authorization' => 'Bearer '.$issued->plainTextToken,
-            'X-Tenant-ID' => $tenant->id,
+            'X-Tenant-ID' => $tenantId,
         ])->getJson('/api/v1/products');
         $response->assertOk();
 
         $create = $this->withHeaders([
             'Authorization' => 'Bearer '.$issued->plainTextToken,
-            'X-Tenant-ID' => $tenant->id,
+            'X-Tenant-ID' => $tenantId,
         ])->postJson('/api/v1/products', [
             'style_code' => 'UUID-SKU-001',
             'name' => 'UUID Token Test Product',

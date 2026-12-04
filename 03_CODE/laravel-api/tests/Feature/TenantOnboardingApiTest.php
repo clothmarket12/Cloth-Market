@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Branch;
 use App\Models\LegalEntity;
-use App\Models\PlatformMembership;
 use App\Models\StockLocation;
 use App\Models\Tenant;
 use App\Models\TenantMembership;
@@ -27,6 +26,24 @@ class TenantOnboardingApiTest extends TestCase
             'password' => 'VeryStrongPassword123',
         ]);
         $user->markEmailAsVerified();
+        return $user;
+    }
+
+    /**
+     * Admin-seeded platform reviewer: the platform membership references the
+     * user through a foreign key, and the admin session cannot see the
+     * uncommitted runtime-transaction user row, so both rows are seeded
+     * through the admin connection (fixture administration, CLAUDE.md).
+     */
+    private function seededReviewer(string $prefix = 'reviewer'): User
+    {
+        $user = $this->seedUserAsAdmin([
+            'name' => 'Verified '.$prefix,
+            'email' => $prefix.'-'.Str::uuid().'@example.test',
+            'password' => 'VeryStrongPassword123',
+        ]);
+        $this->seedPlatformReviewerAsAdmin($user->id);
+
         return $user;
     }
 
@@ -165,13 +182,7 @@ class TenantOnboardingApiTest extends TestCase
             'decision' => 'approve',
         ])->assertUnauthorized();
 
-        $reviewer = $this->verifiedUser('reviewer');
-        PlatformMembership::query()->create([
-            'user_id' => $reviewer->id,
-            'role_key' => 'platform_tenant_verifier',
-            'status' => 'active',
-            'effective_from' => now()->subMinute(),
-        ]);
+        $reviewer = $this->seededReviewer('reviewer');
         $reviewerToken = $reviewer->createToken('platform-review')->plainTextToken;
 
         $this->withToken($reviewerToken)->postJson('/api/v1/platform/tenants/'.$tenantId.'/onboarding-review', [
@@ -182,7 +193,7 @@ class TenantOnboardingApiTest extends TestCase
         $this->assertTruth(function () use ($tenantId): void {
             $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'active']);
             $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'status' => 'active']);
-        });
+        }, $tenantId, $reviewer->id);
     }
 
     public function test_tenant_creation_rejects_countries_not_enabled_on_this_data_plane(): void
@@ -208,14 +219,12 @@ class TenantOnboardingApiTest extends TestCase
         ])->postJson('/api/v1/tenants', $payload)->assertCreated();
         $tenantId = $created->json('data.tenant.id');
 
-        $reviewer = $this->verifiedUser('resubmission-reviewer');
-        PlatformMembership::query()->create([
-            'user_id' => $reviewer->id,
-            'role_key' => 'platform_tenant_verifier',
-            'status' => 'active',
-            'effective_from' => now()->subMinute(),
-        ]);
+        $reviewer = $this->seededReviewer('resubmission-reviewer');
         $reviewerToken = $reviewer->createToken('review-app')->plainTextToken;
+        // forgetGuards(): the auth manager caches the resolved guard and its
+        // user across calls in one test method, so without this the reviewer
+        // request would still authenticate as the owner.
+        Auth::forgetGuards();
         $this->withToken($reviewerToken)->postJson('/api/v1/platform/tenants/'.$tenantId.'/onboarding-review', [
             'decision' => 'request_changes', 'notes' => 'Please correct the registered business name.',
         ])->assertOk()->assertJsonPath('data.status', 'restricted');
@@ -226,6 +235,7 @@ class TenantOnboardingApiTest extends TestCase
             'Authorization' => 'Bearer '.$ownerToken,
             'Idempotency-Key' => 'resubmit-'.Str::random(12),
         ];
+        Auth::forgetGuards();
         $resubmitted = $this->withHeaders($headers)
             ->postJson('/api/v1/tenants/'.$tenantId.'/onboarding/resubmit', $payload)
             ->assertStatus(202)
@@ -245,7 +255,7 @@ class TenantOnboardingApiTest extends TestCase
             $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'pending_review']);
             $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'legal_name' => 'Corrected Sample Clothing Store', 'status' => 'pending_review']);
             $this->assertDatabaseCount('tenant_onboarding_submissions', 2);
-        });
+        }, $tenantId, $owner->id);
     }
 
     public function test_rejected_application_cannot_be_resubmitted(): void
@@ -258,18 +268,14 @@ class TenantOnboardingApiTest extends TestCase
         ])->postJson('/api/v1/tenants', $this->tenantPayload())->assertCreated();
         $tenantId = $created->json('data.tenant.id');
 
-        $reviewer = $this->verifiedUser('reject-reviewer');
-        PlatformMembership::query()->create([
-            'user_id' => $reviewer->id,
-            'role_key' => 'platform_tenant_verifier',
-            'status' => 'active',
-            'effective_from' => now()->subMinute(),
-        ]);
+        $reviewer = $this->seededReviewer('reject-reviewer');
         $reviewerToken = $reviewer->createToken('review-app')->plainTextToken;
+        Auth::forgetGuards();
         $this->withToken($reviewerToken)->postJson('/api/v1/platform/tenants/'.$tenantId.'/onboarding-review', [
             'decision' => 'reject', 'notes' => 'Registration could not be verified.',
         ])->assertOk();
 
+        Auth::forgetGuards();
         $payload = $this->tenantPayload();
         $payload['tenant_slug'] = $created->json('data.tenant.slug');
         $this->withHeaders([

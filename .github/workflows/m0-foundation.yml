@@ -224,6 +224,14 @@ jobs:
         # false, no CREATE on schema public and no INSERT on migrations.
         # RlsTenantIsolationTest elevates only via explicit
         # SET LOCAL ROLE clothhub_test_app inside the test transaction.
+        # The DB_MIGRATION_* block below exists ONLY so tests/TestCase.php
+        # can admin-seed fixture tenants and platform_memberships through
+        # the pgsql_migrations connection (fixture administration, CLAUDE.md
+        # rule 4). The migration account is reserved for schema setup and
+        # fixture administration: every application code path in the suite
+        # still executes on the default pgsql connection as clothhub_app,
+        # and tenant/onboarding API tests create tenants through the real
+        # runtime INSERT path (tenants_self_create).
         working-directory: 03_CODE/laravel-api
         env:
           APP_ENV: testing
@@ -236,6 +244,12 @@ jobs:
           DB_PASSWORD: clothhub_ci_test_only
           DB_SSLMODE: disable
           CLOTHHUB_EXPECTED_DB_ROLE: clothhub_app
+          DB_MIGRATION_HOST: 127.0.0.1
+          DB_MIGRATION_PORT: 5432
+          DB_MIGRATION_DATABASE: postgres
+          DB_MIGRATION_USERNAME: postgres
+          DB_MIGRATION_PASSWORD: postgres
+          DB_MIGRATION_SSLMODE: disable
         run: vendor/bin/phpunit
 
       - name: Verify tenant RLS enabled+forced and NOBYPASSRLS runtime role (app:verify-rls)

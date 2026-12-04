@@ -42,7 +42,14 @@ final class ResubmitTenantApplication
             abort_unless($membership, 403, 'Only the active tenant owner can resubmit onboarding.');
 
             DB::selectOne("select set_config('app.tenant_id', ?, true)", [$tenantId]);
-            $tenant = Tenant::query()->whereKey($tenantId)->lockForUpdate()->firstOrFail();
+            // Plain read first: members can read any status of their tenant
+            // (tenants_member_read). The FOR UPDATE lock is taken only on the
+            // mutation path below, where PostgreSQL applies UPDATE policies —
+            // tenants_owner_resubmit matches only status='restricted', so a
+            // pending_review tenant (idempotent replay) or a draft tenant
+            // would otherwise be invisible to the locked read and surface as
+            // a wrong 404.
+            $tenant = Tenant::query()->whereKey($tenantId)->firstOrFail();
             $activeCountry = strtoupper((string) config('clothhub.active_country', 'PK'));
             abort_unless(strtoupper((string) $tenant->country_code) === $activeCountry, 409, 'Tenant belongs to a different country data plane.');
             $this->tenantContext->set($tenant);
@@ -73,6 +80,16 @@ final class ResubmitTenantApplication
                     return ['tenant' => $tenant, 'submission' => $submission, 'legal_entity' => $legalEntity, 'branch' => $branch, 'idempotent_replay' => true];
                 }
 
+                // Mutation path: take the row lock now that the idempotency
+                // replay case is excluded. PostgreSQL applies UPDATE policies
+                // to FOR UPDATE reads, and tenants_owner_resubmit matches only
+                // status='restricted' — so a tenant in any other state is
+                // invisible to the locked read. Map that to the documented
+                // validation response instead of a misleading 404.
+                $tenant = Tenant::query()->whereKey($tenantId)->lockForUpdate()->first();
+                if ($tenant === null) {
+                    throw ValidationException::withMessages(['tenant' => ['Only a change-requested application may be resubmitted.']]);
+                }
                 if ($tenant->status !== 'restricted') {
                     throw ValidationException::withMessages(['tenant' => ['Only a change-requested application may be resubmitted.']]);
                 }

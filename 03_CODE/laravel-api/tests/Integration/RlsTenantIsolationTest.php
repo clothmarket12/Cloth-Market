@@ -17,12 +17,17 @@ class RlsTenantIsolationTest extends TestCase
         $tenantA = (string) Str::uuid(); $tenantB = (string) Str::uuid();
         $userA = (string) Str::uuid(); $productA = (string) Str::uuid(); $productB = (string) Str::uuid();
 
+        // Tenant rows are admin-seeded (fixture administration): the runtime
+        // role's only tenant INSERT path is tenants_self_create, which
+        // requires the onboarding shape. Everything else is seeded on the
+        // runtime-role connection with the RLS GUC context set per tenant,
+        // then the context is cleared so the no-context isolation assertions
+        // below run with empty GUCs.
+        $this->seedTenantAsAdmin(['id' => $tenantA, 'country_code' => 'PK', 'tenant_slug' => 'rls-a-'.substr($tenantA, 0, 8), 'display_name' => 'RLS A', 'status' => 'active']);
+        $this->seedTenantAsAdmin(['id' => $tenantB, 'country_code' => 'PK', 'tenant_slug' => 'rls-b-'.substr($tenantB, 0, 8), 'display_name' => 'RLS B', 'status' => 'active']);
+
         $db->beginTransaction();
         try {
-            $db->table('tenants')->insert([
-                ['id' => $tenantA, 'country_code' => 'PK', 'tenant_slug' => 'rls-a-'.substr($tenantA,0,8), 'display_name' => 'RLS A', 'status' => 'active'],
-                ['id' => $tenantB, 'country_code' => 'PK', 'tenant_slug' => 'rls-b-'.substr($tenantB,0,8), 'display_name' => 'RLS B', 'status' => 'active'],
-            ]);
             $db->table('users')->insert([
                 'id' => $userA,
                 'name' => 'RLS Test User',
@@ -31,18 +36,26 @@ class RlsTenantIsolationTest extends TestCase
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+            $this->setRlsContext($tenantA, $userA);
             $db->table('tenant_memberships')->insert([
                 'id' => (string) Str::uuid(), 'tenant_id' => $tenantA, 'user_id' => $userA, 'status' => 'active', 'role_key' => 'owner',
             ]);
             $db->table('products')->insert([
                 ['id' => $productA, 'tenant_id' => $tenantA, 'style_code' => 'A-1', 'name' => 'Tenant A', 'product_status' => 'active', 'visibility' => 'private'],
-                ['id' => $productB, 'tenant_id' => $tenantB, 'style_code' => 'B-1', 'name' => 'Tenant B', 'product_status' => 'active', 'visibility' => 'private'],
             ]);
-            $outboxA = (string) Str::uuid(); $outboxB = (string) Str::uuid();
+            $outboxA = (string) Str::uuid();
             $db->table('outbox_messages')->insert([
                 ['id'=>$outboxA,'tenant_id'=>$tenantA,'event_type'=>'test.private','payload'=>'{"marker":"tenant-a"}','status'=>'pending','attempts'=>0,'available_at'=>now(),'created_at'=>now(),'updated_at'=>now()],
+            ]);
+            $this->setRlsContext($tenantB, $userA);
+            $db->table('products')->insert([
+                ['id' => $productB, 'tenant_id' => $tenantB, 'style_code' => 'B-1', 'name' => 'Tenant B', 'product_status' => 'active', 'visibility' => 'private'],
+            ]);
+            $outboxB = (string) Str::uuid();
+            $db->table('outbox_messages')->insert([
                 ['id'=>$outboxB,'tenant_id'=>$tenantB,'event_type'=>'test.private','payload'=>'{"marker":"tenant-b"}','status'=>'pending','attempts'=>0,'available_at'=>now(),'created_at'=>now(),'updated_at'=>now()],
             ]);
+            $this->clearRlsContext();
 
             $db->statement('SET LOCAL ROLE clothhub_test_app');
             $this->assertSame('clothhub_test_app', $db->selectOne('select current_user as name')->name);

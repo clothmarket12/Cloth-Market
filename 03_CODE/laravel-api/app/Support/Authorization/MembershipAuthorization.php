@@ -5,6 +5,7 @@ namespace App\Support\Authorization;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Support\Tenancy\TenantContext;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 
 /** Fail-closed permission checks for the starter RBAC catalogue. */
@@ -30,7 +31,10 @@ final class MembershipAuthorization
         }
 
         $role = config('clothhub_permissions.roles.'.$membership->role_key);
-        $permissionDefinition = config('clothhub_permissions.permissions.'.$permission);
+        // Permission identifiers contain literal dots (e.g.
+        // "catalogue.products.read"); config() would walk them as nested
+        // segments, so read the array and match the literal key with Arr::get.
+        $permissionDefinition = Arr::get(config('clothhub_permissions.permissions'), $permission);
         if (! is_array($role) || ! is_array($permissionDefinition)) {
             return false;
         }

@@ -36,11 +36,17 @@ final class ReviewTenantApplication
             abort_unless($platformMembership, 403, 'Platform tenant-review permission is required.');
 
             DB::selectOne("select set_config('app.tenant_id', ?, true)", [$tenantId]);
+            // PostgreSQL governs SELECT ... FOR UPDATE with the table's
+            // UPDATE policies, so the platform-review flag must be set
+            // BEFORE the locked tenant read: tenants_platform_update is the
+            // only policy a platform reviewer can pass on a locked row.
+            // The flag is only set after the platform membership check above
+            // and is transaction-local, so a later abort still clears it.
+            DB::selectOne("select set_config('app.platform_review', '1', true)");
             $tenant = Tenant::query()->whereKey($tenantId)->lockForUpdate()->firstOrFail();
             $activeCountry = strtoupper((string) config('clothhub.active_country', 'PK'));
             abort_unless(strtoupper((string) $tenant->country_code) === $activeCountry, 409, 'Tenant belongs to a different country data plane.');
             $this->tenantContext->set($tenant);
-            DB::selectOne("select set_config('app.platform_review', '1', true)");
             try {
                 if ($tenant->status !== 'pending_review') {
                     throw ValidationException::withMessages(['tenant' => ['Only pending-review tenants can be reviewed.']]);

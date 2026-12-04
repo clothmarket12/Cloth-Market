@@ -2,11 +2,10 @@
 
 namespace Tests\Feature;
 
-use App\Models\Tenant;
 use App\Models\TenantMembership;
-use App\Models\PlatformMembership;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -27,24 +26,30 @@ class TenantApiLeastPrivilegeTest extends TestCase
             'password' => 'test-password',
         ]);
         $user->markEmailAsVerified();
-        $tenantA = Tenant::query()->create([
+        // Tenant rows are admin-seeded (tenants_self_create is the runtime
+        // role's only INSERT path and requires the onboarding shape); the
+        // membership is written on the runtime-role connection with the RLS
+        // GUC context set so the owner-bootstrap policy passes.
+        $tenantAId = $this->seedTenantAsAdmin([
             'country_code' => 'PK',
             'tenant_slug' => 'least-priv-'.Str::lower(Str::random(12)),
             'display_name' => 'Least Privilege Tenant',
             'status' => 'active',
         ]);
-        $tenantB = Tenant::query()->create([
+        $tenantBId = $this->seedTenantAsAdmin([
             'country_code' => 'PK',
             'tenant_slug' => 'least-priv-b-'.Str::lower(Str::random(12)),
             'display_name' => 'Other Tenant',
             'status' => 'active',
         ]);
+        $this->setRlsContext($tenantAId, $user->id);
         TenantMembership::query()->create([
-            'tenant_id' => $tenantA->id,
+            'tenant_id' => $tenantAId,
             'user_id' => $user->id,
             'status' => 'active',
             'role_key' => 'owner',
         ]);
+        $this->clearRlsContext();
         $plainTextToken = $user->createToken('least-privilege-device')->plainTextToken;
 
         // Fixture creation is complete. All requests below now execute as a real RLS role.
@@ -56,7 +61,7 @@ class TenantApiLeastPrivilegeTest extends TestCase
 
         $headers = [
             'Authorization' => 'Bearer '.$plainTextToken,
-            'X-Tenant-ID' => $tenantA->id,
+            'X-Tenant-ID' => $tenantAId,
         ];
 
         $this->withHeaders($headers)
@@ -74,7 +79,7 @@ class TenantApiLeastPrivilegeTest extends TestCase
 
         $this->withHeaders([
             'Authorization' => 'Bearer '.$plainTextToken,
-            'X-Tenant-ID' => $tenantB->id,
+            'X-Tenant-ID' => $tenantBId,
         ])->getJson('/api/v1/products')
             ->assertForbidden()
             ->assertJsonPath('error.code', 'forbidden');
@@ -94,18 +99,17 @@ class TenantApiLeastPrivilegeTest extends TestCase
         $owner->markEmailAsVerified();
         $ownerToken = $owner->createToken('m2-owner-device')->plainTextToken;
 
-        $reviewer = User::query()->create([
+        // Platform memberships are deliberately not writable by the runtime
+        // or test role (staff-provisioned out of band), so fixture reviewers
+        // are admin-seeded (fixture administration, CLAUDE.md). The reviewer
+        // user is admin-seeded too: the admin session cannot see the
+        // uncommitted runtime-transaction user row the membership references.
+        $reviewer = $this->seedUserAsAdmin([
             'name' => 'M2 Least Privilege Reviewer',
             'email' => 'm2-reviewer-'.Str::uuid().'@example.test',
             'password' => 'test-password',
         ]);
-        $reviewer->markEmailAsVerified();
-        PlatformMembership::query()->create([
-            'user_id' => $reviewer->id,
-            'role_key' => 'platform_tenant_verifier',
-            'status' => 'active',
-            'effective_from' => now()->subMinute(),
-        ]);
+        $this->seedPlatformReviewerAsAdmin($reviewer->id);
         $reviewerToken = $reviewer->createToken('m2-reviewer-device')->plainTextToken;
 
         DB::statement('SET LOCAL ROLE clothhub_test_app');
@@ -145,10 +149,15 @@ class TenantApiLeastPrivilegeTest extends TestCase
             'decision' => 'approve',
         ])->assertForbidden();
 
+        // forgetGuards(): the auth manager caches the resolved guard and its
+        // user across calls in one test method, so each actor switch below
+        // resets the guard before the next request.
+        Auth::forgetGuards();
         $this->withToken($reviewerToken)->postJson('/api/v1/platform/tenants/'.$tenantId.'/onboarding-review', [
             'decision' => 'request_changes', 'notes' => 'Please clarify the business registration details.',
         ])->assertOk()->assertJsonPath('data.status', 'restricted');
 
+        Auth::forgetGuards();
         $resubmission = $this->withHeaders([
             'Authorization' => 'Bearer '.$ownerToken,
             'Idempotency-Key' => 'm2-least-priv-resubmit-'.Str::random(12),
@@ -157,6 +166,7 @@ class TenantApiLeastPrivilegeTest extends TestCase
             ->assertJsonPath('data.tenant_status', 'pending_review')
             ->assertJsonPath('data.submission_no', 2);
 
+        Auth::forgetGuards();
         $this->withToken($reviewerToken)->postJson('/api/v1/platform/tenants/'.$tenantId.'/onboarding-review', [
             'decision' => 'approve',
         ])->assertOk()->assertJsonPath('data.status', 'active');
@@ -167,11 +177,15 @@ class TenantApiLeastPrivilegeTest extends TestCase
         $this->assertSame('', $context->active_country);
         $this->assertSame('', $context->platform_review);
 
-        // Prove request context cleanup first, then return to the privileged test fixture
-        // role because RLS intentionally hides tenant rows when no tenant context is set.
+        // Prove request context cleanup first, then verify the approve decision
+        // really persisted. RLS intentionally hides tenant rows when no context
+        // is set, so re-establish the reviewer's GUC context (platform_read
+        // policy) for the assertions below.
         DB::statement('RESET ROLE');
+        $this->setRlsContext($tenantId, $reviewer->id);
         $this->assertDatabaseHas('tenants', ['id' => $tenantId, 'status' => 'active']);
         $this->assertDatabaseHas('legal_entities', ['tenant_id' => $tenantId, 'status' => 'active']);
+        $this->clearRlsContext();
     }
 
     public function test_tenant_slug_unique_constraint_returns_a_safe_conflict_under_rls(): void
@@ -181,8 +195,10 @@ class TenantApiLeastPrivilegeTest extends TestCase
             'name' => 'First Owner', 'email' => 'slug-one-'.Str::uuid().'@example.test', 'password' => 'test-password',
         ]);
         $first->markEmailAsVerified();
-        // Pre-create the occupied slug under the setup role. No membership is granted to the second owner.
-        $occupied = Tenant::query()->create([
+        // Admin-seed the occupied slug (fixture administration). No membership
+        // is granted to the second owner; the unique constraint is the backstop
+        // regardless of RLS visibility.
+        $this->seedTenantAsAdmin([
             'country_code' => 'PK', 'tenant_slug' => $slug, 'display_name' => 'Occupied Slug', 'status' => 'draft',
         ]);
         $second = User::query()->create([

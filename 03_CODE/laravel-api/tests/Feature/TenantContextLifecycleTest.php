@@ -21,12 +21,14 @@ class TenantContextLifecycleTest extends TestCase
             'name' => 'Context Owner', 'email' => 'context-owner@example.test', 'password' => 'test-password',
         ]);
         $user->markEmailAsVerified();
-        $tenant = Tenant::query()->create([
+        $tenantId = $this->seedTenantAsAdmin([
             'country_code' => 'PK', 'tenant_slug' => 'context-test', 'display_name' => 'Context Test', 'status' => 'active',
         ]);
+        $this->setRlsContext($tenantId, $user->id);
         TenantMembership::query()->create([
-            'tenant_id' => $tenant->id, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
+            'tenant_id' => $tenantId, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'owner',
         ]);
+        $this->clearRlsContext();
         $token = $user->createToken('context-test')->plainTextToken;
         // Simulate stale nested-transaction flags from an earlier request/action.
         DB::selectOne("select set_config('app.active_country', 'IN', true)");
@@ -39,10 +41,10 @@ class TenantContextLifecycleTest extends TestCase
             throw new RuntimeException('intentional middleware rollback test');
         });
 
-        $this->withHeaders(['Authorization' => 'Bearer '.$token, 'X-Tenant-ID' => $tenant->id])
+        $this->withHeaders(['Authorization' => 'Bearer '.$token, 'X-Tenant-ID' => $tenantId])
             ->getJson('/__test/tenant-context')
             ->assertOk()
-            ->assertJson(['user_id' => $user->id, 'tenant_id' => $tenant->id, 'active_country' => '', 'platform_review' => '']);
+            ->assertJson(['user_id' => $user->id, 'tenant_id' => $tenantId, 'active_country' => '', 'platform_review' => '']);
 
         $afterSuccess = DB::selectOne("select coalesce(current_setting('app.user_id', true), '') as user_id, coalesce(current_setting('app.tenant_id', true), '') as tenant_id, coalesce(current_setting('app.active_country', true), '') as active_country, coalesce(current_setting('app.platform_review', true), '') as platform_review");
         $this->assertSame('', $afterSuccess->user_id);
@@ -52,7 +54,7 @@ class TenantContextLifecycleTest extends TestCase
 
         $this->withoutExceptionHandling();
         try {
-            $this->withHeaders(['Authorization' => 'Bearer '.$token, 'X-Tenant-ID' => $tenant->id])
+            $this->withHeaders(['Authorization' => 'Bearer '.$token, 'X-Tenant-ID' => $tenantId])
                 ->getJson('/__test/tenant-context-failure');
             $this->fail('The test route should throw.');
         } catch (RuntimeException $exception) {

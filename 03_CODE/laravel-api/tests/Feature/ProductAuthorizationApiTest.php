@@ -2,9 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Tenant;
-use App\Models\TenantMembership;
-use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -15,19 +12,19 @@ class ProductAuthorizationApiTest extends TestCase
 
     public function test_member_without_catalogue_permission_cannot_list_or_create_products(): void
     {
-        $user = User::query()->create([
+        // User, tenant and non-owner membership are admin-seeded fixtures:
+        // the runtime role can only insert owner memberships
+        // (tenant_memberships_owner_bootstrap).
+        $user = $this->seedUserAsAdmin([
             'name' => 'Restricted member', 'email' => 'restricted-'.Str::uuid().'@example.test', 'password' => 'secret',
         ]);
-        $user->markEmailAsVerified();
-        $tenant = Tenant::query()->create([
+        $tenantId = $this->seedTenantAsAdmin([
             'country_code' => 'PK', 'tenant_slug' => 'restricted-'.Str::lower(Str::random(12)),
             'display_name' => 'Restricted tenant', 'status' => 'active',
         ]);
-        TenantMembership::query()->create([
-            'tenant_id' => $tenant->id, 'user_id' => $user->id, 'status' => 'active', 'role_key' => 'member',
-        ]);
+        $this->seedMembershipAsAdmin($tenantId, $user->id, 'member');
         $token = $user->createToken('restricted-test')->plainTextToken;
-        $headers = ['Authorization' => 'Bearer '.$token, 'X-Tenant-ID' => $tenant->id];
+        $headers = ['Authorization' => 'Bearer '.$token, 'X-Tenant-ID' => $tenantId];
 
         $this->withHeaders($headers)->getJson('/api/v1/products')
             ->assertForbidden()->assertJsonPath('error.code', 'forbidden');

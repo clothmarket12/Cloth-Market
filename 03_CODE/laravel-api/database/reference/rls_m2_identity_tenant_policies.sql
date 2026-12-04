@@ -61,6 +61,13 @@ CREATE POLICY tenants_platform_update ON tenants
     ));
 
 DROP POLICY IF EXISTS tenants_owner_resubmit ON tenants;
+-- USING governs row access (including SELECT ... FOR UPDATE, which PostgreSQL
+-- evaluates against UPDATE policies). It is intentionally aligned with
+-- tenants_member_read: the active owner may access their own restricted
+-- tenant. Whether the latest platform review was actually a change request is
+-- a business rule enforced in ResubmitTenantApplication (422 validation);
+-- duplicating it in the policy made rejected tenants unreachable and turned
+-- the documented 422 into a 404 on the locked read.
 CREATE POLICY tenants_owner_resubmit ON tenants
     FOR UPDATE USING (
         id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
@@ -71,15 +78,6 @@ CREATE POLICY tenants_owner_resubmit ON tenants
             WHERE tm.tenant_id = tenants.id
               AND tm.user_id = NULLIF(current_setting('app.user_id', true), '')::uuid
               AND tm.role_key = 'owner' AND tm.status = 'active'
-        )
-        AND EXISTS (
-            SELECT 1 FROM tenant_onboarding_reviews r
-            WHERE r.tenant_id = tenants.id AND r.decision = 'request_changes'
-              AND (r.reviewed_at, r.id) = (
-                  SELECT r2.reviewed_at, r2.id FROM tenant_onboarding_reviews r2
-                  WHERE r2.tenant_id = tenants.id
-                  ORDER BY r2.reviewed_at DESC, r2.id DESC LIMIT 1
-              )
         )
     ) WITH CHECK (
         id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
