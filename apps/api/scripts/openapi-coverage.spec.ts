@@ -158,6 +158,8 @@ function loadSpecOps(): Map<string, string> {
 // (path, method) pairs the tenant middleware forwards without bearer auth or
 // tenant resolution; the spec must mark them security: [].
 const PUBLIC_EMPTY: Record<string, true> = {
+  'POST|/auth/login': true,
+  'POST|/auth/login/verify': true,
   'POST|/auth/otp/request': true,
   'POST|/auth/otp/verify': true,
   'POST|/auth/refresh': true,

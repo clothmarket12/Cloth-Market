@@ -42,7 +42,9 @@ import {
   TwoFaVerifyDto,
   RefreshTokenDto,
   LogoutDto,
-  PinSetDto
+  PinSetDto,
+  PasswordLoginDto,
+  PasswordLoginVerifyDto
 } from '../src/modules/auth/dto/otp.dto';
 import { OrderStatusDto, VoidInvoiceDto } from '../src/modules/orders/dto/orders.dto';
 import { ApproveReturnDto, RejectReturnDto } from '../src/modules/returns/dto/returns.dto';
@@ -259,6 +261,8 @@ async function layer1WorkedExamples(): Promise<void> {
 // --- Layer 2: every documented request body must validate against its DTO ---
 
 const DTO_BY_PATH: Record<string, { dto?: any; skip?: string; strip?: string[] }> = {
+  'POST /auth/login': { dto: PasswordLoginDto },
+  'POST /auth/login/verify': { dto: PasswordLoginVerifyDto },
   'POST /auth/otp/request': { dto: OtpRequestDto },
   'POST /auth/otp/verify': { dto: OtpVerifyDto },
   'POST /auth/pin/verify': { dto: PinVerifyDto },

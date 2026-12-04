@@ -31,6 +31,78 @@ tags:
   - name: Shop
   - name: Marketplace
 paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Start password login (FR-AUTH-LOGIN) — email-based 2FA challenge
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identifier, password]
+              properties:
+                identifier:
+                  type: string
+                  description: Phone (any local format) or email
+                  example: "03001234567"
+                password:
+                  type: string
+                  example: "VeryStrongPassword123"
+      responses:
+        "201":
+          description: 2FA challenge issued (Nest default POST status)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challengeId: { type: string, format: uuid }
+                  expiresInSeconds: { type: integer, example: 300 }
+                  emailMasked: { type: string, example: "a***@example.com" }
+                  devCode:
+                    type: string
+                    description: Dev/test only; omitted in production
+        "401":
+          description: INVALID_CREDENTIALS
+        "403":
+          description: USER_BLOCKED
+  /auth/login/verify:
+    post:
+      tags: [Auth]
+      summary: Verify the password-login 2FA challenge and issue tokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_id, code]
+              properties:
+                challenge_id: { type: string, format: uuid }
+                code:
+                  type: string
+                  pattern: '^\d{6}$'
+                  example: "123456"
+                remember_me: { type: boolean }
+      responses:
+        "201":
+          description: Tokens issued (Nest default POST status)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: { type: string }
+                  refresh_token: { type: string }
+                  user:
+                    type: object
+                    description: Masked user summary (never password data)
+        "401":
+          description: Invalid or expired challenge/code
   /auth/otp/request:
     post:
       tags: [Auth]
