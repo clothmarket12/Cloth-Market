@@ -20,3 +20,13 @@
 - SYS5-SEC-003: the copied `settings.local.json` committed in 3296671 removed from tracking and gitignored.
 - `SHA256SUMS_CURRENT_ONLY_v3_19.txt` and `PACKAGE_MANIFEST_CURRENT_ONLY_v3_19.csv` regenerated against the actual tree (including the now-existing m0-foundation.yml).
 - Gate status unchanged: M0–M3 OPEN, M4 BLOCKED — runtime evidence still requires hosted CI execution and accountable sign-off (GitHub Actions billing remains an owner-side item).
+
+## 2026-12-04 — e2e demo-data repair and full local shard run (green)
+
+- Root cause chain behind the local e2e failures: the 2026-12-03 manual restore had drifted the demo tenant's uuid (breaking every FK write keyed to the canonical id) AND stripped the demo tenant's seeded children.
+- Migration 090 (`090_demo_tenant_id_repair.sql`): slug-swap remap of the demo tenant onto its canonical id `11111111-1111-4111-8111-111111111111` — all tenant FKs are ON UPDATE NO ACTION, so the free-slug → canonical row → repoint 30 child tables → delete-old sequence is used; idempotent no-op on fresh databases.
+- Migration 091 (`091_demo_seed_repair.sql`): re-seeds the demo catalog (products/variants/barcodes incl. the M-08 EAN-13 `8964001234567`), the Lahore shipping zone, the 049 courier catalog (tcs enabled, leopard disabled) and the demo owner role assignment — verbatim copies of the original idempotent 003/007/023/049 seeds.
+- e2e harness hardening: `TENANT_NS` normalized with `.toLowerCase()` (a shard namespace like `-fullN` violated the tenants.slug CHECK `^[a-z0-9-]{3,30}$`); the API and the suite both load the repo-root `.env` so the dev-admin token always matches (an earlier local run override with a CI token 403'd every admin check — environment mistake, not a product defect).
+- Local verification: 4-shard e2e run fully green — 148 + 173 + 148 + 154 = 623 checks passed, 0 failed, no crashes (shard 2's earlier crash was collateral of the 403 cascade and is gone).
+- Static battery re-run green on the final tree (all PASS; run via `PYTHON_BIN="C:/Users/myyou/AppData/Local/Programs/Python/Python311/python.exe" bash tools/run_static_m0_m3.sh` — the `py` launcher does not pass script arguments under this shell).
+- Commits: `13cb5ce` (e2e namespace + migration 090), `0f15638` (migration 091). Gate status unchanged: M0–M3 OPEN, M4 BLOCKED — hosted CI execution (GitHub Actions billing, owner-side) and accountable sign-off are still required before any gate closure claim.
