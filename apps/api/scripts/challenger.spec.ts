@@ -1248,11 +1248,15 @@ async function runChallengerVerification() {
   });
 
   // 5.3 Catalog Media Validation (P5-B05 / PR4-03)
+  // Image hosts must satisfy BOTH @IsUrl (TLD required) and
+  // IMAGE_HOST_ALLOWLIST_RE (default S3 host / localhost /
+  // PUBLIC_MEDIA_BASE_URL), so each fixture below uses the default S3
+  // host — otherwise the allowlist, not the validator under test, rejects.
   await test('5.3 Catalog Media: Enforces array limit (10), HTTPS protocol, and valid image extension', async () => {
     // Valid product
     const valid = plainToInstance(CreateProductDto, {
       name: 'Kameez Shalwar',
-      images: ['https://cdn.clothmarket.pk/images/suit.jpg', 'https://cdn.clothmarket.pk/images/suit.png']
+      images: ['https://storage.clothmarket.pk/images/suit.jpg', 'https://storage.clothmarket.pk/images/suit.png']
     });
     const validErrors = await validate(valid);
     assert.equal(validErrors.length, 0);
@@ -1260,7 +1264,7 @@ async function runChallengerVerification() {
     // Invalid: array exceeds 10
     const tooMany = plainToInstance(CreateProductDto, {
       name: 'Too Many Images',
-      images: Array.from({ length: 11 }, (_, i) => `https://cdn.clothmarket.pk/img-${i}.jpg`)
+      images: Array.from({ length: 11 }, (_, i) => `https://storage.clothmarket.pk/img-${i}.jpg`)
     });
     const tooManyErrors = await validate(tooMany);
     assert.ok(tooManyErrors.some((e) => e.property === 'images'));
@@ -1268,7 +1272,7 @@ async function runChallengerVerification() {
     // Invalid: bad protocol or extension
     const badExt = plainToInstance(CreateProductDto, {
       name: 'Bad Ext',
-      images: ['javascript:alert(1)', 'https://cdn.clothmarket.pk/malware.exe']
+      images: ['javascript:alert(1)', 'https://storage.clothmarket.pk/malware.exe']
     });
     const badExtErrors = await validate(badExt);
     assert.ok(badExtErrors.some((e) => e.property === 'images'));

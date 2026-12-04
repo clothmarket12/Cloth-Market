@@ -346,7 +346,10 @@ const VALUE_OVERRIDES: Record<string, unknown> = {
   pin: '1234',
   code: '123456',
   totp: '123456',
-  images: ['https://cdn.clothmarket.test/i/test.jpg'],
+  // Must satisfy BOTH @IsUrl (TLD required) and IMAGE_HOST_ALLOWLIST_RE
+  // (default S3 host / localhost / PUBLIC_MEDIA_BASE_URL); the default S3
+  // host is the only value that passes both in CI.
+  images: ['https://storage.clothmarket.pk/i/test.jpg'],
   url: 'https://example.com/hook'
 };
 

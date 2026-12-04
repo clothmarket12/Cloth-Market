@@ -3675,7 +3675,7 @@ async function main(): Promise<void> {
     const p5BadExtProd = await api('/products', 'POST', {
       name: 'Bad Media Product 2',
       taxClass: 'std',
-      images: ['https://example.com/malware.exe'],
+      images: ['https://storage.clothmarket.pk/malware.exe'],
       variants: [{ sku: 'P5-BAD-2-' + nowSuffix(), pricePaisa: 100000, stock: 10 }]
     });
     check(
@@ -3684,7 +3684,7 @@ async function main(): Promise<void> {
       p5BadExtProd.status
     );
 
-    const elevenImages = Array.from({ length: 11 }, (_, i) => `https://example.com/image-${i}.webp`);
+    const elevenImages = Array.from({ length: 11 }, (_, i) => `https://storage.clothmarket.pk/image-${i}.webp`);
     const p5ElevenProd = await api('/products', 'POST', {
       name: 'Bad Media Product 3',
       taxClass: 'std',
@@ -3695,6 +3695,20 @@ async function main(): Promise<void> {
       'P5-B05: Product rejection on >10 images (400 ArrayMaxSize)',
       p5ElevenProd.status === 400,
       p5ElevenProd.status
+    );
+
+    // SYS5-WEB-001 negative path: an otherwise-valid image URL whose host is
+    // outside the media allowlist must be rejected with the explicit message.
+    const p5BadHostProd = await api('/products', 'POST', {
+      name: 'Bad Media Product 4',
+      taxClass: 'std',
+      images: ['https://example.com/not-allowed.jpg'],
+      variants: [{ sku: 'P5-BAD-4-' + nowSuffix(), pricePaisa: 100000, stock: 10 }]
+    });
+    check(
+      'P5-B05: Product rejection on non-allowlisted image host (400 SYS5-WEB-001)',
+      p5BadHostProd.status === 400 && /Image URL host is not allowed/.test(JSON.stringify(p5BadHostProd.json)),
+      [p5BadHostProd.status, JSON.stringify(p5BadHostProd.json).slice(0, 180)]
     );
 
     const p5Presigned = await api('/catalog/media/presigned-url', 'POST', {
