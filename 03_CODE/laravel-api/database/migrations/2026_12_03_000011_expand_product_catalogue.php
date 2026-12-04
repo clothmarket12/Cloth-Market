@@ -20,8 +20,11 @@ return new class extends Migration {
             $table->string('status', 24)->default('active');
             $table->timestampsTz();
             $table->foreign('tenant_id')->references('id')->on('tenants')->restrictOnDelete();
-            $table->foreign(['tenant_id', 'parent_id'])->references(['tenant_id', 'id'])->on('product_categories')->restrictOnDelete();
+            // PG validates FKs immediately: the self-referencing parent FK
+            // needs the (tenant_id, id) unique to exist first, so the unique
+            // must be declared before the FK (commands run in call order).
             $table->unique(['tenant_id', 'id']);
+            $table->foreign(['tenant_id', 'parent_id'])->references(['tenant_id', 'id'])->on('product_categories')->restrictOnDelete();
             $table->unique(['tenant_id', 'category_code']);
             $table->unique(['tenant_id', 'slug']);
             $table->index(['tenant_id', 'parent_id', 'status', 'sort_order']);
