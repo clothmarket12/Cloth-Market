@@ -77,9 +77,13 @@ const SUPER_URL = process.env.PG_SUPER_URL;
 // shard processes get DISJOINT tenants against the same API + database. An
 // empty namespace reproduces the historical UUIDs exactly. In shard mode the
 // namespace defaults to '-s<i>' unless E2E_TENANT_NS is set explicitly.
-const TENANT_NS =
+const TENANT_NS = (
   process.env.E2E_TENANT_NS ??
-  (process.env.E2E_SHARD !== undefined ? '-s' + process.env.E2E_SHARD : '');
+  (process.env.E2E_SHARD !== undefined ? '-s' + process.env.E2E_SHARD : '')
+).toLowerCase(); // SYS5-e2e: tenants.slug CHECK is ^[a-z0-9-]{3,30}$ — a
+// namespace like '-fullN' (uppercase) violates it at tenant INSERT time.
+// IDs derive from the normalized value via nsSuffix, so a run stays
+// self-consistent.
 function nsSuffix(ns: string): string {
   if (!ns) return '';
   return createHash('sha256').update(ns).digest('hex').slice(0, 12);
