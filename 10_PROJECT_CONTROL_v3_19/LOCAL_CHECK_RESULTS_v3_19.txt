@@ -1,6 +1,7 @@
 ClothHub v3.19 local verification — 4 December 2026 (final unified tree; regenerated from a real run — SYS5-CI-003)
 ===============================================
-Environment: PHP 8.5.10 (sodium enabled); Composer 2.10.3 available (composer.lock committed); PostgreSQL 16 running locally (node pg driver); no hosted CI execution.
+Environment: PHP 8.5.10 (sodium enabled); Composer 2.10.3 available (composer.lock committed); PostgreSQL 16.16 running locally (docker m0verify, port 5433) — full runtime replica: migrations, provisioning, PHPUnit 42/42 (277 assertions), negative SQL + reference + desktop batteries, route:list as clothhub_app.
+Hosted CI: m0-foundation.yml runs 47273730943 and 47273729563 on commit 7c4d463 — SUCCESS (see M0_M3_GATE_EVIDENCE_REGISTER_v3_19.csv).
 Interpreter note: run via "bash tools/run_static_m0_m3.sh" with PYTHON_BIN=python on this Windows host.
 PASS: .env.example bootstrap template has 45 keys, role split and no secrets
 PASS: OpenAPI contract, offline schema parity, 29 full-reference tenant tables covered by RLS, integration suite configured
@@ -123,6 +124,8 @@ No syntax errors detected in 03_CODE/laravel-api/app/Support/Tenancy/BelongsToTe
 No syntax errors detected in 03_CODE/laravel-api/app/Support/Tenancy/TenantContext.php
 No syntax errors detected in 03_CODE/laravel-api/app/Support/Tenancy/TenantScope.php
 No syntax errors detected in 03_CODE/laravel-api/bootstrap/app.php
+No syntax errors detected in 03_CODE/laravel-api/bootstrap/cache/packages.php
+No syntax errors detected in 03_CODE/laravel-api/bootstrap/cache/services.php
 No syntax errors detected in 03_CODE/laravel-api/bootstrap/providers.php
 No syntax errors detected in 03_CODE/laravel-api/config/app.php
 No syntax errors detected in 03_CODE/laravel-api/config/auth.php
@@ -184,8 +187,3 @@ PASS: 966 unique acceptance-test plans; all remain NOT_RUN
 PASS: owner reservations preserve required legal/provider/domain/runtime approvals
 PASS: 34 current document-register paths resolve
 NOT CLAIMED: independent sign-offs, runtime tests, PostgreSQL/RLS, PHPUnit, provider certification or release acceptance
-Runtime gates NOT RUN (hosted CI pending):
-- Hosted GitHub Actions execution of .github/workflows/m0-foundation.yml (owner-side Actions billing blocked)
-- PHPUnit/PostgreSQL 16 integration under the restricted clothhub_app role in disposable CI (local machine has no Postgres 16 service for the Laravel suite)
-
-Gate state: M0 OPEN; M1 OPEN; M2 OPEN; M3 OPEN; M4 BLOCKED.
