@@ -3757,6 +3757,8 @@ async function main(): Promise<void> {
       variants: [{ sku: 'P5-GATEWAY-' + nowSuffix(), pricePaisa: 250000, stock: 20 }]
     });
     const p5VarId = p5Prod.json?.variants?.[0]?.id;
+    // TEMP-DEBUG (CI checkout-1 triage): surface the product-create result.
+    console.log('[debug] p5Prod status=' + p5Prod.status + ' variantId=' + p5VarId + ' body=' + JSON.stringify(p5Prod.json).slice(0, 200));
     const p5CustPhone = '03009991234';
     const p5CheckoutRes = await fetch(BASE + '/s/' + TENANT_SLUG + '/checkout', {
       method: 'POST',
@@ -3768,6 +3770,8 @@ async function main(): Promise<void> {
       })
     });
     const p5Checkout = await p5CheckoutRes.json();
+    // TEMP-DEBUG (CI checkout-1 triage): surface the checkout result.
+    console.log('[debug] p5Checkout1 status=' + p5CheckoutRes.status + ' body=' + JSON.stringify(p5Checkout).slice(0, 300));
     const p5OrderId = p5Checkout?.order?.id;
     const p5OrderNumber = p5Checkout?.order?.number;
     await api('/orders/' + p5OrderId + '/status', 'POST', { to: 'confirmed' });

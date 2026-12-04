@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { formatPaisa, formatPktDateTime } from '@clothmarket/shared';
-import { authenticatedBlobFetch } from '../lib/session';
 import { Bdi } from '../lib/bidi';
+import { exportAuditCsv } from '../lib/export-audit-csv';
 import { shopStatusLabel, subscriptionStatusLabel } from '../lib/shop-status';
 import SubscribeFormModal from '../modals/SubscribeFormModal';
 import { SupportLinkNotice } from './SupportLinkNotice';
@@ -72,37 +72,6 @@ export default function ShopsTab(props: {
 }) {
   const workspace = props.workspace;
   const [subscribeModal, setSubscribeModal] = useState<{ shop: Shop } | null>(null); // F-E16: CSV via authenticated blob
-  const exportAuditCsv = async () => {
-
-    props.setCsvBusy(true); props.setError('');
-    try {
-      // adm-15: the export honours the currently applied filters.
-      const res = await authenticatedBlobFetch(props.buildAuditPath(null, 'csv'));
-      if (!res.ok) {
-        let detail = 'HTTP ' + res.status;
-        try {
-          const j = (await res.json()) as { message?: string };
-          if (j.message) detail = j.message;
-        } catch {
-          /* non-JSON error body */
-        }
-        throw new Error(detail);
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'audit-log.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (e) {
-      props.setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      props.setCsvBusy(false);
-    }
-  };
 
   const mrrPaisa = props.kpis?.mrr_paisa ?? null;
 
@@ -330,7 +299,11 @@ export default function ShopsTab(props: {
       <button className="btn small ghost" onClick={props.clearAuditFilters}>Clear filters</button>
     </div>
     <div className="row2" style={{ marginBottom: 10 }}>
-      <button className="btn small ghost" disabled={props.csvBusy} onClick={() => void exportAuditCsv()}>
+      <button className="btn small ghost" disabled={props.csvBusy} onClick={() => void exportAuditCsv({
+        buildAuditPath: props.buildAuditPath,
+        setCsvBusy: props.setCsvBusy,
+        setError: props.setError
+      })}>
         {props.csvBusy ? 'Exporting…' : 'Export CSV'}
       </button>
     </div>

@@ -29,4 +29,9 @@ regexes = [
   # api-key rule on benign phrases like 'API correctness: decimal/
   # idempotency' — suppress the known shapes.
   '''API\s+correctness:\s*decimal/idempotency''',
+  # Ed25519 signature test vectors (DeviceSignatureVerifierTest.php,
+  # tools/test_device_signature.php) use the fixed fixture key
+  # '0123456789abcdef' as an idempotency_key — a 16-hex test constant the
+  # generic-api-key rule matches. It is not a credential.
+  '''idempotency_key\s*=>\s*['"]?0123456789abcdef['"]?''',
 ]

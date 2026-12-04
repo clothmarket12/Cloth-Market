@@ -62,7 +62,7 @@ jobs:
       - name: Verify SHA256SUMS_CURRENT_ONLY_v3_19 manifest
         run: sha256sum -c SHA256SUMS_CURRENT_ONLY_v3_19.txt
 
-      - uses: shivammathur/setup-php@4424c9aab975b57bd706ee5a39c6b4334d6e4f60 # v2.40.0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
           coverage: none
@@ -116,7 +116,7 @@ jobs:
       - name: Verify SHA256SUMS_CURRENT_ONLY_v3_19 manifest
         run: sha256sum -c SHA256SUMS_CURRENT_ONLY_v3_19.txt
 
-      - uses: shivammathur/setup-php@4424c9aab975b57bd706ee5a39c6b4334d6e4f60 # v2.40.0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: '8.4'
           extensions: pgsql, pdo_pgsql, mbstring, xml, openssl, curl, sodium
