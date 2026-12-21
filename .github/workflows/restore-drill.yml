@@ -20,22 +20,24 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: clothmarket
-          POSTGRES_PASSWORD: clothmarket_dev
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
           POSTGRES_DB: clothmarket_e2e
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U clothmarket"
+          --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/clothmarket_e2e
       # This service container's POSTGRES_USER is the cluster superuser, so it
-      # can CREATE/DROP the scratch restore database.
-      PG_SUPER_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/clothmarket_e2e
-      ADMIN_URL: postgres://clothmarket:clothmarket_dev@localhost:5432/postgres
+      # can CREATE/DROP the scratch restore database. Matches m0-foundation.yml
+      # so migrations that reference ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+      # (004_grants.sql, 013_least_privilege_grants.sql) find the role.
+      PG_SUPER_URL: postgres://postgres:postgres@localhost:5432/clothmarket_e2e
+      ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
       TARGET_DB: clothmarket_restore
     steps:
       # Action refs are SHA-pinned (see .github/workflows/ci.yml header).
