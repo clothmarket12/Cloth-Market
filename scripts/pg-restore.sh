@@ -93,7 +93,12 @@ psql_a --dbname "$ADMIN_URL" -c "CREATE DATABASE \"$TARGET_DB\";"
 log "restoring $DUMP_FILE"
 # --no-owner/--no-privileges keeps a drill restorable into a cluster that may
 # not have the production role set; data + schema parity is what we verify.
-pg_restore --dbname "$TARGET_URL" --no-owner --no-privileges --exit-on-error "$DUMP_FILE"
+# pg_dump from newer client versions may emit SET transaction_timeout, which is
+# not a valid parameter on PostgreSQL 16; filter it out while preserving
+# fail-fast behavior via psql ON_ERROR_STOP.
+pg_restore --no-owner --no-privileges --file=- "$DUMP_FILE" | \
+  grep -v "transaction_timeout" | \
+  psql --no-psqlrc --set=ON_ERROR_STOP=1 --dbname "$TARGET_URL" > /dev/null
 
 TABLES_SQL="select table_schema || '.' || table_name from information_schema.tables \
 where table_schema = 'public' and table_type = 'BASE TABLE' order by 1;"
