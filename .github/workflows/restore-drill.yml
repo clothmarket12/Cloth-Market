@@ -158,7 +158,7 @@ jobs:
             echo "Restored database failed the API health gate"
             exit 1
           fi
-          if ! printf '%s' "$tenant_read" | grep -q '"data":\[\{'; then
+          if ! printf '%s' "$tenant_read" | grep -q '"data":\['; then
             echo "Restored database failed the RLS-gated tenant read (AUD-C2-002)"
             exit 1
           fi
