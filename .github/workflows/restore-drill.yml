@@ -101,6 +101,14 @@ jobs:
           # shellcheck disable=SC2012 # ls -t is the right sort here (newest dump first)
           DUMP=$(ls -t backups/clothmarket_*.dump | head -n 1)
           bash scripts/pg-restore.sh --dump "$DUMP" --target-db "$TARGET_DB"
+      - name: Re-apply least-privilege grants after restore (--no-privileges strips ACLs)
+        # pg_restore with --no-privileges strips all table ACLs. Re-apply the
+        # least-privilege grants (migration 013) to clothmarket, which
+        # clothmarket_app inherits from (migration 070: GRANT clothmarket TO
+        # clothmarket_app). The API boots as clothmarket_app in the next step.
+        run: |
+          psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
+            -f apps/api/migrations/013_least_privilege_grants.sql
       - name: Boot the API against the restored database
         working-directory: apps/api
         env:
