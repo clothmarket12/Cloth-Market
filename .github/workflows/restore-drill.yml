@@ -103,15 +103,20 @@ jobs:
           bash scripts/pg-restore.sh --dump "$DUMP" --target-db "$TARGET_DB"
       - name: Re-apply least-privilege grants after restore (--no-privileges strips ACLs)
         # pg_restore with --no-privileges strips all table ACLs AND role
-        # memberships. Re-apply migration 013's grants to clothmarket, then
-        # re-grant clothmarket TO clothmarket_app (migration 070) so the API's
-        # runtime role inherits table privileges. The API boots as
-        # clothmarket_app in the next step.
+        # memberships. Migration 013 grants table privileges to clothmarket,
+        # migration 070 grants clothmarket TO clothmarket_app so the API's
+        # runtime role inherits them. Re-apply both, then also grant directly
+        # to clothmarket_app to be safe (INHERIT across role memberships can
+        # behave unexpectedly after a --no-privileges restore).
         run: |
           psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
             -f apps/api/migrations/013_least_privilege_grants.sql
           psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
             -c "GRANT clothmarket TO clothmarket_app;"
+          psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
+            -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO clothmarket_app;"
+          psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
+            -c "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO clothmarket_app;"
       - name: Boot the API against the restored database
         working-directory: apps/api
         env:
