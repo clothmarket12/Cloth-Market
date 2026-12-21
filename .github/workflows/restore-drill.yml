@@ -114,6 +114,8 @@ jobs:
           psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
             -c "GRANT clothmarket TO clothmarket_app;"
           psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
+            -c "GRANT USAGE ON SCHEMA public TO clothmarket_app;"
+          psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
             -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO clothmarket_app;"
           psql --no-psqlrc --dbname "postgres://postgres:postgres@localhost:5432/${TARGET_DB}" \
             -c "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO clothmarket_app;"
