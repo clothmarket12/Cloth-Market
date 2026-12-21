@@ -65,7 +65,15 @@ jobs:
         # Create it here so migrations 004/013 (ALTER DEFAULT PRIVILEGES ... TO
         # clothmarket) find the role on a fresh database.
         run: |
-          psql --no-psqlrc --dbname "$PG_SUPER_URL" -c "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'clothmarket') THEN CREATE ROLE clothmarket LOGIN PASSWORD 'clothmarket_dev'; END IF; END $$;"
+          psql --no-psqlrc --dbname "$PG_SUPER_URL" <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'clothmarket') THEN
+              CREATE ROLE clothmarket LOGIN PASSWORD 'clothmarket_dev';
+            END IF;
+          END
+          $$;
+          SQL
       - name: Set least-privilege app role password (out-of-band, never in SQL)
         # AUD-C1-054: migration 070 creates clothmarket_app without a password;
         # set it the same out-of-band way ci.yml does so the final API boot
