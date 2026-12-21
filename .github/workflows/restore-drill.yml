@@ -74,6 +74,11 @@ jobs:
           END
           $$;
           SQL
+      - name: Apply all migrations (seeds the demo tenant)
+        working-directory: apps/api
+        env:
+          NODE_ENV: development
+        run: npx ts-node scripts/migrate.ts --super
       - name: Set least-privilege app role password (out-of-band, never in SQL)
         # AUD-C1-054: migration 070 creates clothmarket_app without a password;
         # set it the same out-of-band way ci.yml does so the final API boot
